@@ -671,10 +671,25 @@ public sealed class OptimizerTests {
       return n;
     }
     // Baseline-robust: the program carries an IMUL unrelated to the multiplier (integer formatting), so
-    // compare a decomposing multiplier (11 = 8+2+1) against one that keeps IMUL (341 = five set bits).
+    // compare a decomposing multiplier (11 = 8+2+1) against a runtime multiplier that keeps IMUL.
     var three = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 11\nPRINT y\nEND", Dialect.Pb36);
-    var keep = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 341\nPRINT y\nEND", Dialect.Pb36);
-    Assert.That(Imuls(three), Is.LessThan(Imuls(keep)), "x * 11 decomposes to shifts/adds; x * 341 (five bits) keeps IMUL");
+    var keep = Compile("$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * x\nPRINT y\nEND", Dialect.Pb36);
+    Assert.That(Imuls(three), Is.LessThan(Imuls(keep)), "x * 11 decomposes to shifts/adds; x * x keeps IMUL");
+  }
+
+  [Test]
+  public void Emit_GivenFiveBitMultiplier_WhenPb36Speed_ThenCostModelDecomposesOn8086ButKeepsImulOn386() {
+    static int Imuls(byte[] img) {
+      var n = 0;
+      for (var i = 0; i < img.Length - 1; ++i)
+        if (img[i] == 0xF7 && img[i + 1] is >= 0xE8 and <= 0xEF)
+          ++n;
+      return n;
+    }
+    const string source = "$OPTIMIZE SPEED\nDIM x AS INTEGER, y AS INTEGER\nLINE INPUT z$\nx = VAL(z$)\ny = x * 341\nPRINT y\nEND";
+    var i8086 = Compile(source, Dialect.Pb36);
+    var i386 = Compile("$CPU 80386\n" + source, Dialect.Pb36);
+    Assert.That(Imuls(i8086), Is.LessThan(Imuls(i386)));
   }
 
   [Test]
@@ -843,7 +858,10 @@ public sealed class OptimizerTests {
       END SUB
       """);
 
-    string[] blockMoves = ["rt_swap", "rt_memcpy"];
+    // A record SWAP genuinely moves bytes: the direct emitter linked its rt_swap loop, the routed path
+    // copies through a temporary with rt_memcpy or O0339's counted rt_memcpy_units. All three are
+    // block moves, so the positive control must recognize each and the scalar case must exclude each.
+    string[] blockMoves = ["rt_swap", "rt_memcpy", "rt_memcpy_units"];
     Assert.Multiple(() => {
       Assert.That(scalar.Intersect(blockMoves), Is.Empty, "scalar SWAP needs no byte loop");
       Assert.That(localRecord.Intersect(blockMoves), Is.Empty, "a non-escaping local record SWAP can scalarize");
@@ -1483,32 +1501,18 @@ public sealed class OptimizerTests {
     // s$ = s$ + "x" calls rt_strcatlit instead, so it makes zero calls to rt_strcatvar.
     const string withVar = "$OPTIMIZE SPEED\ns$ = \"a\"\nv$ = \"b\"\nFOR i% = 1 TO 3\ns$ = s$ + v$\nNEXT i%\nPRINT s$\nEND";
     const string literal = "$OPTIMIZE SPEED\ns$ = \"a\"\nFOR i% = 1 TO 3\ns$ = s$ + \"x\"\nNEXT i%\nPRINT s$\nEND";
-    Assert.That(CountCallsToStrCatVar(Compile(withVar, Dialect.Pb36)), Is.GreaterThan(0),
+    Assert.That(CountCallsToStringRoutine(withVar, Dialect.Pb36, "rt_strcatvar"), Is.GreaterThan(0),
       "a variable self-append should call rt_strcatvar");
-    Assert.That(CountCallsToStrCatVar(Compile(literal, Dialect.Pb36)), Is.Zero,
+    Assert.That(CountCallsToStringRoutine(literal, Dialect.Pb36, "rt_strcatvar"), Is.Zero,
       "a literal self-append should not call rt_strcatvar");
   }
 
-  // count E8 (near CALL) sites whose signed rel16 target lands on the rt_strcatvar entry. Its
-  // entry is TEST DX,DX / JNZ +1 / RET / TEST AX,AX = 85 D2 75 01 C3 85 C0 (short-form branch:
-  // relaxation runs on every optimized image). File-relative offsets equal the in-memory rel16.
-  private static readonly byte[] _strCatVarHead = { 0x85, 0xD2, 0x75, 0x01, 0xC3, 0x85, 0xC0 };
-  private static int CountCallsToStrCatVar(byte[] image) {
-    var head = -1;
-    for (var i = 0; i + _strCatVarHead.Length <= image.Length && head < 0; ++i) {
-      var match = true;
-      for (var j = 0; j < _strCatVarHead.Length; ++j)
-        if (image[i + j] != _strCatVarHead[j]) { match = false; break; }
-      if (match)
-        head = i;
-    }
-    if (head < 0)
-      return 0;
-    var count = 0;
-    for (var i = 0; i + 2 < image.Length; ++i)
-      if (image[i] == 0xE8 && i + 3 + (short)(image[i + 1] | (image[i + 2] << 8)) == head)
-        ++count;
-    return count;
+  // O0071 can choose either ABI entry for the same string optimization. Count calls
+  // by their named targets rather than looking for the first matching prologue:
+  // the public and resident entries may share bytes or differ in their ES saves.
+  private static int CountCallsToStringRoutine(string source, Dialect dialect, string routine) {
+    var calls = RuntimeCalls(source, dialect);
+    return calls.GetValueOrDefault(routine) + calls.GetValueOrDefault(routine + "_resident");
   }
 
   [Test]
@@ -1517,7 +1521,7 @@ public sealed class OptimizerTests {
     // appends to it in place (rt_strcatvar); a bare-variable left is LIVE storage, so it does not.
     const string funcLeft = "$OPTIMIZE SPEED\nx$ = \"hello\"\nv$ = \"!\"\ns$ = LEFT$(x$, 3) + v$\nPRINT s$\nEND";
     const string varLeft = "$OPTIMIZE SPEED\nx$ = \"hello\"\nv$ = \"!\"\ns$ = x$ + v$\nPRINT s$\nEND";
-    Assert.That(CountCallsToStrCatVar(Compile(funcLeft, Dialect.Pb36)), Is.GreaterThan(CountCallsToStrCatVar(Compile(varLeft, Dialect.Pb36))),
+    Assert.That(CountCallsToStringRoutine(funcLeft, Dialect.Pb36, "rt_strcatvar"), Is.GreaterThan(CountCallsToStringRoutine(varLeft, Dialect.Pb36, "rt_strcatvar")),
       "a LEFT$/MID$ result is a dead temp whose tail appends in place; a bare-variable left does not");
   }
 
@@ -1531,9 +1535,9 @@ public sealed class OptimizerTests {
     // and does NOT use rt_strcatn (correctness over the allocation win).
     const string balanced = "$OPTIMIZE SPEED\na$=\"a\"\nb$=\"b\"\nc$=\"c\"\nd$=\"d\"\ns$ = (a$ + b$) + (c$ + d$)\nPRINT s$\nEND";
     const string impure = "$OPTIMIZE SPEED\na$=\"a\"\nb$=\"b\"\nc$=\"c\"\ns$ = (a$ + b$) + UCASE$(c$)\nPRINT s$\nEND";
-    Assert.That(CountCallsToStrCatN(Compile(balanced, Dialect.Pb36)), Is.EqualTo(1),
+    Assert.That(CountCallsToStringRoutine(balanced, Dialect.Pb36, "rt_strcatn"), Is.EqualTo(1),
       "a four-leaf concat tree of plain variables builds with one rt_strcatn allocation");
-    Assert.That(CountCallsToStrCatN(Compile(impure, Dialect.Pb36)), Is.Zero,
+    Assert.That(CountCallsToStringRoutine(impure, Dialect.Pb36, "rt_strcatn"), Is.Zero,
       "a chain whose operand is a call (shared/volatile buffer) is not pre-staged - it falls back off rt_strcatn");
   }
 
@@ -1543,9 +1547,9 @@ public sealed class OptimizerTests {
     // the older O9 pairwise reuse for >=3 operands). A plain two-operand a$ + b$ stays on StrCat.
     const string chain = "$OPTIMIZE SPEED\na$ = \"a\"\nb$ = \"b\"\nc$ = \"c\"\ns$ = a$ + b$ + c$\nPRINT s$\nEND";
     const string pair = "$OPTIMIZE SPEED\na$ = \"a\"\nb$ = \"b\"\ns$ = a$ + b$\nPRINT s$\nEND";
-    Assert.That(CountCallsToStrCatN(Compile(chain, Dialect.Pb36)), Is.EqualTo(1),
+    Assert.That(CountCallsToStringRoutine(chain, Dialect.Pb36, "rt_strcatn"), Is.EqualTo(1),
       "a three-operand concat chain builds with one rt_strcatn allocation");
-    Assert.That(CountCallsToStrCatN(Compile(pair, Dialect.Pb36)), Is.Zero,
+    Assert.That(CountCallsToStringRoutine(pair, Dialect.Pb36, "rt_strcatn"), Is.Zero,
       "a two-operand concat does not use the multi-concat builder");
   }
 
@@ -1558,27 +1562,6 @@ public sealed class OptimizerTests {
     Assert.That(Compile(selfAppend, Dialect.Pb36).Length,
       Is.LessThan(Compile(nonSelf, Dialect.Pb36).Length),
       "a string self-append should emit less code than the non-self concat");
-  }
-
-  // O24 multi-concat: the rt_strcatn entry prologue PUSH BX/CX/DX/SI/DI/ES then MOV [rt_st3],CX
-  // = 53 51 52 56 57 06 89 0E. Count E8 (near CALL) sites whose rel16 target lands on that entry.
-  private static readonly byte[] _strCatNHead = { 0x53, 0x51, 0x52, 0x56, 0x57, 0x06, 0x89, 0x0E };
-  private static int CountCallsToStrCatN(byte[] image) {
-    var head = -1;
-    for (var i = 0; i + _strCatNHead.Length <= image.Length && head < 0; ++i) {
-      var match = true;
-      for (var j = 0; j < _strCatNHead.Length; ++j)
-        if (image[i + j] != _strCatNHead[j]) { match = false; break; }
-      if (match)
-        head = i;
-    }
-    if (head < 0)
-      return 0;
-    var count = 0;
-    for (var i = 0; i + 2 < image.Length; ++i)
-      if (image[i] == 0xE8 && i + 3 + (short)(image[i + 1] | (image[i + 2] << 8)) == head)
-        ++count;
-    return count;
   }
 
   private static bool ContainsSeq(byte[] image, params byte[] seq) {
@@ -1762,11 +1745,11 @@ public sealed class OptimizerTests {
 
   [Test]
   public void Emit_GivenConstantForLimitOnNestedCounter_WhenPb36_ThenComparedAgainstImmediate() {
-    // O0113 on a nested loop: the inner counter is compared against its constant limit too. The inner
-    // trip count is too large to unroll, so the compare exists, and the body reads an opaque parameter.
+    // O0113 on a nested loop: both counters are observed, so O0112 cannot remove either limit test.
+    // The inner trip count is too large to unroll, and the body reads an opaque parameter.
     const string source = "$OPTIMIZE SPEED\nDECLARE SUB S(BYVAL k%)\nS INP(&H60)\nS 3\nEND\n"
       + "SUB S(BYVAL k%) NOINLINE\n  DIM i%, j%, s%\n  FOR i% = 1 TO 20\n    FOR j% = 1 TO 1000\n"
-      + "      s% = s% XOR (j% + k%)\n    NEXT\n  NEXT\n  PRINT s%\nEND SUB";
+      + "      s% = s% XOR (j% + k% + i%)\n    NEXT\n  NEXT\n  PRINT s%\nEND SUB";
     var code = ProcedureBytes(source, "S").ToArray();
     Assert.Multiple(() => {
       Assert.That(ComparesAgainstImmediate(code, 1000), Is.True, "the inner counter is compared against 1000");
@@ -1786,14 +1769,15 @@ public sealed class OptimizerTests {
   }
 
   [Test]
-  public void Emit_GivenConstantForLimitOnMemoryCounter_WhenPb36_ThenComparedAgainstImmediate() {
-    // O0113: the constant-limit immediate fold also fires on the memory-counter fallback path
-    // (EmitForInt16Fast) - reached here because the string-concat body clobbers SI/DI, so the loop
-    // does not qualify for SI residency. The compare against the folded limit 100 is `cmp ax, 64h`
-    // (83 F8 64) at both the entry guard and the rotated bottom test.
-    var img = Compile("$OPTIMIZE SPEED\nDIM i%, t$\nt$ = \"\"\nFOR i% = 1 TO 100\nt$ = t$ + \"x\"\nNEXT\nPRINT LEN(t$)\nEND", Dialect.Pb36);
-    Assert.That(ContainsSeq(img, 0x83, 0xF8, 0x64), Is.True,
-      "a constant limit on the memory-counter path compares AX against the immediate 100");
+  public void Emit_GivenConstantForLimitOnObservedCounterAcrossStringCalls_WhenPb36_ThenComparedAgainstImmediate() {
+    // O0113: keep the counter observable in a string-concat loop so O0112 cannot remove its test.
+    // The IR allocator, not a retired emitter's memory-counter path, chooses the register.
+    const string source = "$OPTIMIZE SPEED\nDECLARE SUB S()\nS\nEND\n"
+      + "SUB S() NOINLINE\nDIM i%, t$\nt$ = \"\"\nFOR i% = 1 TO 100\n"
+      + "t$ = t$ + CHR$(i%)\nNEXT\nPRINT LEN(t$)\nEND SUB";
+    var code = ProcedureBytes(source, "S").ToArray();
+    Assert.That(ComparesAgainstImmediate(code, 100), Is.True,
+      "an observed counter across string calls compares against the immediate 100");
   }
 
   [Test]
@@ -1818,7 +1802,10 @@ public sealed class OptimizerTests {
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
-    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+    Assert.Multiple(() => {
+      Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"), "the shape test must exercise routed code");
+    });
     var code = PowerBasic.Compiler.Tests.Exec.DosImageCode.ByListingOffset(exe);
     var labels = generator.DescribeImage().RuntimeLabels.Where(l => !l.IsConstant)
       .GroupBy(l => l.Offset).ToDictionary(g => g.Key, g => g.First().Name);
@@ -1846,9 +1833,9 @@ public sealed class OptimizerTests {
     // allocation) instead of the pairwise StrCat chain. A plain two-operand concat does not qualify.
     const string chain = "a$=\"a\"\nb$=\"b\"\nc$=\"c\"\nd$=\"d\"\nr$ = a$ & b$ & c$ & d$\nPRINT r$\nEND";
     const string pair = "a$=\"a\"\nb$=\"b\"\nr$ = a$ & b$\nPRINT r$\nEND";
-    Assert.That(CountCallsToStrCatN(Compile(chain, Dialect.Pb36)), Is.EqualTo(1),
+    Assert.That(CountCallsToStringRoutine(chain, Dialect.Pb36, "rt_strcatn"), Is.EqualTo(1),
       "a four-operand concat chain takes the single-allocation rt_strcatn path exactly once");
-    Assert.That(CountCallsToStrCatN(Compile(pair, Dialect.Pb36)), Is.Zero,
+    Assert.That(CountCallsToStringRoutine(pair, Dialect.Pb36, "rt_strcatn"), Is.Zero,
       "a two-operand concat does not use the multi-concat builder");
   }
 
@@ -1856,7 +1843,7 @@ public sealed class OptimizerTests {
   public void Emit_GivenThreeOperandConcat_WhenPb36_ThenSingleAllocMultiConcat() {
     // boundary: three leaves is the smallest chain the multi-concat builder fires on (two go to O9).
     const string three = "a$=\"a\"\nb$=\"b\"\nc$=\"c\"\nr$ = a$ + b$ + c$\nPRINT r$\nEND";
-    Assert.That(CountCallsToStrCatN(Compile(three, Dialect.Pb36)), Is.EqualTo(1),
+    Assert.That(CountCallsToStringRoutine(three, Dialect.Pb36, "rt_strcatn"), Is.EqualTo(1),
       "a three-operand concat is the boundary case that fires the single-allocation builder");
   }
 
@@ -1865,7 +1852,7 @@ public sealed class OptimizerTests {
     // the optimization is strictly Optimize-gated: pb35 (unoptimized) never calls rt_strcatn, so its
     // string concatenation lowering - and thus its observable output - is unchanged.
     const string chain = "a$=\"a\"\nb$=\"b\"\nc$=\"c\"\nd$=\"d\"\nr$ = a$ & b$ & c$ & d$\nPRINT r$\nEND";
-    Assert.That(CountCallsToStrCatN(Compile(chain, Dialect.Pb35)), Is.Zero,
+    Assert.That(CountCallsToStringRoutine(chain, Dialect.Pb35, "rt_strcatn"), Is.Zero,
       "pb35 must not take the multi-concat path");
   }
 
@@ -1878,7 +1865,7 @@ public sealed class OptimizerTests {
     const string withCall = "DECLARE FUNCTION F$()\n"
       + "a$=\"a\"\nc$=\"c\"\nr$ = a$ & F$() & c$\nPRINT r$\nEND\n"
       + "FUNCTION F$()\nF$ = \"x\"\nEND FUNCTION";
-    Assert.That(CountCallsToStrCatN(Compile(withCall, Dialect.Pb36)), Is.Zero,
+    Assert.That(CountCallsToStringRoutine(withCall, Dialect.Pb36, "rt_strcatn"), Is.Zero,
       "a chain containing a call operand is not pre-staged - it falls back off rt_strcatn for correctness");
   }
 

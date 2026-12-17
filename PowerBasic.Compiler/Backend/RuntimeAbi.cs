@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -197,10 +198,21 @@ internal static class RuntimeAbi {
   // inspection establish balanced saves for the excluded registers.
   private static readonly Reg[] _callerSaved = [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI];
 
+  private static Routine SaturatingKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
+     new(ArgKind.Word, Reg.SI), new(ArgKind.Word, Reg.CX)], _callerSaved);
+
+  private static Routine InterleavedKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.Word, Reg.CX)], _callerSaved);
+
   private static Routine PackedKernel(string label) => new(label,
     [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
      new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX)],
     _callerSaved);
+
+  private static Routine PackedSegmentKernel(string label) => new(label,
+    [new(ArgKind.Word, Reg.DI), new(ArgKind.Word, Reg.BX), new(ArgKind.Word, Reg.SI),
+     new(ArgKind.Word, Reg.CX), new(ArgKind.Word, Reg.DX)], _callerSaved);
 
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
@@ -469,21 +481,112 @@ internal static class RuntimeAbi {
        new(ArgKind.Word, Reg.CX)],
       _callerSaved, Result: Reg.AX, Answer: ResultKind.WidenedWord),
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
-    // c(i) = a(i) OP b(i) with the target's widest SIMD, then a scalar tail; the vector registers
+    // c(i) = a(i) OP b(i) with the selected legal SIMD width, then a scalar tail; the vector registers
     // they use hold nothing of the caller's.
+    // O0149: DI=byte destination, BX=source, SI=constant bias, CX=element count.
+    ["rt_packed16_pack_unsigned"] = SaturatingKernel("rt_packed16_pack_unsigned"),
+    ["rt_packed16_pack_signed"] = SaturatingKernel("rt_packed16_pack_signed"),
+    ["rt_packed8_addsat_unsigned"] = SaturatingKernel("rt_packed8_addsat_unsigned"),
+    ["rt_packed8_subsat_unsigned"] = SaturatingKernel("rt_packed8_subsat_unsigned"),
+    ["rt_packed8_addsat_signed"] = SaturatingKernel("rt_packed8_addsat_signed"),
+    ["rt_packed8_subsat_signed"] = SaturatingKernel("rt_packed8_subsat_signed"),
+    ["rt_packed16_sum"] = new("rt_packed16_sum",
+      [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.CX)], _callerSaved, Result: Reg.AX),
+    ["rt_interleaved8_invert2"] = InterleavedKernel("rt_interleaved8_invert2"),
+    ["rt_interleaved8_invert3"] = InterleavedKernel("rt_interleaved8_invert3"),
+    ["rt_interleaved8_invert4"] = InterleavedKernel("rt_interleaved8_invert4"),
+    ["rt_interleaved8_pair0_add"] = InterleavedKernel("rt_interleaved8_pair0_add"),
+    ["rt_interleaved8_pair0_sub"] = InterleavedKernel("rt_interleaved8_pair0_sub"),
+    ["rt_interleaved8_pair0_and"] = InterleavedKernel("rt_interleaved8_pair0_and"),
+    ["rt_interleaved8_pair0_or"] = InterleavedKernel("rt_interleaved8_pair0_or"),
+    ["rt_interleaved8_pair0_xor"] = InterleavedKernel("rt_interleaved8_pair0_xor"),
+    ["rt_interleaved8_pair1_add"] = InterleavedKernel("rt_interleaved8_pair1_add"),
+    ["rt_interleaved8_pair1_sub"] = InterleavedKernel("rt_interleaved8_pair1_sub"),
+    ["rt_interleaved8_pair1_and"] = InterleavedKernel("rt_interleaved8_pair1_and"),
+    ["rt_interleaved8_pair1_or"] = InterleavedKernel("rt_interleaved8_pair1_or"),
+    ["rt_interleaved8_pair1_xor"] = InterleavedKernel("rt_interleaved8_pair1_xor"),
+    // O0153: the same near-pointer ABI, counting bytes rather than words.
+    ["rt_packed8_add"] = PackedKernel("rt_packed8_add"),
+    ["rt_packed8_sub"] = PackedKernel("rt_packed8_sub"),
+    ["rt_packed8_and"] = PackedKernel("rt_packed8_and"),
+    ["rt_packed8_or"] = PackedKernel("rt_packed8_or"),
+    ["rt_packed8_xor"] = PackedKernel("rt_packed8_xor"),
+    ["rt_packed8_not"] = PackedKernel("rt_packed8_not"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
     ["rt_packed16_or"] = PackedKernel("rt_packed16_or"),
     ["rt_packed16_xor"] = PackedKernel("rt_packed16_xor"),
     ["rt_packed16_mul"] = PackedKernel("rt_packed16_mul"),
+    ["rt_packed16_abs"] = PackedKernel("rt_packed16_abs"),
+    ["rt_packed16_reduce_min"] = new("rt_packed16_reduce_min",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed16_reduce_max"] = new("rt_packed16_reduce_max",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed16u_reduce_min"] = new("rt_packed16u_reduce_min",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed16u_reduce_max"] = new("rt_packed16u_reduce_max",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed8s_reduce_min"] = new("rt_packed8s_reduce_min",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed8s_reduce_max"] = new("rt_packed8s_reduce_max",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed8u_reduce_min"] = new("rt_packed8u_reduce_min",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed8u_reduce_max"] = new("rt_packed8u_reduce_max",
+      [new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed16_add_aligned"] = PackedKernel("rt_packed16_add_aligned"),
+    ["rt_packed16_sub_aligned"] = PackedKernel("rt_packed16_sub_aligned"),
+    ["rt_packed16_and_aligned"] = PackedKernel("rt_packed16_and_aligned"),
+    ["rt_packed16_or_aligned"] = PackedKernel("rt_packed16_or_aligned"),
+    ["rt_packed16_xor_aligned"] = PackedKernel("rt_packed16_xor_aligned"),
+    ["rt_packed16_mul_aligned"] = PackedKernel("rt_packed16_mul_aligned"),
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
+    ["rt_packed16_add_segment"] = PackedSegmentKernel("rt_packed16_add_segment"),
+    ["rt_packed16_sub_segment"] = PackedSegmentKernel("rt_packed16_sub_segment"),
+    ["rt_packed16_and_segment"] = PackedSegmentKernel("rt_packed16_and_segment"),
+    ["rt_packed16_or_segment"] = PackedSegmentKernel("rt_packed16_or_segment"),
+    ["rt_packed16_xor_segment"] = PackedSegmentKernel("rt_packed16_xor_segment"),
+    ["rt_packed16_mul_segment"] = PackedSegmentKernel("rt_packed16_mul_segment"),
     ["rt_packed16_add_checked"] = PackedKernel("rt_packed16_add_checked") with { Result = Reg.AX },
     ["rt_packed16_sub_checked"] = PackedKernel("rt_packed16_sub_checked") with { Result = Reg.AX },
+    ["rt_packed16_add_xmm"] = PackedKernel("rt_packed16_add_xmm"),
+    ["rt_packed16_sub_xmm"] = PackedKernel("rt_packed16_sub_xmm"),
+    ["rt_packed16_and_xmm"] = PackedKernel("rt_packed16_and_xmm"),
+    ["rt_packed16_or_xmm"] = PackedKernel("rt_packed16_or_xmm"),
+    ["rt_packed16_xor_xmm"] = PackedKernel("rt_packed16_xor_xmm"),
+    ["rt_packed16_mul_xmm"] = PackedKernel("rt_packed16_mul_xmm"),
+    // O0251: the XMM variant entered after the caller proved 16-byte alignment
+    ["rt_packed16_add_xmm_aligned"] = PackedKernel("rt_packed16_add_xmm_aligned"),
+    ["rt_packed16_sub_xmm_aligned"] = PackedKernel("rt_packed16_sub_xmm_aligned"),
+    ["rt_packed16_and_xmm_aligned"] = PackedKernel("rt_packed16_and_xmm_aligned"),
+    ["rt_packed16_or_xmm_aligned"] = PackedKernel("rt_packed16_or_xmm_aligned"),
+    ["rt_packed16_xor_xmm_aligned"] = PackedKernel("rt_packed16_xor_xmm_aligned"),
+    ["rt_packed16_mul_xmm_aligned"] = PackedKernel("rt_packed16_mul_xmm_aligned"),
+    ["rt_packed16_add_checked_xmm"] = PackedKernel("rt_packed16_add_checked_xmm") with { Result = Reg.AX },
+    ["rt_packed16_sub_checked_xmm"] = PackedKernel("rt_packed16_sub_checked_xmm") with { Result = Reg.AX },
+    ["rt_packed16_add_ymm"] = PackedKernel("rt_packed16_add_ymm"),
+    ["rt_packed16_sub_ymm"] = PackedKernel("rt_packed16_sub_ymm"),
+    ["rt_packed16_and_ymm"] = PackedKernel("rt_packed16_and_ymm"),
+    ["rt_packed16_or_ymm"] = PackedKernel("rt_packed16_or_ymm"),
+    ["rt_packed16_xor_ymm"] = PackedKernel("rt_packed16_xor_ymm"),
+    ["rt_packed16_mul_ymm"] = PackedKernel("rt_packed16_mul_ymm"),
+    ["rt_packed16_add_checked_ymm"] = PackedKernel("rt_packed16_add_checked_ymm") with { Result = Reg.AX },
+    ["rt_packed16_sub_checked_ymm"] = PackedKernel("rt_packed16_sub_checked_ymm") with { Result = Reg.AX },
     ["llvm.memcpy.p0.p0.i32"] = new("rt_memcpy",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],
       _callerSaved),
+    ["rt_memfill16"] = new("rt_memfill16",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["llvm.memset.p0.i32"] = new("rt_memset",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Word, Reg.AX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],
@@ -1210,6 +1313,14 @@ internal static class RuntimeAbi {
     ["rt_str_from_double"] = new("rt_str_f64", [new(ArgKind.St0, default)], _callerSaved, Result: Reg.AX),
   };
 
+  static RuntimeAbi() {
+    foreach (var kind in PackedSelectKind.All)
+      _routines.Add(kind.Label, new(kind.Label,
+        [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX), new(ArgKind.NearPointer, Reg.SI),
+         new(ArgKind.NearPointer, Reg.AX), new(ArgKind.NearPointer, Reg.DX), new(ArgKind.Word, Reg.CX)],
+        _callerSaved));
+  }
+
   /// <summary>The routine that routes console output at a file, and the cells the caller resets afterwards.</summary>
   internal const string FileSelectLabel = "rt_fselect";
 
@@ -1223,5 +1334,9 @@ internal static class RuntimeAbi {
   /// (<c>CodeGenerator.UnboundRuntimeCallees</c>).
   /// </summary>
   internal static IEnumerable<string> Labels =>
-    _routines.Values.Select(r => r.Label).Append(FileSelectLabel).Distinct(StringComparer.OrdinalIgnoreCase);
+    _routines.Values.Select(r => r.Label).Append(FileSelectLabel).Append(WordMemoryCompare.Label)
+      .Distinct(StringComparer.OrdinalIgnoreCase);
+
+  // The same segmented ABI and result as memcmp, except CX counts words rather than bytes.
+  internal static Routine WordMemoryCompare => _routines["rt_mem_compare"] with { Label = "rt_memcmp_words" };
 }

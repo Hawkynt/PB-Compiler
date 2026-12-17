@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
@@ -26,6 +27,32 @@ public sealed class TargetCostTests {
       Assert.That(TargetCost.For(86, false, true).Objective, Is.EqualTo(CostObjective.Size));
       Assert.That(TargetCost.For(86, false, false).Objective, Is.EqualTo(CostObjective.Balanced));
     });
+  }
+
+  [TestCase(0, 64, false, 0)]
+  [TestCase(7, 64, false, 0)]
+  [TestCase(8, 8, false, 8)]
+  [TestCase(8, 64, false, 16)]
+  [TestCase(20, 64, false, 32)]
+  [TestCase(24, 64, false, 16)]
+  [TestCase(64, 32, false, 32)]
+  [TestCase(64, 64, false, 64)]
+  [TestCase(31, 64, true, 0)]
+  [TestCase(32, 64, true, 32)]
+  [TestCase(63, 64, true, 16)]
+  [TestCase(64, 64, true, 64)]
+  [TestCase(64, 0, false, 0)]
+  [TestCase(int.MaxValue, 64, false, 64)]
+  public void ChoosePackedIntegerWidth_GivenTripCountAndLegalWidth_ThenMinimizesCost(
+      int trips, int maximumBytes, bool checkedLoop, int expected) {
+    Assert.That(Cost(CpuTier.P6, CostObjective.Speed).ChoosePackedIntegerWidth(trips, maximumBytes, checkedLoop),
+      Is.EqualTo(expected));
+  }
+
+  [TestCase(CostObjective.Balanced)]
+  [TestCase(CostObjective.Size)]
+  public void ChoosePackedIntegerWidth_GivenNonSpeedObjective_ThenKeepsScalar(CostObjective objective) {
+    Assert.That(Cost(CpuTier.P6, objective).ChoosePackedIntegerWidth(128, 64, checkedLoop: false), Is.Zero);
   }
 
   [TestCase(CpuTier.I8086, 16, 3, 4)]
@@ -95,13 +122,16 @@ public sealed class TargetCostTests {
     Assert.That(Cost(CpuTier.P6).SubRegisterPackingProfitable, Is.False);
   }
 
-  [Test]
-  public void MacroFusion_GivenTier_WhenAsked_ThenMattersOnlyFromPentium() {
-    // Keeping CMP adjacent to its branch: required on a Pentium, counterproductive on an 8086.
-    Assert.That(Cost(CpuTier.I8086).MacroFusionMatters, Is.False);
-    Assert.That(Cost(CpuTier.I80386).MacroFusionMatters, Is.False);
-    Assert.That(Cost(CpuTier.Pentium).MacroFusionMatters, Is.True);
-    Assert.That(Cost(CpuTier.P6).MacroFusionMatters, Is.True);
+  [TestCase("8086", false)]
+  [TestCase("80586", false)]
+  [TestCase("686", false)]
+  [TestCase("SSE2", false)]
+  [TestCase("SSSE3", true)]
+  [TestCase("SSE42", true)]
+  [TestCase("AVX", true)]
+  public void MacroFusion_GivenTargetFeatures_WhenAsked_ThenMattersOnlyForCoreEraProxy(string cpu, bool expected) {
+    Assert.That(TargetCost.For(RuntimeTarget.For(cpu), true, false).MacroFusionMatters, Is.EqualTo(expected));
+    Assert.That(Cost(CpuTier.P6).MacroFusionMatters, Is.False);
   }
 
   [Test]
@@ -194,4 +224,17 @@ public sealed class TargetCostTests {
     Assert.That(Cost(CpuTier.I80486, CostObjective.Size).AlignHotLoops, Is.False);
     Assert.That(Cost(CpuTier.I80486, CostObjective.Balanced).AlignHotLoops, Is.False);
   }
+
+  [TestCase(CpuTier.I8086, CostObjective.Size, 5, true)]
+  [TestCase(CpuTier.I8086, CostObjective.Size, 16, true)]
+  [TestCase(CpuTier.I8086, CostObjective.Speed, 9, false)]
+  [TestCase(CpuTier.I80286, CostObjective.Speed, 9, true)]
+  [TestCase(CpuTier.I80286, CostObjective.Size, 17, false)]
+  [TestCase(CpuTier.I80386, CostObjective.Size, 17, true)]
+  [TestCase(CpuTier.I80386, CostObjective.Size, 32, true)]
+  [TestCase(CpuTier.I80386, CostObjective.Size, 33, false)]
+  [TestCase(CpuTier.I80386, CostObjective.Balanced, 9, false)]
+  public void PreferBitTestDispatch_GivenCompetingShapes_ThenHonorsObjectiveAndCpu(
+      CpuTier tier, CostObjective objective, int span, bool expected)
+    => Assert.That(Cost(tier, objective).PreferBitTestDispatch(span), Is.EqualTo(expected));
 }

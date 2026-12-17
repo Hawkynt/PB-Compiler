@@ -39,7 +39,9 @@ public static class IrModuleLinker {
           $"cannot link IR module '{module.Name}' using runtime dialect {module.EffectiveDialect} "
           + $"with '{main.Name}' using {main.EffectiveDialect}");
 
-    var result = new IrModule($"{main.Name}+lto", main.Dialect, main.EffectiveDialect);
+    var result = new IrModule($"{main.Name}+lto", main.Dialect, main.EffectiveDialect) {
+      AsciiOnly = modules.All(module => module.AsciiOnly), FlatArrayDescriptors = main.FlatArrayDescriptors,
+    };
     var valueMap = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
 
     var functionGroups = new Dictionary<string, List<IrFunction>>(StringComparer.OrdinalIgnoreCase);
@@ -77,12 +79,13 @@ public static class IrModuleLinker {
         .ToArray();
       // NOINLINE is a programmer contract. If any declaration carries it, the combined symbol does too.
       var noInline = group.Any(function => function.NoInline);
+      var forceInline = !noInline && group.Any(function => function.ForceInline);
       var linked = result.AddFunction(source.HasConvention
         ? new IrFunction(source.Name, source.ReturnType, parameters) {
-          Convention = source.Convention, IsVarArgs = source.IsVarArgs, NoInline = noInline, ReturnsClosure = source.ReturnsClosure,
+          Convention = source.Convention, IsVarArgs = source.IsVarArgs, NoInline = noInline, ForceInline = forceInline, ReturnsClosure = source.ReturnsClosure,
         }
         : new IrFunction(source.Name, source.ReturnType, parameters) {
-          IsVarArgs = source.IsVarArgs, NoInline = noInline, ReturnsClosure = source.ReturnsClosure,
+          IsVarArgs = source.IsVarArgs, NoInline = noInline, ForceInline = forceInline, ReturnsClosure = source.ReturnsClosure,
         });
 
       definitions[name] = defined.FirstOrDefault();
@@ -120,6 +123,7 @@ public static class IrModuleLinker {
         continue;
 
       var linked = linkedFunctions[name];
+      linked.MayGainCallers = source.MayGainCallers;
       linked.HasErrorHandler = source.HasErrorHandler;
       linked.HasInlineAsm = source.HasInlineAsm;
 
@@ -142,6 +146,8 @@ public static class IrModuleLinker {
   private static bool SameSignature(IrFunction left, IrFunction right) {
     if (!left.ReturnType.Equals(right.ReturnType)
         || left.IsVarArgs != right.IsVarArgs
+        || left.ReturnsClosure != right.ReturnsClosure
+        || (left.HasConvention && right.HasConvention && left.Convention != right.Convention)
         || left.Parameters.Count != right.Parameters.Count)
       return false;
 

@@ -26,10 +26,17 @@ public static class IrMiddleEndPipeline {
       int minimumIntegerStorageBits = 16,
       bool recoverIntegerArithmetic = false,
       IIrCallCostModel? callCostModel = null,
-      bool narrowProvenWords = false)
-    => new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
+      bool narrowProvenWords = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
+      IrInlineGrowthLedger? inlineGrowthLedger = null,
+      int packedVectorBytes = 0,
+      TargetCost? moduloCost = null, int? minimumWordZeroFillBytes = null) {
+    inlineGrowthLedger ??= new();
+    return new IrPassManager { OptimizeForSpeed = optimizeForSpeed }
     .InEarlyModulePhase(IrMiddleEndPhase.Canonicalization)
     .AddEarlyModuleConservativeWhen(includeModulePasses, "array-zero-fill", ArrayZeroFillElision.Run)
+    .AddEarlyModuleConservativeWhen(includeModulePasses, "bit-plane-prepare",
+      module => BitPlaneTransformation.PrepareAndRun(module, recoverIntegerArithmetic))
     .InFunctionPhase(IrMiddleEndPhase.SsaPreparation)
     .AddAnalyzedWhen(recoverIntegerArithmetic, "integer-recovery", IntegerRecovery.Run)
     .AddAnalyzed("storagenarrow", (fn, analyses) => StorageNarrowing.Run(fn, minimumIntegerStorageBits, analyses))
@@ -54,10 +61,14 @@ public static class IrMiddleEndPipeline {
     .AddAnalyzedWhen(dataLayoutTarget?.VectorBytes > 1, "arrayalign",
       (fn, _) => Conservative(() => ArrayBaseAlignment.Run(fn, dataLayoutTarget!.VectorBytes, dataLayoutTarget.PointerBits)))
     .InFunctionPhase(IrMiddleEndPhase.LoopPreparation)
+    .AddAnalyzed("tailrec-early", TailRecursion.Run)
     .AddAnalyzed("looptemp-reuse", (fn, _) => Conservative(() => LoopTemporaryReuse.Run(fn)))
     .AddAnalyzed("overflow-version", (fn, _) => Conservative(() => SpeculativeOverflowElimination.Run(fn)))
     .AddAnalyzed("ownershipbatch", (fn, _) => Conservative(() => OwnershipBatching.Run(fn)))
-    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed)))
+    .AddAnalyzedWhen(optimizeForSpeed, "prefix-dce", Dce.Run)
+    .AddAnalyzedWhen(optimizeForSpeed, "loop-prefix", (fn, _) => Conservative(() => LoopUnroll.RunPrefixEvaluation(fn)))
+    .AddAnalyzed("unroll", (fn, _) => Conservative(() => LoopUnroll.Run(fn, runtimeUnrolling: optimizeForSpeed,
+      packedVectorBytes: packedVectorBytes, moduloCost: optimizeForSpeed ? moduloCost : null)))
     .InFunctionPhase(IrMiddleEndPhase.ScalarSimplification)
     .AddAnalyzed("instcombine", (fn, _) => Conservative(() => InstCombine.Run(fn)))
     .AddAnalyzed("knownbits", KnownBitsSimplify.Run)
@@ -98,22 +109,27 @@ public static class IrMiddleEndPipeline {
     .InFunctionPhase(IrMiddleEndPhase.MemoryOptimization)
     .AddAnalyzed("memopt", RedundantMemory.Run)
     .AddAnalyzed("dse", DeadStoreElim.Run)
+    .AddAnalyzedWhen(optimizeForSpeed, "load-store-motion", LoadStoreMotion.Run)
+    .AddAnalyzed("store-sink", StoreSinking.Run)
     .InFunctionPhase(IrMiddleEndPhase.LoopOptimization)
     .AddAnalyzed("interchange", (fn, _) => Conservative(() => LoopInterchange.Run(fn)))
     .AddAnalyzed("licm", Licm.Run)
     .AddAnalyzed("reciprocal-reuse", (fn, analyses) => ReciprocalSequenceReuse.Run(fn, arithmeticCostModel, analyses))
     .AddAnalyzed("unswitch", (fn, _) => Conservative(() => LoopUnswitch.Run(fn)))
-    .AddAnalyzed("loopversion", (fn, _) => Conservative(() => LoopVersioning.Run(fn)))
+    .AddAnalyzed("loopversion", (fn, _) => Conservative(() => LoopVersioning.Run(fn,
+      optimizeForSpeed ? packedVectorBytes : 0)))
     .AddAnalyzed("dce", Dce.Run)
     .AddAnalyzed("allocsink", (fn, _) => Conservative(() => AllocationSinking.Run(fn)))
-    .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn)))
+    .AddAnalyzed("closed-form", (fn, _) => Conservative(() => RecurrenceClosedForm.Run(fn, foldSeries: optimizeForSpeed)))
     .AddAnalyzedWhen(optimizeForSpeed, "deadloop", (fn, _) => Conservative(() => DeadLoopElimination.Run(fn)))
     .InFunctionPhase(IrMiddleEndPhase.LateScalarCleanup)
+    .AddAnalyzed("spec-load-hoist", SpeculativeLoadHoisting.Run)
     .AddAnalyzed("ifconv", (fn, _) => Conservative(() => IfConversion.Run(fn)))
     .AddAnalyzed("simplifycfg", (fn, _) => Conservative(() => SimplifyCfg.Run(fn)))
-    .AddAnalyzed("tailrec", (fn, _) => Conservative(() => TailRecursion.Run(fn)))
+    .AddAnalyzed("tailrec", TailRecursion.Run)
     .AddAnalyzed("console-setters", ConsoleSetterCoalescing.Run)
     .AddAnalyzed("switchform", (fn, _) => Conservative(() => SwitchFormation.Run(fn)))
+    .AddAnalyzed("cold-dedup", (fn, _) => Conservative(() => ColdCodeDeduplication.Run(fn)))
     .InModulePhase(IrMiddleEndPhase.Interprocedural)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "cold-outline", ColdCodeOutlining.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "icp",
@@ -122,12 +138,16 @@ public static class IrMiddleEndPipeline {
     .AddModuleAnalyzedWhen(includeModulePasses, "argstruct", ArgumentStructureReduction.Run)
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "spec-devirt", SpeculativeDevirtualization.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-speed",
-      module => Inliner.Run(module, optimizeForSpeed: true))
+      module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount,
+        layout: inlineLayout, growthLedger: inlineGrowthLedger))
     .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "ctxclone", ContextSensitiveCloning.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "inline-context",
-      module => Inliner.Run(module, optimizeForSpeed: true))
-    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls", LibraryCallRecognition.Run)
+      module => Inliner.Run(module, optimizeForSpeed: true, callEdgeCount: callEdgeCount,
+        layout: inlineLayout, growthLedger: inlineGrowthLedger))
+    .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "libcalls",
+      module => LibraryCallRecognition.Run(module, minimumWordZeroFillBytes))
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "static-search", StaticSearchRecognition.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "bit-planes", BitPlaneTransformation.Run)
     .AddModuleConservativeWhen(includeModulePasses, "bitsets", BitsetSubstitution.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "lutgen", LookupTableGeneration.Run)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSpeed, "fpdomain",
@@ -150,10 +170,14 @@ public static class IrMiddleEndPipeline {
     .AddModuleConservativeWhen(includeModulePasses, "global-storage-narrow",
       module => StorageNarrowing.RunGlobals(module, minimumIntegerStorageBits))
     .AddModuleAnalyzedWhen(includeModulePasses, "devirt", WholeProgramDevirtualization.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "partial-evaluation", PartialEvaluation.Run)
+    .AddModuleAnalyzedWhen(includeModulePasses && optimizeForSpeed, "call-site-cloning", CallSiteCloning.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "ipconstprop", IpConstantProp.Run)
     .AddModuleConservativeWhen(includeModulePasses, "pure-calls", PureCallEvaluation.Run)
+    .AddModuleConservativeWhen(includeModulePasses, "ip-dead-store", InterproceduralDeadStoreElim.Run)
     .AddModuleAnalyzedWhen(includeModulePasses, "dead-pure-calls", FunctionSummaries.RemoveDeadPureCalls)
     .AddModuleConservativeWhen(includeModulePasses && optimizeForSize, "semantic-merge", SemanticFunctionMerging.Run);
+  }
 
   /// <summary>
   /// Runs the production native middle end with the historical sweep/restart order intact. Policy,
@@ -170,9 +194,15 @@ public static class IrMiddleEndPipeline {
       TargetCost? targetCost = null,
       IIrCallCostModel? callCostModel = null,
       int packedVectorBytes = 0,
-      bool packVideoStores = true,
-      bool legalizeQwords = false) {
+      bool packVideoStores = true, int? minimumWordZeroFillBytes = null,
+      bool legalizeQwords = false, bool enableWordFill = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
+      bool enableSwar = false,
+      bool enableTrivialIoLowering = false) {
     ArgumentNullException.ThrowIfNull(module);
+
+    if (optimize)
+      DeadFieldElimination.Run(module);
 
     // The target-neutral IR can carry operations wider than the scalar machine. The DOS target
     // may use its packed kernels; otherwise legalize them before any scalar-only analysis.
@@ -191,13 +221,17 @@ public static class IrMiddleEndPipeline {
     if (optimize)
       InlineAsmPureStorePromotion.Run(module);
 
+    var inlineGrowthLedger = optimize ? new IrInlineGrowthLedger() : null;
     Func<IrPassManager> pipeline = optimize
       ? () => Standard(optimizeForSpeed,
           arithmeticCostModel: arithmeticCostModel ?? targetCost,
           callCostModel: callCostModel ?? targetCost,
           minimumIntegerStorageBits: minimumIntegerStorageBits,
           recoverIntegerArithmetic: recoverIntegerArithmetic,
-          narrowProvenWords: minimumIntegerStorageBits <= 16)
+          narrowProvenWords: minimumIntegerStorageBits <= 16,
+          callEdgeCount: callEdgeCount, inlineLayout: inlineLayout, inlineGrowthLedger: inlineGrowthLedger,
+          packedVectorBytes: packedVectorBytes, moduloCost: targetCost,
+          minimumWordZeroFillBytes: minimumWordZeroFillBytes)
       : () => Legalize(recoverIntegerArithmetic);
 
     pipeline().RunOnModule(module);
@@ -210,7 +244,8 @@ public static class IrMiddleEndPipeline {
     CompleteSsaBoundary(module);
     pipeline().RunOnModule(module);
 
-    if (optimize && Inliner.Run(module, optimizeForSize: optimizeForSize) > 0) {
+    if (optimize && Inliner.Run(module, callEdgeCount: callEdgeCount, optimizeForSize: optimizeForSize,
+        layout: inlineLayout, growthLedger: inlineGrowthLedger) > 0) {
       pipeline().RunOnModule(module);
       pipeline().RunOnModule(module);
     }
@@ -221,18 +256,29 @@ public static class IrMiddleEndPipeline {
       // any other runtime, so it runs here and not in Standard.
       ConstantNumericPrint.Run(module);
       ConstantInstrSpecialization.Run(module);
+      if (optimizeForSpeed && enableWordFill)
+        LibraryCallRecognition.RunWordFills(module);
       // R4: the packed kernels are the DOS runtime's, sized to the target's SIMD, and a SPEED trade
-      if (optimizeForSpeed && packedVectorBytes > 0)
+      if (optimizeForSpeed && (packedVectorBytes > 0 || enableSwar))
         foreach (var function in module.Functions.ToList())   // a kernel declaration joins the list
-          if (!function.IsDeclaration && PackedLoopVectorization.Run(function, packedVectorBytes) > 0) {
-            SimplifyCfg.Run(function);
-            Dce.Run(function);
+          if (!function.IsDeclaration) {
+            if (PackedLoopVectorization.Run(function, packedVectorBytes,
+                targetCost ?? new TargetCost(CpuTier.P6, CostObjective.Speed), enableSwar) > 0) {
+              SimplifyCfg.Run(function);
+              Dce.Run(function);
+            }
+            if (packedVectorBytes >= 8 && PackedSlpVectorization.Run(function, packedVectorBytes) > 0)
+              Dce.Run(function);
           }
       // Independent byte classification uses ordinary native word loads/stores; dependent state
       // transitions remain scalar. Run before addresses are converted to stepped pointers.
       if (optimizeForSpeed)
         foreach (var function in module.Functions)
           FsmPackedClassification.Run(function);
+      // Forward distance-one loads while their original counter-indexed addresses are still visible.
+      foreach (var function in module.Functions)
+        if (!function.IsDeclaration && OverlappingLoadCombining.Run(function) > 0)
+          Dce.Run(function);
       // stepped addresses are what this target's addressing modes want; after R4, which matches the
       // counter-indexed loop they replace
       foreach (var function in module.Functions)
@@ -242,11 +288,14 @@ public static class IrMiddleEndPipeline {
       foreach (var function in module.Functions)
         if (!function.IsDeclaration) {
           var cost = targetCost ?? new TargetCost(CpuTier.I8086, CostObjective.Balanced);
-          MemoryRoutineSpecialization.Run(function, cost);
+          MemoryRoutineSpecialization.RunLate(function, cost);
           // Perform source-visible byte-store batching after the ordinary
           // optimizers have established constant values and pointer identities.
           // This pass only touches non-escaping stack buffers, never DIM AT.
+          AdjacentAccessMerging.Run(function, cost);
           PrivateByteStorePacking.Run(function, cost);
+          if (optimizeForSpeed)
+            UnrolledLoadWidening.Run(function, cost);
         }
     }
 
@@ -259,12 +308,18 @@ public static class IrMiddleEndPipeline {
           Dce.Run(function);
         }
 
+    if (optimize && optimizeForSpeed && !optimizeForSize)
+      FormSuperblocks(module);
+
     // Whole-program dead code: a procedure nothing calls or takes the address of any more - inlined
     // into every caller, or only ever reached from code that is itself gone - is removed, and what it
     // alone kept alive with it. Only where the module owns every procedure's callers: a unit exports
     // to callers that are not here, and a linked object may call one by name.
     if (optimize && module.OwnsProcedureAbi)
       GlobalDce.Run(module, removeGlobals: false, removeDeadStores: true);
+
+    if (optimize && enableTrivialIoLowering)
+      TrivialIoLowering.Run(module);
 
     // O0282: with the call graph final, owned procedures may take their words in registers
     if (optimizeForSpeed)
@@ -273,6 +328,7 @@ public static class IrMiddleEndPipeline {
     // operate on whole literal globals; consumers now receive ordinary pointer/length slices.
     if (optimize) {
       LiteralPooling.Run(module);
+      HotCodeDuplication.Run(module, optimizeForSpeed, optimizeForSize);
       // Keep the hardware write as a non-discardable runtime call throughout
       // ordinary IR optimization. Only immediately before native selection do
       // we form the segmented byte store, preserving its original observation.
@@ -300,8 +356,15 @@ public static class IrMiddleEndPipeline {
       bool enableFpLookupTables = false,
       bool recoverIntegerArithmetic = false,
       bool parallelLoops = false,
-      bool portableRuntime = false) {
+      bool portableRuntime = false,
+      Func<IrCall, ulong?>? callEdgeCount = null, IrInlineLayout? inlineLayout = null,
+      bool gpuOffload = false,
+      bool optimizeForSize = false,
+      bool prepareScatterStores = false) {
     ArgumentNullException.ThrowIfNull(module);
+
+    if (optimize)
+      DeadFieldElimination.Run(module);
 
     if (IrExtendedTypes.Find(module) is not null) {
       // LLVM can consume these values directly. Do not feed them to the scalar-only late sweeps.
@@ -309,16 +372,44 @@ public static class IrMiddleEndPipeline {
       return;
     }
 
+    var inlineGrowthLedger = optimize ? new IrInlineGrowthLedger() : null;
     var pipeline = optimize
       ? Standard(optimizeForSpeed: optimizeForSpeed, enableFpLookupTables: enableFpLookupTables,
-          recoverIntegerArithmetic: recoverIntegerArithmetic)
+          recoverIntegerArithmetic: recoverIntegerArithmetic, callEdgeCount: callEdgeCount, inlineLayout: inlineLayout,
+          inlineGrowthLedger: inlineGrowthLedger)
       : Legalize();
 
-    if (parallelLoops) {
-      foreach (var function in module.Functions)
-        if (!function.IsDeclaration)
-          Mem2Reg.Run(function);
-      ParallelLoopVersioning.Run(module);
+    // Recognize dword scatter before scalar storage narrowing and induction rewriting
+    // destroy the original memory layout. Canonicalization supplies the same SSA contract
+    // used by the late native matcher; the prefix call is an opaque memory effect.
+    if (optimize && optimizeForSpeed && prepareScatterStores) {
+      Legalize(recoverIntegerArithmetic).RunOnModule(module);
+      ScatterStores.Run(module);
+    }
+
+    if (parallelLoops || optimize && gpuOffload) {
+      foreach (var function in module.Functions) {
+        if (function.IsDeclaration)
+          continue;
+        Mem2Reg.Run(function);
+        // Promotion also creates dead carriers for the inner FOR's constant limit.
+        // Remove those before matching a perfect nest, even in the explicit no-optimize mode.
+        if (parallelLoops)
+          Dce.Run(function);
+      }
+      if (optimize && gpuOffload) {
+        // FOR lowering has a separate increment block. Canonicalize it before matching the loop.
+        foreach (var function in module.Functions)
+          if (!function.IsDeclaration)
+            SimplifyCfg.Run(function);
+        AutomaticGpuOffload.Run(module);
+      }
+      if (parallelLoops) {
+        TaskGraphExtraction.Run(module, out var loopTasks);
+        // Each outlined task already owns its loop. Do not start a nested worker team for its iterations.
+        PipelineParallelization.Run(module, loopTasks);
+        ParallelLoopVersioning.Run(module, loopTasks);
+      }
     }
 
     pipeline.RunOnModule(module);
@@ -327,7 +418,7 @@ public static class IrMiddleEndPipeline {
       return;
 
     pipeline.RunOnModule(module);
-    Inliner.Run(module);
+    Inliner.Run(module, callEdgeCount: callEdgeCount, layout: inlineLayout, growthLedger: inlineGrowthLedger);
     pipeline.RunOnModule(module);
     pipeline.RunOnModule(module);
 
@@ -338,7 +429,7 @@ public static class IrMiddleEndPipeline {
       var flat = new TargetCost(CpuTier.I80386, optimizeForSpeed ? CostObjective.Speed : CostObjective.Balanced);
       foreach (var function in module.Functions)
         if (!function.IsDeclaration)
-          MemoryRoutineSpecialization.Run(function, flat);
+          MemoryRoutineSpecialization.RunLate(function, flat);
     }
 
     // SELECT CASE back together as a switch, for every writer and back end: each renders IrSwitch,
@@ -348,9 +439,22 @@ public static class IrMiddleEndPipeline {
         SimplifyCfg.Run(function);
         Dce.Run(function);
       }
+    if (optimizeForSpeed && !optimizeForSize)
+      FormSuperblocks(module);
     GlobalDce.Run(module, removeDeadStores: true);
     // The same final literal layout as native emission, not an emitter-local string optimization.
     LiteralPooling.Run(module);
+    HotCodeDuplication.Run(module, optimizeForSpeed, optimizeForSize: false);
+    ProfileGuidedCodeLayout.Run(module);
+  }
+
+  // This is a one-shot growth budget, not a member of the ordinary fixed-point pipeline.
+  private static void FormSuperblocks(IrModule module) {
+    foreach (var function in module.Functions)
+      if (!function.IsDeclaration && SuperblockFormation.RunForSpeed(function) > 0) {
+        SimplifyCfg.Run(function);
+        Dce.Run(function);
+      }
   }
 
   private static void CompleteSsaBoundary(IrModule module) {

@@ -2,7 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
+| **Status** | ✅ Implemented — bounded non-speculative RAM motion |
+| **Source** | `Ir/Passes/LoadStoreMotion.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
+| **Verified by** | `LoadStoreMotionTests`, `IrPassManagerTests`, `OptimizeSpeedCorpusTests`, `BackendDialectDifferentialTests` |
 | **Stage** | Mid-end / scheduler |
 | **Related** | [O0060](O0060-memory-ssa.md), [O0038](O0038-instruction-scheduling.md), [O0173](O0173-speculative-load-hoisting.md) |
 | **Split into** | [O0253](O0253-store-sinking.md) |
@@ -29,24 +31,44 @@ FOR i% = 0 TO 99
 NEXT
 ```
 
-## Today
+## Contract
 
-The store to `b%()` and the load from `a%()` are emitted in source order and no
-pass will swap them, because nothing proves the two arrays are distinct.
+- **Must:** reorder a store followed by a load when their byte ranges are proven
+  disjoint and both accesses are ordinary, in-bounds integer RAM accesses.
+  Preserve the number of accesses, SSA def/use ordering and CFG topology.
+- **Must:** stop at calls, inline assembly, device memory, unknown pointer roots,
+  unknown widths, possible overlap, trapping operations, and address-taken
+  control flow. Do not optimize error-handler functions.
+- **Should:** move across a short run of non-trapping integer/address computations
+  and across a straight-line block edge (unconditional branch, sole predecessor,
+  not a back edge). Prefer hoisting the load if its address is already available;
+  otherwise sink the store past the load. Never speculate an access onto a new path.
+- **Could:** use range facts to prove bounded dynamic array indices (implemented for one dynamic GEP).
+- **Won't:** speculate through branches, merge conditional stores, or sink stores
+  out of loops; those are O0173 and O0253. No new runtime or dependency.
 
-## Planned
+The cost policy is speed-only, with a small instruction window to limit changes
+in live ranges. Size and faithful pipelines retain their original ordering.
+Use the shared width-aware alias analysis and pointer identity; a local explicit
+memory-dependence scan is sufficient for a straight-line window and avoids
+consulting a stale MemorySSA graph after an instruction moves. Invalidate
+instruction-order-dependent analyses after mutation.
 
-With `a%()` and `b%()` proven non-aliasing, the load is hoisted above the store
-and its latency overlaps the store's address computation.
+## Behaviour (Given / When / Then)
 
-## What it needs
+| Given | When | Then |
+|---|---|---|
+| Distinct ordinary RAM cells | Run memory motion | Load precedes store; both remain |
+| Disjoint byte ranges of one object | Run memory motion | Accesses can exchange order |
+| An intervening safe address calculation | Run memory motion | Load hoists if available; otherwise store sinks |
+| A sole-predecessor straight-line edge | Run memory motion | Accesses exchange order without changing CFG |
+| Same or overlapping byte ranges, unknown pointer or out-of-bounds offset | Run memory motion | Original order remains |
+| A call, trap, device operation or conditional edge | Run memory motion | Original order remains |
+| A second invocation | Run memory motion | Already scheduled pair does not move again |
 
-- **Alias analysis** ([O0171](O0171-alias-analysis.md)) and memory SSA
-  ([O0060](O0060-memory-ssa.md)) — the entire content of the pass is the legality
-  question.
-- Exception ordering: under `$ERROR BOUNDS` a hoisted load may raise Error 9
-  *earlier* than the program would have, which is observable. So a hoist across
-  a potentially-trapping operation needs either a proof or a guard
-  ([O0173](O0173-speculative-load-hoisting.md)).
-- A cost model — hoisting a load lengthens its live range and can cause a spill
-  ([O0176](O0176-register-pressure-scheduling.md)).
+## Reference model
+
+[LLVM alias analysis](https://llvm.org/docs/AliasAnalysis.html) and
+[MemorySSA](https://llvm.org/docs/MemorySSA.html) describe the separation of
+memory dependence and execution safety. This is an independent implementation
+using PB-Compiler's own IR and analyses, not a port of LLVM implementation code.

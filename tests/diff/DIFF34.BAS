@@ -5,6 +5,12 @@ TYPE Pt
   y AS INTEGER
   tag AS STRING * 4
 END TYPE
+TYPE NumericRec
+  x AS INTEGER
+  y AS LONG
+END TYPE
+DIM n AS NumericRec, m AS NumericRec
+DIM nums(0 TO 3) AS NumericRec
 DIM p AS Pt, q AS Pt
 DIM grid(0 TO 3) AS Pt
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
@@ -24,11 +30,31 @@ grid(2).x = 5
 grid(2) = grid(2)
 PRINT #1, grid(2).x
 IF grid(2) = grid(2) THEN PRINT #1, "g-eq"
+' Different elements of one record array are not a self-copy.
+grid(1).x = 17
+grid(3).x = 29
+i% = 1
+j% = 3
+grid(j%) = grid(i%)
+PRINT #1, grid(3).x; grid(1).x
+' The same element through a variable subscript retains its record bytes.
+grid(j%) = grid(j%)
+PRINT #1, grid(3).x
 i% = 42
 i% = i%
 PRINT #1, i%
 s! = 3.5
 s! = s!
 PRINT #1, s!
+n.x = 7
+n.y = 42
+m.x = 8
+m.y = 42
+PRINT #1, (n = n); (n <> n)
+PRINT #1, (n = m); (n <> m)
+nums(1).x = 11
+nums(2).x = 12
+PRINT #1, (nums(1) = nums(1)); (nums(1) <> nums(1))
+PRINT #1, (nums(1) = nums(2)); (nums(1) <> nums(2))
 CLOSE #1
 END

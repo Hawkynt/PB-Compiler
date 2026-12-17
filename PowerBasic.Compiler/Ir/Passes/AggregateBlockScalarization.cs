@@ -1,3 +1,4 @@
+using PowerBasic.Compiler.Ir.Analysis;
 using static PowerBasic.Compiler.Ir.Analysis.AggregateRegionAnalysis;
 
 namespace PowerBasic.Compiler.Ir.Passes;
@@ -49,14 +50,14 @@ public static class AggregateBlockScalarization {
 
     var changes = 0;
     foreach (var call in fn.AllInstructions.OfType<IrCall>().ToList()) {
-      if (TryScalarizeCopy(call) || TryScalarizeEquality(call))
+      if (TryFoldSelfEquality(call) || TryScalarizeCopy(call) || TryScalarizeEquality(call))
         ++changes;
     }
     return changes;
   }
 
   private static bool TryScalarizeCopy(IrCall call) {
-    if (call.Callee is not IrFunction { Name: _MEMCPY } || call.ArgCount != 4)
+    if (call.Callee is not IrFunction { Name: _MEMCPY, IsDeclaration: true } || call.ArgCount != 4)
       return false;
     var args = call.Args.ToArray();
     if (args[2] is not IrConstantInt { Value: > 0 and <= int.MaxValue } sizeConstant
@@ -66,14 +67,18 @@ public static class AggregateBlockScalarization {
     var bytes = (int)sizeConstant.Value;
     var destination = args[0];
     var source = args[1];
-    if (destination is not IrAlloca destinationAlloca
-        || destinationAlloca.Allocated != IrType.I8 || destinationAlloca.Count != bytes)
-      return false;                                  // only a whole local packed record can disappear
-
-    if (ReferenceEquals(destination, source)) {
-      call.EraseFromParent();                        // source-level self-assignment is a byte-for-byte no-op
+    // O0215: unlike scalar replacement, an identical-address copy needs no field layout.
+    // Keep ownership-sensitive copies and opaque/segmented addresses; a common base alone proves nothing.
+    if (SameStableAddress(destination, source)) {
+      if (call.PreserveSelfCopy)
+        return false;
+      call.EraseFromParent();
       return true;
     }
+
+    if (destination is not IrAlloca destinationAlloca
+        || destinationAlloca.Allocated != IrType.I8 || destinationAlloca.Count != bytes)
+      return false;                                  // only a whole local packed record can be scalarized
 
     if (source is not IrAlloca and not IrArgument)
       return false;                                  // keep address arithmetic / globals / unknown storage conservative
@@ -108,6 +113,22 @@ public static class AggregateBlockScalarization {
 
     call.EraseFromParent();
     return true;
+  }
+
+  private static bool SameStableAddress(IrValue destination, IrValue source) {
+    // The dedicated far-heap address space denotes ordinary array storage, not a mapped
+    // EMS window or an explicit segment:offset address. An identical SSA value suffices there.
+    if (ReferenceEquals(destination, source) && destination.Type.IsFarPointer)
+      return true;
+
+    var identities = new IrPointerIdentityAnalysis();
+    if (identities.TryResolve(destination) is not { } target)
+      return false;
+    if (ReferenceEquals(destination, source))
+      return true;                                  // identical SSA address, even with a variable displacement
+    return identities.TryResolve(source) is { } origin
+      && ReferenceEquals(target.Root, origin.Root)
+      && target.ByteOffset is { } offset && origin.ByteOffset == offset;
   }
 
   /// <summary>
@@ -185,6 +206,33 @@ public static class AggregateBlockScalarization {
       return false;
     var args = call.Args.ToArray();
     return ReferenceEquals(args[0], destination) && !ReferenceEquals(args[1], destination);
+  }
+
+  /// <summary>O0216: identical record storage compares equal, including floating-point bit patterns.</summary>
+  private static bool TryFoldSelfEquality(IrCall call) {
+    if (!call.IsStringFreeUdtComparison || call.Callee is not IrFunction { Name: _MEM_COMPARE }
+        || call.ArgCount != 3 || call.Type != IrType.I32)
+      return false;
+    var args = call.Args.ToArray();
+    if (args[2] is not IrConstantInt { Value: > 0 and <= int.MaxValue }
+        || !SameRecordAddress(args[0], args[1]))
+      return false;
+    // Leave address-producing instructions in place: calls and checks still execute.
+    // The usual constant simplifier converts the zero result to signed BASIC truth.
+    call.ReplaceAllUsesWith(new IrConstantInt(call.Type, 0));
+    call.EraseFromParent();
+    return true;
+  }
+
+  private static bool SameRecordAddress(IrValue left, IrValue right) {
+    if (left.Type != IrType.Ptr || right.Type != IrType.Ptr || left is IrFarPtr || right is IrFarPtr)
+      return false; // do not fold comparisons of externally mapped or far storage
+    if (ReferenceEquals(left, right))
+      return true;
+    return left is IrGep a && right is IrGep b && a.ElementType == b.ElementType
+      && a.ByteOffset is IrConstantInt x && b.ByteOffset is IrConstantInt y
+      && x.Type == y.Type && x.ZeroExtended == y.ZeroExtended
+      && SameRecordAddress(a.BasePtr, b.BasePtr);
   }
 
   private static bool TryScalarizeEquality(IrCall call) {

@@ -456,4 +456,41 @@ public sealed class BackendSpillTests {
     // and a counter that did run once would wrap past 0 and leave only on the EXIT FOR, at 6
     Assert.That(cpu.FileContent("O.TXT"), Is.EqualTo(" 0 \r\n"), trace);
   }
+
+  [Test]
+  public void Allocate_GivenLocalValueUsedOnBothSidesOfCall_ThenSplitsOnlyAtTheCall() {
+    var value = MReg.Virtual(0);
+    var function = new X86MachineFunction("F") { VirtualRegisterCount = 1 };
+    function.StackSlots.AddRange([2, 2, 2, 2, 2]);
+    var block = new MBlock("entry");
+    function.Blocks.Add(block);
+    block.Instructions.Add(new MInstr(MOpcode.Mov,
+      [new MOperand.Register(value), new MOperand.StackSlot(0, MRegSize.Word)],
+      new MInstrEffect([0], [], false, false, true, false)));
+    void Use(int slot) => block.Instructions.Add(new MInstr(MOpcode.Mov,
+      [new MOperand.StackSlot(slot, MRegSize.Word), new MOperand.Register(value)],
+      new MInstrEffect([], [1], false, false, false, true)));
+    Use(1);
+    Use(2);
+    var call = new MInstr(MOpcode.Call, [new MOperand.LabelRef("rt")], MInstrEffect.None,
+      clobbers: [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI]);
+    block.Instructions.Add(call);
+    Use(3);
+    Use(4);
+    block.Instructions.Add(new MInstr(MOpcode.Ret, [], MInstrEffect.None));
+
+    var allocation = LinearScanAllocator.Allocate(function,
+      new SelectionTarget(Optimize: true, OptimizeSpeed: true, CpuLevel: 386), out var reason);
+
+    Assert.That(allocation, Is.Not.Null, reason);
+    Assert.That(function.StackSlots, Has.Count.EqualTo(6));
+    var ops = function.Blocks[0].Instructions;
+    Assert.That(ops, Has.Count.EqualTo(9), "only one store and one reload are added");
+    var callAt = ops.FindIndex(i => i.Opcode == MOpcode.Call);
+    var liveness = LivenessAnalysis.Analyze(function);
+    Assert.That(liveness.LiveAt[callAt], Is.Empty);
+    Assert.That(LivenessAnalysis.RegistersOf(ops[1]).Reads, Is.EqualTo(LivenessAnalysis.RegistersOf(ops[2]).Reads));
+    Assert.That(LivenessAnalysis.RegistersOf(ops[callAt + 2]).Reads,
+      Is.EqualTo(LivenessAnalysis.RegistersOf(ops[callAt + 3]).Reads));
+  }
 }

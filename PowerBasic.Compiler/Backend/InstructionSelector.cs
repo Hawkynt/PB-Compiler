@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.Asm;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Analysis;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend;
 
@@ -33,10 +34,12 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private readonly HashSet<IrPhi> _nativeDwordPhis = new(ReferenceEqualityComparer.Instance);
   private readonly HashSet<IrLoad> _nativeDwordLoopInputs = new(ReferenceEqualityComparer.Instance);
+  private readonly HashSet<IrLoad> _nativeDwordLoads = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<IrAlloca, int> _slots = new(ReferenceEqualityComparer.Instance);
 
   // the allocas whose zero start is observable, under the optimizer; null means every slot keeps one
   private IReadOnlySet<IrAlloca>? _needingZeroStart;
+  private IrDefaultSegmentAnalysis? _defaultSegments;
 
   /// <summary>
   /// Where each floating-point SSA value lives: a frame cell, not a register. x87 computes on a stack
@@ -70,6 +73,7 @@ public sealed partial class InstructionSelector {
 
   /// <summary>Whether this function's result is a pb36 closure - see <see cref="IrFunction.ReturnsClosure"/>.</summary>
   private bool _returnsClosure;
+  private bool _returnsCondition;
 
   /// <summary>The frame closure a delegate-returning CALL parked its four result registers in.</summary>
   private readonly Dictionary<IrValue, int> _closureResults = new(ReferenceEqualityComparer.Instance);
@@ -91,6 +95,7 @@ public sealed partial class InstructionSelector {
   /// <see cref="IrSwitch"/> dispatch takes.
   /// </summary>
   private readonly SelectionTarget _target;
+  private bool _canFuseByteLoads;
 
   /// <summary>
   /// The target's cost model, carried on <see cref="SelectionTarget"/> and supplied only when the
@@ -100,8 +105,13 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private CodeGen.TargetCost? _cost => this._target.Cost;
 
+  private bool PrefersIndependentByteExtension => this._target is {
+      Cpu586OrLater: true, Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
+    && (this._cost ?? CodeGen.TargetCost.For(this._target.CpuLevel, true, false)).PreferIndependentByteExtension;
+
   private bool UsesNativeDwordRegisters
-    => this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
+    => !this._function.HasOpaqueControlFlow
+      && this._target is { Cpu386OrLater: true, Optimize: true, OptimizeSpeed: true };
 
   private InstructionSelector(SelectionTarget target) => this._target = target;
 
@@ -178,14 +188,19 @@ public sealed partial class InstructionSelector {
   private X86MachineFunction? Run(IrFunction fn) {
     this._function = new X86MachineFunction(fn.Name) {
       HasArgumentPlan = true,
+      HasOpaqueControlFlow = fn.HasErrorHandler || fn.HasInlineAsm,
       ZeroStartSlots = this._target.Optimize ? [] : null,
     };
     this._returnsClosure = fn.ReturnsClosure;
+    this._returnsCondition = this.ReturnedPredicate(fn) is not null;
+    this._canFuseByteLoads = this._target is { Optimize: true, Cpu386OrLater: true }
+      && !fn.HasInlineAsm;
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
+    this._defaultSegments = this._target.Optimize ? new IrDefaultSegmentAnalysis(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators) {
       var inputs = NativeDwordLoopInputs(fn, dominators);
-      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators, inputs));
+      this._nativeDwordPhis.UnionWith(NativeDwordPhis(fn, dominators, inputs, this._nativeDwordLoads));
       this._nativeDwordLoopInputs.UnionWith(RequiredNativeDwordInputs(this._nativeDwordPhis, inputs));
     }
 
@@ -240,15 +255,29 @@ public sealed partial class InstructionSelector {
 
     this.CollectIdioms(fn);
     this.CollectByteSwapIdioms(fn);
+    if (this._target.Optimize)
+      this._countdownLoops = FindCountdownLoops(fn);
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
-    foreach (var block in SelectionOrder(fn)) {
+    var selectionOrder = SelectionOrder(fn);
+    var layout = this._target.Optimize ? ProfileGuidedCodeLayout.PlanForNative(fn, selectionOrder) : null;
+    var groups = layout is null ? null : new Dictionary<IrBasicBlock, (int Start, int Count)>();
+    foreach (var block in selectionOrder) {
+      var start = this._function.Blocks.Count;
       var mblock = new MBlock(block.Label);
       this._function.Blocks.Add(mblock);
       this._current = mblock;
+      this.EmitCountdownRestore(block);
+      var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Header, block));
       var folded = this.FoldedCompare(block);
       var tail = canTailTransfer ? FindTailTransfer(fn, block) : null;
+      if (tail?.Callee is IrFunction callee && this.ReturnedPredicate(callee) is not null)
+        tail = null;
+      if (this._returnsCondition && ReturnedConditionPlan.ReturnCompare(block) is { } returned) {
+        this._consumed.Add(returned);
+        this._consumed.Add((IrCast)block.Instructions[^2]);
+      }
       foreach (var instr in block.Instructions) {
         if (tail is not null && ReferenceEquals(instr, tail)) {
           if (!this.SelectTailTransfer(tail))
@@ -258,6 +287,11 @@ public sealed partial class InstructionSelector {
         if (instr is IrPhi)
           continue;                 // phis emit no instruction - their edge copies are inserted below
         if (ReferenceEquals(instr, block.Terminator)) {
+          if (countdown is not null) {
+            this.EmitJump(countdown.Body.Label);
+            AddSuccessor(this._current, countdown.Body.Label);
+            break;
+          }
           if (!this.SelectTerminator(block.Terminator, folded, mblock)) {
             this._decline ??= $"terminator: {block.Terminator!.GetType().Name} in block '{block.Label}' could not be lowered";
             return null;
@@ -266,6 +300,8 @@ public sealed partial class InstructionSelector {
         }
         if (ReferenceEquals(instr, folded))
           continue;                 // the compare is folded into the conditional branch below
+        if (this._countdownLoops.Any(loop => ReferenceEquals(loop.Update, instr)))
+          continue;                 // the latch emits the private countdown after its phi copies
         if (this._consumed.Contains(instr))
           continue;                 // absorbed by a multi-instruction pattern that emits it later
         if (!this.SelectInstruction(instr, mblock)) {
@@ -276,6 +312,7 @@ public sealed partial class InstructionSelector {
       // a split leaves the cursor on a later block; the phi copies for this predecessor must be
       // inserted there, since that is the block control actually leaves from
       mblocks[block.Label] = this._current;
+      groups?.Add(block, (start, this._function.Blocks.Count - start));
     }
 
     if (!this.InsertPhiCopies(fn, mblocks)) {
@@ -283,20 +320,61 @@ public sealed partial class InstructionSelector {
       return null;
     }
 
+    if (layout is not null)
+      this.ApplyProfileLayout(layout, groups!);
+
     this.RemoveUnusedAllocaAddresses();
+    this.EmitCountdownLatches(mblocks);
     this._function.VirtualRegisterCount = this._nextVreg;
+    if (this._target is { Optimize: true, OptimizeSpeed: true }
+        && (this._cost?.PreferProbabilityLayout ?? true))
+      MachineBlockPlacement.Run(fn, this._function, mblocks);
+    if (this._target.Optimize)
+      this._function.LayoutEdgeProbabilities = ProjectLayoutProbabilities(fn, mblocks);
     if (this._target is { Optimize: true, OptimizeSpeed: true })
       MachineLoopRotation.Run(this._function);
     // the encoding-level idioms, which only exist once every IR instruction has been given its own
     // virtual register (see Peephole). Gated on the objective: with the optimizer off this stage must
     // write what it would have written.
     if (this._target.Optimize)
-      Peephole.Run(this._function);
+      Peephole.Run(this._function, this._target.OptimizeSpeed && !this._target.Cpu386OrLater);
     return this._function;
   }
 
+  // Selection may split a block into a small internal CFG (comparison materialization, dispatch,
+  // etc.). Move the entire group, not just its first label; internal fall-throughs stay intact.
+  // Inter-group transfers are explicit at this boundary, and allocation/peepholes run afterwards.
+  private void ApplyProfileLayout(IReadOnlyList<IrBasicBlock> layout,
+      IReadOnlyDictionary<IrBasicBlock, (int Start, int Count)> groups) {
+    var selected = this._function.Blocks.ToArray();
+    this._function.Blocks.Clear();
+    foreach (var block in layout) {
+      var (start, count) = groups[block];
+      for (var index = start; index < start + count; ++index)
+        this._function.Blocks.Add(selected[index]);
+    }
+  }
+
+  private static IReadOnlyDictionary<(string Source, string Target), double> ProjectLayoutProbabilities(
+      IrFunction function, Dictionary<string, MBlock> selectedExits) {
+    var result = new Dictionary<(string Source, string Target), double>();
+    if (function.HasErrorHandler || function.HasInlineAsm || function.AddressTakenBlocks().Count != 0)
+      return result;
+    var probabilities = IrBranchProbabilities.Infer(function);
+    foreach (var block in function.Blocks) {
+      if (block.Terminator is not IrCondBr branch || ReferenceEquals(branch.IfTrue, branch.IfFalse)
+          || !selectedExits.TryGetValue(block.Label, out var selected)
+          || selected.Successors.Count != 2 || !selected.Successors.Contains(branch.IfTrue.Label)
+          || !selected.Successors.Contains(branch.IfFalse.Label))
+        continue;
+      result[(selected.Label, branch.IfTrue.Label)] = probabilities[(block, branch.IfTrue)];
+      result[(selected.Label, branch.IfFalse.Label)] = probabilities[(block, branch.IfFalse)];
+    }
+    return result;
+  }
+
   /// <summary>
-  /// The order the blocks are selected - and therefore laid out - in: REVERSE POSTORDER from the
+  /// The order the blocks are selected - and normally laid out - in: REVERSE POSTORDER from the
   /// entry, with anything unreachable left in the order the function lists it.
   ///
   /// <para>
@@ -318,7 +396,7 @@ public sealed partial class InstructionSelector {
   /// than a linear scan of the list, so the order is a layout choice and not a correctness one.
   /// </para>
   /// </summary>
-  private static IEnumerable<IrBasicBlock> SelectionOrder(IrFunction fn) {
+  private static IReadOnlyList<IrBasicBlock> SelectionOrder(IrFunction fn) {
     if (IrDominators.Build(fn) is not { } dominators)
       return fn.Blocks;
     var reachable = new HashSet<IrBasicBlock>(dominators.ReversePostorder, ReferenceEqualityComparer.Instance);
@@ -331,11 +409,12 @@ public sealed partial class InstructionSelector {
   /// Finds the loop-carried LONG phis whose complete recurrence can stay in native dwords. The set is
   /// reduced to a fixed point: a phi remains only when every incoming value is a constant, a 32-bit
   /// argument, a qualifying loop-invariant scalar load, another remaining phi, or an arithmetic
-  /// expression composed solely from those values. Other loads, runtime results, casts and unsupported
+  /// expression composed solely from those values. Near array loads can be captured whole at their
+  /// definition; other loads, unknown or device reads, runtime results, casts and unsupported
   /// operations keep the recurrence on word pairs.
   /// </summary>
   private static HashSet<IrPhi> NativeDwordPhis(IrFunction function, IrDominators dominators,
-      HashSet<IrLoad> inputs) {
+      HashSet<IrLoad> inputs, HashSet<IrLoad> nativeLoads) {
     var candidates = new HashSet<IrPhi>(ReferenceEqualityComparer.Instance);
     foreach (var block in function.Blocks)
       foreach (var phi in block.Phis)
@@ -346,7 +425,7 @@ public sealed partial class InstructionSelector {
     bool IsNativeExpression(IrValue value) => value switch {
       IrConstantInt => true,
       IrArgument argument when IsWide(argument.Type) => true,
-      IrLoad load => inputs.Contains(load),
+      IrLoad load => inputs.Contains(load) || IsNativeArrayLoad(load),
       IrPhi phi => candidates.Contains(phi),
       IrBinary binary when binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub
           or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
@@ -362,6 +441,22 @@ public sealed partial class InstructionSelector {
           changed = true;
         }
     }
+    // Only widen loads that actually feed a surviving native recurrence; unrelated loads keep
+    // their established representation and do not pay for conversions at pair-only consumers.
+    void CollectLoads(IrValue value) {
+      switch (value) {
+        case IrLoad load when !inputs.Contains(load):   // loop inputs are tracked separately
+          nativeLoads.Add(load);
+          break;
+        case IrBinary binary:
+          CollectLoads(binary.Lhs);
+          CollectLoads(binary.Rhs);
+          break;
+      }
+    }
+    foreach (var phi in candidates)
+      foreach (var incoming in phi.Operands)
+        CollectLoads(incoming);
     return candidates;
   }
 
@@ -420,6 +515,42 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
+  /// Only ordinary compiler-owned near array storage admits a single dword read. AddressInduction
+  /// replaces a GEP by a cyclic pointer phi, so follow every incoming address to its storage root.
+  /// Unknown inputs invalidate the proof even if another edge reaches a known array.
+  /// </summary>
+  private static bool IsNativeArrayLoad(IrLoad load) {
+    if (!IsWide(load.Type) || load.IsDeviceRead || load.Pointer is not (IrGep or IrPhi))
+      return false;
+    var visited = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrValue>();
+    pending.Push(load.Pointer);
+    var rooted = false;
+    while (pending.TryPop(out var pointer)) {
+      if (!visited.Add(pointer))
+        continue;
+      if (pointer.Type.IsFarPointer)
+        return false;
+      switch (pointer) {
+        case IrGep gep:
+          pending.Push(gep.BasePtr);
+          break;
+        case IrPhi phi when phi.Operands.Count > 0:
+          foreach (var incoming in phi.Operands)
+            pending.Push(incoming);
+          break;
+        case IrAlloca { Count: > 1 }:
+        case IrGlobalVariable { Count: > 1 } global when IsAddressableGlobal(global):
+          rooted = true;
+          break;
+        default:
+          return false;
+      }
+    }
+    return rooted;
+  }
+
+  /// <summary>
   /// Out-of-SSA: for every phi, copy each incoming value into the phi's register at the end of the
   /// corresponding predecessor block (before its terminator).
   ///
@@ -432,12 +563,24 @@ public sealed partial class InstructionSelector {
   /// </para>
   /// </summary>
   private bool InsertPhiCopies(IrFunction fn, Dictionary<string, MBlock> mblocks) {
+    var previous = this._current;
     foreach (var predBlock in fn.Blocks) {
+      // A native-to-pair bridge emits instructions while collecting the edge's sources.
+      // Capture them separately so they run in this predecessor before the parallel copies.
+      var bridges = new MBlock(predBlock.Label);
+      this._current = bridges;
       var copies = new List<(MReg Dest, MOperand Source)>();
       var floatCopies = new List<(MOperand Destination, MOperand Source)>();
       foreach (var block in fn.Blocks)
         foreach (var phi in block.Phis)
           if (phi.IncomingFrom(predBlock) is { } value) {
+            var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Counter, phi));
+            if (countdown is not null) {
+              if (ReferenceEquals(predBlock, countdown.Latch))
+                continue;
+              if (ReferenceEquals(predBlock, countdown.Preheader))
+                value = new IrConstantInt(phi.Type, unchecked((short)countdown.Trips));
+            }
             if (phi.Type.IsFloat) {
               // a float edge copy goes through the x87, not a register: load the incoming cell, store
               // the phi's. There is no copy CYCLE to worry about the way there is for registers -
@@ -472,6 +615,8 @@ public sealed partial class InstructionSelector {
       var insertAt = mblock.Instructions.FindIndex(i => i.IsTerminator);
       if (insertAt < 0)
         insertAt = mblock.Instructions.Count;
+      mblock.Instructions.InsertRange(insertAt, bridges.Instructions);
+      insertAt += bridges.Instructions.Count;
       foreach (var (dest, source) in this.SequenceEdgeCopies(copies)) {
         var copy = new MInstr(MOpcode.Mov, [new MOperand.Register(dest), source],
           new MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [1] : [],
@@ -486,6 +631,7 @@ public sealed partial class InstructionSelector {
       }
     }
 
+    this._current = previous;
     return true;
   }
 
@@ -597,7 +743,7 @@ public sealed partial class InstructionSelector {
   /// branches on them rather than on a materialized truth value. Returns the condition code to jump
   /// on, which follows the operands if they had to swap, or null when an operand is unavailable.
   /// </summary>
-  private Condition? EmitCompareForFlags(IrCmp cmp, IrCmpPred predicate) {
+  private Condition? EmitCompareForFlags(IrCmp cmp, IrCmpPred predicate, bool allowMirror = true) {
     if (MapPredicate(predicate) is not { } cc
         || !this.TryOperand(cmp.Lhs, out var lhs) || !this.TryOperand(cmp.Rhs, out var rhs))
       return null;
@@ -605,7 +751,7 @@ public sealed partial class InstructionSelector {
       // CMP wants a register on the left, and a constant there is not a dead end: comparing the
       // other way round asks the same question with the predicate mirrored - `5 > x` is `x < 5` -
       // so the operands swap and the condition follows them. Equality mirrors to itself.
-      if (rhs is MOperand.Register) {
+      if (allowMirror && rhs is MOperand.Register) {
         (lhs, rhs) = (rhs, lhs);
         cc = MapPredicate(Mirrored(predicate))!.Value;
       } else {
@@ -625,6 +771,18 @@ public sealed partial class InstructionSelector {
     return cc;
   }
 
+  private Condition? ReturnedPredicate(IrFunction function)
+    => this._target.Optimize && this._target.ReturnedConditions?.TryGetValue(function, out var predicate) == true
+      ? MapPredicate(predicate) : null;
+
+  private Condition? ReturnedBranch(IrCmp cmp) {
+    var call = cmp.Lhs as IrCall ?? cmp.Rhs as IrCall;
+    if (call?.Callee is not IrFunction callee || this.ReturnedPredicate(callee) is not { } condition
+        || !ReferenceEquals(ReturnedConditionPlan.BranchConsumer(call), cmp))
+      return null;
+    return cmp.Pred == IrCmpPred.Eq ? (Condition)((byte)condition ^ 1) : condition;
+  }
+
   private bool SelectTerminator(IrInstruction? terminator, IrCmp? folded, MBlock block) {
     switch (terminator) {
       case IrRet ret:
@@ -636,9 +794,11 @@ public sealed partial class InstructionSelector {
       case IrCondBr cond when folded is { } cmp:
         // a float compare branches on the x87 status it moved into the flags, exactly as an integer
         // one branches on its CMP - PB's -1/0 truth value is never built for an IF
-        if ((cmp.Lhs.Type.IsFloat ? this.EmitFloatCompareFlags(cmp)
+        var selectedCondition = this.ReturnedBranch(cmp)
+          ?? (cmp.Lhs.Type.IsFloat ? this.EmitFloatCompareFlags(cmp)
               : IsWideZeroCompare(cmp) ? this.EmitWideZeroCompareFlags(cmp)
-              : this.EmitCompareForFlags(cmp, cmp.Pred)) is not { } cc)
+              : this.EmitCompareForFlags(cmp, cmp.Pred));
+        if (selectedCondition is not { } cc)
           return false;
         this._current.Instructions.Add(new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cond.IfTrue.Label)],
           new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false), cc));
@@ -964,10 +1124,13 @@ public sealed partial class InstructionSelector {
       return this.Decline($"binary: {bin.Op}");   // 16-bit unsigned divide / remainder
     if (IsQuad(bin.Type))
       return this.TrySelectUnsignedLongMulHigh(bin) || this.SelectQwordBinary(bin, opcode);
-    if (IsWide(bin.Type))
-      return this.SelectWideBinary(bin, opcode, block);
+    if (opcode == MOpcode.Sub && bin.Lhs is IrConstantInt { IsZero: true }
+        && bin.Type.IsInteger && bin.Type.Bits is 8 or 16)
+      return this.TryOperand(bin.Rhs, out var operand) && this.EmitNativeNegation(bin, operand);
     if (opcode == MOpcode.Imul && this.TryDecomposeConstantMultiply(bin))
       return true;
+    if (IsWide(bin.Type))
+      return this.SelectWideBinary(bin, opcode, block);
     if (opcode == MOpcode.Imul && bin.Type.Bits == 16)
       return this.SelectAccumulatorMultiply(bin);
 
@@ -1476,36 +1639,15 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// O0078 - a 16-bit multiply by a compile-time constant, decomposed into shifts and adds instead of
-  /// the multiply unit. The direct emitter does this while emitting (see
-  /// <c>CodeGenerator.TryEmitModularConstMul</c>); this is the same decomposition on the same terms,
-  /// so a routed function and a directly-emitted one make the same trade.
-  ///
-  /// <para>
-  /// <b>Why it is sound.</b> The IR's <c>mul i16</c> is modular, and every chain below reproduces the
-  /// product's low sixteen bits exactly: a power of two is one shift; <c>2^a + 2^b</c> is
-  /// <c>(x + x&lt;&lt;(a-b)) &lt;&lt; b</c>; a contiguous run of ones <c>2^a - 2^b</c> is
-  /// <c>(x&lt;&lt;(a-b) - x) &lt;&lt; b</c>; three and four set bits thread the running <c>x&lt;&lt;k</c>
-  /// through one temporary. Shifting past the width only feeds in zeroes, which is what the discarded
-  /// high bits of the multiply would have been.
-  /// </para>
-  ///
-  /// <para>
-  /// <b>What it deliberately refuses.</b> It only runs when a cost model was supplied, which the code
-  /// generator does only under <c>$OPTIMIZE SPEED</c> - the chain is BIGGER than the compact
-  /// <c>IMUL</c> and buys only cycles, so the default and SIZE keep the multiply. Four set bits are
-  /// additionally priced per target (<see cref="CodeGen.TargetCost.PreferShiftAddMultiply"/>): a win
-  /// against the 8086's ~124-cycle microcoded multiply, a loss against the 386's ten-ish. Five or more
-  /// never pay. Multipliers 0, 1 and -1 are left alone because they are <c>InstCombine</c>'s to fold
-  /// and folding them here would hide it. Negative multipliers are left alone too - the magnitude form
-  /// needs a trailing <c>NEG</c> and they are rare enough not to be worth a second shape to verify.
-  /// And any step needing a shift by more than four is refused outright, because this target is an
-  /// 8086: <c>SHL r,imm</c> above one is an 80186 encoding, so a shift is spelled as repeated
-  /// <c>SHL r,1</c> here and a long one would cost more bytes than the multiply it replaced.
-  /// </para>
+  /// O0078: select a costed signed-digit chain for a native modular integer product.
+  /// Exact widened word products and x87 QUAD/promoted arithmetic retain their own paths.
+  /// The SSA operand already denotes one evaluated value; shifts/adds use its register
+  /// without evaluating it again. The chain never requires an instruction newer than 8086.
   /// </summary>
   private bool TryDecomposeConstantMultiply(IrBinary bin) {
-    if (this._cost is not { } cost || IsWide(bin.Type) || !bin.Type.IsInteger || bin.Type.Bits != 16)
+    if (this._cost is not { } cost || !bin.Type.IsInteger || bin.Type.Bits is not (8 or 16 or 32))
+      return false;
+    if (IsWide(bin.Type) && WordProductOperands(bin) is not null)
       return false;
     IrValue variable;
     long raw;
@@ -1519,76 +1661,72 @@ public sealed partial class InstructionSelector {
       return false;
     }
 
-    var m = (short)(raw & 0xFFFF);
-    if (m <= 1)
-      return false;                                // 0/1/-1 are folds, negatives need a NEG
-    var mag = (uint)m;
-    var lo = System.Numerics.BitOperations.TrailingZeroCount(mag);
-    var setBits = System.Numerics.BitOperations.PopCount(mag);
-    var run = mag >> lo;
-
-    // the chain as (shiftOfTheRunningTerm, thenAddOrSubtractItIntoTheResult) steps, before the final
-    // <<lo that puts the factored-out power of two back
-    List<(int Shift, bool Subtract)> steps;
-    if (setBits == 1)
-      steps = [];
-    else if (setBits == 2)
-      steps = [(31 - System.Numerics.BitOperations.LeadingZeroCount(mag) - lo, false)];
-    else if (System.Numerics.BitOperations.IsPow2(run + 1))
-      steps = [(System.Numerics.BitOperations.TrailingZeroCount(run + 1), true)];
-    else if (setBits == 3 || (setBits == 4 && cost.PreferShiftAddMultiply(4)))
-      steps = [.. BitPositions(mag).Skip(1).Select(bit => (bit - lo, false))];
-    else
+    if (variable is IrConstantInt || ConstantMultiplyPlan.Choose(raw, bin.Type.Bits, cost) is not { } plan)
       return false;
+    if (IsWide(bin.Type))
+      return this.SelectWideConstantMultiply(bin, variable, plan);
 
-    // a run of ones shifts the RESULT and subtracts the original; every other shape shifts the
-    // running term. Either way no single shift may exceed four - see the remarks above.
-    var deltas = steps.Select((s, i) => i == 0 ? s.Shift : s.Shift - steps[i - 1].Shift).Append(lo);
-    if (deltas.Any(d => d > 4))
-      return false;
-
-    var dest = this.FreshVreg(bin.Type);
-    this._vregs[bin] = dest;
-    var destOp = new MOperand.Register(dest);
     if (!this.TryOperand(variable, out var source))
       return false;
-    this.Add(MOpcode.Mov, destOp, source);
-
-    if (steps is [(var width, true)]) {            // 2^a - 2^b: shift the result, subtract the original
-      var original = new MOperand.Register(this.FreshVreg(bin.Type));
-      this.Add(MOpcode.Mov, original, destOp);
-      this.ShiftLeftBy(destOp, width);
-      this.Add(MOpcode.Sub, destOp, original);
-    } else if (steps.Count > 0) {                  // a sum of powers of two: thread x<<k through one temp
-      var running = new MOperand.Register(this.FreshVreg(bin.Type));
-      this.Add(MOpcode.Mov, running, destOp);
-      var shifted = 0;
-      foreach (var (shift, _) in steps) {
-        this.ShiftLeftBy(running, shift - shifted);
-        shifted = shift;
-        this.Add(MOpcode.Add, destOp, running);
-      }
+    var dest = this.FreshVreg(bin.Type);
+    this._vregs[bin] = dest;
+    var accumulator = new MOperand.Register(dest);
+    var digits = plan.Digits;
+    this.Add(MOpcode.Mov, accumulator, digits[0] > 0 ? source : new MOperand.Immediate(0));
+    if (digits[0] < 0)
+      this.Add(MOpcode.Sub, accumulator, source);
+    for (var i = 1; i < digits.Length; ++i) {
+      this.Add(MOpcode.Shl, accumulator, new MOperand.Immediate(1));
+      if (digits[i] != 0)
+        this.Add(digits[i] > 0 ? MOpcode.Add : MOpcode.Sub, accumulator, source);
     }
-    this.ShiftLeftBy(destOp, lo);
     return true;
   }
 
-  /// <summary>The one-bit positions of <paramref name="value"/>, low to high.</summary>
-  private static IEnumerable<int> BitPositions(uint value) {
-    for (var bit = 0; bit < 32; ++bit)
-      if ((value & (1u << bit)) != 0)
-        yield return bit;
+  /// <summary>Horner evaluation on the baseline LONG word pair. Carry dependencies are explicit
+  /// so allocation and scheduling preserve the low/high operation order.</summary>
+  private bool SelectWideConstantMultiply(IrBinary bin, IrValue variable, ConstantMultiplyPlan plan) {
+    if (!this.TryOperandPair(variable, out var sourceLo, out var sourceHi))
+      return false;
+    var (lo, hi) = this.FreshPair(bin);
+    var digits = plan.Digits;
+    var zero = new MOperand.Immediate(0);
+    var one = new MOperand.Immediate(1);
+    this.Add(MOpcode.Mov, lo, digits[0] > 0 ? sourceLo : zero);
+    this.Add(MOpcode.Mov, hi, digits[0] > 0 ? sourceHi : zero);
+    if (digits[0] < 0)
+      Combine(-1);
+
+    for (var i = 1; i < digits.Length; ++i) {
+      this.Add(MOpcode.Shl, lo, one);
+      this._current.Instructions.Add(new MInstr(MOpcode.Rcl, [hi, one],
+        PairEffect(one, readsFlags: true, writesFlags: true)));
+      if (digits[i] != 0)
+        Combine(digits[i]);
+    }
+    return true;
+
+    void Combine(int digit) {
+      this.Add(digit > 0 ? MOpcode.Add : MOpcode.Sub, lo, sourceLo);
+      this._current.Instructions.Add(new MInstr(digit > 0 ? MOpcode.Adc : MOpcode.Sbb, [hi, sourceHi],
+        PairEffect(sourceHi, readsFlags: true, writesFlags: true)));
+    }
   }
 
-  /// <summary>
-  /// Shifts a register left by a small constant as repeated <c>SHL r,1</c> - the only left shift an
-  /// 8086 has for a count above one is through <c>CL</c>, and a pinned register in the middle of an
-  /// arithmetic chain costs the allocator more than the bytes save.
-  /// </summary>
-  private void ShiftLeftBy(MOperand.Register register, int count) {
-    for (var i = 0; i < count; ++i)
-      this.Add(MOpcode.Shl, register, new MOperand.Immediate(1));
+  /// <summary>Copies the source before negation so its other SSA users still see the original value.</summary>
+  private bool EmitNativeNegation(IrBinary bin, MOperand source) {
+    var register = this.FreshVreg(bin.Type);
+    this._vregs[bin] = register;
+    var destination = new MOperand.Register(register);
+    this.Add(MOpcode.Mov, destination, source);
+    this.EmitNegation(destination);
+    return true;
   }
+
+  private void EmitNegation(MOperand.Register destination)
+    => this._current.Instructions.Add(new MInstr(MOpcode.Neg, [destination],
+      new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false)));
 
   /// <summary>
   /// Appends a two-address instruction of the decomposition chain. A MOV only writes its destination;
@@ -1610,6 +1748,21 @@ public sealed partial class InstructionSelector {
   /// divide and the shifts need a runtime helper or a CL count and are declined.
   /// </summary>
   private bool SelectWideBinary(IrBinary bin, MOpcode opcode, MBlock block) {
+    if (opcode == MOpcode.Sub && bin.Lhs is IrConstantInt { IsZero: true }) {
+      if (this.TryNativeDwordOperand(bin.Rhs, out var native))
+        return this.EmitNativeNegation(bin, native);
+      if (!this.TryOperandPair(bin.Rhs, out var sourceLo, out var sourceHi))
+        return false;
+
+      // NEG sets carry exactly when the low word is nonzero: that is the borrow into the high word.
+      var (low, highWord) = this.FreshPair(bin);
+      this.Add(MOpcode.Mov, low, sourceLo);
+      this.Add(MOpcode.Mov, highWord, new MOperand.Immediate(0));
+      this.EmitNegation(low);
+      this._current.Instructions.Add(new MInstr(MOpcode.Sbb, [highWord, sourceHi],
+        PairEffect(sourceHi, readsFlags: true, writesFlags: true)));
+      return true;
+    }
     if (this.UsesNativeDwordRegisters
         && opcode is MOpcode.Add or MOpcode.Sub or MOpcode.And or MOpcode.Or or MOpcode.Xor
         && this.TryNativeDwordOperand(bin.Lhs, out var nativeLhs)
@@ -2095,11 +2248,46 @@ public sealed partial class InstructionSelector {
         && unused.Contains(dest.VirtualId));
   }
 
+  // Emit at the load, not at the cast: a store or call in between must not change the SSA value.
+  private bool SelectExtendingByteLoad(IrLoad load, IrCast cast) {
+    if (this.PointerMemory(load.Pointer, MRegSize.Byte) is not { } cell)
+      return false;
+    var isSigned = cast.Op == IrCastOp.SExt;
+    var opcode = isSigned ? MOpcode.Movsx : MOpcode.Movzx;
+    if (IsWide(cast.Type)) {
+      var (low, high) = this.FreshPair(cast);
+      this._current.Instructions.Add(new MInstr(opcode, [low, cell], MovEffect(low, cell)));
+      if (isSigned) {
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, low], MovEffect(high, low)));
+        this.Add(MOpcode.Sar, high, new MOperand.Immediate(15));
+      } else {
+        var zero = new MOperand.Immediate(0);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, zero], MovEffect(high, zero)));
+      }
+    } else {
+      var result = this.FreshVreg(cast.Type);
+      var dest = new MOperand.Register(result);
+      this._current.Instructions.Add(new MInstr(opcode, [dest, cell], MovEffect(dest, cell)));
+      this._vregs[cast] = result;
+    }
+    this._consumed.Add(cast);
+    return true;
+  }
+
   private bool SelectLoad(IrLoad load, MBlock block) {
     if (load.Type.IsFloat)
       return this.Decline($"floating point: {load.Type} through the scalar path");
+    if (load.IsPackedPrivateRead && this.UsesNativeDwordRegisters && IsWide(load.Type)) {
+      if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)
+        return false;
+      var native = this.FreshVreg(load.Type);
+      this._vregs[load] = native;
+      var destination = new MOperand.Register(native);
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destination, cell], MovEffect(destination, cell)));
+      return true;
+    }
     if (IsWide(load.Type)) {
-      if (this._nativeDwordLoopInputs.Contains(load)) {
+      if (this._nativeDwordLoopInputs.Contains(load) || this._nativeDwordLoads.Contains(load)) {
         if (this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)
           return false;
         var native = this.FreshVreg(load.Type);
@@ -2118,6 +2306,10 @@ public sealed partial class InstructionSelector {
     }
     if (load.Type.Bits > 32)
       return this.Decline($"load: {load.Type} is wider than a register pair");
+    if (this._canFuseByteLoads && load.Type is { IsInteger: true, Bits: 8 }
+        && load.Users is [IrCast { Op: IrCastOp.ZExt or IrCastOp.SExt, Type: { IsInteger: true, Bits: 16 or 32 } } cast]
+        && ReferenceEquals(load.Parent, cast.Parent))
+      return this.SelectExtendingByteLoad(load, cast);
     var dest = this.FreshVreg(load.Type);
     this._vregs[load] = dest;
     var destOp = new MOperand.Register(dest);
@@ -2359,6 +2551,8 @@ public sealed partial class InstructionSelector {
   }
 
   private bool SelectStore(IrStore store, MBlock block) {
+    if (this._packedStores.TryGetValue(store, out var pieces))
+      return this.SelectPackedStore(store, pieces);
     if (store.Value.Type.IsFloat)
       return this.Decline($"floating point: {store.Value.Type} through the scalar path");
     if (IsWide(store.Value.Type)) {
@@ -2412,6 +2606,13 @@ public sealed partial class InstructionSelector {
   }
 
   private bool SelectGep(IrGep gep, MBlock block) {
+    // A packed select has five fixed address arguments, some of which can be the same GEP.
+    // Materializing all five in virtual registers before staging the six physical arguments
+    // can leave a memory base live across a fully pinned register file. Stage these addresses
+    // directly from the frame or data label instead, even when an argument occurs twice.
+    if (gep.Users.Count > 0 && gep.Users.All(user => user is IrCall { Callee: IrFunction callee }
+          && IsPackedSelectRoutine(callee.Name)) && this.FixedPackedSelectAddress(gep) is not null)
+      return true;
     var dest = this.FreshVreg(IrType.Ptr);
     this._vregs[gep] = dest;
     var destOp = new MOperand.Register(dest);
@@ -2483,7 +2684,14 @@ public sealed partial class InstructionSelector {
       return true;
     }
 
-    if (!this.TryOperand(gep.ByteOffset, out var index))
+    // A real-mode near offset is modulo 2^16. Native LONG selection must not feed a
+    // dword register to a word ADD, scale move or 16-bit addressing operand. In particular,
+    // AddressOffsetNarrowing deliberately leaves lone wide leaves unchanged.
+    MOperand index;
+    if (IsWide(gep.ByteOffset.Type)) {
+      if (!this.TryOperandPair(gep.ByteOffset, out index, out _))
+        return false;
+    } else if (!this.TryOperand(gep.ByteOffset, out index))
       return false;
     if (index is not MOperand.Register indexReg)
       return this.Decline("gep: offset is neither a constant nor a register");
@@ -2849,11 +3057,11 @@ public sealed partial class InstructionSelector {
         ReadsMemory: false, WritesMemory: false)));
   }
 
-  private bool MaterializeCondition(IrCmp cmp, Condition cc) {
+  private bool MaterializeCondition(IrValue value, Condition cc) {
     // the result is i1 in the IR, but it is materialized in a word register - a later sext to i16
     // finds it already sign-extended, which is exactly what -1/0 means
     var dest = MReg.Virtual(this._nextVreg++, MRegSize.Word);
-    this._vregs[cmp] = dest;
+    this._vregs[value] = dest;
     var destOp = new MOperand.Register(dest);
 
     // A predicate the carry answers needs no branch: SBB r,r is -CF, the truth value itself, and NOT
@@ -2867,6 +3075,22 @@ public sealed partial class InstructionSelector {
         this._current.Instructions.Add(new MInstr(MOpcode.Not, [destOp],
           new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: false,
             ReadsMemory: false, WritesMemory: false)));
+      return true;
+    }
+
+    if (this._target is { Optimize: true, Cpu386OrLater: true }) {
+      // SETcc is byte-only. A separate byte virtual lets allocation choose a legal low-byte
+      // register without restricting the word result, which may need to live in SI or DI.
+      var bit = new MOperand.Register(MReg.Virtual(this._nextVreg++, MRegSize.Byte));
+      this._current.Instructions.Add(new MInstr(MOpcode.Setcc, [bit],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: true, WritesFlags: false,
+          ReadsMemory: false, WritesMemory: false), cc));
+      this._current.Instructions.Add(new MInstr(MOpcode.Movzx, [destOp, bit],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [1], ReadsFlags: false, WritesFlags: false,
+          ReadsMemory: false, WritesMemory: false)));
+      this._current.Instructions.Add(new MInstr(MOpcode.Neg, [destOp],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false)));
       return true;
     }
 
@@ -2914,6 +3138,11 @@ public sealed partial class InstructionSelector {
     var (whenTrue, whenFalse) = this.HasSwappedArms(sel)
       ? (sel.IfFalse, sel.IfTrue)
       : (sel.IfTrue, sel.IfFalse);
+    if (wide && this._flagSelects.TryGetValue(sel, out var wideCompare)) {
+      if (!this.TryMinMaxDword(whenTrue, out var left) || !this.TryMinMaxDword(whenFalse, out var right))
+        return false;
+      return this.SelectBranchlessMinMax(sel, wideCompare, left, right);
+    }
     MOperand ifTrue, ifFalse, ifTrueHi = null!, ifFalseHi = null!;
     if (wide) {
       if (!this.TryOperandPair(whenTrue, out ifTrue, out ifTrueHi)
@@ -2987,6 +3216,8 @@ public sealed partial class InstructionSelector {
   /// materializing the comparison's truth value separately.
   /// </summary>
   private bool SelectFlagSelect(IrSelect sel, IrCmp compare, MOperand ifTrue, MOperand ifFalse) {
+    if (this.CanSelectBranchlessMinMax(sel, compare))
+      return this.SelectBranchlessMinMax(sel, compare, ifTrue, ifFalse);
     if (this.EmitCompareForFlags(compare, this.PredicateOf(compare)) is not { } cc)
       return false;
     var dest = this.FreshVreg(sel.Type);
@@ -3042,6 +3273,18 @@ public sealed partial class InstructionSelector {
       : (sel.IfTrue, sel.IfFalse);
     if (!this.TryFloatOperand(whenTrue, out var ifTrue) || !this.TryFloatOperand(whenFalse, out var ifFalse))
       return false;
+    if (this._flagSelects.TryGetValue(sel, out var compare)) {
+      if (this.EmitFloatCompareFlags(compare) is not { } cc)
+        return false;
+      // Preserve the predicate and operand order, including ties and the existing unordered behavior.
+      this.EmitX87(MOpcode.Fld, ifTrue, reads: true);
+      this.EmitX87(MOpcode.Fld, ifFalse, reads: true);
+      this._current.Instructions.Add(new MInstr(MOpcode.Fcmovcc, [],
+        new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false), cc));
+      this.EmitX87(MOpcode.Fstp, this.FloatCell(sel), reads: false);
+      this._current.Instructions.Add(new MInstr(MOpcode.FstpSt0, [], MInstrEffect.None));
+      return true;
+    }
     if (!this.TryOperand(sel.Condition, out var cond))
       return false;
     if (cond is not MOperand.Register) {
@@ -3089,6 +3332,17 @@ public sealed partial class InstructionSelector {
     var to = cast.Type;
     if (this._target.Optimize && IsReciprocalLongExtension(cast))
       return true;
+    if (this.PrefersIndependentByteExtension && cast.Op is IrCastOp.ZExt or IrCastOp.SExt
+        && from.IsInteger && from.Bits == 8 && to.IsInteger && to.Bits is 16 or 32
+        && cast.Value is not IrConstantInt) {
+      if (!this.TryOperand(cast.Value, out var source))
+        return false;
+      var dest = this.FreshVreg(to);
+      if (this.TryEmitByteExtension(new MOperand.Register(dest), source, cast.Op == IrCastOp.SExt)) {
+        this._vregs[cast] = dest;
+        return true;
+      }
+    }
     switch (cast.Op) {
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {
@@ -3158,8 +3412,9 @@ public sealed partial class InstructionSelector {
       //
       // Staged through the physical AX rather than through a byte VIEW of the destination vreg.
       // The view is what ScratchU8ToWord does; it depends on every consumer handing a mention back
-      // its own size, and staging avoids the question. MOVZX is not in this back end's opcode set,
-      // which is why the extension is written out rather than named.
+      // its own size, and staging avoids the question. The earlier CPU tiers retain this sequence;
+      // O0091 selects direct extensions above for later SPEED targets, and eligible 386+ memory
+      // loads are widened directly by SelectExtendingByteLoad (O0237).
       //
       // The 32-bit half arrived second, and its first diagnosis is kept here because it was WRONG. A
       // version of this case that also built the dword pair made five DRAW_* corpus suites fail with
@@ -3564,8 +3819,13 @@ public sealed partial class InstructionSelector {
         return this.SelectMathIntrinsic(call, callee, sequence);
       if (callee.Name == "rt_str_concat_n")
         return this.SelectMultiConcat(call);
-      if (RuntimeAbi.For(callee.Name) is { } routine)
+      if (RuntimeAbi.For(callee.Name) is { } routine) {
+        var segment = this._defaultSegments?.Before(call);
+        if (IrDefaultSegmentAnalysis.IsPackedVgaPoke(call, segment)
+            || IrDefaultSegmentAnalysis.IsPackedVgaPeek(call, segment))
+          routine = routine with { Label = routine.Label + "_vga" };
         return this.SelectRuntimeCall(call, callee, routine);
+      }
       if (IsRuntimeName(callee.Name))
         return this.Decline(callee.Name == "rt_draw"
           ? "DRAW: text is not a proved supported constant; dynamic DRAW interpretation is not implemented"
@@ -3679,6 +3939,9 @@ public sealed partial class InstructionSelector {
 
     if (call.Type.IsVoid)
       return true;
+    if (callee is not null && this.ReturnedPredicate(callee) is { } returned)
+      return ReturnedConditionPlan.BranchConsumer(call) is not null
+        || this.MaterializeCondition(call, returned);
 
     // A DELEGATE result arrives in four registers - AX:DX and BX:CX - and has nowhere to live as an
     // SSA value, so it goes straight into a closure of this frame's own and the call's value is that
@@ -4022,6 +4285,41 @@ public sealed partial class InstructionSelector {
     return prefixes;
   }
 
+  // Keep the IR intrinsic byte-counted for portable targets. Only the native call staging changes.
+  private RuntimeAbi.Routine SpecializeMemoryRoutine(RuntimeAbi.Routine routine, List<IrValue> args) {
+    if (this._target is not { Optimize: true, OptimizeSpeed: true, Cost: { } cost,
+          TargetFamily: MachineTargetFamily.X86_16 }
+        || routine.Label is not ("rt_memcpy" or "rt_memset") || args.Count != 4
+        || args[3] is not IrConstantInt { Type: { IsInteger: true, Bits: 1 }, Value: 0 }
+        || args[2] is not IrConstantInt { Value: > 0 and <= ushort.MaxValue } size
+        || !IsDirectMemoryObject(args[0]))
+      return routine;
+
+    var fill = routine.Label == "rt_memset";
+    if (fill ? args[1].Type is not { IsInteger: true, Bits: 8 } : !IsDirectMemoryObject(args[1]))
+      return routine;
+
+    var width = cost.MemoryBlockUnitBytes((int)size.Value, fill);
+    // The independently configured cost model must agree with the actual instruction-set floor.
+    if (width != (this._target.Cpu386OrLater ? 4 : 2))
+      return routine;
+
+    args[2] = new IrConstantInt(IrType.I32, size.Value / width);
+    return routine with { Label = fill ? "rt_memset_units" : "rt_memcpy_units" };
+  }
+
+  private static bool IsDirectMemoryObject(IrValue value)
+    => value is IrAlloca or IrGlobalVariable && !value.Type.IsFarPointer;
+
+  private bool CanStreamZeroMemset(IReadOnlyList<IrValue> args)
+    => this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false, HasSse: true,
+         TargetFamily: MachineTargetFamily.X86_16 }
+      && this._cost?.NonTemporalStoreThresholdBytes is { } threshold
+      && args is [var pointer, IrConstantInt { Type: { IsInteger: true, Bits: 8 }, Value: 0 },
+        IrConstantInt { Value: var bytes }, IrConstantInt { Type: { IsInteger: true, Bits: 1 }, Value: 0 }]
+      && bytes >= threshold && bytes <= ushort.MaxValue
+      && new IrPointerIdentityAnalysis().ContainsOwnedIntegerRange(pointer, 0, bytes);
+
   private bool SelectRuntimeCall(IrCall call, IrFunction callee, RuntimeAbi.Routine routine) {
     // an x87 answer arrives on the stack rather than in a named register, so it needs no Result
     if (!call.Type.IsVoid && routine.Result is null
@@ -4032,6 +4330,19 @@ public sealed partial class InstructionSelector {
     var args = call.Args.ToList();
     if (args.Count != routine.Args.Length)
       return this.Decline($"call: {callee.Name} arity disagrees with the runtime ABI table");
+
+    // O0214: the source layout excludes dynamic string handles, and the exact extent fits CX.
+    // Keep the portable call and scalarization unchanged; only the DOS staging counts words.
+    if (this._target.Optimize && callee.Name == "rt_mem_compare" && call.IsWholeUdtWordCompareCandidate
+        && args[2] is IrConstantInt { Value: > 0 and <= ushort.MaxValue } size && (size.Value & 1) == 0) {
+      routine = RuntimeAbi.WordMemoryCompare;
+      args[2] = new IrConstantInt(IrType.I32, size.Value / 2);
+    }
+
+    if (routine.Label == "rt_memset" && this.CanStreamZeroMemset(args))
+      routine = routine with { Label = "rt_memset_stream" };
+    else
+      routine = this.SpecializeMemoryRoutine(routine, args);
 
     // PRINT #n: route the console routines at the file first. The select destroys the caller-saved
     // file, so it goes BEFORE the remaining arguments are moved into place
@@ -4093,6 +4404,17 @@ public sealed partial class InstructionSelector {
           break;
         }
         case RuntimeAbi.ArgKind.NearPointer: {
+          if (IsPackedSelectRoutine(callee.Name) && this.FixedPackedSelectAddress(arg) is { } fixedAddress) {
+            var dest = new MOperand.Register(MReg.Physical_(slot.Register, MRegSize.Word));
+            if (fixedAddress is MOperand.StackSlot)
+              this._current.Instructions.Add(new MInstr(MOpcode.Lea, [dest, fixedAddress],
+                new MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+                  ReadsMemory: false, WritesMemory: false), condition: null, clobbers: stagedRegisters[i]));
+            else
+              this._current.Instructions.Add(new MInstr(MOpcode.Mov, [dest, fixedAddress],
+                MovEffect(dest, fixedAddress), condition: null, clobbers: stagedRegisters[i]));
+            break;
+          }
           if (arg.Type.IsFarPointer || PointerSegmentOf(arg) is not (Reg.DS or Reg.SS)
               || !this.TryRuntimePointer(arg, callee.Name, out var nearSource, out _))
             return this.Decline($"call: {callee.Name} wants a near address, got {arg.GetType().Name}");
@@ -4291,6 +4613,25 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
+  private static bool IsPackedSelectRoutine(string name)
+    => name.StartsWith("rt_packed16_select_", StringComparison.Ordinal);
+
+  // The vectorizer proves these byte offsets and their roots before creating the call.
+  // A frame array grows upward from its last slot, just as in SelectAlloca.
+  private MOperand? FixedPackedSelectAddress(IrValue value) {
+    var displacement = 0;
+    if (value is IrGep { ElementType: null, ByteOffset: IrConstantInt { Value: >= 0 and <= ushort.MaxValue } offset } gep) {
+      displacement = (int)offset.Value;
+      value = gep.BasePtr;
+    }
+    return value switch {
+      IrGlobalVariable global when IsAddressableGlobal(global) => new MOperand.DataOffset(global.Name, displacement),
+      IrAlloca alloca when this._slots.TryGetValue(alloca, out var slot)
+        => new MOperand.StackSlot(slot + Math.Max(1, alloca.Count) - 1, MRegSize.Word, displacement),
+      _ => null,
+    };
+  }
+
   private static Reg? PointerSegmentOf(IrValue value) => value switch {
     IrGlobalVariable => Reg.DS,
     IrAlloca => Reg.SS,
@@ -4373,6 +4714,8 @@ public sealed partial class InstructionSelector {
       var lowByte = new MOperand.Register(dest with { Size = MRegSize.Byte });
       var zero = new MOperand.Immediate(0);
       var source = new MOperand.DataCell("rt_scratch", 0, MRegSize.Byte);
+      if (this.TryEmitByteExtension(word, source, signed: false))
+        return true;
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
       return true;
@@ -4615,8 +4958,10 @@ public sealed partial class InstructionSelector {
       var word = new MOperand.Register(MReg.Virtual(id, MRegSize.Word));
       var lowByte = new MOperand.Register(MReg.Virtual(id, MRegSize.Byte));
       var zero = new MOperand.Immediate(0);
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, narrow], MovEffect(lowByte, narrow)));
+      if (!this.TryEmitByteExtension(word, narrow, signed: false)) {
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, narrow], MovEffect(lowByte, narrow)));
+      }
       operand = word;
       return true;
     }
@@ -5222,11 +5567,13 @@ public sealed partial class InstructionSelector {
       var word = new MOperand.Register(MReg.Virtual(id, MRegSize.Word));
       var lowByte = new MOperand.Register(MReg.Virtual(id, MRegSize.Byte));
       var zero = new MOperand.Immediate(0);
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
-      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
-      if (from.Signed) {
-        this.Add(MOpcode.Xor, word, new MOperand.Immediate(0x80));
-        this.Add(MOpcode.Sub, word, new MOperand.Immediate(0x80));
+      if (!this.TryEmitByteExtension(word, source, from.Signed)) {
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
+        if (from.Signed) {
+          this.Add(MOpcode.Xor, word, new MOperand.Immediate(0x80));
+          this.Add(MOpcode.Sub, word, new MOperand.Immediate(0x80));
+        }
       }
       var byteSlot = this._function.StackSlots.Count;
       this._function.StackSlots.Add(2);
@@ -5510,6 +5857,14 @@ public sealed partial class InstructionSelector {
   private static readonly Reg[] _callClobbers = [Reg.AX, Reg.BX, Reg.CX, Reg.DX, Reg.SI, Reg.DI];
 
   private bool SelectRet(IrRet ret, MBlock block) {
+    if (this._returnsCondition) {
+      if (ret.Parent is not { } parent || ReturnedConditionPlan.ReturnCompare(parent) is not { } cmp
+          || this.EmitCompareForFlags(cmp, cmp.Pred, allowMirror: false) is null)
+        return this.Decline("return: planned comparison could not be emitted");
+      this._current.Instructions.Add(new MInstr(MOpcode.Ret, [],
+        new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false)));
+      return true;
+    }
     // A DELEGATE result: the value is the ADDRESS of the closure the body assembled, and the ABI wants
     // its four words - the far code pointer in AX:DX, the far environment pointer in BX:CX, which is
     // where the direct emitter's epilogue puts them. Naming the cell rather than walking a pointer
@@ -5855,7 +6210,8 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private static string? SegmentCellOf(IrType type) => type.IsFarPointer ? "rt_arrseg" : null;
   private static bool IsAddressableGlobal(IrGlobalVariable global)
-    => global.Name.StartsWith("g.", System.StringComparison.Ordinal)
+    => DosIrLink.IsImportedCell(global)
+       || global.Name.StartsWith("g.", System.StringComparison.Ordinal)
        || global.Name.StartsWith("static.", System.StringComparison.Ordinal)
        || global.Name.StartsWith("rt_", System.StringComparison.Ordinal)
        // the IR's own DATA pool and read cursor, emitted beside the direct emitter's pair rather
@@ -5890,6 +6246,17 @@ public sealed partial class InstructionSelector {
     MOperand.StackSlot s => s with { Disp = s.Disp + delta },
     _ => cell,
   };
+
+  /// <summary>O0091: define the complete widened value without reading its previous contents.
+  /// Only the byte source is read; an immediate has no MOVZX/MOVSX encoding.</summary>
+  private bool TryEmitByteExtension(MOperand.Register destination, MOperand source, bool signed) {
+    if (!this.PrefersIndependentByteExtension || source is not MOperand.Register { Reg.Size: MRegSize.Byte }
+        && !source.IsMemoryAccess())
+      return false;
+    this._current.Instructions.Add(new MInstr(signed ? MOpcode.Movsx : MOpcode.Movzx,
+      [destination, source], MovEffect(destination, source)));
+    return true;
+  }
 
   private static MInstrEffect MovEffect(MOperand.Register dest, MOperand src)
     => new(WrittenRegs: [0], ReadRegs: src is MOperand.Register ? [1] : [],

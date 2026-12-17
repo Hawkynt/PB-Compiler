@@ -66,11 +66,12 @@ public sealed class BackendDynamicArrayAliasTests {
   }
 
   /// <summary>Runs the program, insisting the back end really took the module body.</summary>
-  private static string Run(string source) {
-    var routed = new CodeGenerator(Bind(source)) { Optimize = true};
+  private static string Run(string source, bool optimize = true) {
+    var routed = new CodeGenerator(Bind(source)) { Optimize = optimize };
     var routedImage = routed.EmitExecutable();
     Assert.That(routed.Errors, Is.Empty, string.Join("; ", routed.Errors));
-    Assert.That(routed.BackendRoutedNames, Does.Contain("main"), "the back end did not take the module body");
+    if (optimize)
+      Assert.That(routed.BackendRoutedNames, Does.Contain("main"), "the back end did not take the module body");
 
     try {
       return Cpu8086.Run(routedImage).Output;
@@ -97,6 +98,27 @@ public sealed class BackendDynamicArrayAliasTests {
     var routed = Run(_twoArraySlices);
 
     Assert.That(Values(routed), Is.EqualTo("10 20 30 60 70 80"));
+  }
+
+  [Test]
+  public void Run_GivenPreservedAndIndependentArrays_ThenBothOptimizationModesAgree() {
+    const string source = """
+      DIM a() AS INTEGER, b() AS INTEGER
+      REDIM a(0 TO 2)
+      REDIM b(0 TO 2)
+      a(0) = 7
+      b(0) = 9
+      REDIM PRESERVE a(0 TO 3)
+      a(3) = 4
+      PRINT a(0); b(0); a(3); a(1)
+      """;
+
+    var baseline = Run(source, optimize: false);
+    var optimized = Run(source);
+    Assert.Multiple(() => {
+      Assert.That(Values(baseline), Is.EqualTo("7 9 4 0"));
+      Assert.That(optimized, Is.EqualTo(baseline));
+    });
   }
 
   /// <summary>

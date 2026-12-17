@@ -1,0 +1,4 @@
+# O0179: both direct optimizer modes must match the genuine oracle, in every
+# dialect battery.
+modes: off on
+batteries: all

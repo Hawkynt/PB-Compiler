@@ -38,6 +38,21 @@ public static class MemoryRoutineSpecialization {
     return specialized;
   }
 
+  /// <summary>
+  /// Give late-created or newly exposed aggregate regions first refusal: eliminating storage
+  /// entirely is preferable to spending the target's scalar store budget on it.
+  /// </summary>
+  internal static void RunLate(IrFunction fn, TargetCost cost) {
+    if (fn.HasErrorHandler || fn.HasInlineAsm)
+      return;
+
+    if (ScalarReplaceAggregates.Run(fn) > 0) {
+      Mem2Reg.Run(fn);
+      Dce.Run(fn);
+    }
+    Run(fn, cost);
+  }
+
   private static bool TryMemcpy(IrCall call, TargetCost cost) {
     if (call.Callee is not IrFunction { Name: _MEMCPY } || call.ArgCount != 4)
       return false;

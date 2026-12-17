@@ -34,7 +34,11 @@ public sealed class IrAlignmentAnalysis {
     if (!value.Type.IsPointer)
       return 1;
 
-    var alignment = StructuralAlignment(value, new HashSet<IrValue>(ReferenceEqualityComparer.Instance));
+    return this.MinimumAt(value, block, new HashSet<IrValue>(ReferenceEqualityComparer.Instance), 32);
+  }
+
+  private ulong MinimumAt(IrValue value, IrBasicBlock block, HashSet<IrValue> active, int depth) {
+    var alignment = this.StructuralAlignment(value, active, depth);
     if (this._dominators is not { } dom)
       return alignment;
 
@@ -105,33 +109,44 @@ public sealed class IrAlignmentAnalysis {
     return !candidate.IsZero;
   }
 
-  private static ulong StructuralAlignment(IrValue value, HashSet<IrValue> active) {
-    if (!active.Add(value))
+  private ulong StructuralAlignment(IrValue value, HashSet<IrValue> active, int depth) {
+    if (depth <= 0 || !active.Add(value))
       return 1;
 
     try {
       switch (value) {
         case IrCast { Op: IrCastOp.BitCast } cast when cast.Type.IsPointer && cast.Value.Type.IsPointer:
-          return StructuralAlignment(cast.Value, active);
+          return this.StructuralAlignment(cast.Value, active, depth - 1);
 
         case IrGep gep when TryRoundedUpAlignment(gep, out var rounded):
           return rounded;
 
         case IrGep { ByteOffset: IrConstantInt offset } gep:
-          var baseAlignment = StructuralAlignment(gep.BasePtr, active);
+          var baseAlignment = this.StructuralAlignment(gep.BasePtr, active, depth - 1);
           if (offset.IsZero)
             return baseAlignment;
           return Math.Min(baseAlignment, PowerOfTwoDivisor(offset.ZeroExtended));
 
         case IrSelect select when select.Type.IsPointer:
           return Math.Min(
-            StructuralAlignment(select.IfTrue, active),
-            StructuralAlignment(select.IfFalse, active));
+            this.StructuralAlignment(select.IfTrue, active, depth - 1),
+            this.StructuralAlignment(select.IfFalse, active, depth - 1));
 
         case IrPhi phi when phi.Type.IsPointer && phi.Operands.Count > 0:
           var alignment = ulong.MaxValue;
-          foreach (var incoming in phi.Operands)
-            alignment = Math.Min(alignment, StructuralAlignment(incoming, active));
+          // An incoming pointer is evaluated on its own predecessor, not at the join.
+          // The weakest edge (including the original loop entry) bounds the result.
+          for (var i = 0; i < phi.Operands.Count; ++i) {
+            var incoming = phi.Operands[i];
+            if (ReferenceEquals(incoming, phi))
+              continue;
+            var incomingAlignment = i < phi.IncomingBlocks.Count
+              ? this.MinimumAt(incoming, phi.IncomingBlocks[i], active, depth - 1)
+              : 1UL;
+            alignment = Math.Min(alignment, incomingAlignment);
+            if (alignment == 1)
+              break;
+          }
           return alignment == ulong.MaxValue ? 1 : alignment;
 
         default:
@@ -174,6 +189,11 @@ public sealed class IrAlignmentAnalysis {
     alignment = mask + 1;
     return true;
   }
+
+  internal static bool? DecideWithMinimum(IrCmp comparison, Func<IrValue, ulong> minimum)
+    => TryAlignmentTest(comparison, out var test) && minimum(test.Pointer) >= test.Alignment
+      ? test.IsZero
+      : null;
 
   private static bool TryAlignmentTest(IrCmp comparison, out AlignmentTest test) {
     test = default;

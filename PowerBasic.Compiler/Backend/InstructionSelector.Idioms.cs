@@ -84,6 +84,9 @@ public sealed partial class InstructionSelector {
     foreach (var block in function.Blocks) {
       foreach (var instr in block.Instructions) {
         switch (instr) {
+          case IrStore { IsPackedPrivateWrite: true } store:
+            this.CollectPackedStore(store);
+            break;
           case IrSelect select when MinMaxForm(select) is var (cmp, pred, swap):
             this._canonicalPredicate[cmp] = pred;
             if (swap)
@@ -149,16 +152,31 @@ public sealed partial class InstructionSelector {
   /// stood. PB's -1/0 truth value then never exists: <c>IF a(i) &gt; m THEN m = a(i)</c> is CMP, MOV,
   /// Jcc, MOV instead of CMP, MOV -1, Jcc, XOR, TEST, Jcc, MOV.
   /// </summary>
-  private static IrCmp? FlagSelectCompare(IrSelect select) {
-    if (select.Type is not { IsInteger: true, Bits: 16 }
-        || select.Condition is not IrCmp { Users.Count: 1 } compare
-        || !ReferenceEquals(compare.Parent, select.Parent)
-        || compare.Lhs.Type is not { IsInteger: true, Bits: 16 }
-        || MapPredicate(compare.Pred) is null)
+  private IrCmp? FlagSelectCompare(IrSelect select) {
+    if (select.Condition is not IrCmp { Users.Count: 1 } compare
+        || !ReferenceEquals(compare.Parent, select.Parent))
       return null;
+    if (select.Type.IsIeeeFloat) {
+      if (!this._target.Cpu686OrLater || !this._target.HardwareX87 || this._target.OptimizeSize
+          || this._cost?.PreferBranchless(4, sideEffectFree: true) != true
+          || compare.Pred is not (IrCmpPred.Foge or IrCmpPred.Fole or IrCmpPred.Fogt or IrCmpPred.Folt)
+          || !HasMinMaxArms(select, compare))
+        return null;
+    } else {
+      if (!select.Type.IsInteger || !compare.Lhs.Type.IsInteger
+          || compare.Lhs.Type.Bits != select.Type.Bits || MapPredicate(compare.Pred) is null)
+        return null;
+      if (select.Type.Bits != 16
+          && (select.Type.Bits != 32 || !this.UsesNativeDwordRegisters
+              || !this.CanSelectBranchlessMinMax(select, compare)))
+        return null;
+    }
     var between = select.Parent!.Instructions
       .SkipWhile(instruction => !ReferenceEquals(instruction, compare)).Skip(1)
       .TakeWhile(instruction => !ReferenceEquals(instruction, select));
+    // Moving an x87 comparison across another floating operation can reorder observable exceptions.
+    if (select.Type.IsIeeeFloat)
+      return between.Any() ? null : compare;
     return between.All(instruction => instruction is IrBinary or IrCast or IrCmp or IrGep or IrSelect) ? compare : null;
   }
 
@@ -188,6 +206,86 @@ public sealed partial class InstructionSelector {
     if (OrEqual(effective) is not { } pred)
       return null;
     return !swap && pred == cmp.Pred ? null : (cmp, pred, swap);
+  }
+
+  private bool CanSelectBranchlessMinMax(IrSelect select, IrCmp compare)
+    => this._target.Optimize && !this._target.OptimizeSize
+       && this._cost?.PreferBranchless(2, sideEffectFree: true) == true
+       && IsCanonicalMinMax(select, compare);
+
+  private static bool IsCanonicalMinMax(IrSelect select, IrCmp compare)
+    => OrEqual(compare.Pred) is not null && HasMinMaxArms(select, compare);
+
+  private static bool HasMinMaxArms(IrSelect select, IrCmp compare)
+    => (SameValue(compare.Lhs, select.IfTrue) && SameValue(compare.Rhs, select.IfFalse))
+       || (SameValue(compare.Rhs, select.IfTrue) && SameValue(compare.Lhs, select.IfFalse));
+
+  /// <summary>
+  /// Both arms already exist as SSA values. Use the same canonical comparison as the branching
+  /// path, with a conditional move on P6 or a carry mask made from unsigned order on earlier CPUs.
+  /// </summary>
+  private bool SelectBranchlessMinMax(IrSelect select, IrCmp compare, MOperand left, MOperand right) {
+    var dest = new MOperand.Register(this.FreshVreg(select.Type));
+    this._vregs[select] = dest.Reg;
+    if (this._target.Cpu686OrLater) {
+      // CMOV has no immediate source. Materialize before CMP; its destination is both read and written.
+      if (left is not MOperand.Register) {
+        var held = new MOperand.Register(this.FreshVreg(select.Type));
+        this.Add(MOpcode.Mov, held, left);
+        left = held;
+      }
+      this.EmitCompare(left, right);
+      var cc = MapPredicate(this.PredicateOf(compare))!.Value;
+      this.Add(MOpcode.Mov, dest, right);
+      this._current.Instructions.Add(new MInstr(MOpcode.Cmovcc, [dest, left],
+        new MInstrEffect([0], RegReadIndices(dest, left), ReadsFlags: true, WritesFlags: false,
+          ReadsMemory: left.IsMemoryAccess(), WritesMemory: false), cc));
+      return true;
+    }
+
+    // Flip the sign bit on both inputs for signed order. This maps the entire signed range
+    // monotonically to unsigned order, including MININT, without depending on subtraction overflow.
+    var pred = this.PredicateOf(compare);
+    var mask = new MOperand.Register(this.FreshVreg(select.Type));
+    var other = new MOperand.Register(this.FreshVreg(select.Type));
+    this.Add(MOpcode.Mov, mask, left);
+    this.Add(MOpcode.Mov, other, right);
+    if (pred is IrCmpPred.Sge or IrCmpPred.Sle) {
+      var signBit = new MOperand.Immediate(select.Type.Bits == 32 ? int.MinValue : short.MinValue);
+      this.Add(MOpcode.Xor, mask, signBit);
+      this.Add(MOpcode.Xor, other, signBit);
+    }
+    // Carry means left wins for MIN; reverse the comparison for MAX. Equal values are identical.
+    if (pred is IrCmpPred.Sge or IrCmpPred.Uge)
+      this.EmitCompare(other, mask);
+    else
+      this.EmitCompare(mask, other);
+    this._current.Instructions.Add(new MInstr(MOpcode.Sbb, [mask, mask],
+      new MInstrEffect([0], [0, 1], ReadsFlags: true, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false)));
+
+    // right XOR ((left XOR right) AND mask).
+    this.Add(MOpcode.Mov, dest, left);
+    this.Add(MOpcode.Xor, dest, right);
+    this.Add(MOpcode.And, dest, mask);
+    this.Add(MOpcode.Xor, dest, right);
+    return true;
+  }
+
+  /// <summary>Reuse a native LONG register, or assemble an existing word pair in a private frame cell.</summary>
+  private bool TryMinMaxDword(IrValue value, out MOperand operand) {
+    if (this.TryNativeDwordOperand(value, out operand))
+      return true;
+    if (!this.TryOperandPair(value, out var low, out var high))
+      return false;
+    var slot = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(4);
+    this.StoreWord(new MOperand.StackSlot(slot, MRegSize.Word), low);
+    this.StoreWord(new MOperand.StackSlot(slot, MRegSize.Word, 2), high);
+    var dest = new MOperand.Register(this.FreshVreg(value.Type));
+    this.Add(MOpcode.Mov, dest, new MOperand.StackSlot(slot, MRegSize.Dword));
+    operand = dest;
+    return true;
   }
 
   /// <summary>Whether this select's arms are read the other way round (see <see cref="MinMaxForm"/>).</summary>

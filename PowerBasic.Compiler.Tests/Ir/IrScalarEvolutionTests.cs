@@ -93,6 +93,45 @@ public sealed class IrScalarEvolutionTests {
     });
   }
 
+  [TestCase(100, true)]
+  [TestCase(short.MaxValue, false)]
+  public void Analyze_GivenRuntimeStart_ThenRequiresProofOfTheFinalIncrement(int bound, bool proven) {
+    var start = new IrArgument(IrType.I16, 0, "start");
+    var function = new IrFunction("symbolicStart", IrType.Void, [start]);
+    var entry = function.AddBlock(new IrBasicBlock("entry"));
+    var header = function.AddBlock(new IrBasicBlock("header"));
+    var body = function.AddBlock(new IrBasicBlock("body"));
+    var exit = function.AddBlock(new IrBasicBlock("exit"));
+    entry.Append(new IrBr(header));
+
+    var counter = header.AppendPhi(new IrPhi(IrType.I16));
+    counter.AddIncoming(start, entry);
+    var test = header.Append(new IrCmp(IrCmpPred.Sle, counter, new IrConstantInt(IrType.I16, bound)));
+    header.Append(new IrCondBr(test, body, exit));
+    var next = body.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 3)));
+    body.Append(new IrBr(header));
+    counter.AddIncoming(next, body);
+    exit.Append(new IrRet());
+
+    var analyses = new IrAnalysisManager(function);
+    var loop = analyses.Get(IrAnalyses.Loops).Loops.Single();
+    var evolution = analyses.Get(IrAnalyses.ScalarEvolution);
+    var result = evolution.TripCountFor(loop, analyses.Get(IrAnalyses.Facts));
+    Assert.That(evolution.ExactTripCount(loop), Is.Null);
+    if (!proven) {
+      Assert.That(result, Is.Null);
+      return;
+    }
+    Assert.That(result, Is.InstanceOf<IrTripCount.Symbolic>());
+    var expression = (IrTripCount.Symbolic)result!;
+    Assert.Multiple(() => {
+      Assert.That(expression.Start, Is.SameAs(start));
+      Assert.That(expression.Evaluate(91, bound, 3), Is.EqualTo(4));
+      Assert.That(expression.Evaluate(101, bound, 3), Is.EqualTo(0));
+      Assert.That(expression.Evaluate(short.MinValue, bound, 3), Is.EqualTo(10957));
+    });
+  }
+
   private static IrFunction BuildLoop(
       string name, long start, long step, IrCmpPred predicate, long limit, bool continueOnTrue) {
     var function = new IrFunction(name, IrType.Void);

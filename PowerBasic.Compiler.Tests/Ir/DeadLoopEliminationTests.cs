@@ -94,6 +94,24 @@ public sealed class DeadLoopEliminationTests {
   /// <summary>
   /// Source-empty loops may be intentional delays even under SPEED.
   /// </summary>
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Series_WhenOptimizing_ThenOnlySpeedRemovesItsLoop(bool forSpeed) {
+    var main = Optimized("""
+      DIM i AS INTEGER
+      DIM t AS INTEGER
+      t = 0
+      FOR i = 1 TO 100
+        t = t + i
+      NEXT i
+      PRINT t; i
+      END
+      """, forSpeed);
+
+    Assert.That(HasLoop(main), Is.EqualTo(!forSpeed), IrPrinter.Print(main));
+    Assert.That(IrVerifier.Verify(main), Is.Empty);
+  }
+
   [Test]
   public void DelayLoop_WhenOptimizingForSpeed_ThenItKeepsTheWait() {
     Assert.That(HasLoop(Optimized(_DELAY_LOOP, forSpeed: true)), Is.True);

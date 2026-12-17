@@ -57,13 +57,18 @@ public static class LoopVersioning {
   private sealed record LoopTest(IrPhi Counter, IrValue Limit, IrValue? Step, Direction Direction);
 
   /// <summary>Versions at most one loop; the pass manager reaches further loops on its next sweep.</summary>
-  public static int Run(IrFunction fn) {
+  public static int Run(IrFunction fn) => Run(fn, 0);
+
+  internal static int Run(IrFunction fn, int packedVectorBytes) {
     ArgumentNullException.ThrowIfNull(fn);
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return 0;
 
     foreach (var header in fn.Blocks.ToList())
-      if (Match(fn, header) is { } loop && Version(fn, loop))
+      if (Match(fn, header) is { } loop
+          && !(loop.BoundsChecks.Count == 0 && loop.OverflowChecks.Count == 0
+            && PackedLoopVectorization.CanVersion(fn, header, packedVectorBytes))
+          && Version(fn, loop))
         return 1;
     return 0;
   }
@@ -841,12 +846,20 @@ public static class LoopVersioning {
       for (var j = i + 1; j < plan.Roots.Count; ++j) {
         var left = ranges[plan.Roots[i].Root];
         var right = ranges[plan.Roots[j].Root];
-        var leftBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, left.End, right.Start), anchor);
-        var rightBefore = loop.Preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, right.End, left.Start), anchor);
-        var disjoint = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);
-        var valid = loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, left.Valid, right.Valid), anchor);
-        conditions.Add(loop.Preheader.InsertBefore(new IrBinary(IrBinaryOp.And, valid, disjoint), anchor));
+        conditions.Add(BuildDisjointRangeGuard(loop.Preheader, anchor, left, right));
       }
+  }
+
+  /// <summary>Two valid ranges must not overlap (O0306/O0152); native word ends may be inclusive.</summary>
+  internal static IrValue BuildDisjointRangeGuard(IrBasicBlock block, IrInstruction anchor,
+      (IrValue Start, IrValue End, IrValue Valid) left,
+      (IrValue Start, IrValue End, IrValue Valid) right, bool inclusiveWordEnd = false) {
+    var predicate = inclusiveWordEnd ? IrCmpPred.Ult : left.Start.Type.IsUnsigned ? IrCmpPred.Ule : IrCmpPred.Sle;
+    var leftBefore = block.InsertBefore(new IrCmp(predicate, left.End, right.Start), anchor);
+    var rightBefore = block.InsertBefore(new IrCmp(predicate, right.End, left.Start), anchor);
+    var disjoint = block.InsertBefore(new IrBinary(IrBinaryOp.Or, leftBefore, rightBefore), anchor);
+    var valid = block.InsertBefore(new IrBinary(IrBinaryOp.And, left.Valid, right.Valid), anchor);
+    return block.InsertBefore(new IrBinary(IrBinaryOp.And, valid, disjoint), anchor);
   }
 
   private static (IrValue Start, IrValue End, IrValue Valid) BuildMemoryRange(

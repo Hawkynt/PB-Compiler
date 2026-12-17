@@ -3,6 +3,7 @@ using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
+using PowerBasic.Compiler.Runtime;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.Exec;
@@ -661,6 +662,135 @@ public sealed class BackendRuntimeCallTests {
     Assert.That(physicalDestinations, Does.Contain(Reg.DI));
     Assert.That(physicalDestinations, Does.Contain(Reg.BX));
     Assert.That(physicalDestinations, Does.Contain(Reg.CX));
+  }
+
+  [TestCase("A AS INTEGER", true, "rt_memcmp_words")]
+  [TestCase("A AS INTEGER", false, "rt_memcmp")]
+  [TestCase("A AS BYTE", true, "rt_memcmp")]
+  [TestCase("A AS STRING", true, "rt_memcmp")]
+  [TestCase("A AS STRING * 4", true, "rt_memcmp_words")]
+  public void Select_GivenRecordLayoutAndOptimization_ThenUsesTheEligibleCompareKernel(
+      string field, bool optimize, string expected) {
+    var module = IrLowering.TryLowerModule(Bind($"""
+      TYPE RecordValue
+        {field}
+      END TYPE
+      DIM a AS RecordValue, b AS RecordValue
+      PRINT a = b
+      PRINT a <> b
+      END
+      """));
+    Assert.That(module, Is.Not.Null);
+    var main = module!.Functions.Single(fn => fn.Name == "main");
+    var selected = InstructionSelector.TrySelect(main, out var reason, new SelectionTarget(Optimize: optimize));
+    Assert.That(selected, Is.Not.Null, reason);
+    var compares = selected!.AllInstructions.Where(i => i.Opcode == MOpcode.Call)
+      .Select(i => ((MOperand.LabelRef)i.Operands[0]).Name)
+      .Where(name => name is "rt_memcmp" or "rt_memcmp_words");
+    Assert.That(compares, Is.EqualTo(new[] { expected, expected }));
+  }
+
+  [Test]
+  public void Select_GivenNestedHandleArray_ThenKeepsTheByteKernel() {
+    var module = IrLowering.TryLowerModule(Bind("""
+      TYPE Inner
+        Text AS STRING
+      END TYPE
+      TYPE Outer
+        Items(1 TO 2) AS Inner
+      END TYPE
+      DIM a AS Outer, b AS Outer
+      PRINT a = b
+      END
+      """));
+    Assert.That(module, Is.Not.Null);
+    var selected = InstructionSelector.TrySelect(module!.Functions.Single(fn => fn.Name == "main"),
+      out var reason, new SelectionTarget(Optimize: true));
+    Assert.That(selected, Is.Not.Null, reason);
+    Assert.That(selected!.AllInstructions, Has.Some.Matches<MInstr>(i => i.Opcode == MOpcode.Call
+      && i.Operands is [MOperand.LabelRef { Name: "rt_memcmp" }]));
+  }
+
+  [TestCase(0, 0x0002, 0xFF01, 0x1234, 0x1234, 0)]
+  [TestCase(1, 0x1234, 0x1234, 0x0000, 0xFFFF, 0)]
+  [TestCase(2, 0x1234, 0x1234, 0x5678, 0x5678, 0)]
+  [TestCase(2, 0x0002, 0xFF01, 0x5678, 0x5678, 1)]
+  [TestCase(2, 0xFF01, 0x0002, 0x5678, 0x5678, -1)]
+  [TestCase(2, 0x1234, 0x1234, 0x5678, 0x5778, -1)]
+  public void Runtime_GivenWordCountAndSegmentedRecords_ThenPreservesByteOrderAndSegments(
+      int count, int leftFirst, int rightFirst, int leftLast, int rightLast, int expected) {
+    var asm = new Assembler();
+    asm.Db(new byte[0x100]); // COM load address: label offsets include the PSP.
+    var fail = asm.DefineLabel();
+    asm.Mov(Reg.AX, Reg.CS);
+    asm.Mov(Reg.DS, Reg.AX);
+    asm.Add(Reg.AX, 3);
+    asm.Mov(Reg.ES, Reg.AX);
+    // Address the two labels through different segments, neither the original DS nor ES.
+    asm.Mov(Reg.DX, Reg.CS);
+    asm.Inc(Reg.DX);
+    asm.Mov(Reg.BX, Reg.DX);
+    asm.Inc(Reg.BX);
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("left")));
+    asm.Sub(Reg.SI, 16);
+    asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("right")));
+    asm.Sub(Reg.DI, 32);
+    asm.Mov(Reg.CX, (Imm)count);
+    asm.Call(asm.Lbl("rt_memcmp_words"));
+    asm.Cmp(Reg.AX, (Imm)expected);
+    asm.Jne(fail);
+    asm.Mov(Reg.AX, Reg.DS);
+    asm.Mov(Reg.DX, Reg.CS);
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Jne(fail);
+    asm.Mov(Reg.AX, Reg.ES);
+    asm.Add(Reg.DX, 3);
+    asm.Cmp(Reg.AX, Reg.DX);
+    asm.Jne(fail);
+    asm.Mov(Reg.AX, 0x4C00);
+    asm.Int(0x21);
+    asm.MarkLabel(fail);
+    asm.Mov(Reg.AX, 0x4C01);
+    asm.Int(0x21);
+
+    asm.MarkLabel("left");
+    asm.Db((byte)leftFirst, (byte)(leftFirst >> 8), (byte)leftLast, (byte)(leftLast >> 8), 0xAA);
+    asm.MarkLabel("right");
+    asm.Db((byte)rightFirst, (byte)(rightFirst >> 8), (byte)rightLast, (byte)(rightLast >> 8), 0xBB);
+    new DosRuntime().EmitProcedures(asm, filter: name => name == "memory");
+
+    Assert.That(Cpu8086.Run(asm.ToArray()[0x100..]).ExitCode, Is.Zero);
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenEvenRecords_WhenFirstOrLastByteDiffers_ThenEqualityAndInequalityAgree(bool optimize) {
+    var (generator, output) = Execute("""
+      TYPE FourBytes
+        A AS BYTE
+        B AS BYTE
+        C AS BYTE
+        D AS BYTE
+      END TYPE
+      DIM leftValue AS FourBytes, rightValue AS FourBytes
+      leftValue.A = 2
+      rightValue.A = 2
+      PRINT leftValue = rightValue
+      rightValue.A = 1
+      rightValue.B = 255
+      PRINT leftValue = rightValue
+      PRINT leftValue <> rightValue
+      rightValue.A = 2
+      rightValue.B = 0
+      rightValue.D = 255
+      PRINT leftValue = rightValue
+      PRINT leftValue <> rightValue
+      rightValue.D = 0
+      PRINT leftValue <> rightValue
+      END
+      """, optimize);
+    Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(output.Trim().Replace("\r\n", "|").Replace(" ", ""), Is.EqualTo("-1|0|-1|0|-1|0"));
   }
 
   [TestCase(false)]

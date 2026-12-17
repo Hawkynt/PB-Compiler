@@ -156,7 +156,7 @@ public static class ColdCodeOutlining {
     return null;
   }
 
-  private static IrBasicBlock? EqualityColdSuccessor(IrCondBr branch) {
+  internal static IrBasicBlock? EqualityColdSuccessor(IrCondBr branch) {
     if (branch.Condition is not IrCmp { Pred: IrCmpPred.Eq or IrCmpPred.Ne } cmp)
       return null;
 

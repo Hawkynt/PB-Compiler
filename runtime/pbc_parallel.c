@@ -1,5 +1,5 @@
 /* ==========================================================================
- * pbc_parallel.c - opt-in hosted parallel-loop runtime for O0311/O0312.
+ * pbc_parallel.c - opt-in hosted parallel-loop runtime for O0311, O0312, O0315 and O0318.
  *
  * Build this file with OpenMP enabled and link it beside pbc_rt.c when code was
  * emitted with --parallel-loops, for example:
@@ -10,6 +10,11 @@
  * Without OpenMP the file still builds, but rt_parallel_should_run() always
  * selects the compiler-retained sequential version of the loop.
  * ========================================================================== */
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
 #include <stdarg.h>
 #include <stdint.h>
 
@@ -18,6 +23,24 @@
 #endif
 
 #define PBC_PARALLEL_MIN_TRIPS 1024
+
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+#define PBC_NUMA_MAX_PAGES 65536
+#define PBC_NUMA_QUERY_BATCH 128
+#endif
+
+typedef void (*pbc_parallel_body)(int64_t);
+
+static void pbc_parallel_run(int64_t first, int64_t step, int64_t trips, pbc_parallel_body body) {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
+  for (int64_t ordinal = 0; ordinal < trips; ++ordinal)
+    body(first + ordinal * step);
+}
 
 int32_t rt_parallel_should_run(int64_t trips) {
 #ifdef _OPENMP
@@ -30,18 +53,139 @@ int32_t rt_parallel_should_run(int64_t trips) {
 
 void rt_parallel_for(int64_t first, int64_t step, int64_t trips, ...) {
   va_list args;
-  void (*body)(int64_t);
-  int64_t ordinal;
+  pbc_parallel_body body;
 
   va_start(args, trips);
-  body = va_arg(args, void (*)(int64_t));
+  body = va_arg(args, pbc_parallel_body);
   va_end(args);
 
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static)
+  pbc_parallel_run(first, step, trips, body);
+}
+
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+/* One balanced contiguous slice per worker unless a resident page has a local worker.
+ * Start the local search at the balanced owner, so equally local workers share work. */
+static int pbc_numa_owner(int page, int pages, int node, const int *nodes, int workers) {
+  int preferred = (int)((int64_t)page * workers / pages);
+  if (node < 0)
+    return preferred;
+  for (int i = 0; i < workers; ++i) {
+    int worker = (int)(((int64_t)preferred + i) % workers);
+    if (nodes[worker] == node)
+      return worker;
+  }
+  return preferred;
+}
+
+static int64_t pbc_numa_start(int page, int64_t firstCount, int64_t perPage) {
+  return page == 0 ? 0 : firstCount + (page - 1) * perPage;
+}
+
+/* Query only: no memory is touched, migrated or initialized here. */
+static void pbc_numa_query(uintptr_t base, int64_t width, long pageSize, int pages,
+    int64_t firstCount, int64_t perPage, int *owners) {
+  for (int i = 0; i < pages; ++i)
+    owners[i] = -1;
+#if defined(SYS_move_pages)
+  for (int i = 0; i < pages; i += PBC_NUMA_QUERY_BATCH) {
+    void *addresses[PBC_NUMA_QUERY_BATCH];
+    int count = pages - i < PBC_NUMA_QUERY_BATCH ? pages - i : PBC_NUMA_QUERY_BATCH;
+    for (int j = 0; j < count; ++j) {
+      uintptr_t address = base + (uintptr_t)pbc_numa_start(i + j, firstCount, perPage) * (uintptr_t)width;
+      addresses[j] = (void *)(address - address % (uintptr_t)pageSize);
+    }
+    if (syscall(SYS_move_pages, 0, (unsigned long)count, addresses, NULL, owners + i, 0) < 0) {
+      for (int j = 0; j < count; ++j)
+        owners[i + j] = -1;
+      break;
+    }
+  }
+#else
+  (void)base; (void)width; (void)pageSize; (void)firstCount; (void)perPage;
 #endif
-  for (ordinal = 0; ordinal < trips; ++ordinal)
-    body(first + ordinal * step);
+}
+
+static int pbc_numa_node(void) {
+#if defined(SYS_getcpu)
+  unsigned int node;
+  if (syscall(SYS_getcpu, NULL, &node, NULL) == 0 && node <= INT32_MAX)
+    return (int)node;
+#endif
+  return -1;
+}
+
+static int pbc_numa_run(int64_t first, int64_t step, int64_t trips, void *array,
+    int64_t width, pbc_parallel_body body) {
+  if (!array || trips <= 0 || trips > INT32_MAX || width <= 0
+      || omp_get_proc_bind() == omp_proc_bind_false || omp_get_num_places() <= 1)
+    return 0;
+  uintptr_t base = (uintptr_t)array;
+  long pageSize = sysconf(_SC_PAGESIZE);
+  if (pageSize <= 0 || pageSize % width != 0 || base % (uint64_t)width != 0
+      || (uint64_t)trips > (UINTPTR_MAX - base) / (uint64_t)width)
+    return 0;
+
+  int64_t perPage = pageSize / width;
+  int64_t firstCount = (pageSize - (long)(base % (uintptr_t)pageSize)) / width;
+  if (trips <= firstCount)
+    return 0;
+  int64_t pages = 2 + (trips - firstCount - 1) / perPage;
+  int capacity = omp_get_max_threads();
+  if (pages > PBC_NUMA_MAX_PAGES || capacity <= 1 || (size_t)capacity > SIZE_MAX / sizeof(int))
+    return 0;
+
+  int *owners = malloc((size_t)pages * sizeof(int));
+  int *nodes = malloc((size_t)capacity * sizeof(int));
+  if (!owners || !nodes) {
+    free(owners);
+    free(nodes);
+    return 0;
+  }
+  pbc_numa_query(base, width, pageSize, (int)pages, firstCount, perPage, owners);
+
+#pragma omp parallel proc_bind(spread)
+  {
+    int worker = omp_get_thread_num();
+    int workers = omp_get_num_threads();
+    nodes[worker] = pbc_numa_node();
+#pragma omp barrier
+#pragma omp single
+    {
+      for (int page = 0; page < pages; ++page)
+        owners[page] = pbc_numa_owner(page, (int)pages, owners[page], nodes, workers);
+    }
+
+    for (int page = 0; page < pages; ++page) {
+      if (owners[page] != worker)
+        continue;
+      int64_t begin = pbc_numa_start(page, firstCount, perPage);
+      int64_t end = pbc_numa_start(page + 1, firstCount, perPage);
+      if (end > trips)
+        end = trips;
+      for (int64_t ordinal = begin; ordinal < end; ++ordinal)
+        body(first + ordinal * step);
+    }
+  }
+  free(nodes);
+  free(owners);
+  return 1;
+}
+#endif
+
+void rt_parallel_for_numa(int64_t first, int64_t step, int64_t trips, void *array, int64_t width, ...) {
+  va_list args;
+  va_start(args, width);
+  pbc_parallel_body body = va_arg(args, pbc_parallel_body);
+  va_end(args);
+
+#if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+  if (pbc_numa_run(first, step, trips, array, width, body))
+    return;
+#else
+  (void)array;
+  (void)width;
+#endif
+  pbc_parallel_run(first, step, trips, body);
 }
 
 /* The callback returns an input bit pattern, not a running total. OpenMP
@@ -82,3 +226,76 @@ PBC_DEFINE_REDUCTION(xor, ^)
 #undef PBC_REDUCTION
 #undef PBC_PRAGMA
 #undef PBC_PRAGMA_IMPL
+
+/* O0315: three chunks in flight, one stage per chunk. A sections barrier
+ * publishes the buffer before the next wave and prevents premature reuse. */
+#define PBC_PIPELINE_CHUNK 64
+#define PBC_PIPELINE_SLOTS 3
+
+void rt_parallel_pipeline(int64_t first, int64_t step, int64_t trips, ...) {
+  va_list args;
+  int64_t (*produce)(int64_t);
+  int64_t (*transform)(int64_t);
+  void (*consume)(int64_t, int64_t);
+  int64_t buffer[PBC_PIPELINE_SLOTS][PBC_PIPELINE_CHUNK];
+  int64_t chunks;
+
+  va_start(args, trips);
+  produce = va_arg(args, int64_t (*)(int64_t));
+  transform = va_arg(args, int64_t (*)(int64_t));
+  consume = va_arg(args, void (*)(int64_t, int64_t));
+  va_end(args);
+
+  if (trips <= 0)
+    return;
+  chunks = (trips - 1) / PBC_PIPELINE_CHUNK + 1;
+
+#ifdef _OPENMP
+#pragma omp parallel
+#endif
+  {
+    int64_t wave;
+    for (wave = 0; wave < chunks + 2; ++wave) {
+#ifdef _OPENMP
+#pragma omp sections
+#endif
+      {
+#ifdef _OPENMP
+#pragma omp section
+#endif
+        {
+          if (wave < chunks) {
+            int64_t start = wave * PBC_PIPELINE_CHUNK;
+            int64_t j;
+            for (j = 0; j < PBC_PIPELINE_CHUNK && j < trips - start; ++j)
+              buffer[wave % PBC_PIPELINE_SLOTS][j] = produce(first + (start + j) * step);
+          }
+        }
+#ifdef _OPENMP
+#pragma omp section
+#endif
+        {
+          if (wave >= 1 && wave - 1 < chunks) {
+            int64_t start = (wave - 1) * PBC_PIPELINE_CHUNK;
+            int64_t j;
+            int64_t *slot = buffer[(wave - 1) % PBC_PIPELINE_SLOTS];
+            for (j = 0; j < PBC_PIPELINE_CHUNK && j < trips - start; ++j)
+              slot[j] = transform(slot[j]);
+          }
+        }
+#ifdef _OPENMP
+#pragma omp section
+#endif
+        {
+          if (wave >= 2 && wave - 2 < chunks) {
+            int64_t start = (wave - 2) * PBC_PIPELINE_CHUNK;
+            int64_t j;
+            int64_t *slot = buffer[(wave - 2) % PBC_PIPELINE_SLOTS];
+            for (j = 0; j < PBC_PIPELINE_CHUNK && j < trips - start; ++j)
+              consume(first + (start + j) * step, slot[j]);
+          }
+        }
+      }
+    }
+  }
+}

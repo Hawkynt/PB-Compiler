@@ -34,11 +34,25 @@ public static class MachineScheduler {
       MachineCombiner.Run(function, target);
       SuperoptimizedPeepholes.Run(function);
     }
-    foreach (var block in function.Blocks)
-      ScheduleBlock(block);
+    var independent = target.Optimize && target.OptimizeSpeed && MachineOptimizationState.IsMarked(function);
+    var frameSlots = independent && HasBoundedFrame(function.StackSlots) ? function.StackSlots : null;
+    var wordCells = independent ? target.IndependentWordCells : null;
+    var cost = target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
+      ? target.Cost ?? TargetCost.For(target.CpuLevel, true, false)
+      : null;
+    var intervals = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater
+      ? LivenessAnalysis.Compute(function)
+      : null;
+    var offset = 0;
+    foreach (var block in function.Blocks) {
+      ScheduleBlock(block, frameSlots, wordCells, cost, intervals, offset);
+      offset += block.Instructions.Count;
+    }
   }
 
-  private static void ScheduleBlock(MBlock block) {
+  private static void ScheduleBlock(MBlock block, IReadOnlyList<int>? frameSlots,
+      IReadOnlyDictionary<string, int>? wordCells, TargetCost? cost,
+      IReadOnlyList<LivenessAnalysis.LiveInterval>? intervals, int offset) {
     var instrs = block.Instructions;
     var n = instrs.Count;
     while (n > 0 && instrs[n - 1].IsTerminator)
@@ -50,14 +64,48 @@ public static class MachineScheduler {
     for (var i = 0; i < n; ++i)
       keys[i] = RegisterKeys(instrs[i]);
     var ordering = WithCopyPartners(instrs, keys, n);
+    // Direct accesses implicitly read BP/SS or DS. Opaque assembly and explicit base
+    // changes invalidate the corresponding storage identities for this block.
+    var accesses = (frameSlots is not null || wordCells is not null) && !instrs.Any(ChangesMemoryBase)
+      ? instrs.Take(n).Select(i => DirectAccess.TryOf(i, frameSlots, wordCells)).ToArray()
+      : null;
 
-    var order = InlineAsmScheduler.ScheduleByDependency(n,
-      (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b]),
-      i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
+    var order = cost is { Objective: CostObjective.Speed }
+      ? InlineAsmScheduler.ScheduleByDependency(n,
+        (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b],
+          accesses?[a], accesses?[b]),
+        i => GetScheduleCost(instrs[i], cost))
+      : InlineAsmScheduler.ScheduleByDependency(n,
+        (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b],
+          accesses?[a], accesses?[b]),
+        i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory);
     if (order == null)
       return;
-    if (CostsRegisters(keys, order))
-      return;
+    if (intervals is null) {
+      if (CostsRegisters(keys, order))
+        return;
+    } else {
+      var mentions = keys.Select(key => key.Reads.Concat(key.Writes).Where(v => v >= 0).Distinct().ToArray()).ToArray();
+      // Liveness marks entry arguments and other live-ins at the first instruction even if their
+      // first actual use is later. A write-only definition there is the exception: it is not live in.
+      var incoming = intervals.Where(v => v.End >= offset
+          && (v.Start < offset || v.Start == offset
+            && (!keys[0].Writes.Contains(v.VirtualId) || keys[0].Reads.Contains(v.VirtualId))))
+        .Select(v => v.VirtualId).ToArray();
+      var outgoing = intervals.Where(v => v.Start < offset + n && v.End >= offset + n)
+        .Select(v => v.VirtualId).ToHashSet();
+      var budget = Math.Max(_registerFile, MeasurePressure(mentions, incoming, outgoing, Enumerable.Range(0, n)));
+      if (MeasurePressure(mentions, incoming, outgoing, order) > budget) {
+        var pressure = new PressureTracker(mentions, incoming, outgoing);
+        order = InlineAsmScheduler.ScheduleByDependency(n,
+          (a, b) => Conflicts(instrs[a], ordering[a], instrs[b], ordering[b],
+            accesses?[a], accesses?[b]),
+          i => instrs[i].Effect.ReadsMemory || instrs[i].Effect.WritesMemory,
+          i => Math.Max(0, pressure.At(i) - budget), pressure.Issue);
+        if (order is null || MeasurePressure(mentions, incoming, outgoing, order) > budget)
+          return;
+      }
+    }
 
     var scheduled = new List<MInstr>(instrs.Count);
     foreach (var idx in order)
@@ -66,6 +114,60 @@ public static class MachineScheduler {
       scheduled.Add(instrs[i]);
     instrs.Clear();
     instrs.AddRange(scheduled);
+  }
+
+  private static InstructionScheduleCost GetScheduleCost(MInstr instruction, TargetCost target) {
+    var operation = instruction.Opcode switch {
+      MOpcode.Lea => ScheduleOperation.Address,
+      MOpcode.Imul => ScheduleOperation.Multiply,
+      _ when UsesX87(instruction) => ScheduleOperation.X87,
+      _ => ScheduleOperation.Integer,
+    };
+    return target.GetScheduleCost(operation, instruction.Effect.ReadsMemory, instruction.Effect.WritesMemory);
+  }
+
+  private static int MeasurePressure(int[][] mentions, int[] incoming, HashSet<int> outgoing,
+      IEnumerable<int> order) {
+    var tracker = new PressureTracker(mentions, incoming, outgoing);
+    var peak = 0;
+    foreach (var index in order) {
+      peak = Math.Max(peak, tracker.At(index));
+      tracker.Issue(index);
+    }
+    return peak;
+  }
+
+  /// <summary>Inclusive live hulls, as used by linear scan, across a scheduling window.</summary>
+  private sealed class PressureTracker {
+    private readonly int[][] _mentions;
+    private readonly HashSet<int> _outgoing;
+    private readonly HashSet<int> _live;
+    private readonly Dictionary<int, int> _remaining = [];
+
+    public PressureTracker(int[][] mentions, int[] incoming, HashSet<int> outgoing) {
+      this._mentions = mentions;
+      this._outgoing = outgoing;
+      this._live = new(incoming);
+      foreach (var values in mentions)
+        foreach (var value in values)
+          this._remaining[value] = this._remaining.GetValueOrDefault(value) + 1;
+    }
+
+    public int At(int index) {
+      var count = this._live.Count;
+      foreach (var value in this._mentions[index])
+        if (!this._live.Contains(value))
+          ++count;
+      return count;
+    }
+
+    public void Issue(int index) {
+      foreach (var value in this._mentions[index])
+        if (--this._remaining[value] == 0 && !this._outgoing.Contains(value))
+          this._live.Remove(value);
+        else
+          this._live.Add(value);
+    }
   }
 
   /// <summary>
@@ -172,7 +274,8 @@ public static class MachineScheduler {
 
   // a < b in program order: does b depend on a (so their order must be preserved)?
   private static bool Conflicts(MInstr a, (HashSet<int> Reads, HashSet<int> Writes) ka,
-                                MInstr b, (HashSet<int> Reads, HashSet<int> Writes) kb) {
+                                MInstr b, (HashSet<int> Reads, HashSet<int> Writes) kb,
+                                DirectAccess? accessA, DirectAccess? accessB) {
     // A CALL is a barrier. Nothing is gained by moving work across one on this target - there is no
     // renaming to hide a latency behind - and something is lost: hoisting a value's definition above a
     // call stretches its live range across the whole caller-saved file, which is precisely what the
@@ -195,10 +298,70 @@ public static class MachineScheduler {
     if ((a.Effect.WritesFlags && (b.Effect.ReadsFlags || b.Effect.WritesFlags))
         || a.Effect.ReadsFlags && b.Effect.WritesFlags)
       return true;
-    // memory - conservative: any pair where at least one writes is ordered (no aliasing analysis here)
+    // Memory writes order every other access unless both are proven disjoint direct cells.
     var aMem = a.Effect.ReadsMemory || a.Effect.WritesMemory;
     var bMem = b.Effect.ReadsMemory || b.Effect.WritesMemory;
-    return (a.Effect.WritesMemory && bMem) || (aMem && b.Effect.WritesMemory);
+    if (!(a.Effect.WritesMemory && bMem) && !(aMem && b.Effect.WritesMemory))
+      return false;
+    return accessA is not { } left || accessB is not { } right || left.MayAlias(right);
+  }
+
+  // A 16-bit frame must not wrap; each declared slot is rounded up to a word at emission.
+  private static bool HasBoundedFrame(IReadOnlyList<int> slots) {
+    long bytes = 0;
+    foreach (var size in slots) {
+      if (size <= 0)
+        return false;
+      bytes += ((long)size + 1) & ~1L;
+      if (bytes > short.MaxValue)
+        return false;
+    }
+    return true;
+  }
+
+  private static bool ChangesMemoryBase(MInstr instruction) {
+    if (instruction.Opcode == MOpcode.InlineAsm)
+      return true;
+    return instruction.Effect.WrittenRegs.Any(i => instruction.Operands[i] is MOperand.Register {
+      Reg: { IsVirtual: false, Physical: Asm.Reg.BP or Asm.Reg.SP or Asm.Reg.EBP or Asm.Reg.ESP or Asm.Reg.SS or Asm.Reg.DS }
+    }) || instruction.Clobbers.Any(r => r is Asm.Reg.BP or Asm.Reg.SP or Asm.Reg.EBP or Asm.Reg.ESP or Asm.Reg.SS or Asm.Reg.DS);
+  }
+
+  /// <summary>A bounded direct access backed by frame layout or codegen-proven global identity.</summary>
+  private readonly record struct DirectAccess(bool IsFrame, int Identity, int Start, int End) {
+    public static DirectAccess? TryOf(MInstr instruction, IReadOnlyList<int>? slots,
+        IReadOnlyDictionary<string, int>? wordCells) {
+      // Only a plain MOV between a virtual register and a direct cell has no hidden memory access.
+      if (instruction.Opcode != MOpcode.Mov || instruction.Clobbers.Count != 0)
+        return null;
+      var operand = instruction.Operands switch {
+        [MOperand.Register { Reg.IsVirtual: true }, var source]
+          when instruction.Effect.ReadsMemory && !instruction.Effect.WritesMemory => source,
+        [var destination, MOperand.Register { Reg.IsVirtual: true }]
+          when instruction.Effect.WritesMemory && !instruction.Effect.ReadsMemory => destination,
+        _ => null
+      };
+      if (operand is MOperand.DataCell { Size: MRegSize.Word, Disp: 0 } cell
+          && wordCells is not null && wordCells.TryGetValue(cell.Name, out var identity))
+        return new(false, identity, 0, 2);
+      if (operand is not MOperand.StackSlot slot || slots is null
+          || slot.Index < 0 || slot.Index >= slots.Count || slot.Disp < 0)
+        return null;
+      var bytes = slot.Size switch {
+        MRegSize.Byte => 1,
+        MRegSize.Word => 2,
+        MRegSize.Dword => 4,
+        _ => 0
+      };
+      if (bytes == 0 || slot.Disp > slots[slot.Index] - bytes)
+        return null;
+      return new(true, slot.Index, slot.Disp, slot.Disp + bytes);
+    }
+
+    // Frame and data identities belong to different layout domains; do not infer cross-domain aliasing.
+    public bool MayAlias(DirectAccess other)
+      => this.IsFrame != other.IsFrame
+        || this.Identity == other.Identity && this.Start < other.End && other.Start < this.End;
   }
 
   private static bool UsesX87(MInstr instruction) {

@@ -133,6 +133,37 @@ public sealed class IrRangeAnalysis {
   }
 
   /// <summary>
+  /// Decide a comparison under an explicit guard outcome at the same program point.
+  /// Only directly shared SSA operands are narrowed; the assumption is not stored in the analysis.
+  /// </summary>
+  internal bool? DecideUnder(IrCmp comparison, IrCmp guard, bool outcome) {
+    if (!comparison.Lhs.Type.IsInteger || !comparison.Rhs.Type.IsInteger
+        || !guard.Lhs.Type.IsInteger || !guard.Rhs.Type.IsInteger)
+      return null;
+    var predicate = outcome ? guard.Pred : Negate(guard.Pred);
+    if (predicate is not { } pred)
+      return null;
+
+    // Use global operand bounds, not a later block's refinements of a previously computed value.
+    var left = this.Global(guard.Lhs);
+    var right = this.Global(guard.Rhs);
+    if (left.IsEmpty || right.IsEmpty || (IsUnsigned(pred) && (left.Lo < 0 || right.Lo < 0)))
+      return null;
+    var lhs = Narrow(comparison.Lhs);
+    var rhs = Narrow(comparison.Rhs);
+    return DecideFrom(comparison.Pred, lhs, rhs);
+
+    ValueRange Narrow(IrValue value) {
+      var known = this.Global(value);
+      if (ReferenceEquals(value, guard.Lhs) && Bound(pred, right, left) is { } leftBound)
+        known = known.Meet(leftBound);
+      if (ReferenceEquals(value, guard.Rhs) && Bound(Swap(pred), left, right) is { } rightBound)
+        known = known.Meet(rightBound);
+      return known;
+    }
+  }
+
+  /// <summary>
   /// The predicate applied to two whole intervals: true when it holds for every pair, false when it
   /// holds for none, null when the intervals overlap in a way that leaves it open.
   ///
@@ -502,7 +533,13 @@ public sealed class IrRangeAnalysis {
 
     foreach (var block in this._dom.ReversePostorder.Count > 0 ? (IEnumerable<IrBasicBlock>)this._dom.ReversePostorder : []) {
       var predecessors = block.Predecessors.ToList();
-      if (predecessors.Count != 1 || predecessors[0].Terminator is not IrCondBr { Condition: IrCmp cmp } branch)
+      if (predecessors.Count != 1 || ReferenceEquals(block, root))
+        continue;
+      if (predecessors[0].Terminator is IrSwitch sw) {
+        this.CollectSwitchFacts(sw, block);
+        continue;
+      }
+      if (predecessors[0].Terminator is not IrCondBr { Condition: IrCmp cmp } branch)
         continue;
       var holds = ReferenceEquals(branch.IfTrue, block) ? true
                 : ReferenceEquals(branch.IfFalse, block) ? false
@@ -516,6 +553,76 @@ public sealed class IrRangeAnalysis {
       this.AddFact(cmp.Lhs, block, pred.Value, cmp.Rhs);
       this.AddFact(cmp.Rhs, block, Swap(pred.Value), cmp.Lhs);
     }
+  }
+
+  // A grouped CASE edge proves a hull, not membership of every value inside the hull.
+  // Default may also reach a named arm, so it never supplies either bound.
+  private void CollectSwitchFacts(IrSwitch sw, IrBasicBlock block) {
+    var type = sw.Condition.Type;
+    if (!type.IsInteger || type.Bits is not (16 or 32) || ReferenceEquals(sw.DefaultTarget, block))
+      return;
+
+    var range = SwitchCaseRange(sw, block);
+    if (range.IsEmpty)
+      return;
+
+    this.AddFact(sw.Condition, block, type.Signed ? IrCmpPred.Sge : IrCmpPred.Uge,
+      new IrConstantInt(type, range.Lo));
+    this.AddFact(sw.Condition, block, type.Signed ? IrCmpPred.Sle : IrCmpPred.Ule,
+      new IrConstantInt(type, range.Hi));
+  }
+
+  private static ValueRange SwitchCaseRange(IrSwitch sw, IrBasicBlock? arm) {
+    var type = sw.Condition.Type;
+    var range = ValueRange.Bottom;
+    foreach (var (value, target) in sw.Cases) {
+      if (arm is not null && !ReferenceEquals(arm, target))
+        continue;
+      long normalized = (type.Bits, type.Signed) switch {
+        (16, true) => unchecked((short)value),
+        (16, false) => unchecked((ushort)value),
+        (32, true) => unchecked((int)value),
+        _ => unchecked((uint)value),
+      };
+      range = range.Join(ValueRange.Of(normalized));
+    }
+    return range;
+  }
+
+  /// <summary>
+  /// A later dispatch may follow a join of several case arms rather than one dominating arm.
+  /// If the earlier switch dominates it and no default path can reach it without passing the
+  /// earlier switch again, the union of the case edges proves their hull for the same SSA value.
+  /// A default that loops back must execute the switch again before it can establish this fact.
+  /// </summary>
+  internal ValueRange RangeFromSwitchContinuations(IrValue value, IrBasicBlock block) {
+    if (!value.Type.IsInteger || value.Type.Bits is not (16 or 32))
+      return ValueRange.Top;
+
+    var range = ValueRange.Top;
+    for (var current = block; this._dom.ImmediateDominatorOf(current) is { } parent
+        && !ReferenceEquals(parent, current); current = parent) {
+      if (parent.Terminator is not IrSwitch sw || !ReferenceEquals(sw.Condition, value))
+        continue;
+      if (!CanReachWithout(sw.DefaultTarget, block, parent))
+        range = range.Meet(SwitchCaseRange(sw, null));
+    }
+    return range;
+  }
+
+  private static bool CanReachWithout(IrBasicBlock start, IrBasicBlock target, IrBasicBlock excluded) {
+    var pending = new Stack<IrBasicBlock>();
+    var visited = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { excluded };
+    pending.Push(start);
+    while (pending.TryPop(out var block)) {
+      if (!visited.Add(block))
+        continue;
+      if (ReferenceEquals(block, target))
+        return true;
+      foreach (var successor in block.Successors)
+        pending.Push(successor);
+    }
+    return false;
   }
 
   private void AddFact(IrValue value, IrBasicBlock from, IrCmpPred pred, IrValue against) {

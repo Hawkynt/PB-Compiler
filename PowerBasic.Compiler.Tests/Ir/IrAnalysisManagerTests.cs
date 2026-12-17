@@ -8,6 +8,25 @@ namespace PowerBasic.Compiler.Tests.Ir;
 public sealed class IrAnalysisManagerTests {
 
   [Test]
+  public void ModuleFunctionFacts_GivenInvalidation_ThenRebuildsTheFunctionCaches() {
+    var module = new IrModule("test");
+    var function = module.AddFunction(new IrFunction("callee", IrType.Void));
+    var moduleAnalyses = new IrModuleAnalysisManager(module);
+    var first = moduleAnalyses.Get(IrModuleAnalyses.FunctionAnalyses)[function];
+    var probe = new IrAnalysisKey<int>("block-count", static (fn, _) => fn.Blocks.Count);
+    Assert.That(first.Get(probe), Is.Zero);
+    Assert.That(moduleAnalyses.Get(IrModuleAnalyses.FunctionAnalyses)[function], Is.SameAs(first));
+    Assert.That(first.ModuleAnalyses, Is.SameAs(moduleAnalyses));
+
+    function.CreateBlock("entry").Append(new IrRet());
+    moduleAnalyses.Invalidate(IrModulePreservedAnalyses.None);
+
+    var second = moduleAnalyses.Get(IrModuleAnalyses.FunctionAnalyses)[function];
+    Assert.That(second, Is.Not.SameAs(first));
+    Assert.That(second.Get(probe), Is.EqualTo(1));
+  }
+
+  [Test]
   public void Get_GivenTheSameAnalysisTwice_ThenComputesItOnce() {
     var function = new IrFunction("test", IrType.Void);
     var computations = 0;

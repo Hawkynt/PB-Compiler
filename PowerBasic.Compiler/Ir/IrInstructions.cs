@@ -147,6 +147,9 @@ public sealed class IrLoad : IrInstruction {
 
   /// <summary>Native-only device observation created after general optimization, never inferred from an address.</summary>
   internal bool IsDeviceRead { get; set; }
+
+  /// <summary>Late native packet of ordinary private RAM, kept in a 386 dword register.</summary>
+  internal bool IsPackedPrivateRead { get; set; }
 }
 
 /// <summary>Stores a value through a pointer: <c>store value, ptr</c> (yields void).</summary>
@@ -390,6 +393,19 @@ public sealed class IrCall : IrInstruction {
   }
 
   public IrCallConvention Convention { get; private set; }
+
+  /// <summary>
+  /// The source layout of a whole-record memory comparison has no dynamic string handles.
+  /// This optional selection hint does not change the portable three-way memcmp semantics.
+  /// </summary>
+  public bool IsWholeUdtWordCompareCandidate { get; internal set; }
+
+  /// <summary>A raw record copy whose source type carries string ownership, or whose legacy type is unknown.</summary>
+  internal bool PreserveSelfCopy { get; set; }
+
+  /// <summary>Lowering proved that the whole-record comparison has no string-bearing fields.</summary>
+  internal bool IsStringFreeUdtComparison { get; set; }
+
   public IrValue Callee => this.GetOperand(0);
 
   /// <summary>The call-site half of <see cref="IrFunction.SpecializeConvention"/>.</summary>

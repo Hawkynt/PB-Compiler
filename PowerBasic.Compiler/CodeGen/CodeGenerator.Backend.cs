@@ -35,6 +35,8 @@ public sealed partial class CodeGenerator {
   /// false to true, which is what bounds the re-decision at one repeat.
   /// </summary>
   private bool _backendAbiRewriteDenied;
+  private IReadOnlyDictionary<IrFunction, IrCmpPred>? _returnedConditions;
+  internal int ReturnedConditionCountForTesting => this._returnedConditions?.Count ?? 0;
 
   /// <summary>
   /// What the x86-16 selector is compiling for: the instruction set the directives declared and the
@@ -45,7 +47,11 @@ public sealed partial class CodeGenerator {
   private Backend.SelectionTarget SelectionTarget => new(
     Optimize: this.Optimize,
     OptimizeSpeed: this.OptimizeSpeed, OptimizeSize: this.OptimizeSize,
-    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel);
+    Cost: this.SelectionCost, CpuLevel: this._rt.Target.CpuLevel, HardwareX87: this._asm.X87Sink is null,
+    ReturnedConditions: this._returnedConditions) {
+    IndependentWordCells = this.Optimize && this.OptimizeSpeed ? this.IndependentWordCells() : null,
+    HasSse = this._rt.Target.HasSse,
+  };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
   private IrMachineFunction? _backendMain;
@@ -253,6 +259,16 @@ public sealed partial class CodeGenerator {
       return this._backendProcs;
     }
     module.Profile = this.Profile;
+    this._closedLto = false;
+    if (this._isUnit)
+      this.CaptureLinkTimeIr(module);
+    else if (this.Optimize) {
+      if (this.TryClosedLink(module) is { } linked) {
+        this._closedLto = true;
+        module = linked;
+      } else
+        this.ImportLinkTimeIr(module);
+    }
     this._backendModule = module;
     if (this.ProfileOutput is not null) {
       if (this.SampleProfile)
@@ -260,14 +276,25 @@ public sealed partial class CodeGenerator {
       else
         this._profileSnapshot = IrDosInstrumentation.Insert(module);
     }
+
+    if (this.Optimize && this.LayoutProfile is { } profile)
+      module.Profile = profile;
     // Whether the middle end may change a SOURCE procedure's ABI. It may only do so when every call
     // to that procedure is built from THIS module. A $COMPILE UNIT exports its procedures to callers
     // that are not here at all, and a linked object may DECLARE one of ours. Either case means the IR
     // does not own the ABI.
     module.OwnsProcedureAbi = !this._backendAbiRewriteDenied
-      && !this._isUnit && !this._allowExternalCalls
+      && !this._isUnit && (!this._allowExternalCalls || this._closedLto)
       && model.ProcedureList.All(p => p.IsExternal || p.Body is null
         || module.FindFunction(Ir.IrLowering.IrNameOf(p)) is { IsDeclaration: false });
+    // The routed selector allocates and zeroes private frame slots from IR. DOS global storage,
+    // on the other hand, still has the binder's layout; do not grant ownership of it.
+    module.OwnsFrameStorageLayout = module.OwnsProcedureAbi
+      && module.ProcedureLoweringDeclines.Count == 0
+      && module.Functions.All(function =>
+        (!function.IsDeclaration || StorageNarrowing.IsRuntimeName(function.Name)
+          || function.Name == "llvm.memset.p0.i32")
+        && !StorageNarrowing.HasRawAddressObservation(function));
     // The routed path honours the optimizer flag like every other part of the compiler. Without this
     // a --no-optimize build of a routed function was still fully optimized, which made the two builds
     // of a size comparison ONE build and made "optimizer off means vintage behaviour" - the promise
@@ -288,7 +315,14 @@ public sealed partial class CodeGenerator {
       targetCost: this.Cost,
       packedVectorBytes: this._rt.Target.PackedIntegerWidthBytes,
       packVideoStores: model.PackVideoStores,
-      legalizeQwords: true);
+      minimumWordZeroFillBytes: this._rt.Target.HasSse ? this.SelectionCost?.NonTemporalStoreThresholdBytes : null,
+      legalizeQwords: true, enableWordFill: true,
+      enableSwar: true,
+      enableTrivialIoLowering: !model.FastVideo);
+
+    if (this._closedLto)
+      foreach (var global in module.Globals.Where(global => DosIrLink.IsImportedCell(global) && global.HasNoUsers).ToArray())
+        module.RemoveGlobal(global);
 
     // The production DOS path used to call the per-function machine helpers directly here. Those
     // helpers deliberately support focused tests and therefore cannot verify a module boundary; the
@@ -309,6 +343,9 @@ public sealed partial class CodeGenerator {
 
     // O0284 on native x86 uses ABI-preserving entry thunks. The source-visible procedures keep their
     // original signatures while private helpers carry the one varying context parameter.
+    // SIZE can create ABI-preserving thunks during routing; keep their convention numeric.
+    this._returnedConditions = this.Optimize && this.OptimizeSpeed && !this.OptimizeSize
+      ? ReturnedConditionPlan.Build(module) : null;
     this.PrepareBackendSemanticMerges(module);
 
     var byName = new Dictionary<string, IrFunction>(System.StringComparer.OrdinalIgnoreCase);
@@ -518,6 +555,7 @@ public sealed partial class CodeGenerator {
     this._backendAbiRewriteDenied |= abiSplit;
     this._backendProcs = null;
     this._backendRewrittenFrames = null;
+    this._returnedConditions = null;
     this.ResetBackendGenerated();
     this._backendModule = null;
     this._backendMain = null;
@@ -553,8 +591,9 @@ public sealed partial class CodeGenerator {
   private bool RewrittenSignaturesRouteTogether() {
     if (this._backendModule is null || this._backendProcs is null)
       return true;
-    if (!model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
-        && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
+    if (this._returnedConditions is not { Count: > 0 }
+        && !model.ProcedureList.Any(proc => !proc.IsExternal && proc.Body is not null
+          && this._backendModule.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { IsDeclaration: false, SignatureRewritten: true }))
       return true;
     return this._backendMain is not null
       && model.ProcedureList.All(proc => proc.IsExternal || proc.Body is null
@@ -1049,21 +1088,45 @@ public sealed partial class CodeGenerator {
   /// <summary>A stand-in for probe mode: only its NULLNESS is ever read there.</summary>
   private static readonly Asm.Mem _ProbeCell = Asm.Mem.Word(0);
 
-  private Asm.Mem? ResolveDataCell(string name, bool materialize) {
-    if (name.StartsWith("g.", System.StringComparison.Ordinal)) {
-      var sourceName = name[2..];
-      if (model.ModuleVariables.TryGetValue(sourceName, out var exact))
-        return this.TryDirectCell(exact);
-      // IR globals use the source spelling without its type suffix for readability, while the
-      // binder's module table is keyed by the canonical suffixed spelling (total%, total&, ...).
-      // Resolve that spelling only when it identifies one symbol; two differently typed globals
-      // with the same base name are ambiguous and must remain unroutable rather than aliasing.
-      var matches = model.ModuleVariables.Values
-        .Where(symbol => symbol.Name.Equals(sourceName, System.StringComparison.OrdinalIgnoreCase))
-        .Take(2)
-        .ToList();
-      return matches.Count == 1 ? this.TryDirectCell(matches[0]) : null;
+  private VariableSymbol? ResolveModuleVariable(string sourceName) {
+    if (model.ModuleVariables.TryGetValue(sourceName, out var exact))
+      return exact;
+    // The IR can use the unsuffixed spelling; only a unique match is addressable.
+    var matches = model.ModuleVariables.Values
+      .Where(symbol => symbol.Name.Equals(sourceName, System.StringComparison.OrdinalIgnoreCase))
+      .Take(2)
+      .ToList();
+    return matches.Count == 1 ? matches[0] : null;
+  }
+
+  private IReadOnlyDictionary<string, int>? _independentWordCells;
+
+  /// <summary>Ordinary scalar globals receive distinct data-area slots, emitted by symbol identity.
+  /// Resolve both canonical and unsuffixed IR names exactly as emission does. Runtime variables and
+  /// special storage do not share that layout guarantee.</summary>
+  private IReadOnlyDictionary<string, int> IndependentWordCells() {
+    if (this._independentWordCells is not null)
+      return this._independentWordCells;
+    var identities = new Dictionary<VariableSymbol, int>(ReferenceEqualityComparer.Instance);
+    var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    foreach (var name in model.ModuleVariables.Keys.Concat(model.ModuleVariables.Values.Select(s => s.Name))) {
+      if (this.ResolveModuleVariable(name) is not { Storage: VariableStorage.Global,
+          Type: ScalarType { ByteSize: 2 }, ArrayClass: ArrayClass.Default } symbol
+          || PowerBasic.Compiler.Runtime.DosRuntime.InternalVariableLabel(symbol.Name) is not null
+          || model.ResourceData.ContainsKey(symbol))
+        continue;
+      if (!identities.TryGetValue(symbol, out var identity))
+        identities.Add(symbol, identity = identities.Count);
+      result["g." + name] = identity;
     }
+    return this._independentWordCells = result;
+  }
+
+  private Asm.Mem? ResolveDataCell(string name, bool materialize) {
+    if (this.ResolveImportedCell(name, materialize) is { } imported)
+      return imported;
+    if (name.StartsWith("g.", System.StringComparison.Ordinal))
+      return this.ResolveModuleVariable(name[2..]) is { } symbol ? this.TryDirectCell(symbol) : null;
     if (name.StartsWith("static.", System.StringComparison.Ordinal)) {
       VariableSymbol? match = null;
       foreach (var procedure in model.ProcedureList)

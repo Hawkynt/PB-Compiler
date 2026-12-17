@@ -12,17 +12,20 @@ public sealed class IrArrayFactAnalysis {
   private readonly IrPointerIdentityAnalysis _identities;
   private readonly IrDominators? _dominators;
   private readonly IrPointerEscapeAnalysis _escape;
+  private readonly IrAllocationSiteAnalysis _allocations;
   private readonly bool _enabled;
   private readonly Dictionary<IrLoad, ElementFact> _values = new(ReferenceEqualityComparer.Instance);
 
   private readonly record struct ElementFact(IrValue? Stored, ValueRange Range);
 
   internal IrArrayFactAnalysis(IrFunction function, IrMemorySsa memory,
-      IrPointerIdentityAnalysis identities, IrDominators? dominators, IrPointerEscapeAnalysis escape) {
+      IrPointerIdentityAnalysis identities, IrDominators? dominators, IrPointerEscapeAnalysis escape,
+      IrAllocationSiteAnalysis allocations) {
     this._memory = memory;
     this._identities = identities;
     this._dominators = dominators;
     this._escape = escape;
+    this._allocations = allocations;
     this._enabled = !function.HasInlineAsm && !function.HasErrorHandler;
   }
 
@@ -96,7 +99,8 @@ public sealed class IrArrayFactAnalysis {
       return Unknown(load);
 
     if (definition.Instruction is IrStore store) {
-      var alias = IrAliasAnalysis.Alias(load.Pointer, load.Type, store.Pointer, store.Value.Type, this._identities);
+      var alias = IrAliasAnalysis.Alias(load.Pointer, load.Type, store.Pointer, store.Value.Type,
+        this._identities, this._allocations);
       if (alias == IrAliasResult.NoAlias)
         return this.FindAt(load, definition.DefiningAccess, ref budget, depth - 1);
       if (alias == IrAliasResult.MustAlias && store.Value.Type.Equals(load.Type) && this.IsInFixedStorage(load)

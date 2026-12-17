@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — single-use and multi-use TBYTE residency are retained (`RetainMultiUseValues`); loop-carried residency remains planned |
+| **Status** | ✅ Implemented — private TBYTE single-use, multi-use and changing loop-carried residency |
 | **Stage** | Machine IR, after selection and before scheduling/allocation |
 | **Gate** | Optimizer (`MachineOptimizationState`) |
-| **Source** | `Backend/X87StackOptimizer.cs` |
+| **Source** | `Backend/X87StackOptimizer.cs` (`RetainMultiUseValues`, `RetainLoopValues`) |
+| **Tests** | `X87StackOptimizerTests`, `BackendFloatPhiTests`, `BackendDialectDifferentialTests` |
 | **Related** | [C0003](C0003-x87-scheduling.md), [O0348](O0348-x87-stack-scheduling.md), [O0005](O0005-register-residency.md) |
 
 ## What is implemented
@@ -54,6 +55,37 @@ Overlapping candidates are left materialized rather than trying to allocate two
 independent persistent x87 values through the same region; that conservative
 choice keeps the stack-state proof local and deterministic.
 
+## Loop-carried values
+
+Must: retain one changing private TBYTE value in a natural loop with a single
+preheader definition and a single backedge definition. The preheader enters
+with the initial value at ST(0); each loop block enters and leaves with exactly
+one resident value and no transient expression values. A reader duplicates
+ST(i) at its proven transient depth. The backedge definition replaces the old
+resident with the newly computed value (FXCH, FSTP ST(0)) without a memory
+round trip. All exits must enter dedicated blocks with no nonresident
+predecessor; materialize the latest value once at the beginning of each exit,
+before any consumer, call or return. A zero-trip exit therefore sees the
+initial value.
+
+Must: leave the original code unchanged when a definition does not dominate
+the loop, a second entry or shared exit would mix stack states, a transient
+could exceed seven entries, a call/clobber/unknown stack effect occurs while
+resident, or the slot has references other than whole-cell FLD/FSTP. Narrow
+stores of transient values remain in place and preserve rounding. The
+optimizer gate remains unchanged.
+
+Should: reuse the existing CFG, stack-depth proof and machine opcodes; test
+zero-trip/exit, repeated updates, depth limits, rounding and rejection cases.
+Could: retain multiple disjoint loops. Won't: allocate several simultaneous
+persistent x87 values or introduce edge splitting, new opcodes or ABI changes.
+
+Given a preheader, a loop with a changing accumulator and dedicated exits,
+when the marked machine function is optimized, then the preheader and loop
+contain no memory references to the accumulator, the latch replaces its
+resident value, and each exit stores the current value before its first use.
+Given an unsafe loop, the original materialized representation is retained.
+
 ## Depth, precision and barriers
 
 The hardware stack has eight entries. Every modeled x87 instruction carries a
@@ -68,13 +100,9 @@ proof. Calls, user inline assembly, explicit clobber windows, terminators inside
 an unfinished expression, and x87 operations whose stack behavior is not
 explicitly modeled stop residency.
 
-The machine IR has no first-class `ST(i)` operand. The generated duplicate uses
-the backend's existing canonical inline-assembly node for `FLD ST(i)`, with an
-empty integer-register effect. `MachineScheduler` recognizes exactly that
-canonical no-name form as an x87-stack user, so ordinary scheduling may still
-move unrelated integer work around it but may not reorder it against another
-x87 operation. Emission then goes through the existing `TextAssembler`/`Assembler`
-path, which already encodes `FLD ST(i)`.
+The generated duplicates and pops use the first-class machine opcodes
+`FldSt` and `FstpSt0`, ordered by the scheduler with other x87 instructions
+and lowered through the existing native/software x87 emission paths.
 
 ## References
 

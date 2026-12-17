@@ -1,9 +1,12 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
-/// the DOS runtime emits with the widest SIMD the target declares - AVX-512, AVX2, SSE2 or MMX - and a
+/// the DOS runtime emits at a cost-selected legal width - AVX-512, AVX2, SSE2 or MMX - and a
 /// scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
@@ -17,12 +20,13 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// a single preheader with a constant start, and the body is one block that branches back;</item>
 /// <item>the body stores exactly once, loads at most twice, calls nothing, and computes nothing else
 /// but the element offsets - so an overflow or bounds check, which is a branch, keeps the loop;</item>
-/// <item>every element address is a byte offset off an alloca or a global - near memory - that steps by
+/// <item>every element address is a near byte-offset GEP off a loop-invariant base that steps by
 /// exactly two bytes per iteration.</item>
 /// </list>
 /// <para>
 /// A destination that is also a source is fine: every lane is read before it is written, at the same
-/// index, just as in the loop. The pass only runs where the native back end has asked for it with a
+/// index, just as in the loop. Unknown write/read aliasing selects the original loop unless the
+/// complete byte ranges are disjoint at runtime (O0152). The pass only runs where the native back end has asked for it with a
 /// vector width, because the kernels are a fact about the DOS runtime and nothing else.
 /// </para>
 /// <para>
@@ -35,36 +39,132 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// at least 32 elements and two whole vectors.
 /// </para>
 /// </summary>
-public static class PackedLoopVectorization {
+public static partial class PackedLoopVectorization {
 
   /// <summary>Loops shorter than this stay scalar, as they did in the direct emitter.</summary>
   private const int MinimumTrip = 8;
 
   /// <summary>Rewrites qualifying loops of <paramref name="function"/>; returns how many.</summary>
-  public static int Run(IrFunction function, int vectorBytes) {
+  public static int Run(IrFunction function, int vectorBytes, bool enableSwar = false)
+    => Run(function, vectorBytes, new TargetCost(CpuTier.P6, CostObjective.Speed), enableSwar);
+
+  /// <summary>Uses the target's profitability policy after proving the exact loop trip count.</summary>
+  public static int Run(IrFunction function, int vectorBytes, TargetCost cost, bool enableSwar = false) {
     ArgumentNullException.ThrowIfNull(function);
-    if (vectorBytes < 8 || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
-        || function.Module is not { } module)
-      return 0;
-    var made = 0;
-    foreach (var header in function.Blocks.ToList())
-      if (ReferenceEquals(header.Parent, function) && TryRewrite(module, function, header, vectorBytes / 2))
-        ++made;
-    return made;
+    ArgumentNullException.ThrowIfNull(cost);
+    return IrFunctionPassPipeline.RunStandalone(function, "packed-vectorization",
+      (fn, analyses) => Run(fn, vectorBytes, cost, analyses, enableSwar));
   }
 
-  /// <summary>The preflight scan is a second walk over the arrays; below this many elements it does not pay.</summary>
-  private const int MinimumCheckedTrip = 32;
+  /// <summary>Rewrites qualifying loops using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, IrAnalysisManager analyses)
+    => Run(function, vectorBytes, new TargetCost(CpuTier.P6, CostObjective.Speed), analyses);
 
-  private static bool TryRewrite(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
-    if (MatchChecked(function, header) is { } checkedLoop)
-      return checkedLoop.Trip >= Math.Max(MinimumCheckedTrip, 2 * lanes) && RewriteChecked(module, checkedLoop);
-    if (Match(function, header) is not { } loop || loop.Trip < Math.Max(MinimumTrip, lanes))
+  /// <summary>Rewrites qualifying loops under the target's policy, using the executor-owned analysis cache.</summary>
+  public static IrPassResult Run(IrFunction function, int vectorBytes, TargetCost cost, IrAnalysisManager analyses,
+      bool enableSwar = false) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(cost);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(function, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+    if ((vectorBytes < 8 && !enableSwar) || function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm
+        || function.Module is not { } module)
+      return IrPassResult.Unchanged;
+
+    var made = 0;
+    foreach (var header in function.Blocks.ToList()) {
+      if (!ReferenceEquals(header.Parent, function)
+          || !((vectorBytes >= 8 && (SaturatingPack.TryRewrite(module, function, header, vectorBytes)
+                || TryRewriteMinMax(module, function, header, vectorBytes / 2)))
+            || TryRewrite(module, header, vectorBytes, cost, analyses, enableSwar)))
+        continue;
+      ++made;
+      // Rewriting changes the CFG, so the next loop must not use the old dominance/alignment facts.
+      analyses.Invalidate(IrPreservedAnalyses.None);
+    }
+    return made == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(made);
+  }
+
+  private static string KernelAtWidth(string kernel, int width, int maximumBytes)
+    => width == maximumBytes ? kernel : width == 16 ? kernel + "_xmm" : kernel + "_ymm";
+
+  // O0147: the DOS runtime carries narrower (and O0251 aligned) entries only for the six binary word kernels.
+  private static bool HasWidthVariants(Loop loop) => loop.A is not null && loop.B is not null
+    && loop.Kernel is "rt_packed16_add" or "rt_packed16_sub" or "rt_packed16_and" or "rt_packed16_or"
+      or "rt_packed16_xor" or "rt_packed16_mul";
+
+  // Reserve only loops that this target-specific pass can actually version.
+  internal static bool CanVersion(IrFunction function, IrBasicBlock header, int vectorBytes)
+    => vectorBytes >= 8 && function.Module is not null && !function.HasInlineAsm && !function.HasErrorHandler
+      && Match(function, header, vectorBytes / 2) is { } loop && Profitable(loop, Math.Max(MinimumTrip, vectorBytes / 2))
+      && loop.Exit.Predecessors.Count() == 1
+      && NeedsVersion(loop);
+
+  private static bool Profitable(Loop loop, int minimum) => loop.RuntimeLimit is not null || loop.Trip >= minimum;
+
+  private static bool IsByteKernel(Loop loop) => loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal);
+
+  // O0144 interleaved loops touch one array in place over a constant trip and never need a guard;
+  // O0153 byte kernels carry their own constant-trip overlap proof.
+  private static bool NeedsVersion(Loop loop) => loop.A is { } a && loop.B is { } b && !IsByteKernel(loop)
+    && (loop.RuntimeLimit is not null || loop.C.Segment is not null
+      || !StaticallySafe(loop.C, a, loop.Trip) || !StaticallySafe(loop.C, b, loop.Trip));
+
+  private static bool TryRewrite(IrModule module, IrBasicBlock header, int maximumBytes,
+      TargetCost cost, IrAnalysisManager analyses, bool enableSwar) {
+    var function = analyses.Function;
+    var lanes = maximumBytes / 2;
+    if (lanes >= 4 && PackedSelectVectorization.TryRewrite(module, function, header, lanes))
+      return true;
+    if (lanes >= 4 && TryRewriteReduction(module, function, header, lanes))
+      return true;
+    if (lanes >= 4 && MatchChecked(function, header) is { } checkedLoop)
+      return StaticallySafe(checkedLoop.C, checkedLoop.A, checkedLoop.Trip)
+        && StaticallySafe(checkedLoop.C, checkedLoop.B, checkedLoop.Trip)
+        && cost.ChoosePackedIntegerWidth((int)checkedLoop.Trip, maximumBytes, checkedLoop: true) is var checkedWidth and not 0
+        && RewriteChecked(module, checkedLoop with {
+          Kernel = KernelAtWidth(checkedLoop.Kernel, checkedWidth, maximumBytes),
+        });
+    var loop = lanes >= 4 ? MatchAbs(function, header) ?? Match(function, header, lanes) : null;
+    // O0153: byte lanes in general registers when no packed word kernel applies
+    if (loop is null && enableSwar)
+      loop = Match(function, header, lanes, byteLanes: true);
+    if (loop is null)
+      return false;
+    // O0146: statically bounded runtime counts over known arrays keep a scalar remainder loop
+    if (loop.Tail is { } tail)
+      return RewriteRuntime(module, function, header, loop, tail);
+    if (loop.RuntimeLimit is null && loop.C.Segment is null && HasWidthVariants(loop)) {
+      // O0147: an exact trip selects the cheapest legal width, not necessarily the widest.
+      var width = cost.ChoosePackedIntegerWidth((int)loop.Trip, maximumBytes, checkedLoop: false);
+      if (width == 0)
+        return false;
+      var kernelName = KernelAtWidth(loop.Kernel, width, maximumBytes);
+      // O0251: a real-mode segment base is a multiple of 16, not necessarily 32 or 64.
+      // Use existing congruence facts only where offset alignment proves linear alignment.
+      if (width == 16) {
+        var alignment = analyses.Get(IrAnalyses.Alignment);
+        bool IsAligned(Element element) => element.Offset % 16 == 0
+          && alignment.MinimumAt(element.Base, loop.Preheader) >= 16;
+        if (IsAligned(loop.C) && IsAligned(loop.A!) && IsAligned(loop.B!))
+          kernelName += "_aligned";
+      }
+      loop = loop with { Kernel = kernelName };
+    } else if (!Profitable(loop, IsByteKernel(loop) ? MinimumTrip : Math.Max(MinimumTrip, lanes)))
       return false;
 
-    var kernel = module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
-      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
-       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
+    if (NeedsVersion(loop))
+      return RewriteVersioned(module, function, header, loop, Math.Max(MinimumTrip, lanes));
+    return Rewrite(module, function, header, loop);
+  }
+
+  private static bool Rewrite(IrModule module, IrFunction function, IrBasicBlock header, Loop loop) {
+    var isInterleaved = loop.A is null;
+    var kernel = isInterleaved
+      ? module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+          [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.I16, 1, "n")]))
+      : GetOrCreateKernel(module, loop.Kernel);
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -73,10 +173,11 @@ public static class PackedLoopVectorization {
       return address;
     }
     var destination = Start(loop.C.Base, loop.C.Offset);
-    var left = Start(loop.A.Base, loop.A.Offset);
-    var right = Start(loop.B.Base, loop.B.Offset);
-    preheader.InsertBefore(new IrCall(IrType.Void, kernel,
-      [destination, left, right, new IrConstantInt(IrType.I16, loop.Trip)]), jump);
+    var count = new IrConstantInt(IrType.I16, loop.Trip);
+    IrValue[] args = isInterleaved
+      ? [destination, count]
+      : [destination, Start(loop.A!.Base, loop.A.Offset), Start(loop.B!.Base, loop.B.Offset), count];
+    preheader.InsertBefore(new IrCall(IrType.Void, kernel, args), jump);
 
     // leave by the exit, carrying the counter's final value to anyone who reads it after the loop
     var exitValue = new IrConstantInt(loop.Counter.Type, loop.ExitValue);
@@ -86,85 +187,511 @@ public static class PackedLoopVectorization {
         phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? exitValue : incoming, preheader);
       }
     foreach (var user in loop.Counter.Users.ToList())
-      if (!ReferenceEquals(user.Parent, header) && !ReferenceEquals(user.Parent, loop.Body))
+      if (!ReferenceEquals(user.Parent, header) && !loop.Body.Contains(user.Parent!))
         for (var i = 0; i < user.Operands.Count; ++i)
           if (ReferenceEquals(user.Operands[i], loop.Counter))
             user.SetOperand(i, exitValue);
     ((IrBr)jump).Target = loop.Exit;
 
-    function.RemoveBlock(loop.Body);
+    foreach (var block in loop.Body)
+      function.RemoveBlock(block);
     function.RemoveBlock(header);
     return true;
   }
 
-  private sealed record Element(IrValue Base, long Offset);
+  internal static IrFunction GetOrCreateKernel(IrModule module, string name)
+    => module.FindFunction(name) ?? module.AddFunction(new IrFunction(name, IrType.Void,
+      [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
+       new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n")]));
 
-  private sealed record Loop(IrBasicBlock Preheader, IrBasicBlock Body, IrBasicBlock Exit, IrPhi Counter,
-    long Trip, long ExitValue, string Kernel, Element C, Element A, Element B);
+  /// <summary>O0258: the conditional store is an in-place, wrapping signed word absolute value.</summary>
+  private static Loop? MatchAbs(IrFunction function, IrBasicBlock header) {
+    // Unary negation does not always carry a distinct overflow guard in the IR. Until
+    // it does, decline ABS for any module that armed overflow checking, including inlined code.
+    if (function.Module?.HasOverflowChecking == true
+        || header.Instructions.Count != 3 || header.Instructions[0] is not IrPhi counter
+        || counter.Type != IrType.I16
+        || header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
+        || !ReferenceEquals(header.Instructions[1], compare)
+        || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs is not IrConstantInt { Value: var limit }
+        || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt)
+        || branch.IfTrue.Terminator is not IrCondBr { Condition: IrCmp sign } test)
+      return null;
+    var body = branch.IfTrue;
+    var negative = test.IfTrue;
+    var nonNegative = test.IfFalse;
+    if (sign.Pred is not IrCmpPred.Slt || sign.Rhs is not IrConstantInt { Value: 0 }
+        || sign.Lhs is not IrLoad { Type: { IsInteger: true, Signed: true, Bits: 16 } } input
+        || negative.Terminator is not IrBr { Target: var latch })
+      return null;
+    var extras = new List<IrBasicBlock> { negative, latch };
+    if (!ReferenceEquals(nonNegative, latch)) {
+      if (nonNegative.Instructions is not [IrBr skip] || !ReferenceEquals(skip.Target, latch))
+        return null;
+      extras.Add(nonNegative);
+    }
+    var blocks = new[] { header, body }.Concat(extras).ToArray();
+    var addressed = function.AddressTakenBlocks();
+    if (blocks.Distinct().Count() != blocks.Length || blocks.Contains(branch.IfFalse)
+        || blocks.Any(addressed.Contains)
+        || !body.Predecessors.SequenceEqual([header]) || !negative.Predecessors.SequenceEqual([body])
+        || (!ReferenceEquals(nonNegative, latch) && !nonNegative.Predecessors.SequenceEqual([body]))
+        || !latch.Predecessors.ToHashSet().SetEquals([negative, ReferenceEquals(nonNegative, latch) ? body : nonNegative])
+        || latch.Instructions is not [IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next, IrBr back]
+        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(back.Target, header))
+      return null;
+    var predecessors = header.Predecessors.ToList();
+    if (predecessors.Count != 2 || !predecessors.Contains(latch) || counter.IncomingBlocks.Count != 2
+        || !ReferenceEquals(counter.IncomingFrom(latch), next))
+      return null;
+    var preheader = predecessors.Single(p => !ReferenceEquals(p, latch));
+    if (blocks.Contains(preheader) || preheader.Terminator is not IrBr
+        || counter.IncomingFrom(preheader) is not IrConstantInt { Value: var start })
+      return null;
+    var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
+    var trip = last - start + 1;
+    if (start < short.MinValue || last >= short.MaxValue || trip <= 0 || trip > short.MaxValue)
+      return null;
 
-  private static Loop? Match(IrFunction function, IrBasicBlock header) {
+    if (negative.Instructions.OfType<IrStore>().ToList() is not
+        [{ Value: IrBinary { Op: IrBinaryOp.Sub, Type: { IsInteger: true, Bits: 16 },
+          Lhs: IrConstantInt { Value: 0 }, Rhs: IrLoad operand } } store]
+        || operand.Type != IrType.I16 || !ReferenceEquals(input.Parent, body)
+        || (operand != input && !ReferenceEquals(operand.Parent, negative))
+        || input.IsDeviceRead || operand.IsDeviceRead)
+      return null;
+    if (!AbsBodyIsPure(body, negative, test, sign, input, operand, store, blocks, counter))
+      return null;
+    if (AbsElementAt(input.Pointer, counter, start, last) is not { } element
+        || AbsElementAt(operand.Pointer, counter, start, last) != element
+        || AbsElementAt(store.Pointer, counter, start, last) != element)
+      return null;
+    if (compare.Users.Any(user => !ReferenceEquals(user, branch))
+        || next.Users.Any(user => !ReferenceEquals(user, counter)))
+      return null;
+    return new(preheader, [body, .. extras], branch.IfFalse, counter, trip, last + 1,
+      "rt_packed16_abs", element, element, element, null, start, compare.Pred == IrCmpPred.Sle);
+  }
+
+  private static bool AbsBodyIsPure(IrBasicBlock body, IrBasicBlock negative, IrCondBr test, IrCmp sign,
+      IrLoad input, IrLoad operand, IrStore store, IrBasicBlock[] blocks, IrPhi counter) {
+    foreach (var instruction in body.Instructions.Concat(negative.Instructions)) {
+      if (instruction == test || instruction is IrBr || instruction == sign || instruction == input
+          || instruction == operand || instruction == store) {
+        if (instruction.Users.Any(user => !blocks.Contains(user.Parent!)))
+          return false;
+        continue;
+      }
+      if (instruction is not (IrGep or IrCast or IrBinary {
+            Op: IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul or IrBinaryOp.Shl })
+          || instruction.Users.Any(user => !blocks.Contains(user.Parent!)))
+        return false;
+    }
+    return counter.IncomingBlocks.All(block => block.Parent is not null);
+  }
+
+  /// <summary>Prove the address stays inside a single ordinary word array and advances two bytes.</summary>
+  private static Element? AbsElementAt(IrValue pointer, IrPhi counter, long start, long last) {
+    if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr.Type.IsFarPointer)
+      return null;
+    var count = gep.BasePtr switch {
+      IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } local => local.Count,
+      IrGlobalVariable { ValueType: { IsInteger: true, Bits: 16 }, HasConstantInitializer: false } global => global.Count,
+      _ => 0,
+    };
+    if (count == 0 || AffineBounds(gep.ByteOffset, counter, start, last) is not { } range
+        || range.First < 0 || (range.First & 1) != 0 || range.Last > 2L * count - 2
+        || range.Last > 65534 || range.Last - range.First != 2 * (last - start))
+      return null;
+    return new(gep.BasePtr, range.First);
+  }
+
+  /// <summary>Endpoint bounds for a genuinely affine, non-wrapping expression, not a few sampled offsets.</summary>
+  private static (long First, long Last)? AffineBounds(IrValue value, IrPhi counter, long start, long last) {
+    if (ReferenceEquals(value, counter))
+      return (start, last);
+    if (!value.Type.IsInteger || value.Type.Bits is < 2 or > 32)
+      return null;
+    (long First, long Last)? result = null;
+    if (value is IrConstantInt constant)
+      result = (constant.Value, constant.Value);
+    else if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast
+        && AffineBounds(cast.Value, counter, start, last) is { } source) {
+      // Only value-preserving casts: sign-changing extension or truncation can hide a discontinuity.
+      if ((cast.Op != IrCastOp.ZExt || Math.Min(source.First, source.Last) >= 0)
+          && (cast.Op != IrCastOp.SExt || cast.Value.Type.Signed))
+        result = source;
+    } else if (value is IrBinary binary
+        && AffineBounds(binary.Lhs, counter, start, last) is { } left
+        && AffineBounds(binary.Rhs, counter, start, last) is { } right) {
+      try {
+        result = binary.Op switch {
+          IrBinaryOp.Add => (checked(left.First + right.First), checked(left.Last + right.Last)),
+          IrBinaryOp.Sub => (checked(left.First - right.First), checked(left.Last - right.Last)),
+          IrBinaryOp.Mul when left.First == left.Last || right.First == right.Last
+            => (checked(left.First * right.First), checked(left.Last * right.Last)),
+          IrBinaryOp.Shl when right.First == right.Last && right.First >= 0 && right.First < binary.Type.Bits
+            => (checked(left.First * (1L << (int)right.First)), checked(left.Last * (1L << (int)right.First))),
+          _ => null,
+        };
+      } catch (OverflowException) {
+        return null;
+      }
+    }
+    var min = value.Type.Signed ? -(1L << (value.Type.Bits - 1)) : 0;
+    var max = (1L << (value.Type.Bits - (value.Type.Signed ? 1 : 0))) - 1;
+    return result is { } bounds && Math.Min(bounds.First, bounds.Last) >= min
+      && Math.Max(bounds.First, bounds.Last) <= max ? bounds : null;
+  }
+
+  // The original loop remains the scalar fallback. Only its exit gains a new predecessor.
+  private static bool RewriteVersioned(IrModule module, IrFunction function, IrBasicBlock header, Loop loop,
+      int minimumTrip) {
+    if (loop.Exit.Predecessors.Count() != 1)
+      return false;
+    var preheader = loop.Preheader;
+    var jump = preheader.Terminator!;
+    var segmented = loop.C.Segment is not null;
+    IrValue Start(Element element) => segmented
+      ? MaterializeFirst(element.Base, loop, jump)
+      : preheader.InsertBefore(new IrGep(element.Base, new IrConstantInt(IrType.I32, element.Offset)), jump);
+    var c = Start(loop.C);
+    var a = Start(loop.A!);
+    var b = Start(loop.B!);
+    var (trip, exitValue, tripGuard) = BuildTrip(loop, jump, minimumTrip);
+    var guard = BuildDependenceGuard(module, loop, jump, c, a, b, trip, tripGuard);
+    var packed = function.CreateBlock("packed.fast." + header.Label);
+    var kernel = segmented ? DeclareSegmentKernel(module, loop.Kernel) : GetOrCreateKernel(module, loop.Kernel);
+    IrValue[] args = segmented ? [c, a, b, trip, loop.C.Segment!] : [c, a, b, trip];
+    packed.Append(new IrCall(IrType.Void, kernel, args));
+    packed.Append(new IrBr(loop.Exit));
+
+    JoinExit(loop, header, packed, exitValue);
+    jump.EraseFromParent();
+    preheader.Append(new IrCondBr(guard, packed, header));
+    return true;
+  }
+
+  private static IrFunction DeclareSegmentKernel(IrModule module, string name) {
+    var label = name + "_segment";
+    return module.FindFunction(label) ?? module.AddFunction(new IrFunction(label, IrType.Void,
+      Enumerable.Range(0, 5).Select(i => new IrArgument(IrType.I16, i))));
+  }
+
+  private static (IrValue Trip, IrValue Exit, IrValue Guard) BuildTrip(Loop loop, IrInstruction anchor,
+      int minimumTrip) {
+    if (loop.RuntimeLimit is not { } limit)
+      return (new IrConstantInt(IrType.I16, loop.Trip), new IrConstantInt(IrType.I16, loop.ExitValue),
+        new IrConstantInt(IrType.I1, 1));
+    var block = loop.Preheader;
+    var delta = loop.Inclusive ? 1 : 0;
+    var minimum = loop.Initial + minimumTrip - delta;
+    var maximum = Math.Min(short.MaxValue - delta, loop.Initial + short.MaxValue - delta);
+    if (minimum > maximum)
+      return (new IrConstantInt(IrType.I16, 0), limit, new IrConstantInt(IrType.I1, 0));
+    var enough = block.InsertBefore(new IrCmp(IrCmpPred.Sge, limit, new IrConstantInt(IrType.I16, minimum)), anchor);
+    var fits = block.InsertBefore(new IrCmp(IrCmpPred.Sle, limit, new IrConstantInt(IrType.I16, maximum)), anchor);
+    var exit = loop.Inclusive
+      ? (IrValue)block.InsertBefore(new IrBinary(IrBinaryOp.Add, limit, new IrConstantInt(IrType.I16, 1)), anchor)
+      : limit;
+    var trip = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, exit,
+      new IrConstantInt(IrType.I16, loop.Initial)), anchor);
+    return (trip, exit, block.InsertBefore(new IrBinary(IrBinaryOp.And, enough, fits), anchor));
+  }
+
+  private static IrValue BuildDependenceGuard(IrModule module, Loop loop, IrInstruction anchor, IrValue c, IrValue a, IrValue b,
+      IrValue trip, IrValue guard) {
+    var block = loop.Preheader;
+    var segmented = loop.C.Segment is not null;
+    // An inclusive last byte fits in a word for every valid nonempty trip. Unsigned end >= start
+    // excludes wrap, including the odd starting offset whose final word would cross the boundary.
+    IrValue lastByte;
+    if (trip is IrConstantInt constant)
+      lastByte = new IrConstantInt(IrType.I16, unchecked((short)(2 * constant.Value - 1)));
+    else {
+      var twice = block.InsertBefore(new IrBinary(IrBinaryOp.Add, trip, trip), anchor);
+      lastByte = block.InsertBefore(new IrBinary(IrBinaryOp.Sub, twice, new IrConstantInt(IrType.I16, 1)), anchor);
+    }
+    (IrValue Start, IrValue End, IrValue Valid) Range(IrValue pointer) {
+      IrValue offset = segmented ? pointer
+        : block.InsertBefore(new IrCast(IrCastOp.PtrToInt, pointer, IrType.U16), anchor);
+      var end = block.InsertBefore(new IrBinary(IrBinaryOp.Add, offset, lastByte), anchor);
+      var valid = block.InsertBefore(new IrCmp(IrCmpPred.Ule, offset, end), anchor);
+      return (offset, end, valid);
+    }
+
+    var destination = Range(c);
+    void And(IrValue condition)
+      => guard = block.InsertBefore(new IrBinary(IrBinaryOp.And, guard, condition), anchor);
+    if (loop.C.Segment is { } segment)
+      And(BuildRamSegmentGuard(module, block, anchor, segment));
+    void Check(Element source, IrValue address) {
+      if (loop.RuntimeLimit is null && StaticallySafe(loop.C, source, loop.Trip))
+        return;
+      if (segmented)
+        And(block.InsertBefore(new IrCmp(IrCmpPred.Eq, loop.C.Segment!, source.Segment!), anchor));
+      And(LoopVersioning.BuildDisjointRangeGuard(block, anchor, destination, Range(address), inclusiveWordEnd: true));
+    }
+    Check(loop.A!, a);
+    Check(loop.B!, b);
+    return guard;
+  }
+
+  // DIM AT can address hardware. Only the program's own data and array heap segments are ordinary RAM.
+  private static IrValue BuildRamSegmentGuard(IrModule module, IrBasicBlock block, IrInstruction anchor,
+      IrValue segment) {
+    var varseg = module.FindFunction("rt_varseg") ?? module.AddFunction(new IrFunction("rt_varseg", IrType.I16));
+    var heap = module.FindGlobal("rt_arrseg") ?? module.AddGlobal(new IrGlobalVariable("rt_arrseg", IrType.I16));
+    var dataSegment = block.InsertBefore(new IrCall(IrType.I16, varseg, []), anchor);
+    var heapSegment = block.InsertBefore(new IrLoad(IrType.I16, heap), anchor);
+    var inData = block.InsertBefore(new IrCmp(IrCmpPred.Eq, segment, dataSegment), anchor);
+    var inHeap = block.InsertBefore(new IrCmp(IrCmpPred.Eq, segment, heapSegment), anchor);
+    return block.InsertBefore(new IrBinary(IrBinaryOp.Or, inData, inHeap), anchor);
+  }
+
+  private static void JoinExit(Loop loop, IrBasicBlock header, IrBasicBlock packed, IrValue exitValue) {
+    foreach (var phi in loop.Exit.Phis.ToList())
+      if (phi.IncomingFrom(header) is { } incoming)
+        phi.AddIncoming(ReferenceEquals(incoming, loop.Counter) ? exitValue : incoming, packed);
+
+    var escaping = loop.Counter.Users.Where(user => !ReferenceEquals(user.Parent, header)
+      && !loop.Body.Contains(user.Parent!)
+      && !(ReferenceEquals(user.Parent, loop.Exit) && user is IrPhi)).ToList();
+    if (escaping.Count == 0)
+      return;
+    var joined = loop.Exit.AppendPhi(new IrPhi(loop.Counter.Type));
+    joined.AddIncoming(loop.Counter, header);
+    joined.AddIncoming(exitValue, packed);
+    foreach (var user in escaping)
+      user.ReplaceOperand(loop.Counter, joined);
+  }
+
+  private sealed record Element(IrValue Base, long Offset, IrValue? Segment = null);
+
+  private static bool StaticallySafe(Element destination, Element source, long trip) {
+    if (destination.Segment is not null || source.Segment is not null)
+      return false;
+    var bytes = trip * 2;
+    if (!WithinObject(destination, bytes) || !WithinObject(source, bytes))
+      return false;
+    if (ReferenceEquals(destination.Base, source.Base))
+      return destination.Offset == source.Offset || destination.Offset + bytes <= source.Offset
+        || source.Offset + bytes <= destination.Offset;
+    return IrAliasAnalysis.Alias(destination.Base, IrType.I16, source.Base, IrType.I16) == IrAliasResult.NoAlias;
+  }
+
+  private static bool WithinObject(Element element, long bytes) {
+    var extent = element.Base switch {
+      IrAlloca allocation => (long?)IrAliasAnalysis.StorageBytes(allocation.Allocated) * allocation.Count,
+      IrGlobalVariable { Bytes: { } data } => data.LongLength,
+      IrGlobalVariable global => (long?)IrAliasAnalysis.StorageBytes(global.ValueType) * global.Count,
+      _ => null,
+    };
+    return extent is { } size && element.Offset >= 0 && element.Offset + bytes <= Math.Min(size, 65536);
+  }
+
+  private sealed record Loop(IrBasicBlock Preheader, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Exit, IrPhi Counter,
+    long Trip, long ExitValue, string Kernel, Element C, Element? A, Element? B,
+    IrValue? RuntimeLimit, long Initial, bool Inclusive, RuntimeTail? Tail = null);
+
+  private sealed record RuntimeTail(IrValue Limit, long Start, long MinimumLimit, long MaximumLimit, bool Inclusive);
+
+  private static Loop? Match(IrFunction function, IrBasicBlock header, int lanes, bool byteLanes = false) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
         || header.Instructions.Count != 3
         || header.Instructions[0] is not IrPhi counter || !ReferenceEquals(header.Instructions[1], compare)
-        || counter.Type is not { IsInteger: true, Bits: 16 }
-        || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs is not IrConstantInt { Value: var limit }
+        || counter.Type != IrType.I16
+        || !ReferenceEquals(compare.Lhs, counter) || compare.Rhs.Type != IrType.I16
         || compare.Pred is not (IrCmpPred.Sle or IrCmpPred.Slt))
       return null;
-    var body = branch.IfTrue;
     var exit = branch.IfFalse;
-    if (ReferenceEquals(body, header) || ReferenceEquals(exit, header) || ReferenceEquals(body, exit)
-        || body.Terminator is not IrBr { Target: var back } || !ReferenceEquals(back, header)
-        || body.Predecessors.Count() != 1 || function.AddressTakenBlocks().Contains(body)
-        || function.AddressTakenBlocks().Contains(header))
+    var body = new List<IrBasicBlock>();
+    var taken = function.AddressTakenBlocks();
+    if (ReferenceEquals(exit, header) || taken.Contains(header))
       return null;
+    for (var at = branch.IfTrue; !ReferenceEquals(at, header); ) {
+      if (body.Count == 3 || body.Contains(at) || ReferenceEquals(at, exit) || taken.Contains(at)
+          || at.Predecessors.Count() != 1 || at.Terminator is not IrBr onward)
+        return null;
+      body.Add(at);
+      at = onward.Target;
+    }
+    if (body.Count == 0)
+      return null;
+    var latch = body[^1];
     var predecessors = header.Predecessors.ToList();
-    if (predecessors.Count != 2 || counter.IncomingBlocks.Count != 2)
+    if (predecessors.Count != 2 || !predecessors.Contains(latch) || counter.IncomingBlocks.Count != 2)
       return null;
-    var preheader = predecessors.Single(p => !ReferenceEquals(p, body));
+    var preheader = predecessors.Single(p => !ReferenceEquals(p, latch));
     if (preheader.Terminator is not IrBr
         || counter.IncomingFrom(preheader) is not IrConstantInt { Value: var start }
-        || counter.IncomingFrom(body) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
-        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, body))
+        || counter.IncomingFrom(latch) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } next
+        || !ReferenceEquals(next.Lhs, counter) || !ReferenceEquals(next.Parent, latch))
       return null;
 
-    // the trip, in the loop's own signed 16-bit arithmetic; a limit at the top of the range would make
-    // the BASIC loop wrap rather than end, and that is not this pass's to reason about
-    var last = compare.Pred == IrCmpPred.Sle ? limit : limit - 1;
-    if (last >= short.MaxValue)
+    var inclusive = compare.Pred == IrCmpPred.Sle;
+    var dominators = IrDominators.Build(function)!;
+    bool Available(IrValue value) => value is IrConstantInt or IrArgument or IrGlobalVariable
+      || value is IrInstruction { Parent: { } definition } && dominators.Dominates(definition, preheader);
+    var runtimeLimit = compare.Rhs is IrConstantInt ? null : compare.Rhs;
+    long trip = 0, last = 0;
+    if (compare.Rhs is IrConstantInt { Value: var limit }) {
+      // the trip, in the loop's own signed 16-bit arithmetic; a limit at the top of the range would make
+      // the BASIC loop wrap rather than end, and that is not this pass's to reason about
+      last = inclusive ? limit : limit - 1;
+      if (last >= short.MaxValue
+          || start is < short.MinValue or > short.MaxValue || limit is < short.MinValue or > short.MaxValue
+          || IrTripCount.Calculate(counter.Type, start, limit, 1, compare.Pred) is not { } exact
+          || exact <= 0 || exact > short.MaxValue)
+        return null;
+      trip = exact;
+    } else if (!Available(compare.Rhs))
       return null;
-    var trip = last - start + 1;
-    if (trip <= 0 || trip > short.MaxValue)
+
+    if (byteLanes)
+      return runtimeLimit is null && body is [var bytes]
+        ? MatchBytes(preheader, bytes, exit, counter, compare, branch, next, start, trip, last + 1)
+        : null;
+
+    // O0144 shares the counted-loop and exit proof with the contiguous kernels.
+    if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
+    if (runtimeLimit is null && body is [var single]
+        && MatchInterleaved(single, counter, start, last, trip, Math.Min(lanes * 2, 16)) is { } interleaved)
+      return new(preheader, body, exit, counter, trip, last + 1, interleaved.Kernel, interleaved.Address, null, null,
+        null, start, inclusive);
+
 
     // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
-    var stores = body.Instructions.OfType<IrStore>().ToList();
+    var instructions = body.SelectMany(block => block.Instructions).ToList();
+    var stores = instructions.OfType<IrStore>().ToList();
     if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
         || KernelFor(operation.Op) is not { } kernel
         || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
-        || body.Instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
+        || instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
       return null;
-    foreach (var instruction in body.Instructions) {
+    foreach (var instruction in instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
         continue;
-      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep))
+      if (instruction is not (IrLoad or IrBinary or IrCast or IrGep or IrFarPtr))
         return null;
       // nothing computed in the loop may be read after it
-      if (instruction.Users.Any(user => !ReferenceEquals(user.Parent, body) && !ReferenceEquals(user, counter)))
+      if (instruction.Users.Any(user => !body.Contains(user.Parent!) && !ReferenceEquals(user, counter)))
         return null;
     }
-    if (body.Instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
-        || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 })
+    if (instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
+        || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 }
+        || left.IsDeviceRead || right.IsDeviceRead || store.IsPackedMode13Write)
       return null;
-    if (ElementAt(store.Pointer, counter, start) is not { } c
-        || ElementAt(left.Pointer, counter, start) is not { } a
-        || ElementAt(right.Pointer, counter, start) is not { } b)
+    // O0146: when every stream is a known array, its bounded runtime-count plan decides alone;
+    // other runtime counts fall through to O0152's dependence-checked versioning.
+    if (runtimeLimit is not null && RuntimeElementAt(store.Pointer, counter, start) is { } knownC
+        && RuntimeElementAt(left.Pointer, counter, start) is { } knownA
+        && RuntimeElementAt(right.Pointer, counter, start) is { } knownB)
+      return PlanRuntime(runtimeLimit, start, inclusive, lanes, knownC, knownA, knownB) is { } tail
+        ? new(preheader, body, exit, counter, trip, last + 1, kernel, knownC, knownA, knownB,
+            runtimeLimit, start, inclusive, tail)
+        : null;
+    Element? Address(IrValue pointer) {
+      if (pointer is IrFarPtr far && Available(far.Segment) && far.Offset.Type.SameStorage(IrType.I16)
+          && Stride(far.Offset, counter, Available) == 2)
+        return new(far.Offset, 0, far.Segment);
+      return ElementAt(pointer, counter, start) is { } element && Available(element.Base) ? element : null;
+    }
+    if (Address(store.Pointer) is not { } c || Address(left.Pointer) is not { } a
+        || Address(right.Pointer) is not { } b
+        || (c.Segment is null) != (a.Segment is null) || (c.Segment is null) != (b.Segment is null))
       return null;
     // the counter itself may be read after the loop, and nothing else from the header
     if (compare.Users.Any(user => !ReferenceEquals(user, branch)))
       return null;
 
-    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b);
+    return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, runtimeLimit, start, inclusive);
   }
+
+  /// <summary>O0146: bound the entire access range and count before making a packed call.</summary>
+  private static RuntimeTail? PlanRuntime(IrValue limit, long start, bool inclusive, int lanes,
+      Element c, Element a, Element b) {
+    if (limit.Type != IrType.I16 || start is < short.MinValue or > short.MaxValue
+        || (ReferenceEquals(c.Base, a.Base) && c.Offset != a.Offset)
+        || (ReferenceEquals(c.Base, b.Base) && c.Offset != b.Offset))
+      return null;
+
+    var capacity = Math.Min(Capacity(c), Math.Min(Capacity(a), Capacity(b)));
+    var maxTrip = Math.Min(short.MaxValue, capacity);
+    var adjustment = inclusive ? 1 : 0;
+    var minimum = start + Math.Max(MinimumTrip, lanes) - adjustment;
+    var maximum = Math.Min(short.MaxValue - adjustment, start + maxTrip - adjustment);
+    return minimum <= maximum ? new(limit, start, minimum, maximum, inclusive) : null;
+  }
+
+  /// <summary>
+  /// Reserve potential native vector loops before the early scalar runtime unroller duplicates
+  /// their bodies. At this stage the body may still be a chain of blocks and carry dead arithmetic
+  /// shadows; the late matcher makes the final decision after canonicalization.
+  /// </summary>
+  internal static bool ShouldDeferRuntimeUnroll(IrPhi counter, IrValue initial, IrValue limit,
+      IrCmpPred predicate, IReadOnlyList<IrBasicBlock> body, int vectorBytes) {
+    if (vectorBytes < 8 || counter.Type != IrType.I16 || initial is not IrConstantInt { Value: var start }
+        || limit is IrConstantInt || predicate is not (IrCmpPred.Sle or IrCmpPred.Slt)
+        || counter.Parent?.Parent is not { HasInlineAsm: false, HasErrorHandler: false })
+      return false;
+
+    var instructions = body.SelectMany(block => block.Instructions).ToList();
+    if (instructions.Any(instruction => instruction is IrCall)
+        || instructions.OfType<IrStore>().ToList() is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
+        || KernelFor(operation.Op) is null
+        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
+        || instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
+        || left.Type is not { IsInteger: true, Bits: 16 } || right.Type is not { IsInteger: true, Bits: 16 }
+        || RuntimeElementAt(store.Pointer, counter, start) is not { } c
+        || RuntimeElementAt(left.Pointer, counter, start) is not { } a
+        || RuntimeElementAt(right.Pointer, counter, start) is not { } b)
+      return false;
+    return PlanRuntime(limit, start, predicate == IrCmpPred.Sle, vectorBytes / 2, c, a, b) is not null;
+  }
+
+  private static long Capacity(Element element) {
+    var count = element.Base switch {
+      IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } slot => slot.Count,
+      IrGlobalVariable { ValueType: { IsInteger: true, Bits: 16 } } global => global.Count,
+      _ => 0,
+    };
+    return element.Offset < 0 || element.Offset % 2 != 0
+      ? 0
+      : Math.Max(0, Math.Min(count, 32768L) - element.Offset / 2);
+  }
+
+  /// <summary>
+  /// The scalar loop is still the fallback. The packed path enters its header with the final
+  /// counter, so the existing comparison exits immediately and all original SSA users see NEXT's value.
+  /// </summary>
+  private static bool RewriteRuntime(IrModule module, IrFunction function, IrBasicBlock header,
+      Loop loop, RuntimeTail tail) {
+    var kernel = GetOrCreateKernel(module, loop.Kernel);
+    var preheader = loop.Preheader;
+    var jump = preheader.Terminator!;
+    var lower = preheader.InsertBefore(new IrCmp(IrCmpPred.Sge, tail.Limit,
+      new IrConstantInt(IrType.I16, tail.MinimumLimit)), jump);
+    var upper = preheader.InsertBefore(new IrCmp(IrCmpPred.Sle, tail.Limit,
+      new IrConstantInt(IrType.I16, tail.MaximumLimit)), jump);
+    var safe = preheader.InsertBefore(new IrBinary(IrBinaryOp.And, lower, upper), jump);
+
+    var fast = function.CreateBlock($"packed.tail.{header.Label}");
+    IrValue Start(Element element)
+      => fast.Append(new IrGep(element.Base, new IrConstantInt(IrType.I32, element.Offset)));
+    var end = tail.Inclusive
+      ? fast.Append(new IrBinary(IrBinaryOp.Add, tail.Limit, new IrConstantInt(IrType.I16, 1)))
+      : tail.Limit;
+    var count = fast.Append(new IrBinary(IrBinaryOp.Sub, end, new IrConstantInt(IrType.I16, tail.Start)));
+    fast.Append(new IrCall(IrType.Void, kernel, [Start(loop.C), Start(loop.A!), Start(loop.B!), count]));
+    fast.Append(new IrBr(header));
+    loop.Counter.AddIncoming(end, fast);
+    jump.EraseFromParent();
+    preheader.Append(new IrCondBr(safe, fast, header));
+    return true;
+  }
+
 
   private sealed record CheckedLoop(IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Exit,
     long Trip, string Kernel, Element C, Element A, Element B);
@@ -298,30 +825,162 @@ public static class PackedLoopVectorization {
   /// byte-offset GEP off an alloca or a global whose offset is an affine function of the counter.
   /// </summary>
   private static Element? ElementAt(IrValue pointer, IrPhi counter, long start) {
+    if (pointer is not IrGep { ElementType: null } gep
+        || gep.BasePtr is not (IrAlloca or IrGlobalVariable or IrArgument or IrLoad)
+        || gep.BasePtr.Type != IrType.Ptr
+        || gep.BasePtr is IrInstruction definition
+          && (ReferenceEquals(definition.Parent, counter.Parent) || ReferenceEquals(definition.Parent, gep.Parent)))
+      return null;
+    if (Affine(gep.ByteOffset, counter, start) is not { Step: 2 } affine)
+      return null;
+    return new(gep.BasePtr, affine.First);
+  }
+
+  /// <summary>
+  /// O0146: the first element of a known array whose offset is proven affine, without wrap, over
+  /// every counter value that the largest in-bounds runtime trip can reach.
+  /// </summary>
+  private static Element? RuntimeElementAt(IrValue pointer, IrPhi counter, long start) {
     if (pointer is not IrGep { ElementType: null } gep || gep.BasePtr is not (IrAlloca or IrGlobalVariable)
         || gep.BasePtr.Type.IsFarPointer)
       return null;
-    if (Evaluate(gep.ByteOffset, counter, start) is not { } first
-        || Evaluate(gep.ByteOffset, counter, start + 1) is not { } second
-        || Evaluate(gep.ByteOffset, counter, start + 2) is not { } third
-        || second - first != 2 || third - second != 2)
+    // Prove the first address before deriving the largest possible in-bounds trip count.
+    if (start is < short.MinValue or > short.MaxValue
+        || RuntimeAffine(gep.ByteOffset, counter, start, start) is not { Scale: 2 } affine)
       return null;
-    return new(gep.BasePtr, first);
+    var element = new Element(gep.BasePtr, affine.Scale * start + affine.Bias);
+    var maxTrip = Math.Min(Capacity(element), Math.Min(short.MaxValue, short.MaxValue - start));
+    return maxTrip > 0 && RuntimeAffine(gep.ByteOffset, counter, start, start + maxTrip - 1) is { Scale: 2 }
+      ? element
+      : null;
   }
 
-  /// <summary>The value of a pure offset expression at a given counter value, or null when it is not one.</summary>
-  private static long? Evaluate(IrValue value, IrPhi counter, long at) => value switch {
-    _ when ReferenceEquals(value, counter) => at,
-    IrConstantInt constant => constant.Value,
-    IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast => Evaluate(cast.Value, counter, at),
-    IrBinary binary when Evaluate(binary.Lhs, counter, at) is { } l && Evaluate(binary.Rhs, counter, at) is { } r
-      => binary.Op switch {
-        IrBinaryOp.Add => l + r,
-        IrBinaryOp.Sub => l - r,
-        IrBinaryOp.Mul => l * r,
-        IrBinaryOp.Shl when r is >= 0 and < 16 => l << (int)r,
-        _ => null,
-      },
-    _ => null,
-  };
+  /// <summary>
+  /// Proves the stride over the guarded counter interval, including address arithmetic narrowed by
+  /// earlier passes. Every intermediate must fit its signed type; zero extension also needs
+  /// nonnegative inputs. Sampling a few values cannot establish these properties.
+  /// </summary>
+  private static (long Scale, long Bias)? RuntimeAffine(IrValue value, IrPhi counter, long first, long last) {
+    if (value.Type is not { IsInteger: true, Signed: true, Bits: 16 or 32 })
+      return null;
+    if (ReferenceEquals(value, counter))
+      return (1, 0);
+    if (value is IrConstantInt constant)
+      return (0, value.Type.Bits == 16 ? unchecked((short)constant.ZeroExtended) : unchecked((int)constant.ZeroExtended));
+    if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast
+        && RuntimeAffine(cast.Value, counter, first, last) is { } source) {
+      if (cast.Op == IrCastOp.ZExt && Math.Min(source.Scale * first + source.Bias,
+            source.Scale * last + source.Bias) < 0)
+        return null;
+      return Fits(source, value.Type.Bits, first, last) ? source : null;
+    }
+    if (value is not IrBinary binary || RuntimeAffine(binary.Lhs, counter, first, last) is not { } l
+        || RuntimeAffine(binary.Rhs, counter, first, last) is not { } r)
+      return null;
+    (long Scale, long Bias)? form = binary.Op switch {
+      IrBinaryOp.Add => (l.Scale + r.Scale, l.Bias + r.Bias),
+      IrBinaryOp.Sub => (l.Scale - r.Scale, l.Bias - r.Bias),
+      IrBinaryOp.Mul when r.Scale == 0 => (l.Scale * r.Bias, l.Bias * r.Bias),
+      IrBinaryOp.Mul when l.Scale == 0 => (r.Scale * l.Bias, r.Bias * l.Bias),
+      IrBinaryOp.Shl when r.Scale == 0 && r.Bias >= 0 && r.Bias < value.Type.Bits - 1
+        => (l.Scale << (int)r.Bias, l.Bias << (int)r.Bias),
+      _ => null,
+    };
+    return form is { } f && Fits(f, value.Type.Bits, first, last) ? f : null;
+  }
+
+  private static bool Fits((long Scale, long Bias) form, int bits, long first, long last) {
+    // Limit coefficients as well as evaluated values so combining two accepted forms cannot
+    // overflow the compiler's long arithmetic, even if the guarded interval is a single point.
+    if (form.Scale is < int.MinValue or > int.MaxValue || form.Bias is < int.MinValue or > int.MaxValue)
+      return false;
+    var minimum = bits == 16 ? short.MinValue : int.MinValue;
+    var maximum = bits == 16 ? short.MaxValue : int.MaxValue;
+    var a = form.Scale * first + form.Bias;
+    var b = form.Scale * last + form.Bias;
+    return a >= minimum && a <= maximum && b >= minimum && b <= maximum;
+  }
+
+
+  // All supported operations preserve the low 16 bits. Invariant operands may carry descriptor
+  // lower bounds and base offsets; only a constant may scale a varying operand.
+  private static ushort? Stride(IrValue value, IrPhi counter, Func<IrValue, bool> available) {
+    if (ReferenceEquals(value, counter))
+      return 1;
+    if (!value.Type.IsInteger || value.Type.Bits < 16)
+      return null;
+    if (available(value))
+      return 0;
+    if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast)
+      return Stride(cast.Value, counter, available);
+    if (value is not IrBinary binary || Stride(binary.Lhs, counter, available) is not { } left
+        || Stride(binary.Rhs, counter, available) is not { } right)
+      return null;
+    return binary.Op switch {
+      IrBinaryOp.Add => unchecked((ushort)(left + right)),
+      IrBinaryOp.Sub => unchecked((ushort)(left - right)),
+      IrBinaryOp.Mul when binary.Rhs is IrConstantInt scale => unchecked((ushort)(left * scale.Value)),
+      IrBinaryOp.Mul when binary.Lhs is IrConstantInt scale => unchecked((ushort)(right * scale.Value)),
+      IrBinaryOp.Shl when binary.Rhs is IrConstantInt { Value: >= 0 and < 16 } shift
+        => unchecked((ushort)(left << (int)shift.Value)),
+      _ => null,
+    };
+  }
+
+  private static IrValue MaterializeFirst(IrValue value, Loop loop, IrInstruction anchor) {
+    IrConstantInt Word(long bits) => new(IrType.I16, unchecked((short)bits));
+    if (ReferenceEquals(value, loop.Counter))
+      return Word(loop.Initial);
+    if (value is IrConstantInt constant)
+      return Word(constant.Value);
+    var block = loop.Preheader;
+    if (value is not IrInstruction instruction || !loop.Body.Contains(instruction.Parent!))
+      return value.Type.Bits == 16 ? value : block.InsertBefore(new IrCast(IrCastOp.Trunc, value, IrType.I16), anchor);
+    if (instruction is IrCast cast)
+      return MaterializeFirst(cast.Value, loop, anchor);
+    var binary = (IrBinary)instruction;
+    var left = MaterializeFirst(binary.Lhs, loop, anchor);
+    var right = MaterializeFirst(binary.Rhs, loop, anchor);
+    if (left is IrConstantInt l && right is IrConstantInt r)
+      return Word(binary.Op switch {
+        IrBinaryOp.Add => l.Value + r.Value,
+        IrBinaryOp.Sub => l.Value - r.Value,
+        IrBinaryOp.Mul => l.Value * r.Value,
+        IrBinaryOp.Shl => l.Value << (int)r.Value,
+        _ => throw new InvalidOperationException("non-affine packed address"),
+      });
+    if (binary.Op is IrBinaryOp.Add or IrBinaryOp.Sub && right is IrConstantInt { IsZero: true })
+      return left;
+    if (binary.Op == IrBinaryOp.Add && left is IrConstantInt { IsZero: true })
+      return right;
+    return block.InsertBefore(new IrBinary(binary.Op, left, right), anchor);
+  }
+
+  // Near address arithmetic is modulo 2^16. Prove an affine expression structurally;
+  // sampling three iterations is insufficient (for example a cubic can agree at all three).
+  private static (ushort First, ushort Step)? Affine(IrValue value, IrPhi counter, long start) {
+    if (ReferenceEquals(value, counter))
+      return (unchecked((ushort)start), 1);
+    if (!value.Type.IsInteger || value.Type.Bits < 16)
+      return null;
+    if (value is IrConstantInt constant)
+      return (unchecked((ushort)constant.Value), 0);
+    if (value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt or IrCastOp.Trunc } cast)
+      return Affine(cast.Value, counter, start);
+    if (value is not IrBinary binary || Affine(binary.Lhs, counter, start) is not { } left
+        || Affine(binary.Rhs, counter, start) is not { } right)
+      return null;
+    return binary.Op switch {
+      IrBinaryOp.Add => (unchecked((ushort)(left.First + right.First)), unchecked((ushort)(left.Step + right.Step))),
+      IrBinaryOp.Sub => (unchecked((ushort)(left.First - right.First)), unchecked((ushort)(left.Step - right.Step))),
+      IrBinaryOp.Mul when right.Step == 0 => Scale(left, right.First),
+      IrBinaryOp.Mul when left.Step == 0 => Scale(right, left.First),
+      IrBinaryOp.Shl when binary.Rhs is IrConstantInt { Value: >= 0 and < 16 } shift
+        => Scale(left, 1 << (int)shift.Value),
+      _ => null,
+    };
+  }
+
+  private static (ushort First, ushort Step) Scale((ushort First, ushort Step) affine, int scale)
+    => (unchecked((ushort)(affine.First * scale)), unchecked((ushort)(affine.Step * scale)));
 }

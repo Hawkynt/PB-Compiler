@@ -185,7 +185,7 @@ public static partial class SemanticFunctionMerging {
     return differences == 1;
   }
 
-  private static bool SameInstructionShape(
+  internal static bool SameInstructionShape(
       IrInstruction left, IrInstruction right, IReadOnlyDictionary<IrValue, IrValue> map) {
     if (left.GetType() != right.GetType() || !Equals(left.Type, right.Type) || left.FastMathFlags != right.FastMathFlags)
       return false;
@@ -201,7 +201,7 @@ public static partial class SemanticFunctionMerging {
       (IrFarPtr, IrFarPtr) => true,
       (IrPhi x, IrPhi y) => SameBlocks(x.IncomingBlocks, y.IncomingBlocks, map),
       (IrSelect, IrSelect) => true,
-      (IrCall x, IrCall y) => x.Convention == y.Convention,
+      (IrCall x, IrCall y) => x.Convention == y.Convention && x.PreserveSelfCopy == y.PreserveSelfCopy,
       (IrRet, IrRet) => true,
       (IrBr x, IrBr y) => SameBlock(x.Target, y.Target, map),
       (IrCondBr x, IrCondBr y) => SameBlock(x.IfTrue, y.IfTrue, map) && SameBlock(x.IfFalse, y.IfFalse, map),
@@ -237,7 +237,7 @@ public static partial class SemanticFunctionMerging {
   private static bool SameBlock(IrBasicBlock left, IrBasicBlock right, IReadOnlyDictionary<IrValue, IrValue> map)
     => map.TryGetValue(left, out var mapped) && ReferenceEquals(mapped, right);
 
-  private static bool SameOperand(IrValue left, IrValue right, IReadOnlyDictionary<IrValue, IrValue> map) {
+  internal static bool SameOperand(IrValue left, IrValue right, IReadOnlyDictionary<IrValue, IrValue> map) {
     if (map.TryGetValue(left, out var mapped))
       return ReferenceEquals(mapped, right);
 

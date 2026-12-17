@@ -39,8 +39,20 @@ public static class Inliner {
   /// earns no inline budget. O0268 can supply this lookup once profile loading/stable identities exist;
   /// keeping the lookup abstract here avoids coupling the inliner to that representation.
   /// </param>
+  /// <param name="optimizeForSize">Whether to retain SIZE's strict instruction budget.</param>
+  /// <param name="layout">Optional target footprint geometry; null uses the default IR estimate.</param>
+  /// <param name="growthLedger">Optional shared duplication accounting for repeated middle-end sweeps.</param>
   public static int Run(IrModule module, bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null,
-      bool optimizeForSize = false) {
+      bool optimizeForSize = false, IrInlineLayout? layout = null, IrInlineGrowthLedger? growthLedger = null)
+    => RunSelected(module, _ => true, optimizeForSpeed, callEdgeCount, optimizeForSize, layout, growthLedger);
+
+  internal static int RunSelected(IrModule module, Func<IrCall, bool> filter,
+      bool optimizeForSpeed = false, Func<IrCall, ulong?>? callEdgeCount = null, bool optimizeForSize = false,
+      IrInlineLayout? layout = null, IrInlineGrowthLedger? growthLedger = null) {
+    ArgumentNullException.ThrowIfNull(module);
+    ArgumentNullException.ThrowIfNull(filter);
+    layout ??= IrInlineLayout.Default;
+    growthLedger ??= new();
     var inlined = 0;
     foreach (var fn in module.Functions) {
       // A function with an armed error handler is not duplicable, in either direction. Its blocks are
@@ -55,15 +67,27 @@ public static class Inliner {
       // must honour the same boundary rather than sneaking around it.
       if (fn.IsDeclaration || fn.HasErrorHandler || fn.HasInlineAsm)
         continue;
-      foreach (var call in fn.AllInstructions.OfType<IrCall>().ToList())
-        if (call.Parent is not null && call.Callee is IrFunction callee
-            && !callee.HasErrorHandler
-            && IsInlinable(callee, fn, optimizeForSize
-              ? SizeMaxCalleeInstructions
-              : InlineBudgetFor(call, optimizeForSpeed, callEdgeCount?.Invoke(call)))) {
-          InlineCall(call, callee, fn, inlined);
-          ++inlined;
-        }
+      var calls = fn.AllInstructions.OfType<IrCall>()
+        .Where(call => filter(call) && call.Callee is IrFunction callee && !callee.HasErrorHandler && IsInlinable(callee, fn))
+        .Select(call => (Call: call, Count: callEdgeCount?.Invoke(call))).ToList();
+      // Capture edge counts before splitting blocks: later call ordinals and block identities can move.
+      foreach (var (call, count) in calls) {
+        if (call.Parent is null || call.Callee is not IrFunction callee)
+          continue;
+        var budget = optimizeForSize
+          ? count is null ? SizeMaxCalleeInstructions
+            : Math.Min(SizeMaxCalleeInstructions, InlineBudgetFor(call, false, count))
+          : InlineBudgetFor(call, optimizeForSpeed, count);
+        var calleeInstructions = callee.AllInstructions.Count();
+        var growth = layout.GrowthBytes(calleeInstructions, call.ArgCount);
+        var priorGrowth = growthLedger.GetGrowth(callee);
+        // FORCEINLINE overrides the size and layout budget, never the legality checks above.
+        if (!callee.ForceInline && !layout.Fits(fn, calleeInstructions, budget, growth, priorGrowth))
+          continue;
+        InlineCall(call, callee, fn, inlined);
+        growthLedger.Record(callee, growth);
+        ++inlined;
+      }
     }
     return inlined;
   }
@@ -91,7 +115,7 @@ public static class Inliner {
     return (int)Math.Min((ulong)hardCap, earnedBudget);
   }
 
-  private static bool IsInlinable(IrFunction callee, IrFunction caller, int maxCalleeInstructions) =>
+  private static bool IsInlinable(IrFunction callee, IrFunction caller) =>
     !callee.IsDeclaration
     && !callee.NoInline                               // the source pinned it as a real call
     // ...and neither is a body holding inline assembly, for the same reason an error handler is not:
@@ -103,7 +127,26 @@ public static class Inliner {
     // wherever it sits.
     && !callee.HasInlineAsm
     && !ReferenceEquals(callee, caller)               // no direct recursion
-    && callee.AllInstructions.Count() <= maxCalleeInstructions;
+    && (!callee.ForceInline || !ReachesRecursiveEdge(callee, caller));
+
+  // A forced body may not expand indefinitely across pipeline rounds, including mutual recursion.
+  private static bool ReachesRecursiveEdge(IrFunction callee, IrFunction caller) {
+    var seen = new HashSet<IrFunction>();
+    var pending = new Stack<IrFunction>();
+    pending.Push(callee);
+    while (pending.TryPop(out var function)) {
+      if (!seen.Add(function))
+        continue;
+      foreach (var call in function.AllInstructions.OfType<IrCall>()) {
+        if (call.Callee is not IrFunction target)
+          continue;
+        if (ReferenceEquals(target, callee) || ReferenceEquals(target, caller))
+          return true;
+        pending.Push(target);
+      }
+    }
+    return false;
+  }
 
   private static void InlineCall(IrCall call, IrFunction callee, IrFunction caller, int id) {
     var host = call.Parent!;

@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -15,7 +17,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <para>
 /// The transform is the standard one, and in SSA it is mostly about where the parameters come from.
 /// A new ENTRY block is pushed in front of the old one, which thereby becomes a loop header with a
-/// predecessor; each parameter is replaced by a phi in that header, taking the original argument on
+/// predecessor; each changing parameter is replaced by a phi in that header, taking the original argument on
 /// the way in and the call's argument on the way round. The call and the return that follows it are
 /// then replaced by a branch back to the header.
 /// </para>
@@ -51,6 +53,20 @@ public static class TailRecursion {
   /// <summary>Rewrites self tail calls in <paramref name="function"/> as a loop; the number rewritten.</summary>
   public static int Run(IrFunction function) {
     ArgumentNullException.ThrowIfNull(function);
+    return IrFunctionPassPipeline.RunStandalone(function, "tailrec", Run);
+  }
+
+  /// <summary>Forms a tail loop using facts from the original call edges.</summary>
+  internal static IrPassResult Run(IrFunction function, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(function);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(function, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
+    var changes = Rewrite(function, analyses);
+    return changes == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(changes);
+  }
+
+  private static int Rewrite(IrFunction function, IrAnalysisManager analyses) {
     if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm)
       return 0;
 
@@ -66,33 +82,51 @@ public static class TailRecursion {
     if (tails.Count == 0)
       return 0;
 
+    // Query the original CFG before replacing argument uses or creating backedges.
+    var ranges = analyses.Get(IrAnalyses.Ranges);
+    var constants = tails.Select(pair => pair.Call!.Args
+      .Select(argument => ConstantAt(argument, pair.Block, ranges)).ToArray()).ToArray();
+
     var header = function.Entry!;
     var entry = function.CreateEntryBlock(function.Name + ".tailrec");
     entry.Append(new IrBr(header));
 
-    // Each parameter becomes a phi at the head of the loop. The phis are created FIRST and populated
-    // afterwards, because a call's argument may itself read a parameter - `F(n - 1, acc * n)` reads
-    // both - and those reads have to be redirected to the phi as well.
-    var phis = new List<IrPhi>(function.Parameters.Count);
-    foreach (var parameter in function.Parameters) {
-      var phi = new IrPhi(parameter.Type) { Name = parameter.Name };
-      header.AppendPhi(phi);
-      phis.Add(phi);
+    // Only changing parameters need phis. Create all of them before redirecting uses,
+    // because an outgoing argument may read any of the current iteration's parameters.
+    var phis = new IrPhi?[function.Parameters.Count];
+    for (var i = 0; i < phis.Length; ++i) {
+      var parameter = function.Parameters[i];
+      if (tails.All(pair => ReferenceEquals(pair.Call!.Operands[i + 1], parameter)))
+        continue;
+      phis[i] = header.AppendPhi(new IrPhi(parameter.Type) { Name = parameter.Name });
     }
-    for (var i = 0; i < phis.Count; ++i) {
-      function.Parameters[i].ReplaceAllUsesWith(phis[i]);
-      phis[i].AddIncoming(function.Parameters[i], entry);   // ...after the replacement, so it keeps the argument
+    for (var i = 0; i < phis.Length; ++i) {
+      if (phis[i] is not { } phi)
+        continue;
+      function.Parameters[i].ReplaceAllUsesWith(phi);
+      phi.AddIncoming(function.Parameters[i], entry);
     }
 
-    foreach (var (block, call) in tails) {
-      for (var i = 0; i < phis.Count; ++i)
-        phis[i].AddIncoming(call!.Operands[i + 1], block);  // operand 0 is the callee
+    for (var t = 0; t < tails.Count; ++t) {
+      var (block, call) = tails[t];
+      for (var i = 0; i < phis.Length; ++i)
+        if (phis[i] is { } phi)
+          phi.AddIncoming(constants[t][i] ?? call!.Operands[i + 1], block);
       var terminator = block.Terminator!;
       terminator.EraseFromParent();
       call!.EraseFromParent();
       block.Append(new IrBr(header));
     }
     return tails.Count;
+  }
+
+  private static IrConstantInt? ConstantAt(IrValue value, IrBasicBlock block, IrRangeAnalysis? ranges) {
+    if (!value.Type.IsInteger || ranges is null)
+      return null;
+    var range = ranges.RangeAt(value, block);
+    return !range.IsEmpty && !range.IsTop && range.Lo == range.Hi
+      ? new IrConstantInt(value.Type, range.Lo)
+      : null;
   }
 
   /// <summary>

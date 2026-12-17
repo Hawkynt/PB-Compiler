@@ -2,8 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned (the fully-unrolled constant-remainder tail exists — [O0026](O0026-auto-vectorization.md)) |
-| **Stage** | Emitter |
+| **Status** | ✅ Implemented (guarded runtime scalar tail; masked/overlapping tails tracked separately) |
+| **Stage** | Native IR + emitter |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs` — `PlanRuntime`, `RewriteRuntime`; `Runtime/DosRuntime.Packed.cs` — `EmitPackedKernel` |
+| **Tests** | `PowerBasic.Compiler.Tests/Ir/VectorTailTests.cs`, `PowerBasic.Compiler.Tests/CodeGen/AutoVectorizeTests.cs` |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0130](O0130-trip-count-versioning.md), [O0139](O0139-alignment-versioning.md) |
 | **Split into** | [O0254](O0254-masked-vector-tail.md), [O0255](O0255-overlapping-vector-tail.md) |
 
@@ -13,8 +15,8 @@ A vector loop processes `lanes` elements at a time; the last `n MOD lanes`
 elements need separate treatment. Three strategies, in increasing order of
 sophistication:
 
-1. **Scalar tail** — what the current implementation does, fully unrolled
-   because the remainder is a compile-time constant. Simple and always correct.
+1. **Scalar tail** — the packed runtime executes the remainder one word at a
+   time, whether the count is constant or calculated at runtime.
 2. **Masked operations** — load and store with a lane mask, so the tail runs in
    the vector unit with the out-of-range lanes suppressed. Needs AVX-512-style
    masking (or a manual mask plus blend on SSE).
@@ -36,21 +38,58 @@ FOR i% = 0 TO n%            ' n% unknown: no constant remainder
 NEXT
 ```
 
-## Today
+## Runtime scalar tail contract
 
-Not vectorized at all, because the tail cannot be unrolled without a constant
-remainder.
+- **Must:** For a signed 16-bit ascending unit-step loop matching O0026, with a
+  constant initial counter and an invariant runtime limit, select the existing
+  packed kernel when the exact trip count fits its signed word argument,
+  reaches its minimum profitable count and all three accesses stay within
+  their distinct or exactly coincident near storage ranges.
+- **Must:** Guard the limit before forming the count. For an inclusive
+  comparison the exit counter is limit + 1; for an exclusive comparison it
+  is limit. Preserve that counter even if it is read after NEXT.
+- **Must:** A guard failure (including zero trips, short trips, possible
+  counter wrap or out-of-range addresses) executes the unchanged scalar loop.
+  No speculative reads or writes are allowed.
+- **Must:** The kernel runs floor(count / lanes) whole vectors and
+  count MOD lanes scalar words, in order, without touching inactive elements.
+- **Should:** Reuse the existing kernel at every supported packed width.
+- **Could:** Broaden the eligible loop shapes when dependence and trip-count
+  analysis can prove them.
+- **Won't:** Implement masked or overlapping tails here; these are tracked
+  separately by O0254 and O0255.
 
-## Planned
+### Observable behaviour (Given / When / Then)
 
-A runtime-computed scalar tail (strategy 1 generalized), which alone unblocks
-variable-trip vectorization — and the masked/overlapping forms where the target
-supports them.
+- Given an opaque runtime limit, when SPEED and SIMD are enabled and the
+  range is safe, then the packed call is emitted and the output agrees with
+  the scalar oracle for zero, short, exact and non-exact vector counts.
+- Given an in-place operation at the same index, when a partial vector
+  remains, then each element is updated exactly once and the untouched
+  suffix and final counter remain identical.
+- Given a possible loop-carried dependence or an unproved address, when
+  vectorization is attempted, then the original loop remains.
 
-## What it needs
+Reference: [LLVM Loop Vectorizer](https://llvm.org/docs/Vectorizers.html)
+describes runtime trip counts and scalar epilogues. The implementation uses
+the existing PB kernels; no upstream implementation code is reused.
 
-- A runtime remainder loop, and the trip-count analysis
-  ([O0131](O0131-exact-trip-count.md)) to compute where the vector part stops.
-- For strategy 3, an idempotence proof for the overlapped elements.
-- The correctness bar stays what it is today: byte-identical to the scalar loop
-  for every trip count, including zero.
+## Implementation
+
+The existing native pass recognizes a constant start, unit increment and an
+invariant limit. For dynamic limits it proves the byte offsets are affine,
+with stride two and no loss of information in casts or intermediate wrap. It bounds the count
+by all three static storage sizes and rejects shifted in-place accesses.
+The signed limit guard selects the packed call or the original scalar loop.
+The packed path rejoins the original header with the final counter, preserving
+its SSA uses without a separate exit-counter rewrite. The existing packed
+kernel divides the runtime count into whole vectors and scalar words.
+
+The native SIMD pipeline reserves matching loops before scalar runtime
+unrolling (`LoopUnroll`); unsupported operations retain the normal unrolling
+path.
+
+Loops with runtime steps, checked arithmetic or bounds checks in the body,
+unknown storage sizes, or non-affine addresses remain scalar. The native
+MMX execution tests compare against `$OPTIMIZE OFF`; the IR tests cover all
+four widths. Masked and overlapping strategies remain separate issues.

@@ -68,7 +68,8 @@ public static class LoopInterchange {
     IrValue Root,
     long OuterStride,
     long InnerStride,
-    int Bytes);
+    int Bytes,
+    Affine2 Offset);
 
   /// <summary>Interchanges all profitable canonical nests in <paramref name="fn"/>; returns the number changed.</summary>
   public static int Run(IrFunction fn) {
@@ -83,6 +84,92 @@ public static class LoopInterchange {
         ++changed;
       }
     return changed;
+  }
+
+  // O0316 needs the same perfect-nest and affine legality facts, but not interchange's stride cost.
+  internal sealed record ParallelNest(
+    CountedLoop Outer, CountedLoop Inner, IrBasicBlock Body, IrBinary InnerNext,
+    long OuterStart, long OuterStep, long InnerStart, long InnerStep,
+    IrConstantInt OuterFinal, IrConstantInt InnerFinal, IReadOnlyList<IrPhi> Carriers);
+
+  internal static ParallelNest? MatchParallelNest(IrFunction fn, IrBasicBlock header) {
+    if (header.Terminator is not IrCondBr branch || branch.IfTrue.Instructions.Count != 1
+        || branch.IfTrue.Terminator is not IrBr
+        || TryMatch(fn, header) is not { } nest || !IsLegal(nest)
+        || !nest.Accesses.Any(access => access.Writes))
+      return null;
+
+    // Require distinct global objects for different sites involving a write. Same-iteration
+    // disjointness alone is not sufficient for concurrent iterations.
+    foreach (var first in nest.Accesses) {
+      if (!IsWithinGlobal(first, nest))
+        return null;
+      foreach (var second in nest.Accesses)
+        if (!ReferenceEquals(first, second) && (first.Writes || second.Writes)
+            && ReferenceEquals(first.Address.Root, second.Address.Root))
+          return null;
+    }
+
+    var outer = nest.Outer;
+    var inner = nest.Inner;
+    if (outer.Preheader.Terminator is not IrBr entry || !ReferenceEquals(entry.Target, header)
+        || outer.Exit.Phis.Any()
+        || outer.Counter.Type.Bits is not (8 or 16 or 32)
+        || inner.Counter.Type.Bits is not (8 or 16 or 32)
+        || !HasCanonicalSignedControl(outer, nest.OuterCounter)
+        || !HasCanonicalSignedControl(inner, nest.InnerCounter)
+        || !outer.RunsItsFullCount(fn) || !inner.RunsItsFullCount(fn))
+      return null;
+
+    // No other entry may bypass the guard or introduce an additional iteration.
+    foreach (var block in outer.Region)
+      if (block.Predecessors.Any(pred => !outer.Region.Contains(pred)
+          && !(ReferenceEquals(block, header) && ReferenceEquals(pred, outer.Preheader))))
+        return null;
+
+    var body = nest.InnerBranch.IfTrue;
+    if (nest.OuterNext.Users.Any(user => !ReferenceEquals(user, outer.Counter))
+        || nest.InnerNext.Users.Any(user => !ReferenceEquals(user, inner.Counter))
+        || outer.Test.Users.Any(user => !ReferenceEquals(user, nest.OuterBranch))
+        || inner.Test.Users.Any(user => !ReferenceEquals(user, nest.InnerBranch))
+        || inner.Counter.Users.Any(user => !ReferenceEquals(user.Parent, body)
+          && !ReferenceEquals(user, nest.InnerNext) && !ReferenceEquals(user, inner.Test)
+          && !nest.InnerExitCarriers.Any(carrier => ReferenceEquals(carrier, user))))
+      return null;
+
+    return new(outer, inner, body, nest.InnerNext,
+      Signed(nest.OuterCounter.Start), nest.OuterCounter.Step,
+      Signed(nest.InnerCounter.Start), nest.InnerCounter.Step,
+      nest.OuterCounter.Final, nest.InnerCounter.Final, nest.InnerExitCarriers);
+  }
+
+  // CountedLoop's historical simulation uses the stored constant spelling. Only trust it
+  // when those values already have the signed interpretation of the loop's control operands.
+  private static bool HasCanonicalSignedControl(CountedLoop loop, CounterInfo counter)
+    => loop.Test.Rhs is IrConstantInt limit
+      && Equals(counter.Start.Type, loop.Counter.Type) && Equals(limit.Type, loop.Counter.Type)
+      && counter.Start.Value == Signed(counter.Start) && counter.StepConstant.Value == counter.Step
+      && limit.Value == Signed(limit);
+
+  private static bool IsWithinGlobal(MemoryAccess access, Nest nest) {
+    if (access.Address.Root is not IrGlobalVariable global
+        || IrAliasAnalysis.StorageBytes(global.ValueType) is not { } elementBytes
+        || (access.Writes && global.Bytes is not null))
+      return false;
+
+    // The affine proof includes the final counter for wrap safety, but the memory access executes
+    // only before NEXT. Bound the actual iteration rectangle against the known global allocation.
+    var outer = IterationRange(nest.OuterCounter);
+    var inner = IterationRange(nest.InnerCounter);
+    var size = global.Bytes is { } bytes ? bytes.LongLength : (long)global.Count * elementBytes;
+    return TryRange(access.Address.Offset, outer, inner, out var minimum, out var maximum)
+      && minimum >= 0 && maximum <= size - access.Address.Bytes;
+  }
+
+  private static CounterInfo IterationRange(CounterInfo counter) {
+    var first = Signed(counter.Start);
+    var last = Signed(counter.Final) - counter.Step;
+    return counter with { Minimum = Math.Min(first, last), Maximum = Math.Max(first, last) };
   }
 
   private static Nest? TryMatch(IrFunction fn, IrBasicBlock outerHeader) {
@@ -315,7 +402,7 @@ public static class LoopInterchange {
       address = new(root,
         checked(total.Outer * outerCounter.Step),
         checked(total.Inner * innerCounter.Step),
-        bytes);
+        bytes, total);
       return true;
     } catch (OverflowException) {
       return false;

@@ -31,6 +31,22 @@ public sealed class SelfDifferentialTests {
         40 NEXT n%
         50 END
         """) { TestName = $"SelfDiff_O0286_ScalarStringObservations_{dialect}" };
+    // General constant multiplication, with runtime values and both operand orders.
+    foreach (var dialect in Enum.GetValues<Dialect>()) {
+      var source = """
+        10 FOR I% = -4 TO 4
+        20 A% = I% * 341
+        30 B% = -341 * I%
+        40 PRINT A%; B%
+        50 NEXT I%
+        60 END
+        """;
+      // SPEED is a PowerBASIC metastatement; the portable program still covers optimizer on/off
+      // for dialects that do not accept it.
+      if (dialect == Dialect.Pb36)
+        source = "$OPTIMIZE SPEED\n" + source;
+      yield return new TestCaseData(dialect, source) { TestName = $"SelfDiff_GeneralMultiply_{dialect}" };
+    }
 
     // A dialect of the Microsoft family wraps integer arithmetic IN PLACE, where PB 2.0+ promotes
     // it to floating point. So "(i% + i%) \ 6000" is 40000\6000 = 6 under PB's rules but
@@ -121,6 +137,55 @@ public sealed class SelfDifferentialTests {
         NEXT i%
         END
         """) { TestName = $"SelfDiff_{dialect}_ReducedValueFacts" };
+    // O0162: use a procedure-capable common subset; flags are BYREF for the Microsoft dialects.
+    foreach (var dialect in new[] { Dialect.Pb35, Dialect.Pb36, Dialect.Qb45, Dialect.Pds70, Dialect.Pds71 })
+      yield return new TestCaseData(dialect, """
+        DECLARE SUB Reset(v%)
+        DECLARE SUB MaybeReset(v%, flag%)
+        DECLARE SUB ReadThenReset(a%, b%)
+        DIM x%, y%, flag%
+        x% = 42
+        CALL Reset(x%)
+        PRINT x%
+        x% = 17
+        flag% = 0
+        CALL MaybeReset(x%, flag%)
+        PRINT x%
+        flag% = 1
+        CALL MaybeReset(x%, flag%)
+        PRINT x%
+        y% = 29
+        CALL ReadThenReset(y%, y%)
+        PRINT y%
+        END
+        SUB Reset(v%)
+          v% = 0
+        END SUB
+        SUB MaybeReset(v%, flag%)
+          IF flag% <> 0 THEN v% = 3
+        END SUB
+        SUB ReadThenReset(a%, b%)
+          a% = b% + 1
+        END SUB
+        """) { TestName = $"SelfDiff_{dialect}_InterproceduralDeadStore" };
+    // The highest mask bit is bit 31. The 8086 test CPU cannot execute the operand-size prefix,
+    // so run the actual size-selected 386 path in DOSBox against the unoptimized executable.
+    yield return new TestCaseData(Dialect.Pb36, """
+      $CPU 80386
+      $OPTIMIZE SIZE
+      DIM x AS LONG
+      FOR i% = 1 TO 12
+        READ x
+        SELECT CASE x
+          CASE -8, -4, 0, 4, 8, 12, 16, 23
+            PRINT "member"
+          CASE ELSE
+            PRINT "no"
+        END SELECT
+      NEXT i%
+      DATA -9,-8,-7,0,22,23,24,55,65528,65536,65559,-65544
+      END
+      """) { TestName = "SelfDiff_BitTestDispatch_386MaskAndFullWidthGuard" };
   }
 
   [TestCaseSource(nameof(Programs))]

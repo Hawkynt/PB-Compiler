@@ -60,6 +60,110 @@ public sealed class CBackendTests {
         yield return Path.GetFileName(file);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pipeline_GivenPartialFinalChunk_WhenExecutedAsC_ThenMatchesSequentialOracle(bool openMp) {
+    var compiler = openMp ? Locate("gcc") : _cc;
+    Assume.That(compiler, Is.Not.Null, "no suitable C compiler on PATH");
+    const int trips = 2051;
+    var baseline = ParallelLoopVersioningTests.CreatePipelineFixture(trips);
+    var optimized = ParallelLoopVersioningTests.CreatePipelineFixture(trips);
+    Assert.That(PipelineParallelization.Run(optimized), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(optimized), Is.Empty);
+    var driver = """
+      #include <stdio.h>
+      #ifdef _OPENMP
+      #include <omp.h>
+      #endif
+      extern int32_t rt_parallel_should_run(int64_t);
+      int main(void) {
+        #ifdef _OPENMP
+        omp_set_dynamic(0);
+        omp_set_num_threads(3);
+        if (!rt_parallel_should_run(2051)) return 2;
+        #else
+        if (rt_parallel_should_run(2051)) return 2;
+        #endif
+        for (int i = 0; i < 2059; ++i) {
+          source[i] = (int8_t)(i % 256 - 128);
+          destination[i] = 17;
+        }
+        f();
+        for (int i = 0; i < 2059; ++i) {
+          int8_t expected = i < 2051 ? (int8_t)(source[i] ^ 90) : 17;
+          if (destination[i] != expected) return 1;
+          printf("%d\n", (int)destination[i]);
+        }
+        return 0;
+      }
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-pipeline-").FullName;
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var flags = openMp ? "-fopenmp" : "";
+      string Execute(IrModule module, string name) {
+        var source = Path.Combine(work, name + ".c");
+        var executable = Path.Combine(work, name + ".exe");
+        File.WriteAllText(source, CEmitter.Emit(module) + driver);
+        var build = Run(compiler!,
+          $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{source}\" " +
+          $"\"{Path.Combine(runtime, "pbc_parallel.c")}\"", work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        var run = Run(executable, "", work, null);
+        Assert.That(run.ExitCode, Is.Zero, run.Output);
+        return run.Output;
+      }
+      Assert.That(Execute(optimized, "pipeline"), Is.EqualTo(Execute(baseline, "sequential")));
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  [Test]
+  public void GpuChain_GivenNoOpenMp_WhenExecutedAsC_ThenRetainsCpuResultAndLeavesOutputUntouchedOnDecline() {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var fixture = AutomaticGpuOffloadTests.CreateLoop();
+    Assert.That(AutomaticGpuOffload.Run(fixture.Module), Is.EqualTo(1));
+    const string driver = """
+
+      int main(void) {
+        for (unsigned i = 0; i < 65536; ++i) {
+          uint32_t av = UINT32_MAX - i;
+          uint32_t bv = 2u * i + 1u;
+          memcpy(a + i, &av, sizeof(av));
+          memcpy(b + i, &bv, sizeof(bv));
+          output[i] = -1;
+        }
+        if (rt_gpu_try_chain(a, b, output, 65536, 26833) != 0) return 1;
+        for (unsigned i = 0; i < 65536; ++i)
+          if (output[i] != -1) return 2;
+        f();
+        for (unsigned i = 0; i < 65536; ++i) {
+          uint32_t av = UINT32_MAX - i, bv = 2u * i + 1u;
+          uint32_t expected = ((((av + bv) - bv) * bv) & bv) ^ bv;
+          uint32_t observed;
+          memcpy(&observed, output + i, sizeof(observed));
+          if (observed != expected) return 3;
+        }
+        return 0;
+      }
+      """;
+    var work = Directory.CreateTempSubdirectory("pbc-gpu-fallback-").FullName;
+    try {
+      var source = Path.Combine(work, "gpu.c");
+      File.WriteAllText(source, CEmitter.Emit(fixture.Module) + driver);
+      var executable = Path.Combine(work, "gpu.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(_cc!, $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\" " +
+        $"\"{Path.Combine(runtime, "pbc_gpu.c")}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCase(32)]
   [TestCase(64)]
   public void Emit_GivenFloatingNegation_WhenExecutedAsC_ThenChangesOnlyTheSignBit(int width) {
@@ -222,6 +326,164 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase("calls", false, false)]
+  [TestCase("calls", true, false)]
+  [TestCase("calls", false, true)]
+  [TestCase("calls", true, true)]
+  [TestCase("byref", false, false)]
+  [TestCase("byref", true, false)]
+  [TestCase("byref", false, true)]
+  [TestCase("byref", true, true)]
+  [TestCase("loops", false, false)]
+  [TestCase("loops", true, false)]
+  [TestCase("loops", false, true)]
+  [TestCase("loops", true, true)]
+  public void Emit_GivenIndependentTasks_WhenExecutedAsC_ThenMatchesSequentialOutput(
+      string kind, bool optimize, bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var work = Directory.CreateTempSubdirectory("pbc-task-graph-").FullName;
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        var probe = Path.Combine(work, "probe.c");
+        File.WriteAllText(probe, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probeResult = Run(_cc!, $"-fopenmp -o \"{Path.Combine(work, "probe.exe")}\" \"{probe}\"", work, null);
+        Assume.That(probeResult.ExitCode, Is.Zero, "host C compiler does not provide OpenMP");
+      }
+
+      string? expected = null;
+      foreach (var enabled in new[] { false, true }) {
+        var (module, main, cells, answer) = CreateTaskFixture(kind);
+        var observe = module.AddFunction(new IrFunction("observe", IrType.Void, [new IrArgument(IrType.Ptr, 0)]));
+        var entry = main.Blocks.Single(block => block.Terminator is IrRet);
+        entry.InsertBefore(new IrCall(IrType.Void, observe, [cells]), entry.Terminator!);
+
+        IrMiddleEndPipeline.RunHostedModule(module, optimize, parallelLoops: enabled);
+        Assert.That(IrVerifier.Verify(module), Is.Empty);
+        Assert.That(module.FindFunction("rt_parallel_for") is not null, Is.EqualTo(enabled));
+
+        var source = Path.Combine(work, "tasks.c");
+        File.WriteAllText(source, CEmitter.Emit(module) + $$"""
+          
+          #include <stdio.h>
+          #ifdef _OPENMP
+          #include <omp.h>
+          #endif
+          void observe(void *memory) {
+            int16_t *cells = (int16_t *)memory;
+            for (int i = 0; i < {{cells.Count}}; ++i)
+              printf("%s%d", i ? " " : "", (int)cells[i]);
+            putchar('\n');
+          }
+          int main(void) {
+          #ifdef _OPENMP
+            omp_set_dynamic(0);
+            omp_set_num_threads(2);
+          #endif
+            pb_main();
+            pb_main();
+            return 0;
+          }
+          """);
+        var executable = Path.Combine(work, enabled ? "parallel.exe" : "serial.exe");
+        var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{executable}\" \"{source}\" " +
+          $"\"{Path.Combine(runtime, "pbc_parallel.c")}\"", work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        var run = Run(executable, "", work, null);
+        Assert.That(run.ExitCode, Is.Zero, run.Output);
+        Assert.That(Normalize(run.Output), Is.EqualTo(answer));
+        expected ??= run.Output;
+        Assert.That(run.Output, Is.EqualTo(expected), "parallel output must be byte-identical to serial");
+      }
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  private static (IrModule Module, IrFunction Main, IrGlobalVariable Cells, string Answer) CreateTaskFixture(string kind) {
+    if (kind == "loops") {
+      var (module, main) = TaskGraphExtractionTests.CreateLoops();
+      return (module, main, module.FindGlobal("data")!, "1 1 1 1 1 1 1 1 0 0 0 0\n2 2 2 2 2 2 2 2 0 0 0 0");
+    }
+    if (kind == "byref") {
+      var (module, main, _, data) = TaskGraphExtractionTests.CreateByRef();
+      return (module, main, data, "1 1 1 1 0\n2 2 2 2 0");
+    }
+    var (calls, caller, _, _) = TaskGraphExtractionTests.Create();
+    return (calls, caller, calls.FindGlobal("cells")!, "1 2 0\n2 4 0");
+  }
+
+  [TestCase(32, 32, false)]
+  [TestCase(40, 30, true)]
+  public void Emit_GivenCollapsedNest_WhenBothPathsExecute_ThenMatchesSequentialBytes(
+      int outerTrips, int innerTrips, bool stepped) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var (module, _, _, _) = ParallelLoopCollapseTests.CreateNest(outerTrips, innerTrips,
+      liveCounters: true, stepped: stepped);
+    var baseline = CEmitter.Emit(module);
+    Assert.That(ParallelLoopVersioning.Run(module), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(module), Is.Empty);
+    var driver = """
+
+      #include <stdarg.h>
+      #include <stdio.h>
+      static int force_parallel;
+      static int callback_count;
+      int32_t rt_parallel_should_run(int64_t trips) {
+        return force_parallel && trips >= 1024;
+      }
+      void rt_parallel_for(int64_t first, int64_t step, int64_t trips, ...) {
+        va_list args;
+        va_start(args, trips);
+        void (*body)(int64_t) = va_arg(args, void (*)(int64_t));
+        va_end(args);
+        /* Reverse order deliberately tests independence from sequential scheduling. */
+        while (trips > 0) {
+          body(first + --trips * step);
+          ++callback_count;
+        }
+      }
+      int main(int argc, char **argv) {
+        force_parallel = argc > 1;
+        f();
+        if (force_parallel && callback_count != EXPECTED_TRIPS) return 1;
+        if (!force_parallel && callback_count != 0) return 2;
+        for (unsigned i = 0; i < sizeof(destination); ++i)
+          printf("%02x", (unsigned)(uint8_t)destination[i]);
+        printf(" %d %d", (int)finalOuter, (int)finalInner);
+        return 0;
+      }
+      """;
+    driver = driver.Replace("EXPECTED_TRIPS", (outerTrips * innerTrips).ToString(
+      System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+    var work = Directory.CreateTempSubdirectory("pbc-c-collapse-").FullName;
+    try {
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var sequential = Build("sequential", baseline);
+      var versioned = Build("versioned", CEmitter.Emit(module));
+      var expected = Run(sequential, "", work, null);
+      Assert.That(expected.ExitCode, Is.Zero, expected.Output);
+      foreach (var arguments in new[] { "", "parallel" }) {
+        var actual = Run(versioned, arguments, work, null);
+        Assert.That(actual.ExitCode, Is.Zero, actual.Output);
+        Assert.That(actual.Output, Is.EqualTo(expected.Output));
+      }
+
+      string Build(string name, string emitted) {
+        var source = Path.Combine(work, name + ".c");
+        var executable = Path.Combine(work, name + ".exe");
+        File.WriteAllText(source, emitted + driver);
+        var build = Run(_cc!, $"-std=c99 -O2 -I \"{runtime}\" -o \"{executable}\" \"{source}\"", work, null);
+        Assert.That(build.ExitCode, Is.Zero, build.Output);
+        return executable;
+      }
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
@@ -359,6 +621,64 @@ public sealed class CBackendTests {
     }
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void NumaRuntime_GivenOddArrayAndDescendingCounter_ThenMatchesSequentialOracle(bool openMp) {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    const string driver = """
+      #include "pbc_parallel.c"
+      #define TRIPS 20003
+      static uint32_t values[TRIPS + 2];
+      static int owners[TRIPS];
+      static void body(int64_t counter) {
+        int64_t i = (100000 - counter) / 3;
+        values[i + 1] += (uint32_t)(i + 1);
+      #ifdef _OPENMP
+        owners[i] = omp_get_thread_num();
+      #endif
+      }
+      int main(void) {
+        rt_parallel_for_numa(100000, -3, TRIPS, values + 1, sizeof(values[0]), body);
+      #if defined(__linux__) && defined(_OPENMP) && _OPENMP >= 201307
+        long page = sysconf(_SC_PAGESIZE);
+        if (page > 0 && omp_get_num_places() > 1 && omp_get_proc_bind() != omp_proc_bind_false) {
+          for (int i = 1; i < TRIPS; ++i)
+            if ((uintptr_t)(values + i) / page == (uintptr_t)(values + i + 1) / page
+                && owners[i] != owners[i - 1]) return 3;
+        }
+        int nodes[] = {2, 4, 2, 4};
+        if (pbc_numa_owner(0, 8, 4, nodes, 4) != 1) return 4;
+        if (pbc_numa_owner(7, 8, 2, nodes, 4) != 0) return 5;
+        if (pbc_numa_owner(4, 8, -1, nodes, 4) != 2) return 6;
+      #endif
+        rt_parallel_for_numa(100000, -3, TRIPS, values + 1, sizeof(values[0]), body);
+        for (int i = 0; i < TRIPS; ++i)
+          if (values[i + 1] != (uint32_t)(2 * (i + 1))) return 1;
+        return values[0] != 0 || values[TRIPS + 1] != 0;
+      }
+      """;
+    var work = Path.Combine(Path.GetTempPath(), "pbc-numa-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(work);
+    try {
+      var source = Path.Combine(work, "numa.c");
+      var exe = Path.Combine(work, "numa.exe");
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var flags = openMp ? "-fopenmp" : "";
+      if (openMp) {
+        File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+        var probe = Run(_cc!, $"-std=c99 {flags} -o \"{exe}\" \"{source}\"", work, null);
+        Assume.That(probe.ExitCode, Is.Zero, "OpenMP unavailable: " + probe.Output);
+      }
+      File.WriteAllText(source, driver);
+      var build = Run(_cc!, $"-std=c99 -O2 {flags} -I \"{runtime}\" -o \"{exe}\" \"{source}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(exe, "", work, null, openMp);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   private static SemanticModel Bind(string path) {
     var name = Path.GetFileName(path);
     var text = File.ReadAllText(path);
@@ -369,7 +689,8 @@ public sealed class CBackendTests {
     return model;
   }
 
-  private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input) {
+  private static (int ExitCode, string Output) Run(string file, string arguments, string workingDirectory, string? input,
+      bool bindWorkers = false) {
     var psi = new ProcessStartInfo(file, arguments) {
       WorkingDirectory = workingDirectory,
       RedirectStandardOutput = true,
@@ -377,6 +698,12 @@ public sealed class CBackendTests {
       RedirectStandardInput = input is not null,
       UseShellExecute = false,
     };
+    if (bindWorkers) {
+      psi.Environment["OMP_NUM_THREADS"] = "4";
+      psi.Environment["OMP_DYNAMIC"] = "FALSE";
+      psi.Environment["OMP_PLACES"] = "cores";
+      psi.Environment["OMP_PROC_BIND"] = "spread";
+    }
     using var process = Process.Start(psi)!;
     if (input is not null) {
       process.StandardInput.Write(input);

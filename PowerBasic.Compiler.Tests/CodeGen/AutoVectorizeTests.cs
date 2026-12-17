@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 
@@ -7,7 +8,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 /// <summary>
 /// pb36 R4 auto-vectorisation: a counted <c>FOR i: c(i) = a(i) OP b(i)</c> over 2-byte elements becomes a
 /// packed kernel (<c>Ir.Passes.PackedLoopVectorization</c> + the DOS runtime's <c>rt_packed16_*</c>) that
-/// runs the widest SIMD the target declares - MMX, SSE2, AVX2 or AVX-512 - under <c>$OPTIMIZE SPEED</c>,
+/// runs a cost-selected legal SIMD width - MMX, SSE2, AVX2 or AVX-512 - under <c>$OPTIMIZE SPEED</c>,
 /// and stays scalar otherwise. The lane ops wrap exactly like the scalar ones, so the output is the
 /// scalar loop's; the MMX path is proven by execution in DOSBox, the wider ones by their encodings.
 ///
@@ -21,14 +22,50 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class AutoVectorizeTests {
 
-  private static byte[] Compile(string source) {
+  private static byte[] Compile(string source) => Compile(source, out _);
+
+  private static (byte[] Image, CodeGenerator Generator) CompileProgram(string source) {
+    var image = Compile(source, out var generator);
+    return (image, generator);
+  }
+
+  private static byte[] Compile(string source, out CodeGenerator generator) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     return exe;
+  }
+
+  private static int CountAbsCalls(CodeGenerator generator) {
+    var main = generator.BackendModuleForTesting?.FindFunction("main");
+    Assert.That(main, Is.Not.Null, "the production backend must lower main through IR");
+    return main!.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>()
+      .Count(call => call.Callee is IrFunction { Name: "rt_packed16_abs" });
+  }
+
+  // Unoptimized executables include unused runtime bodies, so their raw opcode bytes do not
+  // establish that a source loop was vectorized. Inspect the actual native IR call sites.
+  private static bool CallsPackedSelect(CodeGenerator generator) {
+    Assert.That(generator.BackendModuleForTesting, Is.Not.Null, "native module");
+    return generator.BackendModuleForTesting!.Functions
+      .Where(fn => !fn.IsDeclaration).SelectMany(fn => fn.AllInstructions).OfType<IrCall>()
+      .Any(call => call.Callee is IrFunction callee
+        && callee.Name.StartsWith("rt_packed16_select_", StringComparison.Ordinal));
+  }
+
+  // An OFF build includes unused runtime sections, so an opcode scan alone cannot
+  // tell whether the user's program actually calls a packed kernel.
+  private static int PackedAddCalls(CodeGenerator generator) {
+    var module = generator.BackendModuleForTesting;
+    Assert.That(module, Is.Not.Null, "the native IR pipeline must have run");
+    Assert.That(generator.BackendDeclines.Select(decline => decline.Name), Does.Not.Contain("main"));
+    var main = module!.FindFunction("main");
+    Assert.That(main, Is.Not.Null);
+    return main!.AllInstructions.OfType<IrCall>()
+      .Count(call => call.Callee is IrFunction { Name: "rt_packed16_add" });
   }
 
   private static int Count(byte[] image, params byte[] pattern) {
@@ -65,7 +102,7 @@ public sealed class AutoVectorizeTests {
       ! nop
       Opaque% = v%
     END FUNCTION
-    """;
+    """.ReplaceLineEndings("\n"); // a CRLF checkout must not defeat the callers' line-based edits
 
   [Test]
   public void Compile_GivenAddLoopWithMmxAndSpeed_ThenEmitsPaddw() {
@@ -93,7 +130,8 @@ public sealed class AutoVectorizeTests {
     // with SSE2 the vectoriser picks the 128-bit XMM width (8 lanes): 66-prefixed PADDW, no MMX/EMMS
     var image = Compile(Loop("$CPU 80586 SSE2\n$OPTIMIZE SPEED"));
     Assert.Multiple(() => {
-      Assert.That(Count(image, 0x66, 0x0F, 0xFD), Is.GreaterThan(0), "SSE2 emits the 128-bit XMM PADDW");
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD, 0xC1), Is.GreaterThan(0), "SSE2 uses register PADDW");
+      Assert.That(Count(image, 0xF3, 0x0F, 0x6F, 0x0C), Is.GreaterThan(0), "unaligned second input uses MOVDQU");
       Assert.That(Count(image, 0x0F, 0x77), Is.EqualTo(0), "XMM does not alias x87, so no EMMS");
     });
   }
@@ -106,10 +144,55 @@ public sealed class AutoVectorizeTests {
   }
 
   [Test]
-  public void Compile_GivenAddLoopWithAvx512_ThenEmitsEvexZmmVpaddw() {
-    // AVX-512 picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
-    var image = Compile(Loop("$CPU 80586 AVX512\n$OPTIMIZE SPEED"));
+  public void Compile_GivenAddLoopWithAvx512FOnly_ThenUsesAvx2Words() {
+    var image = Compile(Loop("$CPU 80586 AVX512F\n$OPTIMIZE SPEED"));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.Zero);
+    });
+  }
+
+  [Test]
+  public void Compile_GivenAddLoopWithAvx512Bw_ThenEmitsEvexZmmVpaddw() {
+    // AVX-512BW picks 512-bit ZMM (32 lanes): EVEX-encoded VPADDW (62 F1 7D 48 FD)
+    var image = Compile(Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED"));
     Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0), "AVX-512 emits EVEX VPADDW on ZMM");
+  }
+
+  // O0007 can fully unroll up to 16 trips before O0147 runs. At 24 trips, three XMM vectors
+  // beat a YMM vector plus eight scalar elements without the unroller consuming the loop.
+  [TestCase("AVX512BW", 20, 32)]
+  [TestCase("AVX512BW", 24, 16)]
+  [TestCase("AVX512BW", 64, 64)]
+  [TestCase("AVX512F", 64, 32)]
+  [TestCase("AVX2", 24, 16)]
+  [TestCase("AVX512BW", 4, 0)]
+  public void Compile_GivenTripCountAndIsa_ThenEmitsOnlyChosenWidth(string feature, int trips, int width) {
+    var image = Compile(Loop($"$CPU 80586 {feature}\n$OPTIMIZE SPEED", n: trips));
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0x66, 0x0F, 0xFD) > 0, Is.EqualTo(width == 16), "XMM");
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD) > 0, Is.EqualTo(width == 32), "YMM");
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD) > 0, Is.EqualTo(width == 64), "ZMM");
+      if (width >= 32)
+        Assert.That(Count(image, 0xC5, 0xF8, 0x77), Is.GreaterThan(0), "AVX cleanup");
+    });
+  }
+
+  [Test]
+  public void Compile_GivenTwoLoopSizes_ThenBothWidthVariantsAreLinked() {
+    var source = Loop("$CPU 80586 AVX512BW\n$OPTIMIZE SPEED", n: 64)
+      .Replace("FOR i% = 1 TO 64\n  c%(i%) = a%(i%) + b%(i%)\nNEXT",
+        "FOR i% = 1 TO 64\n  c%(i%) = a%(i%) + b%(i%)\nNEXT\n"
+        // The call between the loops keeps O0062 loop fusion from merging the 1..20 loop into
+        // the 1..64 loop, so each loop is vectorised at its own width.
+        + "PRINT c%(1)\n"
+        + "FOR i% = 1 TO 20\n  c%(i%) = c%(i%) + b%(i%)\nNEXT");
+    Assert.That(source, Does.Contain("FOR i% = 1 TO 20"));
+    var image = Compile(source);
+    Assert.Multiple(() => {
+      Assert.That(Count(image, 0xC5, 0xFD, 0xFD), Is.GreaterThan(0));
+      Assert.That(Count(image, 0x62, 0xF1, 0x7D, 0x48, 0xFD), Is.GreaterThan(0));
+    });
   }
 
   [Test]
@@ -120,9 +203,9 @@ public sealed class AutoVectorizeTests {
 
   [Test]
   public void Compile_GivenSmallLoop_ThenNotVectorized() {
-    // a tiny trip count is left to the scalar/unroll path (n < 8)
-    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 4));
-    Assert.That(Count(image, 0x0F, 0xFD), Is.EqualTo(0), "n < 8 is not vectorised");
+    // fewer than four words cannot form even one MMX SLP pack
+    var image = Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 3));
+    Assert.That(Count(image, 0x0F, 0xFD), Is.EqualTo(0), "less than one SIMD vector stays scalar");
   }
 
   [Test]
@@ -148,5 +231,218 @@ public sealed class AutoVectorizeTests {
     Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "the optimized build must actually use the MMX kernel");
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
       Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("MMX")]
+  [TestCase("SSE2")]
+  public void Compile_GivenConditionalWordLoop_ThenEmitsPackedBlend(string isa) {
+    var image = Compile(Loop($"$CPU 80586 {isa}\n$OPTIMIZE SPEED", n: 103,
+      body: "IF a%(i%) > b%(i%) THEN c%(i%) = b%(i%) ELSE c%(i%) = a%(i%)"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.True, "the loop calls a packed select");
+    var prefix = isa == "SSE2" ? new byte[] { 0x66, 0x0F } : new byte[] { 0x0F };
+    Assert.Multiple(() => {
+      foreach (byte opcode in new byte[] { 0x65, 0xDB, 0xDF, 0xEB })
+        Assert.That(Count(image, [.. prefix, opcode]), Is.GreaterThan(0), $"packed opcode {opcode:X2}");
+      Assert.That(Count(image, 0x0F, 0x77), isa == "MMX" ? Is.GreaterThan(0) : Is.Zero);
+    });
+  }
+
+  [TestCase(">", "a%(i%)", "0")]
+  [TestCase("<", "0", "a%(i%)")]
+  [TestCase("=", "b%(i%)", "a%(i%)")]
+  [TestCase("<>", "a%(i%)", "b%(i%)")]
+  [TestCase(">=", "a%(i%)", "b%(i%)")]
+  [TestCase("<=", "b%(i%)", "a%(i%)")]
+  public void Execute_GivenPackedSelectWithTail_ThenMatchesScalar(string op, string yes, string no) {
+    var rhs = yes == "0" || no == "0" ? "0" : "b%(i%)";
+    var body = $"IF a%(i%) {op} {rhs} THEN c%(i%) = {yes} ELSE c%(i%) = {no}";
+    var source = Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED", n: 103, body: body)
+      .Replace("i% * 101 + 7", "i% * 73 - 1800");
+    var vectorized = Compile(source, out var optimizedGenerator);
+    var scalar = Compile(source.Replace("$OPTIMIZE SPEED", "$OPTIMIZE OFF"), out var scalarGenerator);
+    Assert.That(CallsPackedSelect(optimizedGenerator), Is.True, "must actually vectorize");
+    Assert.That(CallsPackedSelect(scalarGenerator), Is.False, "scalar reference must not vectorize");
+    Assert.That(Count(vectorized, 0x0F, 0x77), Is.GreaterThan(0), "MMX state is released");
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(vectorized)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED", 103)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", 103)]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4)]
+  public void Compile_GivenDisabledSelectGate_ThenStaysScalar(string directives, int n) {
+    Compile(Loop(directives, n: n,
+      body: "IF a%(i%) > 0 THEN c%(i%) = a%(i%) ELSE c%(i%) = 0"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.False);
+  }
+
+  [Test]
+  public void Compile_GivenEffectfulSelectArm_ThenStaysScalar() {
+    Compile(Loop("$CPU 80586 MMX\n$OPTIMIZE SPEED",
+      body: "IF a%(i%) > 0 THEN c%(i%) = Opaque%(a%(i%)) ELSE c%(i%) = 0"), out var generator);
+    Assert.That(CallsPackedSelect(generator), Is.False);
+  }
+
+  private static string StraightLine(string directives, bool unroll = false) {
+    var body = unroll
+      ? "FOR i% = 1 TO 4\n  c%(i%) = a%(i%) + b%(i%)\nNEXT"
+      : string.Join("\n", Enumerable.Range(1, 4).Select(i => $"c%({i}) = a%({i}) + b%({i})"));
+    return $"""
+      {directives}
+      DECLARE FUNCTION Opaque%(BYVAL v%)
+      DIM a%(1 TO 100), b%(1 TO 100), c%(1 TO 4)
+      DIM i%, s%
+      FOR i% = 1 TO 100
+        a%(i%) = Opaque%(i% * 37 + 32700)
+        b%(i%) = Opaque%(i% * 101 + 7)
+      NEXT
+      {body}
+      FOR i% = 1 TO Opaque%(4)
+        PRINT c%(i%)
+      NEXT
+      END
+      FUNCTION Opaque%(BYVAL v%) NOINLINE
+        ! nop
+        Opaque% = v%
+      END FUNCTION
+      """;
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Execute_GivenStraightLineOrUnrolledWordAssignments_ThenPacksAndPreservesOutput(bool unroll) {
+    var packed = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE SPEED", unroll), out var optimized);
+    var scalar = Compile(StraightLine("$CPU 80586 MMX\n$OPTIMIZE OFF", unroll), out var plain);
+    Assert.That(PackedAddCalls(optimized), Is.EqualTo(1), "SLP must replace the four assignments");
+    Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0), "SLP must emit PADDW");
+    Assert.That(PackedAddCalls(plain), Is.Zero);
+    Assert.That(DosBoxRunner.RunMmx(packed), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED")]
+  [TestCase("$CPU 80586 MMX")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF")]
+  public void Compile_GivenStraightLineWordsWithoutTheSlpGate_ThenStaysScalar(string directives) {
+    Compile(StraightLine(directives), out var generator);
+    Assert.That(PackedAddCalls(generator), Is.Zero);
+  }
+
+  private const string _RECORD = """
+    TYPE Vec4
+      x AS INTEGER
+      y AS INTEGER
+      z AS INTEGER
+      w AS INTEGER
+    END TYPE
+    SUB Fill(p AS Vec4, BYVAL n AS INTEGER) NOINLINE
+      ! nop
+      p.x = n
+      p.y = n + 1
+      p.z = n + 2
+      p.w = n + 3
+    END SUB
+    SUB Show(p AS Vec4) NOINLINE
+      PRINT p.x; p.y; p.z; p.w
+    END SUB
+    DIM a AS Vec4, b AS Vec4, c AS Vec4
+    Fill a, 32760
+    Fill b, 13
+    c.x = a.x + b.x
+    c.y = a.y + b.y
+    c.z = a.z + b.z
+    c.w = a.w + b.w
+    Show c
+    END
+    """;
+
+  [Test]
+  public void Execute_GivenAdjacentRecordFields_ThenPacksAndPreservesWordWrap() {
+    var packed = Compile("$CPU 80586 MMX\n$OPTIMIZE SPEED\n" + _RECORD);
+    var scalar = Compile("$CPU 80586 MMX\n$OPTIMIZE OFF\n" + _RECORD);
+    Assert.That(Count(packed, 0x0F, 0xFD), Is.GreaterThan(0), "record fields must pack");
+    Assert.That(DosBoxRunner.RunMmx(packed), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
+  }
+
+  [TestCase(0, false)]
+  [TestCase(1, false)]
+  [TestCase(7, false)]
+  [TestCase(8, false)]
+  [TestCase(9, false)]
+  [TestCase(10, false)]
+  [TestCase(11, false)]
+  [TestCase(103, false)]
+  [TestCase(11, true)]
+  public void Execute_GivenRuntimeTail_ThenMatchesScalarIncludingFinalCounterAndSuffix(int count, bool inPlace) {
+    string Source(string optimize) {
+      var source = Loop("$CPU 80586 MMX\n$OPTIMIZE " + optimize, n: 103)
+        .Replace("DIM i%, s%", "DIM i%, s%, limit%")
+        .Replace("FOR i% = 1 TO 103\n  c%(i%) = a%(i%) + b%(i%)\nNEXT",
+          $"limit% = Opaque%({count})\nFOR i% = 1 TO limit%\n  c%(i%) = a%(i%) + b%(i%)\nNEXT\nPRINT i%")
+        .Replace("s% = (s% XOR c%(i%)) + i%", "PRINT c%(i%)");
+      return inPlace
+        ? source.Replace("b%(i%) = Opaque%(i% * 101 + 7)",
+            "b%(i%) = Opaque%(i% * 101 + 7)\n  c%(i%) = Opaque%(i% * 37 - 900)")
+          .Replace("c%(i%) = a%(i%) + b%(i%)", "c%(i%) = c%(i%) + b%(i%)")
+        : source;
+    }
+    var vectorized = Compile(Source("SPEED"));
+    var scalar = Compile(Source("OFF"));
+    Assert.That(Count(vectorized, 0x0F, 0xFD), Is.GreaterThan(0), "the runtime bound must reach the packed kernel");
+    Assert.That(DosBoxRunner.RunMmx(vectorized), Is.EqualTo(DosBoxRunner.RunMmx(scalar)));
+  }
+
+  private static string AbsLoop(string directives, int n = 103, string destination = "a%(i%)") => $"""
+    {directives}
+    DECLARE FUNCTION Opaque%(BYVAL v%)
+    DIM a%(0 TO {n + 1}), i%
+    FOR i% = 0 TO {n + 1}
+      a%(i%) = Opaque%(i% * 37 - 900)
+    NEXT
+    a%(1) = Opaque%(-32767 - 1)
+    a%(2) = Opaque%(0)
+    a%({n}) = Opaque%(-32767 - 1)
+    FOR i% = 1 TO {n}
+      IF a%(i%) < 0 THEN {destination} = -a%(i%)
+    NEXT
+    PRINT i%; a%(0); a%({n + 1})
+    FOR i% = 1 TO {n}
+      PRINT a%(i%);
+    NEXT
+    END
+    FUNCTION Opaque%(BYVAL v%) NOINLINE
+      ! nop
+      Opaque% = v%
+    END FUNCTION
+    """;
+
+  [TestCase("MMX", new byte[] { 0x0F, 0x71, 0xE1, 15 })]
+  [TestCase("SSE2", new byte[] { 0x66, 0x0F, 0x71, 0xE1, 15 })]
+  [TestCase("SSSE3", new byte[] { 0x66, 0x0F, 0x38, 0x1D })]
+  public void Compile_GivenPackedAbsLoop_ThenEmitsTargetInstruction(string cpu, byte[] encoding) {
+    var (image, generator) = CompileProgram(AbsLoop($"$CPU 80586 {cpu}\n$OPTIMIZE SPEED"));
+    Assert.That(CountAbsCalls(generator), Is.EqualTo(1));
+    Assert.That(Count(image, encoding), Is.GreaterThan(0));
+  }
+
+  [Test]
+  public void Execute_GivenPackedAbsWithTailAndMinValue_ThenMatchesScalar() {
+    var packed = Compile(AbsLoop("$CPU 80586 MMX\n$OPTIMIZE SPEED"));
+    var scalar = Compile(AbsLoop("$CPU 80586 MMX\n$OPTIMIZE OFF"));
+    Assert.That(Count(packed, 0x0F, 0x71, 0xE1, 15), Is.GreaterThan(0));
+    Assert.That(Count(packed, 0x0F, 0x77), Is.GreaterThan(0));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(packed)),
+      Is.EqualTo(DosBoxRunner.Normalize(DosBoxRunner.RunMmx(scalar))));
+  }
+
+  [TestCase("$CPU 80586\n$OPTIMIZE SPEED", 103, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE OFF", 103, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 4, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED", 103, "a%(i% + 1)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED\n$ERROR OVERFLOW ON", 103, "a%(i%)")]
+  [TestCase("$CPU 80586 MMX\n$OPTIMIZE SPEED\n$ERROR ALL ON", 103, "a%(i%)")]
+  public void Compile_GivenIneligibleAbsLoop_ThenStaysScalar(string directives, int n, string destination) {
+    var (image, generator) = CompileProgram(AbsLoop(directives, n, destination));
+    Assert.That(CountAbsCalls(generator), Is.Zero);
+    Assert.That(Count(image, 0x0F, 0x71, 0xE1, 15), Is.Zero);
   }
 }

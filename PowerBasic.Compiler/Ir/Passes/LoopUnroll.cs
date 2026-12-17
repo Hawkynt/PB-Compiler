@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Ir.Analysis;
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -49,7 +51,9 @@ public static class LoopUnroll {
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
-  public static int Run(IrFunction fn, bool runtimeUnrolling = true) {
+  /// <param name="packedVectorBytes">Native packed width; eligible runtime loops are reserved for O0146 and O0152.</param>
+  public static int Run(IrFunction fn, bool runtimeUnrolling = true, int packedVectorBytes = 0,
+      TargetCost? moduloCost = null) {
     if (fn.HasErrorHandler)
       return 0;                                  // a fault can enter this function anywhere - see IrFunction
 
@@ -64,10 +68,177 @@ public static class LoopUnroll {
         ++unrolled;
         continue;
       }
-      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime && TryRuntimeUnroll(fn, runtime))
+      if (runtimeUnrolling && MatchRuntime(fn, header) is { } runtime
+          && !PackedLoopVectorization.ShouldDeferRuntimeUnroll(runtime.Counter, runtime.Init, runtime.Limit,
+            runtime.Test.Pred, runtime.Body, packedVectorBytes)
+          && !ReservePackedCandidate(fn, runtime, packedVectorBytes)
+          && TryRuntimeUnroll(fn, runtime, moduloCost))
         ++unrolled;
     }
     return unrolled;
+  }
+
+  private const int _PREFIX_TRIPS = 4;
+  private const int _PREFIX_MAX_PHIS = 8;
+  private const int _PREFIX_MAX_BODY = 32;
+
+  /// <summary>
+  /// O0133: execute a bounded prefix of a pure counted loop, then seed its original header with
+  /// the exact state selected by the runtime bound. No copied body instructions execute at runtime.
+  /// </summary>
+  public static int RunPrefixEvaluation(IrFunction fn) {
+    ArgumentNullException.ThrowIfNull(fn);
+    if (fn.HasErrorHandler || fn.HasInlineAsm)
+      return 0;
+
+    var count = 0;
+    foreach (var header in fn.Blocks.ToList()) {
+      if (header.IsSourceEmptyLoopHeader || MatchRuntime(fn, header) is not { } loop
+          || loop.Phis.Count is < 2 or > _PREFIX_MAX_PHIS
+          || loop.Body.Sum(b => b.Instructions.Count) > _PREFIX_MAX_BODY)
+        continue;
+      if (EvaluatePrefix(loop) is not { Count: >= 3 } states)
+        continue;
+      MaterializePrefix(fn, loop, states);
+      ++count;
+    }
+    return count;
+  }
+
+  /// <summary>Compute complete iteration states without modifying the original IR or its use-lists.</summary>
+  private static List<Dictionary<IrValue, IrConstantInt>>? EvaluatePrefix(RuntimeLoop loop) {
+    var initial = new Dictionary<IrValue, IrConstantInt>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in loop.Phis) {
+      if (!IsPrefixInteger(phi.Type) || ResolvePrefixConstant(phi.IncomingFrom(loop.Preheader)!, 8) is not { } c)
+        return null;
+      initial.Add(phi, c);
+    }
+
+    var states = new List<Dictionary<IrValue, IrConstantInt>> { initial };
+    for (var trip = 0; trip < _PREFIX_TRIPS; ++trip) {
+      if (EvaluateIteration(loop, states[^1]) is not { } next)
+        break;
+      states.Add(next);
+    }
+    return states;
+  }
+
+  private static bool IsPrefixInteger(IrType type) => type.IsInteger && type.Bits is 1 or 8 or 16 or 32 or 64;
+
+  private static IrConstantInt? ResolvePrefixConstant(IrValue value, int remaining) {
+    if (!IsPrefixInteger(value.Type))
+      return null;
+    if (value is IrConstantInt literal)
+      return literal;
+    if (remaining > 0 && value is IrCast cast && ResolvePrefixConstant(cast.Value, remaining - 1) is { } operand)
+      return FoldPrefixInstruction(cast, [operand]);
+    return null;
+  }
+
+  private static Dictionary<IrValue, IrConstantInt>? EvaluateIteration(
+      RuntimeLoop loop, Dictionary<IrValue, IrConstantInt> state) {
+    var values = new Dictionary<IrValue, IrConstantInt>(state, ReferenceEqualityComparer.Instance);
+    foreach (var block in loop.Body)
+      foreach (var inst in block.Instructions) {
+        if (inst is IrBr)
+          continue;
+        // A select does not require the value of its unchosen operand. An opaque runtime
+        // argument on that arm can become relevant later without preventing earlier snapshots.
+        if (inst is IrSelect choice) {
+          if (!IsPrefixInteger(choice.Type) || Resolve(choice.Condition, values) is not { } condition
+              || Resolve(condition.IsZero ? choice.IfFalse : choice.IfTrue, values) is not { } selected)
+            return null;
+          values.Add(inst, selected);
+          continue;
+        }
+        var operands = new List<IrConstantInt>();
+        foreach (var operand in inst.Operands) {
+          if ((Resolve(operand, values)) is not { } known)
+            return null;
+          operands.Add(known);
+        }
+        if (FoldPrefixInstruction(inst, operands) is not { } result)
+          return null;
+        values.Add(inst, result);
+      }
+
+    var next = new Dictionary<IrValue, IrConstantInt>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in loop.Phis) {
+      var incoming = phi.IncomingFrom(loop.Latch)!;
+      if ((Resolve(incoming, values)) is not { } known)
+        return null;
+      next.Add(phi, known);
+    }
+    return next;
+  }
+
+  private static IrConstantInt? Resolve(IrValue value, Dictionary<IrValue, IrConstantInt> values)
+    => values.GetValueOrDefault(value) ?? ResolvePrefixConstant(value, 8);
+
+  private static IrConstantInt? FoldPrefixInstruction(IrInstruction inst, IReadOnlyList<IrConstantInt> operands) {
+    if (!IsPrefixInteger(inst.Type))
+      return null;
+    // Divisions/remainders can trap on target-specific overflow; neither speculate nor erase them.
+    IrInstruction? temporary = inst switch {
+      IrBinary b when b.Op is IrBinaryOp.Add or IrBinaryOp.Sub or IrBinaryOp.Mul
+          or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor
+          or IrBinaryOp.Shl or IrBinaryOp.LShr or IrBinaryOp.AShr
+        => new IrBinary(b.Op, operands[0], operands[1]),
+      IrCmp c => new IrCmp(c.Pred, operands[0], operands[1]),
+      IrCast c when c.Op is IrCastOp.Trunc or IrCastOp.ZExt or IrCastOp.SExt
+        => new IrCast(c.Op, operands[0], c.Type),
+      _ => null,
+    };
+    if (temporary is null)
+      return null;
+    try {
+      return IrConstFold.TryFold(temporary) as IrConstantInt;
+    } finally {
+      temporary.DropOperandUses();
+    }
+  }
+
+  private static void MaterializePrefix(
+      IrFunction fn, RuntimeLoop loop, IReadOnlyList<Dictionary<IrValue, IrConstantInt>> states) {
+    var suffix = loop.Header.ProfileId;
+    var join = fn.CreateBlock($"prefix.join.{suffix}");
+    var guards = new List<IrBasicBlock>();
+    for (var i = 0; i < states.Count - 1; ++i)
+      guards.Add(fn.CreateBlock($"prefix.guard.{suffix}.{i}"));
+    var done = fn.CreateBlock($"prefix.done.{suffix}");
+    done.Append(new IrBr(join));
+
+    // Each failed original comparison selects the state before that iteration. The all-true
+    // path selects the final snapshot. Testing in order also preserves modular counter wrap.
+    for (var i = 0; i < guards.Count; ++i) {
+      var test = guards[i].Append(new IrCmp(loop.Test.Pred, states[i][loop.Counter], loop.Limit));
+      guards[i].Append(new IrCondBr(test, i + 1 < guards.Count ? guards[i + 1] : done, join));
+    }
+
+    foreach (var phi in loop.Phis) {
+      var seed = join.AppendPhi(new IrPhi(phi.Type) { Name = phi.Name });
+      for (var i = 0; i < guards.Count; ++i)
+        seed.AddIncoming(states[i][phi], guards[i]);
+      seed.AddIncoming(states[^1][phi], done);
+      phi.RemoveIncoming(loop.Preheader);
+      phi.AddIncoming(seed, join);
+    }
+    join.Append(new IrBr(loop.Header));
+    Retarget(loop.Preheader, guards[0]);
+  }
+
+  // Integer recovery and CFG cleanup can expose the exact packed shape later. Reserve this narrow
+  // class rather than cloning its memory operations four times before the vectorizer sees them.
+  private static bool ReservePackedCandidate(IrFunction fn, RuntimeLoop loop, int vectorBytes) {
+    if (vectorBytes < 8 || fn.HasInlineAsm || loop.Counter.Type != IrType.I16
+        || loop.Init is not IrConstantInt || !loop.Ascending || loop.Phis.Count != 1)
+      return false;
+    var instructions = loop.Body.SelectMany(block => block.Instructions).ToList();
+    return !instructions.Any(i => i is IrCall)
+      && instructions.OfType<IrStore>().ToList() is [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation }]
+      && PackedLoopVectorization.KernelFor(operation.Op) is not null
+      && instructions.OfType<IrLoad>().ToList() is [{ Type: { IsInteger: true, Bits: 16 } },
+        { Type: { IsInteger: true, Bits: 16 } }];
   }
 
   /// <summary>A recognized constant-trip counted loop.</summary>
@@ -155,7 +326,7 @@ public static class LoopUnroll {
           if (user.Parent is { } where && !bodyBlocks.Contains(where) && !ReferenceEquals(where, header))
             return null;
 
-    var trips = TripCount(init.Value, step.Value, limit.Value, test.Pred);
+    var trips = TripCount(counter.Type, init, step, limit, test.Pred);
     var size = bodyBlocks.Sum(b => b.Instructions.Count);
     if (trips is not { } count || count == 0 || (count + 1) * size > _MAX_INSTRUCTIONS)
       return null;
@@ -268,32 +439,24 @@ public static class LoopUnroll {
     _ => false,
   };
 
-  /// <summary>
-  /// How many times the loop runs, by simulating the counter - or null when that is not a small,
-  /// terminating, wrap-free number. Overflow is what makes the guard necessary rather than tidy: a
-  /// counter that wraps runs a completely different number of times.
-  /// </summary>
-  private static int? TripCount(long init, long step, long limit, IrCmpPred pred) {
-    var counter = init;
-    for (var trips = 0; trips <= _MAX_TRIPS; ++trips) {
-      if (!Holds(pred, counter, limit))
-        return trips;
-      counter += step;
-      if (counter is > short.MaxValue or < short.MinValue)
-        return null;                             // it would wrap; the real trip count is not this
-    }
-    return null;                                 // more iterations than are worth unrolling
-  }
+  /// <summary>Only unroll small, wrap-free counts: the cloned counter literals must remain exact.</summary>
+  private static int? TripCount(IrType type, IrConstantInt init, IrConstantInt step,
+      IrConstantInt limit, IrCmpPred pred) {
+    if (pred is not (IrCmpPred.Slt or IrCmpPred.Sle or IrCmpPred.Sgt or IrCmpPred.Sge
+        or IrCmpPred.Eq or IrCmpPred.Ne)
+        || !Equals(init.Type, type) || !Equals(step.Type, type) || !Equals(limit.Type, type)
+        || IrTripCount.Calculate(type, init.Value, limit.Value, step.Value, pred) is not { } count
+        || count > _MAX_TRIPS)
+      return null;
 
-  private static bool Holds(IrCmpPred pred, long l, long r) => pred switch {
-    IrCmpPred.Slt => l < r,
-    IrCmpPred.Sle => l <= r,
-    IrCmpPred.Sgt => l > r,
-    IrCmpPred.Sge => l >= r,
-    IrCmpPred.Eq => l == r,
-    IrCmpPred.Ne => l != r,
-    _ => false,
-  };
+    // Keep the historical short-sized unroll budget, and additionally respect narrower counters.
+    var range = ValueRange.OfType(type.WithSign(true));
+    var last = (Int128)init.Value + (Int128)step.Value * count;
+    if (!range.Contains(init.Value) || !range.Contains(step.Value) || !range.Contains(limit.Value)
+        || last < Math.Max(range.Lo, short.MinValue) || last > Math.Min(range.Hi, short.MaxValue))
+      return null;
+    return (int)count;
+  }
 
   /// <summary>Points a block's terminator at <paramref name="target"/>, replacing whatever it was.</summary>
   private static void Retarget(IrBasicBlock block, IrBasicBlock target) {
@@ -380,7 +543,7 @@ public static class LoopUnroll {
   /// each copy.
   /// </para>
   /// </summary>
-  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop) {
+  private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, TargetCost? moduloCost) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -459,6 +622,7 @@ public static class LoopUnroll {
     foreach (var phi in loop.Phis)
       current[phi] = mainPhis[phi];
 
+    var copies = new List<IReadOnlyList<IrBasicBlock>>();
     IrBasicBlock? firstCopy = null, previousLatch = null;
     for (var copy = 0; copy < _RUNTIME_FACTOR; ++copy) {
       var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
@@ -466,6 +630,7 @@ public static class LoopUnroll {
         seed[phi] = current[phi];
 
       var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}.c{copy}.", out var values);
+      copies.Add(loop.Body.Select(block => clones[block]).ToArray());
       firstCopy ??= clones[loop.Body[0]];
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
@@ -497,6 +662,8 @@ public static class LoopUnroll {
     foreach (var phi in loop.Exit.Phis.ToList())
       phi.RenameIncomingBlock(loop.Header, merge);
 
+    if (!fn.HasInlineAsm)
+      ModuloUnroll.TryApply(loop.Body, loop.Latch, loop.Phis, copies, moduloCost);
     return true;
   }
 

@@ -1,0 +1,127 @@
+10 ' O0098: two dense windows, sparse outliers and holes over an INTEGER selector.
+20 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+1280 FOR i% = 1 TO 44
+1290   READ x%
+1300   SELECT CASE x%
+       CASE -8
+1320     PRINT #1, "word0"
+       CASE -7
+1340     PRINT #1, "word1"
+       CASE -6
+1360     PRINT #1, "word2"
+       CASE -5
+1380     PRINT #1, "word3"
+       CASE -4
+1400     PRINT #1, "word4"
+       CASE -3
+1420     PRINT #1, "word5"
+       CASE -2
+1440     PRINT #1, "word6"
+       CASE -1
+1460     PRINT #1, "word7"
+       CASE 1
+1480     PRINT #1, "word8"
+       CASE 2
+1500     PRINT #1, "word9"
+       CASE 3
+1520     PRINT #1, "word10"
+       CASE 4
+1540     PRINT #1, "word11"
+       CASE 5
+1560     PRINT #1, "word12"
+       CASE 6
+1580     PRINT #1, "word13"
+       CASE 7
+1600     PRINT #1, "word14"
+       CASE 8
+1620     PRINT #1, "word15"
+       CASE 9
+1640     PRINT #1, "word16"
+       CASE 1024
+1660     PRINT #1, "word17"
+       CASE 1025
+1680     PRINT #1, "word18"
+       CASE 1026
+1700     PRINT #1, "word19"
+       CASE 1027
+1720     PRINT #1, "word20"
+       CASE 1028
+1740     PRINT #1, "word21"
+       CASE 1029
+1760     PRINT #1, "word22"
+       CASE 1031
+1780     PRINT #1, "word23"
+       CASE 1032
+1800     PRINT #1, "word24"
+       CASE 1033
+1820     PRINT #1, "word25"
+       CASE 1034
+1840     PRINT #1, "word26"
+       CASE 1035
+1860     PRINT #1, "word27"
+       CASE 1036
+1880     PRINT #1, "word28"
+       CASE 1037
+1900     PRINT #1, "word29"
+       CASE 1038
+1920     PRINT #1, "word30"
+       CASE 1039
+1940     PRINT #1, "word31"
+       CASE 1040
+1960     PRINT #1, "word32"
+       CASE 1041
+1980     PRINT #1, "word33"
+       CASE -3000
+2000     PRINT #1, "word34"
+       CASE 3000
+2020     PRINT #1, "word35"
+       CASE ELSE
+2040     PRINT #1, "word default"
+2050   END SELECT
+2060 NEXT i%
+2070 DATA -8
+2080 DATA -7
+2090 DATA -6
+2100 DATA -5
+2110 DATA -4
+2120 DATA -3
+2130 DATA -2
+2140 DATA -1
+2150 DATA 1
+2160 DATA 2
+2170 DATA 3
+2180 DATA 4
+2190 DATA 5
+2200 DATA 6
+2210 DATA 7
+2220 DATA 8
+2230 DATA 9
+2240 DATA 1024
+2250 DATA 1025
+2260 DATA 1026
+2270 DATA 1027
+2280 DATA 1028
+2290 DATA 1029
+2300 DATA 1031
+2310 DATA 1032
+2320 DATA 1033
+2330 DATA 1034
+2340 DATA 1035
+2350 DATA 1036
+2360 DATA 1037
+2370 DATA 1038
+2380 DATA 1039
+2390 DATA 1040
+2400 DATA 1041
+2410 DATA -3000
+2420 DATA 3000
+2430 DATA -32768
+2440 DATA -9
+2450 DATA 0
+2460 DATA 10
+2470 DATA 1023
+2480 DATA 1030
+2490 DATA 1042
+2500 DATA 32767
+2510 CLOSE #1
+2520 END

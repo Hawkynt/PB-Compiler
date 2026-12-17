@@ -67,6 +67,17 @@ public sealed class IrCloner {
     return cloner._blocks;
   }
 
+  internal static void CloneStraightLine(IrBasicBlock target, IEnumerable<IrInstruction> instructions,
+      Dictionary<IrValue, IrValue> values) {
+    var cloner = new IrCloner(values);
+    foreach (var instruction in instructions) {
+      var clone = cloner.CloneInstruction(instruction);
+      clone.FastMathFlags = instruction.FastMathFlags;
+      target.Append(clone);
+      values[instruction] = clone;
+    }
+  }
+
   /// <summary>
   /// The copy of a value. A block ADDRESS is the one constant that has to be rewritten rather than
   /// passed through: it names a block, and the copy's blocks are not the original's. Naming one
@@ -138,7 +149,11 @@ public sealed class IrCloner {
     IrFarPtr f => new IrFarPtr(this.Map(f.Segment), this.Map(f.Offset)),
     IrSelect sel => new IrSelect(this.Map(sel.Condition), this.Map(sel.IfTrue), this.Map(sel.IfFalse)),
     IrCall call => new IrCall(call.Type, this.Map(call.Callee),
-      call.Args.Select(this.Map).ToList(), call.Convention),
+      call.Args.Select(this.Map).ToList(), call.Convention) {
+        IsWholeUdtWordCompareCandidate = call.IsWholeUdtWordCompareCandidate,
+        PreserveSelfCopy = call.PreserveSelfCopy,
+        IsStringFreeUdtComparison = call.IsStringFreeUdtComparison,
+      },
     IrRet r => new IrRet(r.HasValue ? this.Map(r.Value!) : null),
     IrBr br => new IrBr(this.MapBlock(br.Target)),
     IrCondBr cb => new IrCondBr(this.Map(cb.Condition), this.MapBlock(cb.IfTrue), this.MapBlock(cb.IfFalse)),

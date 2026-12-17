@@ -82,7 +82,7 @@ public static class IrLoopDependenceAnalysis {
   private const int _MAX_AFFINE_DEPTH = 16;
 
   private readonly record struct Affine(long Stride, long Constant);
-  private readonly record struct AffineAddress(IrValue Root, long Stride, long Constant, int Bytes);
+  internal readonly record struct AffineAddress(IrValue Root, long Stride, long Constant, int Bytes);
 
   /// <summary>
   /// Analyzes the counted loop headed by <paramref name="header"/>. Returns null when the header is not
@@ -167,6 +167,75 @@ public static class IrLoopDependenceAnalysis {
     return true;
   }
 
+  /// <summary>
+  /// Proves that two complete loop regions may execute concurrently. Each loop retains its own
+  /// iteration order; only cross-region conflicts matter. Bounding intervals conservatively cover
+  /// even non-unit affine strides. Unknown footprints are never treated as disjoint.
+  /// </summary>
+  internal static bool CanRunConcurrently(IrFunction fn, CountedLoop first, CountedLoop second) {
+    if (!TryTaskFootprints(fn, first, out var a) || !TryTaskFootprints(fn, second, out var b))
+      return false;
+    foreach (var left in a)
+      foreach (var right in b)
+        if ((left.Writes || right.Writes) && ReferenceEquals(left.Root, right.Root)
+            && left.Start < right.End && right.Start < left.End)
+          return false;
+    return a.Any(access => access.Writes) && b.Any(access => access.Writes);
+  }
+
+  private readonly record struct TaskFootprint(IrGlobalVariable Root, long Start, long End, bool Writes);
+
+  private static bool TryTaskFootprints(IrFunction fn, CountedLoop loop, out List<TaskFootprint> footprints) {
+    footprints = [];
+    if (!TryFusionAddresses(fn, loop, out var addresses))
+      return false;
+    foreach (var (access, address) in addresses) {
+      if (address.Root is not IrGlobalVariable global || fn.Module is not { } module
+          || !module.Globals.Contains(global) || !global.ValueType.IsInteger
+          || global.ValueType.Bits is not (8 or 16 or 32 or 64)
+          || !Equals(access.AccessType, global.ValueType)
+          || address.Stride % address.Bytes != 0 || address.Constant % address.Bytes != 0
+          || !TryRange(new(address.Stride, address.Constant), loop.Trips, out var lo, out var hi))
+        return false;
+      footprints.Add(new(global, lo, checked(hi + address.Bytes), access.Writes));
+    }
+    return true;
+  }
+
+  /// <summary>Proves that pipeline memory accesses are aligned, in-bounds typed global storage.</summary>
+  internal static bool HasBoundedPipelineAccesses(IrFunction fn, CountedLoop loop)
+    => TryFusionAddresses(fn, loop, out var addresses)
+      && addresses.All(pair => pair.Address.Root is IrGlobalVariable global
+        && global.ValueType == pair.Access.AccessType
+        && pair.Address.Stride % pair.Address.Bytes == 0
+        && pair.Address.Constant % pair.Address.Bytes == 0);
+
+  /// <summary>
+  /// O0318: every iteration accesses the corresponding whole element of one ordinary global array.
+  /// Use the same wrap-free byte-address and storage proof as loop fusion.
+  /// </summary>
+  internal static (IrGlobalVariable Global, int ElementBytes)? FindNumaArray(IrFunction fn, CountedLoop loop) {
+    if (!TryFusionAddresses(fn, loop, out var addresses) || addresses.Count == 0
+        || !addresses.Any(pair => pair.Access.Writes)
+        || addresses[0].Address.Root is not IrGlobalVariable {
+          IsZeroInitialized: true, HasConstantInitializer: false
+        } global
+        || global.Count != loop.Trips
+        || !(global.ValueType.IsInteger && global.ValueType.Bits is 8 or 16 or 32 or 64
+          || global.ValueType.IsIeeeFloat && global.ValueType.Bits is 32 or 64)
+        || IrAliasAnalysis.StorageBytes(global.ValueType) is not { } bytes
+        || (long)bytes * global.Count < 65536)
+      return null;
+
+    foreach (var (access, address) in addresses)
+      if (!ReferenceEquals(address.Root, global)
+          || !Equals(access.AccessType, global.ValueType)
+          || address.Constant != 0 || address.Stride != bytes || address.Bytes != bytes)
+        return null;
+
+    return (global, bytes);
+  }
+
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];
@@ -181,6 +250,52 @@ public static class IrLoopDependenceAnalysis {
       addresses.Add((access, address));
     }
     return true;
+  }
+
+  /// <summary>A complete, in-bounds ascending word range in compiler-owned storage.</summary>
+  internal static (IrValue Root, long Offset)? ContiguousWordRange(
+      IrFunction fn, CountedLoop loop, IrLoopMemoryAccess access) {
+    if (access.Pointer.Type.IsFarPointer || !TryInduction(loop, out var start, out var step) || step != 1
+        || !TryAddress(loop, access, start, step, out var address) || address.Stride != 2 || address.Bytes != 2
+        || !IsWithinStorage(fn, address, loop.Trips)
+        || address.Constant + loop.Trips * 2 > 65536)
+      return null;
+    return (address.Root, address.Constant);
+  }
+
+  /// <summary>Proves a unit-stride read of ordinary near storage over the entire counted loop.</summary>
+  internal static bool TryContiguousRead(IrFunction fn, CountedLoop loop, IrLoad load,
+      out IrValue root, out long offset) {
+    root = null!;
+    offset = 0;
+    if (load.IsDeviceRead || load.Pointer.Type.IsFarPointer
+        || !TryInduction(loop, out var start, out var step)
+        || !TryAddress(loop, new(load, load.Pointer, load.Type, false), start, step, out var address)
+        || address.Stride != address.Bytes || address.Root.Type.IsFarPointer
+        || !IsWithinStorage(fn, address, loop.Trips)
+        || address.Constant + (Int128)address.Bytes * loop.Trips > ushort.MaxValue + 1L)
+      return false;
+    root = address.Root;
+    offset = address.Constant;
+    return true;
+  }
+
+  // A GPU transfer must cover exactly the contiguous slice touched by every logical iteration.
+  internal static IrValue? ContiguousStorage(IrFunction function, CountedLoop loop, IrLoopMemoryAccess access) {
+    if (access.Instruction is IrLoad { IsDeviceRead: true }
+        || access.Instruction is IrStore { IsPackedMode13Write: true } or IrStore { IsPackedPrivateWrite: true }
+        || !access.AccessType.IsInteger || access.AccessType.Bits != 32
+        || !TryInduction(loop, out var start, out var step)
+        || !TryAddress(loop, access, start, step, out var address)
+        || address is not { Stride: 4, Constant: 0, Bytes: 4 })
+      return null;
+    return address.Root switch {
+      IrGlobalVariable { HasConstantInitializer: false } global
+        when global.ValueType.SameStorage(access.AccessType) && global.Count >= loop.Trips => global,
+      IrAlloca slot when ReferenceEquals(slot.Parent, function.Entry)
+        && slot.Allocated.SameStorage(access.AccessType) && slot.Count >= loop.Trips => slot,
+      _ => null,
+    };
   }
 
   private static bool IsWithinStorage(IrFunction fn, AffineAddress address, long trips) {
@@ -268,7 +383,7 @@ public static class IrLoopDependenceAnalysis {
     return false;
   }
 
-  private static bool TryInduction(CountedLoop loop, out long start, out long step) {
+  internal static bool TryInduction(CountedLoop loop, out long start, out long step) {
     start = step = 0;
     if (!loop.Counter.Type.IsInteger || !loop.Counter.Type.Signed)
       return false;
@@ -287,7 +402,7 @@ public static class IrLoopDependenceAnalysis {
     return Fits(values, loop.Counter.Type, loop.Trips);
   }
 
-  private static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, long start, long step,
+  internal static bool TryAddress(CountedLoop loop, IrLoopMemoryAccess access, long start, long step,
       out AffineAddress address) {
     address = default;
     if (IrAliasAnalysis.StorageBytes(access.AccessType) is not { } bytes || bytes <= 0)

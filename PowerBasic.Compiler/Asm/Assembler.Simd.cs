@@ -16,6 +16,13 @@ public sealed partial class Assembler {
     this.EmitByte(0x77);
   }
 
+  /// <summary>VZEROUPPER: clear the upper vector state before returning to legacy SSE.</summary>
+  public void VzeroUpper() {
+    this.EmitByte(0xC5);
+    this.EmitByte(0xF8);
+    this.EmitByte(0x77);
+  }
+
   // 0F op /r with an MMX destination and an MMX-register or memory source
   private void MmxRegReg(byte op, Reg dest, Reg src) {
     this.EmitByte(0x0F);
@@ -298,7 +305,7 @@ public sealed partial class Assembler {
   /// itself for a two-operand op, with vvvv = 1111 / "unused").
   /// </summary>
   private void VexPrefix(Reg src1OrNone, bool l256, int pp = 0b01) {
-    var vvvv = src1OrNone == Reg.AL ? 0xF : src1OrNone.Index(); // AL sentinel = "no vvvv" (1111)
+    var vvvv = src1OrNone == Reg.AL ? 0 : src1OrNone.Index(); // reserved encoded VEX.vvvv must be 1111
     var byte1 = (1 << 7)                         // ~VEX.R (R=0 for reg<8)
               | ((~vvvv & 0xF) << 3)             // ~vvvv
               | ((l256 ? 1 : 0) << 2)            // L: 1 = 256-bit, 0 = 128-bit
@@ -361,15 +368,15 @@ public sealed partial class Assembler {
   /// </summary>
   private void EvexPrefix(Reg src1OrNone, int pp = 0b01) {
     var unused = src1OrNone == Reg.AL;
-    var vvvv = unused ? 0xF : src1OrNone.Index();
+    var vvvv = unused ? 0 : src1OrNone.Index();
     this.EmitByte(0x62);
     // P0 = R̄ X̄ B̄ R̄' 0 0 mm   (all inverted high bits = 1 for low regs; mm = 01 -> the 0F map)
     this.EmitByte(0b1111_00_01);
     // P1 = W vvvv̄ 1 pp          (W = 0; the mandatory bit-2 set; pp = 66 -> 01)
     this.EmitByte((byte)((0 << 7) | ((~vvvv & 0xF) << 3) | (1 << 2) | pp));
     // P2 = z L'L b V̄' aaa       (z=0, L'L=10 -> 512-bit, b=0, mask aaa=000). V' is the inverted 5th
-    // vvvv bit: a low-register src1 (v4=0) -> V'=1; the unused (1111) vvvv of a 2-operand move -> V'=0.
-    this.EmitByte((byte)(0b0_10_0_0_000 | ((unused ? 0 : 1) << 3)));
+    // V' is encoded as 1 for low registers and for the reserved field of a two-operand move.
+    this.EmitByte((byte)(0b0_10_0_0_000 | (1 << 3)));
   }
 
   /// <summary>EVEX 3-operand packed op on ZMM: <c>dest = src1 OP src2</c> (src2 a ZMM register).</summary>

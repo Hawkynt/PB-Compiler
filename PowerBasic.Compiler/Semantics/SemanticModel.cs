@@ -58,6 +58,9 @@ public sealed class SemanticModel {
   /// <summary>TYPE/UNION definitions with resolved layout.</summary>
   public Dictionary<string, UdtType> Udts { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+  /// <summary>Source-declared plain numeric TYPEs without an explicit layout contract.</summary>
+  internal HashSet<string> CompactableRecordTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
   /// <summary>pb36 type aliases (<c>TYPE Name AS type</c>): alias name → aliased surface type. The binder resolves them away; the back-emitter substitutes the target wherever a surface type name is printed.</summary>
   public Dictionary<string, TypeName> TypeAliases { get; } = new(StringComparer.OrdinalIgnoreCase);
 

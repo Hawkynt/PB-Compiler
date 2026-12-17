@@ -1,0 +1,15 @@
+OPEN "RESULT.TXT" FOR OUTPUT AS #1
+DIM A%(103)
+A%(1) = 17
+A%(103) = 29
+FOR I% = 2 TO 102
+  A%(I%) = 4660
+NEXT I%
+PRINT #1, I%
+PRINT #1, A%(1)
+FOR J% = 2 TO 102
+  PRINT #1, A%(J%)
+NEXT J%
+PRINT #1, A%(103)
+CLOSE #1
+END

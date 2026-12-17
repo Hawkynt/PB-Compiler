@@ -32,6 +32,9 @@ public sealed class FunctionSummaries {
 
   /// <summary>What calling a function may do to memory, plus whether an unused call may disappear.</summary>
   public readonly record struct Summary(bool ReadsMemory, bool WritesMemory, bool CanDiscard) {
+    /// <summary>True only when every invocation is proven to return; false means unknown.</summary>
+    public bool MustTerminate { get; init; }
+
     /// <summary>True when the body neither reads nor writes modeled memory.</summary>
     public bool IsPure => !this.ReadsMemory && !this.WritesMemory;
   }
@@ -97,6 +100,17 @@ public sealed class FunctionSummaries {
         result._summaries[function] = merged;
         changed = true;
       }
+    }
+    // Effects and termination have opposite fixpoint directions. Do not let a pure
+    // recursive cycle bootstrap a return proof from the optimistic mod/ref seed.
+    var terminating = IrTerminationAnalysis.Compute(module);
+    foreach (var function in module.Functions) {
+      var summary = result._summaries[function];
+      var mustTerminate = terminating.Contains(function);
+      result._summaries[function] = summary with {
+        MustTerminate = mustTerminate,
+        CanDiscard = summary.CanDiscard && mustTerminate,
+      };
     }
     return result;
   }

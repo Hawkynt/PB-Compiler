@@ -26,6 +26,41 @@ public sealed class PbuPblTests {
     return PbuFile.Read(stream);
   }
 
+  [TestCase(false)]
+  [TestCase(true)]
+  public void RoundTrip_GivenLinkTimeIr_WhenWrittenAndRead_ThenPayloadAndNativeCodeSurvive(bool inLibrary) {
+    var unit = SampleUnit();
+    unit.LinkTimeIr = [1, 2, 3, 4];
+    using var stream = new MemoryStream();
+    if (inLibrary)
+      new PblFile { Units = { unit } }.Write(stream);
+    else
+      unit.Write(stream);
+    stream.Position = 0;
+    var read = inLibrary ? PblFile.Read(stream).Units.Single() : PbuFile.Read(stream);
+    Assert.Multiple(() => {
+      Assert.That(read.LinkTimeIr, Is.EqualTo(unit.LinkTimeIr));
+      Assert.That(read.Code, Is.EqualTo(unit.Code));
+      Assert.That(read.Exports, Is.EqualTo(unit.Exports));
+    });
+  }
+
+  [Test]
+  public void Read_GivenTruncatedLinkTimeIr_ThenRejectsTheUnit() {
+    var unit = SampleUnit();
+    unit.LinkTimeIr = [1, 2, 3, 4];
+    using var stream = new MemoryStream();
+    unit.Write(stream);
+    stream.SetLength(stream.Length - 1);
+    stream.Position = 0;
+    Assert.Throws<InvalidDataException>(() => PbuFile.Read(stream));
+  }
+
+  [Test]
+  public void RoundTrip_GivenNativeOnlyUnit_ThenNoLinkTimeIrIsInvented() {
+    Assert.That(RoundTrip(SampleUnit()).LinkTimeIr, Is.Empty);
+  }
+
   #region PBU
 
   [Test]

@@ -20,7 +20,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// must have the allocation's storage shape before this pass owns it.
 /// </para>
 /// <para>
-/// The optimizing entry point runs <see cref="StringMove"/> first. O0296 needs the explicit string
+/// The optimizing entry point runs <see cref="StringSelfAssignment"/> and <see cref="StringMove"/> first. O0296 needs the explicit string
 /// slots to prove privacy and lifetime end; promotion would deliberately erase exactly that memory
 /// graph. Faithful-selection promotion skips the ownership optimization.
 /// </para>
@@ -30,6 +30,7 @@ public static class Mem2Reg {
   /// <summary>Runs pre-promotion ownership rewrites, then promotes every promotable alloca.</summary>
   public static int Run(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
+    _ = StringSelfAssignment.Run(fn);
     _ = StringMove.Run(fn);
     return Promote(fn, preserveWriteOnlySourceVariables: false, IrDominators.Build(fn));
   }
@@ -41,21 +42,22 @@ public static class Mem2Reg {
   }
 
   /// <summary>
-  /// Analysis-aware optimizing entry. StringMove and promotion rewrite values/memory but never CFG
+  /// Analysis-aware optimizing entry. Ownership rewrites and promotion rewrite values/memory but never CFG
   /// topology, so the shared dominator tree remains valid throughout and all CFG-only analyses survive.
   /// </summary>
   internal static IrPassResult Run(IrFunction fn, IrAnalysisManager analyses) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);
+    var elided = StringSelfAssignment.Run(fn);
     var moved = StringMove.Run(fn);
     var promoted = Promote(fn, preserveWriteOnlySourceVariables: false, analyses.Get(IrAnalyses.Dominators));
-    var changes = moved + promoted;
+    var changes = elided + moved + promoted;
     return changes == 0
       ? IrPassResult.Unchanged
       : IrPassResult.ChangedPreservingSets(changes, IrAnalysisSets.Cfg);
   }
 
-  /// <summary>Analysis-aware faithful-selection entry; deliberately omits StringMove.</summary>
+  /// <summary>Analysis-aware faithful-selection entry; deliberately omits ownership rewrites.</summary>
   internal static IrPassResult RunForFaithfulSelection(IrFunction fn, IrAnalysisManager analyses) {
     ArgumentNullException.ThrowIfNull(fn);
     ArgumentNullException.ThrowIfNull(analyses);

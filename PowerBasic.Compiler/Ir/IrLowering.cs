@@ -90,6 +90,8 @@ public sealed partial class IrLowering {
       .SelectMany(body => Syntax.Ast.AstWalker.DescendantNodes(body))
       .Any(node => node is CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" });
     this._armed = ArmedForProcedures(model);
+    if (module is not null && this._armed.Overflow)
+      module.HasOverflowChecking = true;
     this._checkStack = this._armed.Stack;
   }
 
@@ -190,6 +192,7 @@ public sealed partial class IrLowering {
     // block's contents visible through it, which prints a stale number rather than faulting.
     foreach (var symbol in ArraysPassedToProcedures(model))
       escapes.Add(symbol);
+    PrepareRecordLayouts(model, module, escapes);
     var main = new IrFunction("main", IrType.Void);
     module.AddFunction(main);
     IrFunction? moduleEventDispatcher = null;
@@ -430,7 +433,7 @@ public sealed partial class IrLowering {
         return false;                                  // scalar parameters only
       args.Add(new IrArgument(p.ByVal ? pty : IrType.Ptr, args.Count, p.Name));  // BYREF parameters arrive as pointers
     }
-    fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ReturnsClosure = returnsClosure };
+    fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure };
     return true;
   }
 
@@ -465,8 +468,7 @@ public sealed partial class IrLowering {
         if (p.Type is UdtType pudt) {
           if (p.ByVal) {                               // BYVAL record: copy the caller's record into a private local
             var local = this.SlotFor(p);
-            this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-              local, fn.Parameters[argument], new IrConstantInt(IrType.I32, pudt.Size), IrBuilder.ConstBool(false));
+            this.CopyBlock(local, fn.Parameters[argument], pudt);
           } else
             this._addr[p] = fn.Parameters[argument];   // BYREF record: use the caller's storage
         } else if (p.Type is ProcPtrType) {
@@ -493,6 +495,14 @@ public sealed partial class IrLowering {
     // it is the RECURSION a procedure can start that exhausts a stack, and main is entered once.
     if (proc is not null && this._checkStack)
       this._b.Call(IrType.Void, this.RuntimeFn("rt_stack_probe", IrType.Void));
+
+    // DOS array parameters are valid caller-owned descriptors at entry. Establish the private
+    // snapshot before any control flow: a first syntactic access inside a loop must not leave the
+    // snapshot conditional or reload the descriptor on every iteration.
+    if (!this.FlatDescriptors && proc is not null)
+      foreach (var parameter in proc.Parameters)
+        if (parameter.Type is ArrayType array && this._addr.ContainsKey(parameter))
+          this.DynDescriptor(parameter, array.Rank);
 
     // pre-create a block for every label so forward GOTOs have a target
     foreach (var label in CollectHirLabels(body))
@@ -1002,6 +1012,7 @@ public sealed partial class IrLowering {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(MapType(symbol.Type)) { Name = symbol.Name });
     }
     alloca.IsSourceVariable = true;
+    this.RegisterRecordStorage(symbol, alloca);
     this._addr[symbol] = alloca;
     return alloca;
   }
@@ -1148,6 +1159,7 @@ public sealed partial class IrLowering {
       name = $"{name}.{++suffix}";
     var global = this._module.AddGlobal(new IrGlobalVariable(name, valueType) { Count = count });
     this._sharedStorage[symbol] = global;
+    this.RegisterRecordStorage(symbol, global);
     return global;
   }
 
@@ -1309,7 +1321,11 @@ public sealed partial class IrLowering {
     if (arr.Element is StringType)
       return (this._b.Gep(basePtr, flat, IrType.Ptr), arr.Element);   // ptr-element stride is target-dependent: typed GEP
     var byteOffset = this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size));
-    return (this._b.Gep(basePtr, byteOffset), arr.Element);
+    var address = this._b.Gep(basePtr, byteOffset);
+    if (access.CheckBounds && this._module is { } module
+        && module.RecordStorage.ContainsKey(basePtr))
+      module.CheckedRecordElements.Add(address);
+    return (address, arr.Element);
   }
 
   // A dynamic array is a runtime-allocated buffer plus a bound descriptor: the data
@@ -1554,8 +1570,8 @@ public sealed partial class IrLowering {
       size[k] = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = $"{symbol.Name}.size{k}" });
     }
 
-    // The reads happen where the builder is now rather than in the entry block: a descriptor is only
-    // consulted from the first use onwards, and the pointer is a parameter, so it is live throughout.
+    // The native parameter snapshot is established on entry after the stack probe. Subsequent
+    // descriptor mutations and forwarded-call readback update these same private cells.
     this._b.Store(Word(0), segment);
     this._b.Store(Word(1), offset);
     for (var k = 0; k < rank; ++k) {
@@ -2403,7 +2419,7 @@ public sealed partial class IrLowering {
     // @p = v / @p[i] = v: a store through the pointer, in the target's own type
     if (a.Target is PtrDerefExpr targetDeref) {
       if (this._model.TypeOf(targetDeref) is UdtType derefRecord) {
-        this.CopyBlock(this.DerefAddress(targetDeref), this.UdtAddress(a.Value), derefRecord.Size);
+        this.CopyBlock(this.DerefAddress(targetDeref), this.UdtAddress(a.Value), derefRecord);
         return;
       }
       if (this._model.TypeOf(targetDeref) is not ScalarType derefTarget)
@@ -2448,7 +2464,7 @@ public sealed partial class IrLowering {
         if (arrTargetType.Element is UdtType pagedRecord) {
           var pagedSource = this.UdtAddress(a.Value);
           var (pagedInto, _) = this.ElementDataAddress(indexed);
-          this.CopyBlock(pagedInto, pagedSource, pagedRecord.Size);
+          this.CopyBlock(pagedInto, pagedSource, pagedRecord);
           return;
         }
         var pagedValue = this.Coerce(this.LowerExpr(a.Value), this._model.TypeOf(a.Value), arrTargetType.Element);
@@ -2467,8 +2483,7 @@ public sealed partial class IrLowering {
       // selector's staging overwrite one with the other, and grid(3) = grid(1) copied zeros. The
       // staging now reserves every destination it has filled, so both pointers survive.
       if (element is UdtType elementRecord) {
-        this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-          address, this.UdtAddress(a.Value), new IrConstantInt(IrType.I32, elementRecord.Size), IrBuilder.ConstBool(false));
+        this.CopyBlock(address, this.UdtAddress(a.Value), elementRecord);
         return;
       }
       this._b.Store(this.Coerce(this.LowerExpr(a.Value), this._model.TypeOf(a.Value), element), address);
@@ -2476,15 +2491,14 @@ public sealed partial class IrLowering {
     }
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var udtSym) && udtSym.Type is UdtType udt) {
       // whole-record copy via the LLVM intrinsic - llc inlines small fixed-size copies to plain load/store
-      this._b.Call(IrType.Void, this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-        this.SlotFor(udtSym), this.UdtAddress(a.Value), new IrConstantInt(IrType.I32, udt.Size), IrBuilder.ConstBool(false));
+      this.CopyBlock(this.SlotFor(udtSym), this.UdtAddress(a.Value), udt);
       return;
     }
     if (a.Target is MemberExpr member) {
       if (!this._model.VariableBindings.ContainsKey(member)) {
         var (fieldAddr, field) = this.MemberFieldAddress(member);
         if (field.Type is UdtType fieldRecord) {
-          this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), fieldRecord.Size);
+          this.CopyBlock(fieldAddr, this.UdtAddress(a.Value), fieldRecord);
           return;
         }
         if (field.Type is FixedStringType ffs) {       // a fixed-string record field: pad/truncate into its bytes
@@ -2515,7 +2529,7 @@ public sealed partial class IrLowering {
             this.FieldElementAddress(fieldElement, fixedElement), new IrConstantInt(IrType.I32, fixedElement.Length), this.LowerStringExpr(a.Value));
           return;
         case UdtType recordElement:
-          this.CopyBlock(this.FieldElementAddress(fieldElement, recordElement), this.UdtAddress(a.Value), recordElement.Size);
+          this.CopyBlock(this.FieldElementAddress(fieldElement, recordElement), this.UdtAddress(a.Value), recordElement);
           return;
       }
     }
@@ -2690,9 +2704,9 @@ public sealed partial class IrLowering {
       var right = this.UdtAddress(sw.Right);
       var temp = this._entry.InsertAt(this._entryAllocaCount++,
         new IrAlloca(IrType.I8) { Count = Math.Max(record.Size, 1), Name = "swap.tmp" });
-      this.CopyBlock(temp, left, record.Size);
-      this.CopyBlock(left, right, record.Size);
-      this.CopyBlock(right, temp, record.Size);
+      this.CopyBlock(temp, left, record);
+      this.CopyBlock(left, right, record);
+      this.CopyBlock(right, temp, record);
       return;
     }
     var (leftAddr, leftType) = this.SwapLValue(sw.Left);
@@ -2709,11 +2723,19 @@ public sealed partial class IrLowering {
     this._b.Store(leftVal, rightAddr);
   }
 
-  /// <summary>A fixed-size block copy, the one spelling every record-sized move in this lowering uses.</summary>
-  private void CopyBlock(IrValue destination, IrValue source, int bytes)
+  /// <summary>A fixed-size block copy, carrying the record's ownership exclusion into the IR.</summary>
+  private void CopyBlock(IrValue destination, IrValue source, UdtType record)
     => this._b.Call(IrType.Void,
       this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
-      destination, source, new IrConstantInt(IrType.I32, bytes), IrBuilder.ConstBool(false));
+      destination, source, new IrConstantInt(IrType.I32, record.Size), IrBuilder.ConstBool(false))
+      .PreserveSelfCopy = HasStringOwnership(record);
+
+  private static bool HasStringOwnership(PbType type) => type switch {
+    StringType or FlexType => true,
+    UdtType udt => udt.Fields.Any(field => HasStringOwnership(field.Type)),
+    ArrayType array => HasStringOwnership(array.Element),
+    _ => false,
+  };
 
   /// <summary>The storage address and type of a SWAP operand, including a dynamic-string handle cell.</summary>
   private (IrValue Address, PbType Type) SwapLValue(Expression target) {
@@ -6875,8 +6897,17 @@ public sealed partial class IrLowering {
     };
     var cmp = this._b.Call(IrType.I32, this.RuntimeFn("rt_mem_compare", IrType.I32, IrType.Ptr, IrType.Ptr, IrType.I32),
       this.UdtAddress(expr.Left), this.UdtAddress(expr.Right), new IrConstantInt(IrType.I32, udt.Size));
+    cmp.IsWholeUdtWordCompareCandidate = !udt.HasDynamicStringHandles;
+    cmp.IsStringFreeUdtComparison = IsStringFreeRecord(udt);
     return this._b.SExt(this._b.Cmp(pred, cmp, new IrConstantInt(IrType.I32, 0)), MapType(resultPb));
   }
+
+  private static bool IsStringFreeRecord(PbType type) => type switch {
+    StringType or FixedStringType or AsciizType or FlexType => false,
+    UdtType record => record.Fields.All(field => IsStringFreeRecord(field.Type)),
+    ArrayType array => IsStringFreeRecord(array.Element),
+    _ => true,
+  };
 
   /// <summary>The base address of a whole UDT value (a UDT variable).</summary>
   /// <summary>
@@ -7673,6 +7704,8 @@ public sealed partial class IrLowering {
       // $ERROR OVERFLOW ON: integer +, - and * raise Error 6 when they wrap (see CheckedArithmetic)
       case "ERROR" when arm.Equals("OVERFLOW", StringComparison.OrdinalIgnoreCase):
         this._checkOverflow = on;
+        if (on && this._module is { } overflowModule)
+          overflowModule.HasOverflowChecking = true;
         return;
       // $ERROR NUMERIC ON: the FOR counter increment is the one place this raises - see LowerFor
       case "ERROR" when arm.Equals("NUMERIC", StringComparison.OrdinalIgnoreCase):
@@ -7684,6 +7717,8 @@ public sealed partial class IrLowering {
         return;
       case "ERROR" when arm.Equals("ALL", StringComparison.OrdinalIgnoreCase):
         this._checkBounds = this._checkOverflow = this._checkNumeric = on;
+        if (on && this._module is { } allModule)
+          allModule.HasOverflowChecking = true;
         return;
       case "ERROR" when meta.Arguments.Count >= 2 && !on:
         return;          // turning a check OFF is exactly what this lowering already assumes

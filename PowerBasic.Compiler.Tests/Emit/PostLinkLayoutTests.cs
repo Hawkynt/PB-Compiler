@@ -127,6 +127,87 @@ public sealed class PostLinkLayoutTests {
       PostLinkSampleAttribution.Attribute(image, [new((uint)image.Code.Length, 1)]));
   }
 
+  [Test]
+  public void Capture_GivenDosSegmentSamples_ThenOnlyProgramObservationsDriveRelinking() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var fingerprint = DosSampleCapture.Fingerprint(baseline);
+    var records = string.Join("\n", Enumerable.Repeat("1234 0006", 100));
+    var capture = DosSampleCapture.Read(new StringReader(
+      $"PBCSAMPLE1 {fingerprint}\nBASE 1234\n1234 0000\n1234 0003\n{records}\n4321 0003\n1234 FFFF\n"));
+
+    var profile = capture.Attribute(baseline);
+    var linker = new Linker();
+    linker.UsePostLinkProfile(profile);
+    var optimized = linker.Link(DiamondUnit());
+
+    Assert.Multiple(() => {
+      Assert.That(profile.BlockCounts[new("Work", 2)], Is.EqualTo(100));
+      Assert.That(profile.BlockCounts[new("Work", 1)], Is.EqualTo(1));
+      Assert.That(optimized.Fragments.OrderBy(fragment => fragment.Offset).Select(fragment => fragment.BlockId),
+        Is.EqualTo(new[] { 0, 2, 1, 3 }).Or.EqualTo(new[] { 0, 2, 3, 1 }));
+    });
+  }
+
+  [Test]
+  public void Capture_GivenDifferentBaseline_ThenRejectsBeforeAttribution() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var capture = DosSampleCapture.Read(new StringReader(
+      $"PBCSAMPLE1 {DosSampleCapture.Fingerprint(baseline)}\nBASE 1234\n1234 0000\n"));
+    var different = new Linker().Link(new PbuFile { Name = "MAIN", Code = [0xC3] });
+
+    Assert.Throws<InvalidDataException>(() => capture.Attribute(different));
+  }
+
+  [TestCase("BASE 1234\n1234 10000")]
+  [TestCase("BASE 1234\n1234")]
+  [TestCase("BASE ZZZZ")]
+  [TestCase("")]
+  public void Capture_GivenMalformedRecords_ThenRejects(string records) {
+    var header = $"PBCSAMPLE1 {new string('0', 64)}\n";
+    Assert.Throws<InvalidDataException>(() => DosSampleCapture.Read(new StringReader(header + records)));
+  }
+
+  [Test]
+  public void Capture_GivenEmptySamples_ThenRetainsOriginalLayout() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var capture = DosSampleCapture.Read(new StringReader(
+      $"PBCSAMPLE1 {DosSampleCapture.Fingerprint(baseline)}\nBASE 1234\n"));
+    var linker = new Linker();
+    linker.UsePostLinkProfile(capture.Attribute(baseline));
+    Assert.That(linker.Link(DiamondUnit()).Code, Is.EqualTo(baseline.Code));
+  }
+
+  [Test]
+  public void Capture_GivenNativeBinarySamples_ThenAttributesLittleEndianInstructionPointers() {
+    var baseline = new Linker().Link(DiamondUnit());
+    var capture = BinaryCapture(baseline, 4, [6, 0, 6, 0]);
+    var profile = DosSampleCapture.Read(capture).Attribute(baseline);
+    Assert.That(profile.BlockCounts[new("Work", 2)], Is.EqualTo(2));
+  }
+
+  [TestCase(3, 3)]
+  [TestCase(8194, 0)]
+  [TestCase(4, 2)]
+  [TestCase(2, 4)]
+  public void Capture_GivenInvalidNativeLength_ThenRejects(int declared, int actual) {
+    var baseline = new Linker().Link(DiamondUnit());
+    using var capture = BinaryCapture(baseline, (ushort)declared, new byte[actual]);
+    Assert.Throws<InvalidDataException>(() => DosSampleCapture.Read(capture));
+  }
+
+  private static MemoryStream BinaryCapture(LinkedImage baseline, ushort byteCount, byte[] payload) {
+    var stream = new MemoryStream();
+    using (var writer = new BinaryWriter(stream, System.Text.Encoding.ASCII, leaveOpen: true)) {
+      writer.Write("PBCSMP2\0"u8);
+      writer.Write(Convert.FromHexString(DosSampleCapture.Fingerprint(baseline)));
+      writer.Write((ushort)0x1234);
+      writer.Write(byteCount);
+      writer.Write(payload);
+    }
+    stream.Position = 0;
+    return stream;
+  }
+
   private static PbuFile DiamondUnit() {
     var unit = new PbuFile { Name = "DIAMOND" };
     unit.Code = [0x90, 0x74, 0x03, 0x91, 0xEB, 0x01, 0x92, 0xC3];

@@ -211,6 +211,8 @@ public sealed partial class DosRuntime {
       asm.Int(0x21);
       asm.MarkLabel(sized);
     }
+    // BSS initialization can itself borrow SIMD registers, so enable their architectural state first.
+    this.EmitTargetCpuStateInit(asm);
     if (this.EnableBss) {
       asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("rt_bss_off")));
       asm.Mov(Reg.CX, Imm.OffsetOf(asm.Lbl("rt_bss_words")));
@@ -273,9 +275,25 @@ public sealed partial class DosRuntime {
     ("wide_shift", this.EmitWideShift),
     ("long_helpers", this.EmitLongHelpers),
     ("memory", this.EmitMemoryProcedures),
+    ("memory_units", this.EmitCountedMemoryProcedures),
     ("packed16", this.EmitPacked16),
+    .. this.PackedSelectSections(),
+    ("pack_unsigned", asm => this.EmitSaturatingPack(asm, "rt_packed16_pack_unsigned", signed: false)),
+    ("pack_signed", asm => this.EmitSaturatingPack(asm, "rt_packed16_pack_signed", signed: true)),
+    ("addsat_unsigned", asm => this.EmitSaturatingPack(asm, "rt_packed8_addsat_unsigned", false, 1, 0xDC)),
+    ("subsat_unsigned", asm => this.EmitSaturatingPack(asm, "rt_packed8_subsat_unsigned", false, 1, 0xD8, true)),
+    ("addsat_signed", asm => this.EmitSaturatingPack(asm, "rt_packed8_addsat_signed", true, 1, 0xEC)),
+    ("subsat_signed", asm => this.EmitSaturatingPack(asm, "rt_packed8_subsat_signed", true, 1, 0xE8, true)),
+    ("interleaved8", this.EmitInterleaved8),
+    ("packed8", this.EmitPacked8),
+    ("packed16_abs", this.EmitPackedAbs16),
+    ("packed_minmax", this.EmitPackedMinMax),
+    ("packed16_xmm", asm => this.EmitPacked16AtWidth(asm, "_xmm", 16)),
+    ("packed16_ymm", asm => this.EmitPacked16AtWidth(asm, "_ymm", 32)),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
+    ("strings_resident", this.EmitStringResidentProcedures),
+    ("video_resident", this.EmitPackedVideoResidentProcedures),
     ("strviews", this.EmitStringViewProcedures),
     ("binary_strings", this.EmitBinaryStringProcedures),
     ("strings2", this.EmitString2Procedures),

@@ -168,14 +168,33 @@ public sealed class IrBasicWriterCensusTests {
     // writer renders and pb35 then rejects. The material is right now and the round trip is the gap.
     "basica/DIFF01.BAS",
     "basica/O0286.BAS", // O0286 scalar-observation fixture, confirmed by smoke census
+    "basica/LOADHOIS.BAS",
+    "basica/SLIDEWIN.BAS",
+    "basica/O0135.BAS",
+    "basica/WORDFILL.BAS",
     "gw/DIFF01.BAS",
     "gw/MBFSGN.BAS",
     "gw/O0286.BAS",
+    "gw/LOADHOIS.BAS",
+    "gw/SLIDEWIN.BAS",
+    "gw/O0135.BAS",
+    "gw/WORDFILL.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
+    "pb21/LOADHOIS.BAS",
+    "pb21/SLIDEWIN.BAS",
+    "pb21/O0135.BAS",
+    "pb21/WORDFILL.BAS",
     "pb30/QUIRK30.BAS",
+    "pb30/LOADHOIS.BAS",
+    "pb30/SLIDEWIN.BAS",
+    "pb30/O0135.BAS",
+    "pb30/WORDFILL.BAS",
     "pb36/ARITH.BAS",
+    "pb36/COLDDED.BAS", // O0391 cleanup paths round-trip through the IR writer
     "pb36/CTRL.BAS",
+    "pb36/CYCLES.BAS",   // O0177 cycle comparison fixture renders and re-binds
+    "pb36/COUNTDOWN.BAS",
     "pb36/DIFF01.BAS",
     "pb36/DIFF03.BAS",
     "pb36/DIFF04.BAS",
@@ -258,38 +277,96 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF128.BAS", // O0059 resolves nested constant aggregate addresses
     "pb36/DIFF134.BAS",
     "pb36/DIFF138.BAS",
+    "pb36/DIFF139.BAS", // O0228 arithmetic-series differential fixture
     "pb36/FLOATDEM.BAS", // O0012 shared differential fixture renders and re-binds
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
+    "pb36/MULCONST.BAS", // O0078 portable constant-multiply oracle fixture
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",
+    "pb36/PARTIAL.BAS",  // O0164 mixed static and dynamic argument differential fixture
+    "pb36/PACKABS.BAS", // O0258 packed absolute-value differential fixture
+    "pb36/O0390.BAS",   // side-entry fixture renders and rebinds under pb35
+    "pb36/O0094.BAS",   // conditional-arm inversion differential fixture
+    "pb36/O0091.BAS",    // byte-widening oracle renders and re-binds under PB35
+    "pb36/NEGIDIOM.BAS", // O0077 portable negation fixture rebinds under pb35
+    "pb36/O0099.BAS",   // bit-test dispatch fixture renders and re-binds under pb35
+    "pb36/O0105.BAS",   // cold-block splitting oracle fixture successfully renders and re-binds
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
+    "pb36/REG386.BAS",   // O0058 fixture rebinds under pb35 (smoke run 4079)
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
+    "pb36/SLIDEWIN.BAS",
     "pb36/STRHEAP.BAS",
+    "pb36/VECSEL.BAS",  // O0256 conditional word selection fixture successfully rebinds
+    "pb36/STRSELF.BAS", // O0179 shared portable fixture, lowered under the default census dialect
+    "pb36/LOADBND.BAS", // O0173: checked conditional array read
+    "pb36/LOADHOIS.BAS",
+    "pb36/O0135.BAS",
+    "pb36/WORDFILL.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",
+    "pds70/LOADHOIS.BAS",
+    "pds70/SLIDEWIN.BAS",
+    "pds70/O0135.BAS",
+    "pds70/WORDFILL.BAS",
     "pds71/DIFF02.BAS",
     "pds71/O0286.BAS",
+    "pds71/LOADHOIS.BAS",
+    "pds71/SLIDEWIN.BAS",
+    "pds71/O0135.BAS",
+    "pds71/WORDFILL.BAS",
     "qb10/DIFF02.BAS",
     "qb10/O0286.BAS",
+    "qb10/LOADHOIS.BAS",
+    "qb10/SLIDEWIN.BAS",
+    "qb10/O0135.BAS",
+    "qb10/WORDFILL.BAS",
     "qb20/DIFF02.BAS",
     "qb20/O0286.BAS",
+    "qb20/LOADHOIS.BAS",
+    "qb20/SLIDEWIN.BAS",
+    "qb20/O0135.BAS",
+    "qb20/WORDFILL.BAS",
     "qb30/DIFF02.BAS",
     "qb30/O0286.BAS",
+    "qb30/LOADHOIS.BAS",
+    "qb30/SLIDEWIN.BAS",
+    "qb30/O0135.BAS",
+    "qb30/WORDFILL.BAS",
     "qb40/DIFF02.BAS",
     "qb40/O0286.BAS",
+    "qb40/LOADHOIS.BAS",
+    "qb40/SLIDEWIN.BAS",
+    "qb40/O0135.BAS",
+    "qb40/WORDFILL.BAS",
     "qb45/DIFF02.BAS",
     "qb45/O0286.BAS",
+    "qb45/LOADHOIS.BAS",
+    "qb45/SLIDEWIN.BAS",
+    "qb45/O0135.BAS",
+    "qb45/WORDFILL.BAS",
     "qbasic/DIFF01.BAS",
     "qbasic/O0286.BAS",
+    "qbasic/LOADHOIS.BAS",
+    "qbasic/SLIDEWIN.BAS",
+    "qbasic/O0135.BAS",
+    "qbasic/WORDFILL.BAS",
     "tb10/DIFF01.BAS",
     "tb10/O0286.BAS",
+    "tb10/LOADHOIS.BAS",
+    "tb10/SLIDEWIN.BAS",
+    "tb10/O0135.BAS",
+    "tb10/WORDFILL.BAS",
     "tb11/DIFF01.BAS",
     "tb11/O0286.BAS",
+    "tb11/LOADHOIS.BAS",
+    "tb11/SLIDEWIN.BAS",
+    "tb11/O0135.BAS",
+    "tb11/WORDFILL.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,

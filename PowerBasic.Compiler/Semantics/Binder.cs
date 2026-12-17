@@ -408,6 +408,12 @@ public sealed class Binder {
           if (t.IsReadonly)
             this._readonlyTypes.Add(t.Name);
           this.DefineUdt(t.Name, fields, isUnion: false, t.Position, t.Alignment, t.ExplicitSize);
+          if (t.Alignment == 0 && t.ExplicitSize is null && t.Members.Count == 0
+              && t.TypeParameters.Count == 0 && !t.IsReadonly && t.Fields.All(f => f.ExplicitOffset is null
+                && f.BitWidth == 0 && f.ArrayBounds is null)
+              && this._model.Udts.TryGetValue(t.Name, out var layout)
+              && layout.Fields.Count > 0 && layout.Fields.All(f => f.Type is ScalarType))
+            this._model.CompactableRecordTypes.Add(t.Name);
           this.DefineTypeMembers(t, backing.ToDictionary(b => b.Prop, b => b, StringComparer.OrdinalIgnoreCase));
           break;
         }
@@ -469,7 +475,7 @@ public sealed class Binder {
           break;
 
         case SubDecl s:
-          this.DefineProcedure(s.Name, isFunction: false, TypeSuffix.None, null, s.Parameters, s.IsStatic, s.Body, s.Position, s.Convention, s.NoInline, s.Alias);
+          this.DefineProcedure(s.Name, isFunction: false, TypeSuffix.None, null, s.Parameters, s.IsStatic, s.Body, s.Position, s.Convention, s.NoInline, s.Alias, s.ForceInline);
           break;
 
         case FunctionDecl { TypeParameters.Count: > 0 } gf:
@@ -480,7 +486,7 @@ public sealed class Binder {
           if (ContainsYield(f.Body))
             this.SynthesizeGenerator(f);   // pb36 coroutine: lower to an enumerator TYPE, not a callable function
           else
-            this.DefineProcedure(f.Name, isFunction: true, f.Suffix, f.ReturnType, f.Parameters, f.IsStatic, f.Body, f.Position, f.Convention, f.NoInline, f.Alias);
+            this.DefineProcedure(f.Name, isFunction: true, f.Suffix, f.ReturnType, f.Parameters, f.IsStatic, f.Body, f.Position, f.Convention, f.NoInline, f.Alias, f.ForceInline);
           break;
 
         case DefFnDecl fn: {
@@ -708,8 +714,8 @@ public sealed class Binder {
   /// <c>p_name</c> label either way - only an EXTERNAL is called through its alias - so ordinary
   /// programs' bytes do not move.
   /// </summary>
-  private ProcedureSymbol DefineProcedure(string name, bool isFunction, TypeSuffix suffix, TypeName? returnType, IReadOnlyList<Parameter> parameters, bool isStatic, IReadOnlyList<Statement> body, SourcePosition position, CallConvention convention = CallConvention.Basic, bool noInline = false, string? alias = null) {
-    var proc = new ProcedureSymbol(name, isFunction) { IsStatic = isStatic, NoInline = noInline, Body = body, Position = position, CallConv = convention, IsGenerator = ContainsYield(body), Alias = alias };
+  private ProcedureSymbol DefineProcedure(string name, bool isFunction, TypeSuffix suffix, TypeName? returnType, IReadOnlyList<Parameter> parameters, bool isStatic, IReadOnlyList<Statement> body, SourcePosition position, CallConvention convention = CallConvention.Basic, bool noInline = false, string? alias = null, bool forceInline = false) {
+    var proc = new ProcedureSymbol(name, isFunction) { IsStatic = isStatic, NoInline = noInline, ForceInline = forceInline, Body = body, Position = position, CallConv = convention, IsGenerator = ContainsYield(body), Alias = alias };
     if (isFunction)
       proc.ReturnType = this.ResolveReturnType(name, suffix, returnType);
     foreach (var p in parameters)
@@ -790,7 +796,9 @@ public sealed class Binder {
     var concreteParams = parameters.Select(p => (Parameter)Monomorphizer.SubstituteClone(p, map)!).ToList();
     var concreteBody = body.Select(s => (Statement)Monomorphizer.SubstituteClone(s, map)!).ToList();
     var concreteReturn = returnType is { } rt ? (TypeName)Monomorphizer.SubstituteClone(rt, map)! : null;
-    var proc = this.DefineProcedure(mangled, isFunction, suffix, concreteReturn, concreteParams, isStatic: false, concreteBody, position);
+    var proc = this.DefineProcedure(mangled, isFunction, suffix, concreteReturn, concreteParams, isStatic: false, concreteBody, position,
+      noInline: template is SubDecl { NoInline: true } or FunctionDecl { NoInline: true },
+      forceInline: template is SubDecl { ForceInline: true } or FunctionDecl { ForceInline: true });
     if (isFunction)
       proc.ResultName = name;   // the cloned body assigns the template's simple name (Max = ...) as its result
     this._genericProcInstances[mangled] = proc;

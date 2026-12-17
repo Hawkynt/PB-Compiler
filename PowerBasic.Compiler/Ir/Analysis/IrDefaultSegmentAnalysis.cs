@@ -49,6 +49,22 @@ public sealed class IrDefaultSegmentAnalysis {
        && call.GetOperand(1) is IrConstantInt { Value: >= 0 and < 64000, Type: { Bits: 16 } }
        && call.GetOperand(2).Type == IrType.I16;
 
+  /// <summary>A volatile read wholly inside the proved A000h video aperture.</summary>
+  internal static bool IsPackedVgaPeek(IrCall call, ushort? segment) {
+    if (segment != 0xA000 || call.Callee is not IrFunction { IsDeclaration: true } callee
+        || call.Convention != IrCallConvention.Basic || callee.Convention != IrCallConvention.Basic
+        || call.ArgCount != 1 || call.GetOperand(1) is not IrConstantInt { Type.Bits: 16 } offset
+        || callee.Parameters.Count != 1 || callee.Parameters[0].Type != IrType.I16)
+      return false;
+    var width = callee.Name switch {
+      "rt_peek" when call.Type == IrType.I16 => 1,
+      "rt_peeki" when call.Type == IrType.I16 => 2,
+      "rt_peekl" when call.Type == IrType.I32 => 4,
+      _ => 0,
+    };
+    return width != 0 && offset.Value >= 0 && offset.Value <= 64000 - width;
+  }
+
   private static ushort? Incoming(IrFunction function, IrBasicBlock block,
       Dictionary<IrBasicBlock, ushort?> outputs) {
     if (ReferenceEquals(block, function.Entry))
@@ -82,7 +98,7 @@ public sealed class IrDefaultSegmentAnalysis {
             || (callee.Name == "rt_pset_mode13_offset" && call.Type == IrType.Void
                  && call.ArgCount == 2 && Enumerable.Range(1, 2).All(i => call.GetOperand(i).Type == IrType.I16))))
         return segment;
-      if (IsPackedVgaPoke(call, segment))
+      if (IsPackedVgaPoke(call, segment) || IsPackedVgaPeek(call, segment))
         return segment; // A000h video RAM cannot mutate rt_defseg in DS.
       return IrEffects.ForInstruction(call).IsEffectFree ? segment : null;
     }

@@ -186,6 +186,10 @@ public static class Sccp {
         if (lat.State != State.Const)
           continue;
         inst.ReplaceAllUsesWith(Clone(lat.Const!));
+        // A proven phi has no computation or effects left. In particular a self-referential loop
+        // phi must not survive as a dead recurrence after its uses have become constant.
+        if (inst is IrPhi)
+          inst.EraseFromParent();
         ++proven;
       }
 

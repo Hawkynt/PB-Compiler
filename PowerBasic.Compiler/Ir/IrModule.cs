@@ -36,6 +36,9 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// </summary>
   public bool AsciiOnly { get; set; }
 
+  /// <summary>Whether overflow checking was armed anywhere during source lowering.</summary>
+  internal bool HasOverflowChecking { get; set; }
+
   /// <summary>The strongest representation contract established for this module so far.</summary>
   public IrRepresentationStage RepresentationStage { get; private set; } = IrRepresentationStage.Mir;
 
@@ -77,6 +80,11 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// </summary>
   public bool OwnsGlobalStorageLayout { get; set; }
 
+  /// <summary>Consumer contract: private source frame slots are laid out and zero-initialized
+  /// from IR, and no hidden raw address observation can expose their layout. This does not grant
+  /// ownership of global storage or of a procedure's external calling convention.</summary>
+  public bool OwnsFrameStorageLayout { get; set; }
+
   /// <summary>
   /// Whether an array passed to a procedure is described by a pointer-width data address rather than
   /// the DOS descriptor's segment and offset words. A flat machine's addresses do not fit a word, and
@@ -87,6 +95,12 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
 
   public IReadOnlyList<IrFunction> Functions => this._functions;
   public IReadOnlyList<IrGlobalVariable> Globals => this._globals;
+
+  // Lowering-only provenance for O0163. The early middle end consumes this before any cloning,
+  // scalar replacement or address canonicalization can hide the original record layout.
+  internal HashSet<string> CompactableRecordTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
+  internal Dictionary<IrValue, (Semantics.UdtType Layout, bool IsArray)> RecordStorage { get; } = new();
+  internal HashSet<IrGep> CheckedRecordElements { get; } = [];
 
   private readonly Dictionary<string, string> _procedureLoweringDeclines = new(StringComparer.OrdinalIgnoreCase);
 

@@ -2,8 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned |
-| **Stage** | Emitter |
+| **Status** | 🟡 Implemented; verification pending |
+| **Stage** | IR middle end and DOS runtime |
+| **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Backend/RuntimeAbi.cs`, `Runtime/DosRuntime.Packed.cs` |
+| **Gate** | `$OPTIMIZE SPEED`, declared SIMD target, proven in-place word-array loop |
+| **Verified by** | `AutoVectorizeTests`, `BackendDialectDifferentialTests`, `tests/diff/PACKABS.BAS` (CI and full genuine-oracle verification pending) |
 | **Related** | [O0249](O0249-branchless-abs.md), [O0150](O0150-vector-compare-select.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
 
@@ -32,3 +35,33 @@ NEXT
 - The `-32768` lane: its absolute value wraps to itself, which is what both the
   scalar branch form and the mask form produce — so the vector result stays
   byte-identical to the scalar loop.
+
+## Requirements (MoSCoW)
+
+- **Must:** recognize a counted, ascending, unit-step loop over the same near signed
+  INTEGER element in the test, negation and store. Under SPEED and a SIMD target,
+  replace it with a packed kernel; preserve the final counter and all other memory.
+- **Must:** retain scalar execution when the optimizer is off, the target lacks
+  SIMD, the trip is too short, or checks/side effects prevent the rewrite.
+  Conservatively keep ABS scalar throughout a module that arms overflow checking.
+- **Must:** preserve every 16-bit result including `&H8000`, and never read or write
+  beyond the loop's elements. Release MMX state before returning.
+- **Should:** use PABSW on SSSE3, the arithmetic sign-mask sequence on MMX/SSE2,
+  and a scalar remainder for incomplete vectors. Keep the kernel in its own runtime
+  trim section; a full unoptimized runtime provides only its branchful scalar fallback.
+- **Could:** use wider VEX/EVEX packed instructions where supported.
+- **Won't:** speculate checked negation or vectorize arbitrary conditional stores.
+
+## Observable behaviour
+
+- Given mixed negative, zero and positive words including -32768, when an eligible
+  loop runs with SPEED and MMX, then the output and final counter equal the scalar
+  build, including an incomplete final vector and untouched surrounding elements.
+- Given SSE2 or SSSE3, when the same loop is compiled, then the emitted kernel
+  uses the corresponding XMM mask or PABSW instructions.
+- Given no SIMD, no SPEED, a short loop, a different destination, or checked
+  negation, when the loop is compiled, then no packed absolute-value kernel is called.
+
+Instruction semantics: [Intel SDM, instruction set reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html),
+PABSW, PSRAW, PXOR and PSUBW. The implementation uses the repository's existing
+assembler and packed-loop ABI, not external implementation code.
