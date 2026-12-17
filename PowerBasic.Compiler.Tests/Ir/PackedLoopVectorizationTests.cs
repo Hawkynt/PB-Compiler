@@ -80,9 +80,23 @@ public sealed class PackedLoopVectorizationTests {
       .Select(call => ((IrFunction)call.Callee).Name), Is.EqualTo(new[] { kernel }));
   }
 
-  // A variable count is O0130's: the late deferred runtime versions call the same O0074 kernels
+  // A 16-bit word binary loop over known arrays with a variable count is O0146's: the early pass
+  // guards the count, calls the packed kernel and continues the retained scalar loop for the remainder
+  // (as VectorTailTests also require).
+  [Test]
+  public void Run_GivenRuntimeBoundWordLoopOverKnownArrays_ThenO0146RewritesEarlyWithScalarRemainder() {
+    var (fn, entry, header, _) = Loop(IrType.I16, "binary", runtime: true);
+    Assert.That(PackedLoopVectorization.Run(fn, 16), Is.EqualTo(1));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    var call = fn.Blocks.SelectMany(block => block.Instructions).OfType<IrCall>().Single();
+    Assert.That(((IrFunction)call.Callee).Name, Is.EqualTo("rt_packed16_add"));
+    Assert.That(entry.Terminator, Is.TypeOf<IrCondBr>(), "the packed call is guarded by the runtime count");
+    Assert.That(fn.Blocks, Does.Contain(header), "the scalar loop remains for the remainder and other counts");
+    Assert.That(call.Parent!.Successors, Does.Contain(header), "the packed path continues into the scalar remainder");
+  }
+
+  // Other variable counts are O0130's: the late deferred runtime versions call the same O0074 kernels
   // beside the retained scalar loop and merge the final counter from both paths.
-  [TestCase(16, "binary", "rt_packed16_add")]
   [TestCase(32, "binary", "rt_packed32_add")]
   [TestCase(16, "scalar", "rt_packed16_add_scalar")]
   public void RunDeferredRuntimeVersions_GivenRuntimeBound_ThenRetainsScalarFallbackAndMergesCounter(
