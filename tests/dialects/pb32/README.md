@@ -13,7 +13,7 @@ passes; an empty box means nobody has checked yet, which is not the same as fail
 | [x] | Lowers through the production IR/x86-16 route | 271 / 271 | all 271 accepted forms reach verified Low IR and x86-16 machine lowering |
 | [~] | Syntax errors in unreachable branches are ignored, and warned about | 0 / 1 | 1 not held: accepted but silent - acceptance must be deliberate, not indistinguishable from not looking |
 | [x] | Syntax errors on reachable flow fail | 1 / 1 | all 1 held |
-| [x] | Syntax belonging to another dialect is rejected | 36 / 36 | all 36 cleanly refused |
+| [x] | Syntax belonging to another dialect is rejected | 37 / 37 | all 37 cleanly refused |
 | [x] | Numeric typing follows the dialect | 18 / 18 | all 18 as claimed |
 | [x] | Runtime implementations follow the dialect | 2 / 2 | all 2 selected as the dialect requires |
 | [x] | Every runtime function's observable output | 28 / 28 | all 28 behaved as the language defines |
