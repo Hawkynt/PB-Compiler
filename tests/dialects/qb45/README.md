@@ -9,11 +9,11 @@ passes; an empty box means nobody has checked yet, which is not the same as fail
 
 | | Dimension | Measured | Notes |
 |---|---|---|---|
-| [x] | Statement syntax and parameter combinations | 206 / 206 | all 206 accepted |
-| [x] | Lowers through the production IR/x86-16 route | 206 / 206 | all 206 accepted forms reach verified Low IR and x86-16 machine lowering |
+| [x] | Statement syntax and parameter combinations | 207 / 207 | all 207 accepted |
+| [x] | Lowers through the production IR/x86-16 route | 207 / 207 | all 207 accepted forms reach verified Low IR and x86-16 machine lowering |
 | [-] | Syntax errors in unreachable branches are ignored, and warned about | - | no conditional compilation in this family; $STATIC/$DYNAMIC are storage directives, not branches |
 | [-] | Syntax errors on reachable flow fail | - | the dead-branch dimension's reason: no conditional compilation in this family; $STATIC/$DYNAMIC are storage directives, not branches |
-| [x] | Syntax belonging to another dialect is rejected | 98 / 98 | all 98 cleanly refused |
+| [x] | Syntax belonging to another dialect is rejected | 100 / 100 | all 100 cleanly refused |
 | [x] | Numeric typing follows the dialect | 18 / 18 | all 18 as claimed |
 | [x] | Runtime implementations follow the dialect | 2 / 2 | all 2 selected as the dialect requires |
 | [x] | Every runtime function's observable output | 27 / 27 | all 27 behaved as the language defines (1 skipped - not this dialect's) |
