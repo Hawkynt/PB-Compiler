@@ -9,6 +9,10 @@
 | **Related** | [O0248](O0248-branchless-minmax.md), [O0145](O0145-vector-reduction.md), [O0119](O0119-reduction-recognition.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
 
+## Current coverage
+
+The per-lane signed/unsigned word min/max subset is implemented by O0150. Wider lane types and min/max reductions remain separate.
+
 ## The idea
 
 `PMAXSW`/`PMINSW` (and the byte/unsigned variants) compute a per-lane min or max

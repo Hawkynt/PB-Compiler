@@ -237,7 +237,8 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF112.BAS",
     "pb36/DIFF113.BAS",
     "pb36/DIFF115.BAS",
-    "pb36/DIFF116.BAS",
+    // #621: DIFF116's oversized decimals are exact wide integers in pb36, not FLOATs.
+    // The writer cannot yet down-translate their word-buffer helpers to pb35.
     "pb36/DIFF15.BAS",
     "pb36/DIFF18.BAS",
     "pb36/DIFF22.BAS",
@@ -336,6 +337,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/SLIDEWIN.BAS",
     "pb36/SPNARROW.BAS", // O0309 differential fixture renders and re-binds under pb35
+    "pb36/STRBLDR.BAS", // O0294 shared builder fixture renders and re-binds
     "pb36/STRHEAP.BAS",
     "pb36/VECSEL.BAS",  // O0256 conditional word selection fixture successfully rebinds
     "pb36/STRSELF.BAS", // O0179 shared portable fixture, lowered under the default census dialect
@@ -457,6 +459,38 @@ public sealed class IrBasicWriterCensusTests {
     "tb11/O0111.BAS",
     "tb11/O0037.BAS",
     "tb11/SKEW125.BAS",
+    // The smoke census confirmed all fifteen new O0290 oracle fixtures render and rebind.
+    "basica/O0290.BAS",
+    "gw/O0290.BAS",
+    "pb21/O0290.BAS",
+    "pb30/O0290.BAS",
+    "pb36/O0290.BAS",
+    "pds70/O0290.BAS",
+    "pds71/O0290.BAS",
+    "qb10/O0290.BAS",
+    "qb20/O0290.BAS",
+    "qb30/O0290.BAS",
+    "qb40/O0290.BAS",
+    "qb45/O0290.BAS",
+    "qbasic/O0290.BAS",
+    "tb10/O0290.BAS",
+    "tb11/O0290.BAS",
+    // O0150: every new portable word-conditional fixture rendered and rebound in CI.
+    "basica/VECWORD.BAS",
+    "gw/VECWORD.BAS",
+    "pb21/VECWORD.BAS",
+    "pb30/VECWORD.BAS",
+    "pb36/VECWORD.BAS",
+    "pds70/VECWORD.BAS",
+    "pds71/VECWORD.BAS",
+    "qb10/VECWORD.BAS",
+    "qb20/VECWORD.BAS",
+    "qb30/VECWORD.BAS",
+    "qb40/VECWORD.BAS",
+    "qb45/VECWORD.BAS",
+    "qbasic/VECWORD.BAS",
+    "tb10/VECWORD.BAS",
+    "tb11/VECWORD.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,

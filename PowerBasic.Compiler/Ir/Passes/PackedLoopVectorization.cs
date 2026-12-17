@@ -7,7 +7,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// pb36 R4 auto-vectorisation: a counted loop <c>FOR i = lo TO hi : c(i) = a(i) OP b(i) : NEXT</c> over
 /// 16-bit elements becomes one call to a packed kernel (<c>rt_packed16_add</c> and its siblings), which
 /// the DOS runtime emits at a cost-selected legal width - AVX-512, AVX2, SSE2 or MMX - and a
-/// scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
+/// masked, overlapping vector or scalar tail. OP is + - AND OR XOR or *, each of which the packed unit computes per 16-bit lane with
 /// the same wrap-around as the scalar instruction, so the result is identical to the loop's.
 ///
 /// <para>
@@ -188,6 +188,19 @@ public static partial class PackedLoopVectorization {
       && loop.Exit.Predecessors.Count() == 1
       && NeedsVersion(loop) && !Unversionable(loop);
 
+  private static bool CanOverlapTail(Loop loop) {
+    if (loop.A is not { } a || loop.B is not { } b || loop.C.Segment is not null || loop.RuntimeLimit is not null
+        || !_overlapKernels.Contains(loop.Kernel))
+      return false;
+    var bytes = loop.Trip * 2;
+    var instructions = loop.Body.SelectMany(body => body.Instructions).ToList();
+    if (instructions.OfType<IrLoad>().Any(load => load.IsDeviceRead)
+        || instructions.OfType<IrStore>().Any(store => store.IsPackedMode13Write))
+      return false;
+    return InStorage(loop.C, bytes) && InStorage(a, bytes) && InStorage(b, bytes)
+      && Disjoint(loop.C, a, bytes) && Disjoint(loop.C, b, bytes);
+  }
+
   private static bool Profitable(Loop loop, int minimum) => loop.RuntimeLimit is not null || loop.Trip >= minimum;
 
   private static bool IsByteKernel(Loop loop) => loop.Kernel.StartsWith("rt_packed8_", StringComparison.Ordinal);
@@ -234,8 +247,11 @@ public static partial class PackedLoopVectorization {
       loop = Match(function, header, lanes, byteLanes: true);
     // O0074: byte and dword lanes, broadcasts, min/max and the other word reductions the matchers
     // above do not cover take the constant-trip path that O0272's profiled loops use.
+    // O0150/O0148: comparison masks, zero selects, blends, unsigned min/max and the promoted byte
+    // sums come last, so a shape the recognizers above also vectorize keeps their kernel.
     if (loop is null)
-      return maximumBytes >= 8 && TryRewriteProfiled(module, function, header, maximumBytes);
+      return maximumBytes >= 8 && (TryRewriteProfiled(module, function, header, maximumBytes)
+        || TryRewriteLanes(module, function, header, maximumBytes));
     // O0146: statically bounded runtime counts over known arrays keep a scalar remainder loop
     if (loop.Tail is { } tail)
       return RewriteRuntime(module, function, header, loop, tail);
@@ -245,9 +261,13 @@ public static partial class PackedLoopVectorization {
       if (width == 0)
         return false;
       var kernelName = KernelAtWidth(loop.Kernel, width, maximumBytes);
+      // O0255: at the full width below AVX-512BW's masked tail, a remainder over proven disjoint,
+      // in-bounds storage becomes one final overlapping vector instead of a scalar tail.
+      if (width == maximumBytes && maximumBytes < 64 && loop.Trip % (width / 2) != 0 && CanOverlapTail(loop))
+        kernelName += "_overlap";
       // O0251: a real-mode segment base is a multiple of 16, not necessarily 32 or 64.
       // Use existing congruence facts only where offset alignment proves linear alignment.
-      if (width == 16) {
+      else if (width == 16) {
         var alignment = analyses.Get(IrAnalyses.Alignment);
         bool IsAligned(Element element) => element.Offset % 16 == 0
           && alignment.MinimumAt(element.Base, loop.Preheader) >= 16;

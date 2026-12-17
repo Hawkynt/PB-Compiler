@@ -10,6 +10,10 @@
 | **Related** | [O0249](O0249-branchless-abs.md), [O0150](O0150-vector-compare-select.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
 
+## Current coverage
+
+O0150 implements wrapping signed-word absolute value with the MMX/SSE2 mask sequence. Dedicated SSSE3 instruction selection remains separate.
+
 ## The idea
 
 A loop that takes the absolute value of every element — a branch per element

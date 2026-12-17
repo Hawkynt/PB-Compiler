@@ -61,7 +61,11 @@ public static partial class PortableRuntime {
         w.Return(head);
       });
       var top = w.B.Load(w.Index, this.HeapTop);
-      w.If(w.Cmp(IrCmpPred.Sgt, w.B.Add(top, block.Get()), w.Ix(heapBytes)),
+      // Compare against remaining room rather than a potentially wrapping sum on 16-bit targets.
+      var exhausted = module.FindFunction("rt_arena_mark") != null
+        ? w.Cmp(IrCmpPred.Sgt, block.Get(), w.B.Sub(this.ArenaLimit(w), top))
+        : w.Cmp(IrCmpPred.Sgt, w.B.Add(top, block.Get()), w.Ix(heapBytes));
+      w.If(exhausted,
         () => w.B.Call(IrType.Void, this.ErrorFunction, w.FromIndex(w.Function.Parameters[1], IrType.I32)));
       w.B.Store(w.B.Add(top, block.Get()), this.HeapTop);
       var payload = w.B.Gep(this.Heap, w.B.Add(top, w.Ix(BlockHeader)));
@@ -146,6 +150,11 @@ public static partial class PortableRuntime {
         w.B.Ret();
       },
       "rt_str_len_borrow" => w => w.B.Ret(w.FromIndex(this.Length(w, w.Function.Parameters[0]), w.Function.ReturnType)),
+      "rt_str_char_at_borrow" => w => {
+        var handle = w.Function.Parameters[0];
+        var index = w.ToIndex(w.Function.Parameters[1]);
+        w.B.Ret(w.B.ZExt(w.ByteAt(Bytes(w, handle), index), IrType.I16));
+      },
       "rt_str_len" => w => this.ReturnConsuming(w, this.Length(w, w.Function.Parameters[0]), w.Function.Parameters[0]),
       "rt_print_strvar" => w => {
         var handle = w.Function.Parameters[0];
@@ -165,17 +174,12 @@ public static partial class PortableRuntime {
         w.B.Ret(result);
       },
       "rt_str_append_var" => w => {
-        // the target is consumed, the source borrowed
-        var result = this.Concatenate(w, w.Function.Parameters[0], w.Function.Parameters[1]);
-        this.Consume(w, w.Function.Parameters[0]);
-        w.B.Ret(result);
+        var source = w.Function.Parameters[1];
+        var (bytes, length) = this.View(w, source, w.Ix(1), this.Length(w, source));
+        w.B.Ret(this.Append(w, w.Function.Parameters[0], bytes, length));
       },
-      "rt_str_append_lit" => w => {
-        var literal = this.Make(w, w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]));
-        var result = this.Concatenate(w, w.Function.Parameters[0], literal);
-        this.Consume(w, w.Function.Parameters[0], literal);
-        w.B.Ret(result);
-      },
+      "rt_str_append_lit" => w => w.B.Ret(this.Append(w, w.Function.Parameters[0],
+        w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]))),
       "rt_str_left" => w => {
         var handle = w.Function.Parameters[0];
         var (bytes, length) = this.View(w, handle, w.Ix(1), w.ToIndex(w.Function.Parameters[1]));
@@ -211,6 +215,13 @@ public static partial class PortableRuntime {
         var right = this.View(w, p[3], w.ToIndex(p[4]), w.ToIndex(p[5]));
         var result = CompareRanges(w, left, right, w.Function.Name == "rt_str_compare_eq_view");
         w.B.Ret(w.FromIndex(result, w.Function.ReturnType));
+      },
+      "rt_str_reuse_fill" => this.ReuseFilled,
+      "rt_str_refill" => w => {
+        var handle = w.Function.Parameters[0];
+        var character = w.B.Trunc(w.Function.Parameters[1], IrType.I8);
+        this.Refill(w, handle, character);
+        w.B.Ret();
       },
       "rt_str_chr" => w => {
         var buffer = w.Buffer(1);
@@ -265,6 +276,34 @@ public static partial class PortableRuntime {
       },
       _ => null,
     };
+
+    /// <summary>
+    /// Append to the last-owned target, borrowing the suffix. The allocator already rounds blocks
+    /// up to powers of two: recover that capacity from its header without changing the string ABI.
+    /// </summary>
+    private IrValue Append(IrWriter w, IrValue target, IrValue bytes, IrValue length) {
+      w.If(w.Cmp(IrCmpPred.Sle, length, w.Ix(0)), () => w.Return(target));
+      w.If(w.Cmp(IrCmpPred.Eq, target, new IrNullPtr()), () => w.Return(this.Make(w, bytes, length)));
+
+      var prefixLength = this.Length(w, target);
+      var total = w.B.Add(prefixLength, length);
+      w.If(w.Cmp(IrCmpPred.Slt, total, prefixLength),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14)));
+      var sizeClass = w.B.Load(w.Index, w.B.Gep(target, w.Ix(-BlockHeader)));
+      var capacity = w.B.Sub(w.B.Shl(w.Ix(16), sizeClass), w.Ix(BlockHeader + 4));
+      w.If(w.Cmp(IrCmpPred.Sle, total, capacity), () => {
+        w.B.Call(IrType.Void, this.CopyBytes, w.B.Gep(Bytes(w, target), prefixLength), bytes, length);
+        w.B.Store(total, target);
+        w.Return(target);
+      });
+
+      var result = w.B.Call(IrType.Ptr, this.NewString, total);
+      var destination = Bytes(w, result);
+      w.B.Call(IrType.Void, this.CopyBytes, destination, Bytes(w, target), prefixLength);
+      w.B.Call(IrType.Void, this.CopyBytes, w.B.Gep(destination, prefixLength), bytes, length);
+      this.Consume(w, target);
+      return result;
+    }
 
     private IrValue Concatenate(IrWriter w, IrValue a, IrValue b) {
       var (aBytes, aLength) = this.View(w, a, w.Ix(1), this.Length(w, a));
@@ -337,13 +376,33 @@ public static partial class PortableRuntime {
 
     private IrValue Filled(IrWriter w, IrValue count, IrValue character) {
       var handle = w.B.Call(IrType.Ptr, this.NewString, count);
-      var length = w.B.Load(w.Index, handle);
+      this.Refill(w, handle, character);
+      return handle;
+    }
+
+    private void ReuseFilled(IrWriter w) {
+      var handle = w.Variable(IrType.Ptr, w.Function.Parameters[0]);
+      var count = w.ToIndex(w.Function.Parameters[1]);
+      var character = w.B.Trunc(w.Function.Parameters[2], IrType.I8);
+      w.If(w.Cmp(IrCmpPred.Sgt, count, w.Ix(0)), () => {
+        w.If(w.Cmp(IrCmpPred.Sgt, count, this.Length(w, handle.Get())), () => {
+          w.B.Call(IrType.Void, this.Release, handle.Get());
+          handle.Set(w.B.Call(IrType.Ptr, this.NewString, count));
+        });
+        this.Refill(w, handle.Get(), character, count);
+      });
+      w.B.Ret(handle.Get());
+    }
+
+    private void Refill(IrWriter w, IrValue handle, IrValue character)
+      => this.Refill(w, handle, character, this.Length(w, handle));
+
+    private void Refill(IrWriter w, IrValue handle, IrValue character, IrValue length) {
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
         w.SetByte(Bytes(w, handle), i.Get(), character);
         i.Set(w.B.Add(i.Get(), w.Ix(1)));
       });
-      return handle;
     }
 
     private void Repeat(IrWriter w) {

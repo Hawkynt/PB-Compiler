@@ -325,6 +325,7 @@ public sealed class PowerBasic35Emitter {
   private void WriteDefFn(DefFnDecl df) {
     var pars = df.Parameters is { Count: > 0 } ? "(" + string.Join(", ", df.Parameters.Select(this.FormatParam)) + ")" : "";
     var name = df.Name.StartsWith("FN", StringComparison.OrdinalIgnoreCase) ? df.Name : "FN" + df.Name;   // the FN prefix is part of the name
+    name += Suffix(df.Suffix);                                                                               // and so is the type suffix
     if (df.Body is { } expr) {
       this.Line($"DEF {name}{pars} = {this.Expr(expr)}");
       return;
@@ -1015,6 +1016,11 @@ public sealed class PowerBasic35Emitter {
 
     return e switch {
       IntegerLiteralExpr x => this.FormatInt(x),
+      // pb35 has no integer wider than QUAD, so an exact pb36 wide literal is written as its plain
+      // decimal digits, which PB 3.5 reads as a floating-point constant - the same down-translation
+      // the writer applies to WIDE variables (declared QUAD) rather than an uncompilable marker.
+      WideIntegerLiteralExpr x => Paren(parentPrec, x.Value.Sign < 0 ? 0 : 99,
+        x.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)),
       FloatLiteralExpr x => this.FormatFloatLiteral(x),
       StringLiteralExpr x => "\"" + x.Value.Replace("\"", "\"\"") + "\"",
       NamedConstantExpr x => "%" + x.Name,

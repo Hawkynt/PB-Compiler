@@ -895,6 +895,39 @@ public sealed class BackendRuntimeCallTests {
     });
   }
 
+  [TestCase("8086", false)]
+  [TestCase("8086", true)]
+  [TestCase("80386", false)]
+  [TestCase("80386", true)]
+  public void Execute_GivenABcdContainingRecord_ThenBlockCopyPreservesAllStorageBytes(string cpu, bool optimize) {
+    var source = "$CPU " + cpu + "\n" + """
+      TYPE Packet
+        Amount AS BCD
+        Tag AS STRING * 11
+      END TYPE
+      DIM src AS Packet, dst AS Packet
+      OPEN "IN.DAT" FOR BINARY AS #1
+      GET #1, , src
+      CLOSE #1
+      dst = src
+      OPEN "OUT.DAT" FOR BINARY AS #1
+      PUT #1, , dst
+      CLOSE #1
+      END
+      """;
+    var generator = new CodeGenerator(Bind(source)) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    // The cell is opaque storage in this test: neither numeric conversion nor formatting is involved.
+    var bytes = Enumerable.Range(0, 21).Select(i => (byte)(13 + i * 7)).ToArray();
+    var machine = Cpu8086.Run(image, new Dictionary<string, byte[]> { ["IN.DAT"] = bytes }, out var fault);
+    Assert.Multiple(() => {
+      Assert.That(fault, Is.Null);
+      Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
+      Assert.That(machine.FileBytes("OUT.DAT"), Is.EqualTo(bytes));
+    });
+  }
+
   private static bool Contains(byte[] image, params byte[] sequence) {
     for (var i = 0; i <= image.Length - sequence.Length; ++i)
       if (image.AsSpan(i, sequence.Length).SequenceEqual(sequence))

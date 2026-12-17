@@ -44,6 +44,8 @@ public sealed record TypeName(SourcePosition Position, BuiltinType Builtin, stri
 
 #region declarations
 
+public enum GenericConstraint { Any, Numeric }
+
 public enum Visibility { Default, Public, Private }
 
 /// <summary>
@@ -68,6 +70,7 @@ public sealed record SubDecl(SourcePosition Position, string Name, IReadOnlyList
   public bool Cdecl => this.Convention == CallConvention.Cdecl;
   /// <summary>pb36 generics: type parameter names of a generic SUB (<c>SUB Swap OF T</c>); empty for an ordinary SUB.</summary>
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
+  public IReadOnlyList<GenericConstraint> TypeConstraints { get; init; } = [];
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer may not substitute this body at call sites.</summary>
   public bool NoInline { get; init; }
   /// <summary>pb36 <c>FORCEINLINE</c>: bypass the profitability heuristic for eligible direct calls.</summary>
@@ -80,6 +83,7 @@ public sealed record FunctionDecl(SourcePosition Position, string Name, TypeSuff
   public bool Cdecl => this.Convention == CallConvention.Cdecl;
   /// <summary>pb36 generics: type parameter names of a generic FUNCTION (<c>FUNCTION Max OF T</c>); empty for an ordinary FUNCTION.</summary>
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
+  public IReadOnlyList<GenericConstraint> TypeConstraints { get; init; } = [];
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer may not substitute this body at call sites.</summary>
   public bool NoInline { get; init; }
   /// <summary>pb36 <c>FORCEINLINE</c>: bypass the profitability heuristic for eligible direct calls.</summary>
@@ -114,6 +118,7 @@ public sealed record TypeDecl(SourcePosition Position, string Name, IReadOnlyLis
   public bool IsReadonly { get; init; }
   /// <summary>pb36 generics: the type parameter names of a generic TYPE (<c>TYPE Stack OF T</c> → ["T"]); empty for an ordinary TYPE. A generic TYPE is a template - it is monomorphized per concrete instantiation, not defined directly.</summary>
   public IReadOnlyList<string> TypeParameters { get; init; } = [];
+  public IReadOnlyList<GenericConstraint> TypeConstraints { get; init; } = [];
   /// <summary>pb36 layout control (<c>TYPE Name ALIGN n</c>): each field is placed on an n-byte (capped at its natural alignment) boundary and the whole type is padded to a multiple of n; 0 (or 1 = <c>PACKED</c>) means the default byte-packed layout.</summary>
   public int Alignment { get; init; }
   /// <summary>pb36 layout control (<c>TYPE Name SIZE n</c>): pad the whole type to exactly n bytes (must be ≥ its natural size); null = the natural size.</summary>
@@ -183,7 +188,7 @@ public enum StorageClass { Dim, Local, Static, Shared, Public, Ext, Common }
 /// <summary>Array allocation class selected on DIM (see docs/DIALECTS.md). PB 3.6 adds Ems/Xms (external-memory backed).</summary>
 public enum ArrayClass { Default, Static, Dynamic, Huge, Virtual, Absolute, Ems, Xms,
   /// <summary>pb36: fixed-size local array in the procedure's stack frame - reentrant, no DGROUP footprint.</summary>
-  Stack }
+  Stack, Arena }
 
 /// <summary>
 /// DIM/LOCAL/STATIC/SHARED/PUBLIC/EXT/COMMON declaration; DIM may carry an extra SHARED flag
@@ -362,6 +367,9 @@ public sealed record ErrorStmt(SourcePosition Position, Expression Code) : State
 /// </summary>
 public sealed record TryStmt(SourcePosition Position, IReadOnlyList<Statement> Body, IReadOnlyList<Statement>? Catch, IReadOnlyList<Statement>? Finally) : Statement(Position);
 
+/// <summary>PB 3.6 lexical allocation region, preserving the boundary for lifetime analysis.</summary>
+public sealed record ArenaStmt(SourcePosition Position, IReadOnlyList<Statement> Body) : Statement(Position);
+
 // pb36 generator-in-TRY support: synthesized-only statements (never written by the user) that let a
 // YIELD inside a TRY body suspend and resume while the ON ERROR handler is correctly armed per
 // MoveNext invocation. The handler triple cannot live on the stack (a YIELD does EXIT FUNCTION and
@@ -374,7 +382,7 @@ public sealed record HandlerSaveStmt(SourcePosition Position, MemberExpr OnerrFi
 public sealed record HandlerRestoreStmt(SourcePosition Position, MemberExpr OnerrField, MemberExpr BpField, MemberExpr SpField) : Statement(Position);
 
 /// <summary>Arms the generator's catch dispatcher for the current MoveNext frame: rt_onerr = OFFSET CatchLabel, rt_onerr_bp = BP, rt_onerr_sp = SP.</summary>
-public sealed record HandlerArmStmt(SourcePosition Position, string CatchLabel) : Statement(Position);
+public sealed record HandlerArmStmt(SourcePosition Position, string CatchLabel, bool PreserveError = false) : Statement(Position);
 
 /// <summary>Re-raises the still-set ERR to the (now restored) outer handler - the no-CATCH fault edge of a generator TRY.</summary>
 public sealed record HandlerReraiseStmt(SourcePosition Position) : Statement(Position);

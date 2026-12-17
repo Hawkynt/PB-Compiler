@@ -764,9 +764,10 @@ kernel takes `BX:DI`, the fill byte in AL, and the exact byte count in CX. The i
 operand must remain a constant i1 marker and has no runtime register slot.
 
 The separately trimmable `rt_memcpy` and `rt_memset` entries install the destination segment in ES,
-use byte-string operations on the baseline target, and restore every segment register they change.
-Optimized 386+ targets widen copies and zero fills to DWORDs, then write the exact byte tail;
-nonzero fills remain bytewise. Odd-sized record tails are never rounded away. Focused tests compare optimized and unoptimized
+use byte-string operations on the baseline target without copy widening, and restore every segment register they change.
+Optimized copies use `REP MOVSW` or `REP MOVSD` according to the CPU target; optimized 386+ targets also widen
+zero fills to DWORDs, while nonzero fills remain bytewise. Both write the exact byte tail, so odd-sized record
+tails are never rounded away. Focused tests compare optimized and unoptimized
 images with the direct emitter for a seven-byte record copy and a static-array zero fill.
 
 `DIFF23` and `DIFF74` now route as whole module bodies. Selection/routing moves **228 → 230 of 240**,
@@ -973,7 +974,10 @@ its frame cell, and every instruction that can legally name memory uses that cel
   address `[BP+6]` directly (`MOperand.ParamCell`);
 - any other value gets a fresh stack slot, and its defining instruction writes there.
 - a read-only pointer parameter used as a base/index reloads from its incoming cell immediately before
-  each dereference, because x86 cannot use memory as a memory-address base;
+  each dereference, because x86 cannot use memory as a memory-address base. Such a reload is itself
+  recomputable while nothing in the body writes that cell (and no inline assembly could): an address
+  `LEA` rematerialized next to a later use carries its read of the reload along, and without this the
+  reload's range stretched to that use with no way to shorten it;
 - a stable `LEA` address is rematerialized with a **fresh virtual register per use**. Reusing the old
   virtual id would leave one live interval spanning every call. Chained `LEA`/GEP addresses use the
   same rule recursively;

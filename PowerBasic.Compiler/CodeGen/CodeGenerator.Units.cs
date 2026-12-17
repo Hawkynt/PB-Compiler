@@ -118,6 +118,10 @@ public sealed partial class CodeGenerator {
     this.ValidateRegisterConventions();
     this.ResetPostLinkFunctions();
     this._scratch = asm.DefineLabel("cg_scratch");
+    if (model.ProcedureList.Any(p => p.Body != null && AstWalker.DescendantNodes(p.Body).OfType<ArenaStmt>().Any())) {
+      this.Errors.Add(new(default, "WITH ARENA is not supported in separately compiled DOS units"));
+      return new PbuFile { Name = name, CpuFlags = this.CpuRequirementFlags() };
+    }
     this._rt.BindExternal(asm);
 
     // Unit compilation uses the exact same Bound AST -> HIR -> SSA -> Low IR -> x86-16 route as

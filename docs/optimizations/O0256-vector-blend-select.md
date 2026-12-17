@@ -9,6 +9,10 @@
 | **Related** | [O0150](O0150-vector-compare-select.md), [O0051](O0051-ir-if-conversion.md), [R0004](R0004-asm-intrinsics.md) |
 | **Split from** | [O0150](O0150-vector-compare-select.md) |
 
+## Current coverage
+
+O0150 implements contiguous word-array blends and zero-arm selections using MMX/SSE2 masks. More general select expressions and native blend selection remain separate.
+
 ## The idea
 
 Per-lane conditional assignment — the vector form of `x = IF(c, a, b)` — lowers

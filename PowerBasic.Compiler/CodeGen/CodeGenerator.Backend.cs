@@ -168,6 +168,10 @@ public sealed partial class CodeGenerator {
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {
+      // Wide values use our internal pointer/copy-in convention, not a foreign stack ABI.
+      if (parameter.Type is WideIntType && !proc.IsExternal
+          && proc.CallConv is CallConvention.Basic or CallConvention.Pascal)
+        continue;
       // Both record modes use a near pointer. BYREF adopts the caller's storage; BYVAL copies
       // it into a private frame slot on entry. Only definitions with our own BASIC/PASCAL ABI
       // can use the copy-in convention: a foreign aggregate's stack representation is unknown.
@@ -1017,6 +1021,10 @@ public sealed partial class CodeGenerator {
     // probe emission the pb36 trimmer already keeps knows exactly which rt_ labels the runtime
     // defines, so the question is asked here, where the answer can still be a decline that costs one
     // function.
+    // O0298: keep the legacy ABI for separately linked units and faithful builds. The optimized
+    // standalone image can bind this same three-way comparison ABI to its word-wide implementation.
+    if (name == "rt_strcmp" && this.Optimize && !this._allowExternalCalls)
+      name = "rt_strcmpwide";
     if (name.StartsWith("rt_", System.StringComparison.Ordinal))
       return RuntimeTrimmer.Instance.ProviderOf.ContainsKey(name) ? this._asm.Lbl(name) : null;
     // A FAR ENTRY THUNK, which is a label this generator synthesizes rather than one any procedure
@@ -1374,8 +1382,10 @@ public sealed partial class CodeGenerator {
     // source parameter is both too short to index and wrong where it does. Where the counts differ,
     // the incoming layout comes from the IR signature through the same X86CallAbi derivation a
     // rewritten signature uses - which is also what makes RET n pop the right number of bytes.
+    // Wide BYVAL parameters similarly arrive as pointers, not inline copies of their source types.
     if (this._backendModule?.FindFunction(Ir.IrLowering.IrNameOf(proc)) is { } routedSignature
         && (routedSignature.Parameters.Count != proc.Parameters.Count
+          || proc.Parameters.Any(p => p.Type is WideIntType)
           || ConventionRegisters(this.EffectiveConvention(proc)).Length > 0)
         && X86CallAbi.TryDefinitionStackLayout(routedSignature, out var widened, out _)) {
       paramOffsets = widened.ParameterOffsets;

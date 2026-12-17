@@ -113,12 +113,26 @@ public sealed class CoroutineBinderTests {
   }
 
   [Test]
-  public void Bind_GivenYieldInsideNestedTry_WhenBound_ThenRejectedClearly() {
-    var unit = Parser.Parse(Lexer.Tokenize(
-      "FUNCTION Gen() AS INTEGER\n  TRY\n    TRY\n      YIELD 1\n    CATCH\n      YIELD 2\n    END TRY\n  CATCH\n    YIELD 3\n  END TRY\nEND FUNCTION\n", "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
-    Assert.That(model.Errors.Any(e => e.Message.Contains("nested in another TRY")), Is.True,
-      "a YIELD in a TRY nested inside another TRY is rejected");
+  public void Bind_GivenYieldInsideNestedTry_WhenBound_ThenLowersWithoutError() {
+    var model = Bind("""
+      FUNCTION Gen() AS INTEGER
+        TRY
+          TRY
+            TRY
+              YIELD 1
+            CATCH
+              YIELD 2
+            END TRY
+          CATCH
+            YIELD 3
+          END TRY
+        CATCH
+          YIELD 4
+        END TRY
+      END FUNCTION
+      DIM e AS Gen
+      """);
+    Assert.That(model.Procedures.ContainsKey("Gen.MoveNext"), Is.True);
   }
 
   [Test]

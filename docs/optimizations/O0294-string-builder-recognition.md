@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial (loop-carried variable/literal concat builders) |
+| **Status** | ✅ Implemented (ownership-proven loop builders) |
 | **Stage** | Mid-end |
-| **IR** | `PowerBasic.Compiler/Ir/Passes/StringBuilderRecognition.cs` |
+| **Source** | `Ir/Passes/StringBuilderRecognition.cs`, `Runtime/DosRuntime.Strings.cs`, `Runtime/Portable/PortableRuntime.Strings.cs`, `runtime/pbc_rt.c` |
+| **Verified by** | `StringBuilderRecognitionTests`, `StringBuilderCapacityTests`, `tests/diff/STRBLDR.BAS` |
 | **Related** | [O0208](O0208-inplace-literal-append.md), [O0024](O0024-multi-concat.md), [O0290](O0290-loop-temporary-reuse.md), [O0353](O0353-string-capacity-hoisting.md) |
 
 ## The idea
@@ -16,7 +17,7 @@ block. The missing interaction was O0024: a three-or-more operand expression was
 collapsed to `rt_str_concat_n` before the append pass saw it, so a builder still
 allocated a fresh whole result once per iteration.
 
-The implemented O0294 slice recognizes the accumulator as a pointer `phi` whose
+O0294 recognizes the accumulator as a pointer `phi` whose
 natural-loop backedge is a left-associated concat chain rooted in a borrow of the
 same `phi`. Variable and literal suffixes are then rewritten to
 `rt_str_append_var` / `rt_str_append_lit` before O0024 runs. The accumulator's
@@ -61,29 +62,74 @@ Any additional in-loop accumulator read, string-producing call suffix, shared
 concat node, irreducible/non-dominated cycle, or different ownership shape leaves
 the original expression untouched.
 
-## What remains
+## Completion requirements (MoSCoW)
 
-This does **not** add spare capacity to the DOS string representation. A builder
-whose body performs some other allocation before the first append can still make
-the runtime take its allocate-and-copy fallback. The fully general form therefore
-still needs either geometric growth (logical length distinct from allocated
-capacity) or a safe two-pass measure/fill transform.
+- **Must:** distinguish logical length from allocated capacity for recognized append operations;
+  appending to a non-topmost accumulator with enough reserved space must not copy its prefix.
+- **Must:** preserve ordinary string descriptors, byte order, null/empty values, source ownership,
+  length checks, and existing allocation-failure behavior. Reserve space opportunistically;
+  failure to reserve must not raise an error. On DOS, compacting under heap pressure must
+  reclaim unused capacity before reporting out of string space.
+- **Must:** retain the existing IR ownership and CFG safety boundary; do not reorder suffix evaluation.
+- **Should:** reuse the portable runtime's existing power-of-two allocation classes rather than
+  introducing a second string representation.
+- **Could:** extend recognition to more loop shapes after separate ownership proofs.
+- **Won't:** change the external string ABI or add a new public BASIC feature.
 
-That representation change cannot be copied blindly from hosted `StringBuilder`
-implementations: PB's heap is observable. In particular, a future implementation
-must decide how ordinary `FRE()` queries account for reserved-but-unused bytes.
-Today the routed IR does not lower ordinary `FRE()` (only the EMS `FRE(-11)`
-form), so this allocation-elimination slice cannot move an observable heap query
-inside an optimized function.
+## Observable behaviour
+
+- Given a loop-carried builder and an intervening allocation, when the next append fits the
+  accumulator's capacity, then the original handle is retained and only the suffix is copied.
+- Given a full capacity, when appending, then the runtime grows geometrically when possible
+  and otherwise uses its existing exact-size allocation path.
+- Given live strings with spare capacity and heap pressure, when DOS compacts, then it reclaims
+  spare bytes, preserves all logical contents, and repairs descriptors.
+- Given an empty or aliased suffix, when appending, then the result has exactly the original
+  concatenation bytes and the borrowed source is not released.
+- Given an unrecognized recurrence, when optimizing, then its original ownership remains intact.
+
+## Capacity-aware append runtime
+
+The DOS descriptor still stores the logical byte length. The four-byte block
+header stores its physical capacity instead of duplicating that length. An
+append checks the logical sum against `$STRING`, then copies into the existing
+block if the sum fits its capacity, even if other blocks follow it. A topmost
+block can grow without moving. When a result is exact-sized and topmost, the
+runtime attempts to double its capacity (bounded by the string limit and heap
+end); this attempt cannot fail the BASIC program. If a non-topmost block runs
+out of capacity, the previous exact-size concat path creates a result and the
+runtime attempts to reserve its next growth step.
+
+When the heap runs out of space, compaction walks the original physical
+capacities, copies only live logical bytes, and resets each live capacity to its
+logical length. Thus speculative spare capacity cannot by itself cause an
+out-of-string-space error. Under sustained heap pressure the old exact-size
+fallback remains possible; the amortized copying improvement applies when
+geometric reservations can fit.
+
+The portable runtime already allocates power-of-two blocks. It derives the
+usable payload capacity from that allocator's size-class header and appends
+without allocation while the result fits. Hosted C/LLVM appends grow a private
+byte buffer geometrically, keeping the public handle layout unchanged. They
+retry with exact capacity if a larger allocation cannot be satisfied.
+
+Ordinary `FRE()` is not currently lowered by the routed IR (only EMS
+`FRE(-11)`). Any future ordinary heap-query lowering must account for unused
+capacity consistently; it must not expose speculative reservations as BASIC
+string contents.
+
+Recognition remains conservative: string-producing suffix calls, extra
+accumulator observations, shared intermediate owners and unproven CFG shapes
+are not transformed. O0353's exact-trip prebuild is complementary.
 
 ## References / licensing
 
 The implementation is clean-room C# against PB-Compiler's existing IR/runtime
 contracts; no external implementation code was copied or translated.
 
-- LLVM, *Loop Terminology and Canonical Forms*: used for the natural-loop
+- LLVM, [*Loop Terminology and Canonical Forms*](https://llvm.org/docs/LoopTerminology.html): used for the natural-loop
   header/latch/backedge dominance terminology and proof shape. LLVM is
   Apache-2.0 WITH LLVM-exception.
-- Microsoft .NET `StringBuilder.Capacity` documentation: used only as a
-  conceptual reference for the remaining logical-length-versus-capacity design;
+- Microsoft .NET [`StringBuilder.Capacity` documentation](https://learn.microsoft.com/dotnet/api/system.text.stringbuilder.capacity): used only as a
+  conceptual reference for the logical-length-versus-capacity design;
   no .NET source implementation is reused.

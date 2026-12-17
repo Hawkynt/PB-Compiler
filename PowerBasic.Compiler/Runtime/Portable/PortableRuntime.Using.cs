@@ -24,13 +24,13 @@ public static partial class PortableRuntime {
 
     private Action<IrWriter>? UsingRoutine(string name) => name switch {
       "rt_using_field" => w => {
-        var buffer = w.Buffer(NumberText + 16);
+        var buffer = w.Buffer(256);
         var length = w.B.Call(w.Index, this.UsingText, w.Function.Parameters[0], w.ToIndex(w.Function.Parameters[1]), buffer);
         w.B.Call(IrType.Void, this.Out, buffer, length);
         w.B.Ret();
       },
       "rt_fusing_field" => w => {
-        var buffer = w.Buffer(NumberText + 16);
+        var buffer = w.Buffer(256);
         var length = w.B.Call(w.Index, this.UsingText, w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]), buffer);
         w.B.Call(IrType.Void, this.FileOut, w.ToIndex(w.Function.Parameters[0]), buffer, length);
         w.B.Ret();
@@ -171,7 +171,7 @@ public static partial class PortableRuntime {
         k.Set(w.B.Add(k.Get(), w.Ix(1)));
       });
       var scaled = w.B.Cast(IrCastOp.FPToSIRound, w.B.Binary(IrBinaryOp.FMul, value, scale.Get()), IrType.I32);
-      var field = w.Buffer(NumberText + 16);
+      var field = w.Buffer(256);
       var fieldLength = w.B.Call(w.Index, this.UsingText, scaled, spec, field);
       var before = this.Make(w, bytes, start.Get());
       var middle = this.Make(w, field, fieldLength);

@@ -27,8 +27,6 @@ DOS runtime emits at a legal width chosen per loop by [O0147](O0147-vector-width
 | `AVX2` | `YMM0` | 256-bit | 16 | 2-byte VEX `C5` |
 | `AVX512BW` | `ZMM0` | 512-bit | 32 | 4-byte EVEX `62` |
 
-AVX-512F without BW uses the AVX2 word kernels; ZMM word arithmetic needs BW.
-
 `PackedLoopVectorization` recognizes the loop in SSA, after inlining and
 propagation have exposed it: a header holding only the counter and its compare
 against an invariant limit, a constant start, and a one-block body that stores
@@ -38,9 +36,14 @@ the trip count, and leaves the counter at its `FOR` end value for any later
 reader. The kernel's body is `load a[i..]` · `vec = a OP b[i..]` ·
 `store c[i..]`, stepping three pointers by the vector width. MMX/SSE2 use the
 two-operand `Pxxx` form (dest = dest OP src); AVX/AVX-512 the three-operand
-`VPxxx`, followed by `VZEROUPPER`. A scalar loop handles the last `n MOD lanes`
-elements. For a runtime limit, [O0146](O0146-vector-tail.md) guards the count and
-storage ranges before the call; the original loop is the fallback.
+`VPxxx`, followed by `VZEROUPPER`. [O0139](O0139-alignment-versioning.md) guards the near
+spans and selects an aligned or unaligned kernel; compatible residues may be peeled first.
+The elements left after the head and complete vectors use a fault-suppressing masked word
+vector on AVX-512BW ([O0254](O0254-masked-vector-tail.md)), or a scalar loop otherwise.
+AVX-512F without BW uses AVX2 for packed words; ZMM word arithmetic needs BW.
+If the destination range is proven disjoint from both inputs, [O0255](O0255-overlapping-vector-tail.md)
+instead uses an overlapping final full vector. For a runtime limit, [O0146](O0146-vector-tail.md)
+guards the count and storage ranges before the call; the original loop is the fallback.
 
 ## Sample
 

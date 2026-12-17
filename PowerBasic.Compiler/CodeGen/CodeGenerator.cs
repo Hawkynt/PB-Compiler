@@ -43,6 +43,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// <summary>Generated diagnostics for constructs the generator does not support yet.</summary>
   public List<Diagnostic> Errors { get; } = [];
 
+  /// <summary>Surviving assembler-generated 386 near conditional branches after emission.</summary>
+  internal int Near386ConditionalJumpCount => this._asm.Near386ConditionalJumpCount;
+
   // $ERROR BOUNDS/NUMERIC/OVERFLOW/STACK state (PBC -EB/-EN/-EO/-ES set the
   // initial state; $ERROR ... ON|OFF metastatements toggle it lexically)
   public bool CheckBounds { get; set; }
@@ -265,6 +268,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
 
     this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
     this._rt.EnableUmb = this.Optimize && !this._allowExternalCalls && !this._isUnit;   // C6: HUGE-array heap prefers upper memory
+    this._rt.EnableArena = AstWalker.DescendantNodes(model.MainBody).OfType<ArenaStmt>().Any()
+      || model.ProcedureList.Any(p => p.Body != null && AstWalker.DescendantNodes(p.Body).OfType<ArenaStmt>().Any());
     this._rt.EnableFastVideo = model.FastVideo;   // R1: $OPTION VIDEO direct-video console PRINT
     this._rt.ResizeComBlock = emitCom;
     this._rt.Target = this.RuntimeTargetForRuntime();

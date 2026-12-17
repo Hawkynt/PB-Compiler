@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 
 namespace PowerBasic.Compiler.Syntax;
 
@@ -392,6 +393,23 @@ public sealed class Lexer {
     };
   }
 
+  private Token WideLiteral(SourcePosition position, string text, BigInteger magnitude, bool decimalLiteral,
+      bool leadingZero = false) {
+    var length = magnitude.GetBitLength();
+    if (length > 512)
+      throw new LexerException("wide integer literal exceeds 512 bits", position);
+
+    var required = decimalLiteral ? length + 1 : length;
+    var bits = required <= 128 ? 128 : required <= 256 ? 256 : 512;
+    var signed = decimalLiteral ? length < 512 : !leadingZero;
+    var value = !decimalLiteral && signed && length == bits
+      ? magnitude - (BigInteger.One << bits)
+      : magnitude;
+    return new(TokenKind.WideIntegerLiteral, text, position) {
+      WideIntegerValue = value, WideIntegerBits = bits, WideIntegerSigned = signed,
+    };
+  }
+
   private Token LexNumber(SourcePosition position) {
     var start = this._index;
     var isFloat = false;
@@ -432,6 +450,9 @@ public sealed class Lexer {
     if (!isFloat && long.TryParse(text, CultureInfo.InvariantCulture, out var value))
       return new(TokenKind.IntegerLiteral, text, position, suffix, IntegerValue: value);
 
+    if (!isFloat && suffix == TypeSuffix.None && this._dialect.IsPbAtLeast(Dialect.Pb36))
+      return this.WideLiteral(position, text, BigInteger.Parse(text, CultureInfo.InvariantCulture), decimalLiteral: true);
+
     var normalized = hasExponent ? text.Replace('D', 'E').Replace('d', 'E') : text;
     if (normalized.EndsWith('.'))
       normalized += "0";
@@ -464,15 +485,22 @@ public sealed class Lexer {
     // 3.1 - PB 3.0 and older read every radix literal signed (so the FAQ's
     // "w?? = &H0A000 overflows" bug is replicated under --dialect pb30/pb2x)
     var raw = 0UL;
+    var wideRaw = BigInteger.Zero;
+    var wideDialect = this._dialect.IsPbAtLeast(Dialect.Pb36);
     var leadingZero = this.Current == '0' && this._dialect.IsPbAtLeast(Dialect.Pb31);
     while (digits.IndexOf(char.ToUpperInvariant(this.Current)) is var digit && digit >= 0 && this.Current != '\0') {
-      raw = raw * (ulong)radix + (ulong)digit;
+      raw = unchecked(raw * (ulong)radix + (ulong)digit);
+      if (wideDialect)
+        wideRaw = wideRaw * radix + digit;
       this.Advance();
     }
 
     var suffix = this.LexSuffix(position);
     if (suffix != TypeSuffix.None)
       this.Require(LanguageFeature.TypedRadixLiterals, position);
+
+    if (wideDialect && suffix == TypeSuffix.None && wideRaw > ulong.MaxValue)
+      return this.WideLiteral(position, this._source[start..this._index], wideRaw, decimalLiteral: false, leadingZero);
 
     long value;
     switch (suffix) {

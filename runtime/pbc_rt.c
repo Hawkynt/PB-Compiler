@@ -30,10 +30,18 @@ static void *rt_xalloc(size_t n) {
   return p;
 }
 
+/* Keep the public handle layout unchanged; capacity is private to the runtime. */
+typedef struct rt_string {
+  pb_str value;
+  size_t capacity;
+} rt_string;
+
 static pb_str *rt_new(int32_t len) {
-  pb_str *s = (pb_str *)rt_xalloc(sizeof(pb_str));
+  rt_string *block = (rt_string *)rt_xalloc(sizeof(rt_string));
+  pb_str *s = &block->value;
   s->len = len < 0 ? 0 : len;
-  s->data = (char *)rt_xalloc((size_t)s->len + 1);
+  block->capacity = (size_t)s->len;
+  s->data = (char *)rt_xalloc(block->capacity + 1);
   s->data[s->len] = '\0';
   return s;
 }
@@ -87,23 +95,50 @@ void *rt_str_concat_n(int32_t count, ...) {
   return s;
 }
 
-/* Append onto a string the caller is the last owner of. The DOS runtime grows the block in place
-   when it is the topmost one, which is what makes a build loop linear; here the copy is what the
-   allocator gives and only the OWNERSHIP matters - the target is consumed, the source is not. */
-void *rt_str_append_var(void *target, void *source) {
-  pb_str *x = rt_of(target), *y = rt_of(source);
-  pb_str *s = rt_new(x->len + y->len);
-  memcpy(s->data, x->data, (size_t)x->len);
-  memcpy(s->data + x->len, y->data, (size_t)y->len);
+/* The target is last-owned. Keep its handle while its byte buffer grows geometrically.
+   A self-append must read the source from the new buffer if realloc moves it. */
+static pb_str *rt_append(void *target, const char *bytes, int32_t len, int self) {
+  if (!target)
+    return rt_make(bytes, len);
+  pb_str *s = (pb_str *)target;
+  if (len <= 0)
+    return s;
+  if (len > INT32_MAX - s->len) {
+    fputs("pbc runtime: string too long\n", stderr);
+    exit(1);
+  }
+  rt_string *block = (rt_string *)s;
+  size_t total = (size_t)s->len + (size_t)len;
+  if (total > block->capacity) {
+    size_t capacity = block->capacity > (size_t)INT32_MAX / 2
+      ? (size_t)INT32_MAX : block->capacity * 2;
+    if (capacity < total)
+      capacity = total;
+    char *data = (char *)realloc(s->data, capacity + 1);
+    if (!data && capacity != total) {
+      capacity = total;
+      data = (char *)realloc(s->data, capacity + 1);
+    }
+    if (!data) {
+      fputs("pbc runtime: out of memory\n", stderr);
+      exit(1);
+    }
+    s->data = data;
+    block->capacity = capacity;
+  }
+  memcpy(s->data + s->len, self ? s->data : bytes, (size_t)len);
+  s->len = (int32_t)total;
+  s->data[s->len] = '\0';
   return s;
 }
 
+void *rt_str_append_var(void *target, void *source) {
+  pb_str *s = rt_of(source);
+  return rt_append(target, s->data, s->len, target == source);
+}
+
 void *rt_str_append_lit(void *target, void *bytes, int32_t len) {
-  pb_str *x = rt_of(target);
-  pb_str *s = rt_new(x->len + len);
-  memcpy(s->data, x->data, (size_t)x->len);
-  memcpy(s->data + x->len, (const char *)bytes, (size_t)len);
-  return s;
+  return rt_append(target, (const char *)bytes, len, 0);
 }
 
 int32_t rt_str_len(void *s) { return rt_of(s)->len; }
@@ -270,6 +305,28 @@ int32_t rt_rnd_range(int32_t lower, int32_t upper) {
   return lower + (int32_t)(rt_rnd_next() * span);
 }
 
+void rt_str_refill(void *s, int32_t code) {
+  if (s) {
+    pb_str *x = rt_of(s);
+    memset(x->data, (unsigned char)code, (size_t)x->len);
+  }
+}
+
+void *rt_str_reuse_fill(void *s, int32_t n, int32_t code) {
+  if (n <= 0) return s;
+  if (!s || rt_of(s)->len < n) {
+    /* The private handle never aliases other strings: keep descriptor and bytes in one allocation. */
+    rt_str_free(s);
+    pb_str *fresh = (pb_str *)rt_xalloc(sizeof *fresh + (size_t)n + 1);
+    fresh->len = n;
+    fresh->data = (char *)(fresh + 1);
+    fresh->data[n] = '\0';
+    s = fresh;
+  }
+  memset(rt_of(s)->data, (unsigned char)code, (size_t)n);
+  return s;
+}
+
 void *rt_str_chr(int32_t code) {
   char c = (char)(unsigned char)code;
   return rt_make(&c, 1);
@@ -426,6 +483,32 @@ static void *rt_str_int(long long v) {
   char b[32];
   snprintf(b, sizeof b, "%lld", v);
   return rt_str_num(b);
+}
+
+/* Private capacity-bearing STR$ handle; pb_str remains its initial member. */
+typedef struct { pb_str value; int32_t capacity; char bytes[]; } rt_reuse_number;
+
+void *rt_str_reuse_prefix_i32(void *old, int32_t v, void *prefix, int32_t length) {
+  char text[32];
+  int32_t digits = (int32_t)snprintf(text, sizeof text, "% lld", (long long)v);
+  int32_t n = length + digits;
+  rt_reuse_number *s = (rt_reuse_number *)old;
+  if (!s || n > s->capacity) {
+    /* rt_str_free releases the descriptor allocation; inline storage releases its bytes too. */
+    free(s);
+    s = (rt_reuse_number *)rt_xalloc(sizeof *s + (size_t)n + 1);
+    s->value.data = s->bytes;
+    s->capacity = n;
+  }
+  s->value.len = n;
+  if (length)
+    memcpy(s->value.data, prefix, (size_t)length);
+  memcpy(s->value.data + length, text, (size_t)digits + 1);
+  return &s->value;
+}
+
+void *rt_str_reuse_i32(void *old, int32_t v) {
+  return rt_str_reuse_prefix_i32(old, v, NULL, 0);
 }
 
 void *rt_str_from_i8(int8_t v) { return rt_str_int(v); }
@@ -863,6 +946,17 @@ void rt_arr_free(void *p, int32_t bytes) { (void)bytes; free(p); }
 void rt_arr_free_ptr(void *p, int32_t count) { (void)count; free(p); }
 
 void rt_mem_copy(void *dst, void *src, int32_t n) { memmove(dst, src, (size_t)(n < 0 ? 0 : n)); }
+
+/* The optimizer has already proved the traversal direction snapshot-equivalent. */
+void rt_memmove_forward(void *dst, void *src, int32_t n) { rt_mem_copy(dst, src, n); }
+void rt_memmove_backward(void *dst, void *src, int32_t n) { rt_mem_copy(dst, src, n); }
+
+int32_t rt_mem_scan(void *buffer, int8_t needle, int32_t n) {
+  if (n <= 0) return 0;
+  const unsigned char *start = buffer;
+  const unsigned char *found = memchr(start, (unsigned char)needle, (size_t)n);
+  return found ? (int32_t)(found - start) : n;
+}
 
 int32_t rt_mem_compare(void *a, void *b, int32_t n) {
   int c = memcmp(a, b, (size_t)(n < 0 ? 0 : n));

@@ -302,7 +302,7 @@ public sealed partial class Assembler {
   /// Emits the 2-byte VEX prefix (<c>C5</c>) for a <c>VEX.&lt;L&gt;.66.0F.WIG</c> packed-integer op.
   /// Valid for registers 0..7 in 16-bit mode (no REX.R/B/X extension, the <c>0F</c> escape, W ignored).
   /// <paramref name="src1"/> is the non-destructive first source encoded in VEX.vvvv (use the destination
-  /// itself for a two-operand op, with vvvv = 1111 / "unused").
+  /// sentinel Reg.AL for a two-operand op, with encoded vvvv = 1111).
   /// </summary>
   private void VexPrefix(Reg src1OrNone, bool l256, int pp = 0b01) {
     var vvvv = src1OrNone == Reg.AL ? 0 : src1OrNone.Index(); // reserved encoded VEX.vvvv must be 1111
@@ -362,21 +362,46 @@ public sealed partial class Assembler {
   #region AVX-512 (EVEX-encoded, 512-bit ZMM)
 
   /// <summary>
-  /// Emits the 4-byte EVEX prefix (<c>62 P0 P1 P2</c>) for an <c>EVEX.512.66.0F.W0</c> packed-integer
-  /// op with no mask, broadcast or zeroing - the AVX-512 form of the VEX ops on the 512-bit ZMM
-  /// registers. Valid for ZMM0..ZMM7 (no R/X/B/R'/V' high-register extension in 16-bit mode).
+  /// Emits the 4-byte EVEX prefix for 512-bit operations on ZMM0..ZMM7 in the 0F map.
+  /// The unused source field must be encoded as all ones, just like the inverted index of ZMM0.
   /// </summary>
-  private void EvexPrefix(Reg src1OrNone, int pp = 0b01) {
-    var unused = src1OrNone == Reg.AL;
-    var vvvv = unused ? 0 : src1OrNone.Index();
+  private void EvexPrefix(Reg src1OrNone, int pp = 0b01, bool w1 = false, int mask = 0, bool zero = false) {
+    var vvvv = src1OrNone == Reg.AL ? 0 : src1OrNone.Index();
     this.EmitByte(0x62);
-    // P0 = R̄ X̄ B̄ R̄' 0 0 mm   (all inverted high bits = 1 for low regs; mm = 01 -> the 0F map)
-    this.EmitByte(0b1111_00_01);
-    // P1 = W vvvv̄ 1 pp          (W = 0; the mandatory bit-2 set; pp = 66 -> 01)
-    this.EmitByte((byte)((0 << 7) | ((~vvvv & 0xF) << 3) | (1 << 2) | pp));
-    // P2 = z L'L b V̄' aaa       (z=0, L'L=10 -> 512-bit, b=0, mask aaa=000). V' is the inverted 5th
-    // V' is encoded as 1 for low registers and for the reserved field of a two-operand move.
-    this.EmitByte((byte)(0b0_10_0_0_000 | (1 << 3)));
+    this.EmitByte(0b1111_00_01); // inverted extension bits, 0F map
+    this.EmitByte((byte)((w1 ? 0x80 : 0) | ((~vvvv & 0xF) << 3) | 4 | pp));
+    this.EmitByte((byte)((zero ? 0x80 : 0) | 0x48 | mask)); // 512-bit, inverted V', aaa
+  }
+
+  /// <summary>KMOVD k1..k7, r32 (AVX-512BW): copies 32 lane-enable bits.</summary>
+  internal void Kmovd(int mask, Reg source) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(mask, 1);
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(mask, 7);
+    if (!source.IsDword())
+      throw new ArgumentException("KMOVD requires a 32-bit source.", nameof(source));
+    this.VexPrefix(Reg.AL, l256: false, pp: 0b11);
+    this.EmitByte(0x92);
+    this.EmitModRmRegister(mask, source);
+  }
+
+  /// <summary>VMOVDQU16 zmm{k}{z}, m512: inactive words are zero and are not read.</summary>
+  internal void Vmovdqu16Masked(Reg dest, Mem src, int mask) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(mask, 1);
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(mask, 7);
+    this.EmitSegmentPrefix(src);
+    this.EvexPrefix(Reg.AL, pp: 0b11, w1: true, mask: mask, zero: true);
+    this.EmitByte(0x6F);
+    this.EmitModRmMemory(dest.Index(), src);
+  }
+
+  /// <summary>VMOVDQU16 m512{k}, zmm: inactive words are not written.</summary>
+  internal void Vmovdqu16MaskedStore(Mem dest, Reg src, int mask) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(mask, 1);
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(mask, 7);
+    this.EmitSegmentPrefix(dest);
+    this.EvexPrefix(Reg.AL, pp: 0b11, w1: true, mask: mask);
+    this.EmitByte(0x7F);
+    this.EmitModRmMemory(src.Index(), dest);
   }
 
   /// <summary>EVEX 3-operand packed op on ZMM: <c>dest = src1 OP src2</c> (src2 a ZMM register).</summary>

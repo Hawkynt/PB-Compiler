@@ -22,10 +22,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// </para>
 ///
 /// <para>
-/// This is intentionally the allocation-free-suffix slice, not a spare-capacity implementation. A
-/// string-producing call or any other accumulator observation inside the loop declines. General
-/// geometric growth still needs a runtime representation whose logical length is distinct from its
-/// allocated capacity, plus a decision about observable heap queries.
+/// A string-producing call or any other accumulator observation inside the loop declines. The
+/// append runtime handles geometric capacity growth separately, so a recognized builder can retain
+/// its handle even when unrelated allocations displace it from the heap top.
 /// </para>
 /// </summary>
 public static class StringBuilderRecognition {

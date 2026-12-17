@@ -127,7 +127,7 @@ real optimization pipeline and a lean backend — that existing programs opt int
 - DOS `CHAIN`/`SHELL` suspend private high-memory allocation preferences for child execution;
   `SHELL` restores the caller's actual policy, and runtime cleanup preserves process exit codes
 - The same program also builds for Linux on x86-32 and x64 and for the Commodore 64, and prints
-  there what its DOS build prints - arrays, records, files, `DIR$`, `PRINT USING`, error trapping,
+  there what its DOS build prints - arrays, records, files, `DIR$`, [`PRINT USING`](docs/PRINT-USING.md), error trapping,
   `DEF SEG`/`PEEK`/`POKE` and the rest; how each DOS idiom maps onto a flat machine is in
   [docs/BACKENDS.md](docs/BACKENDS.md#what-a-flat-target-makes-of-doss-idioms)
 
@@ -371,6 +371,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit
   placement, with gaps or overlapping/union-style views) — for hardware registers and
   file/wire formats. Pure binder layout, so field access and block copies follow the offsets.
+- **Outcome result types** — `Outcome OF T` carries a typed value and LONG error code;
+  `Fetch()?` unwraps success or returns the failure from the enclosing Outcome-returning
+  function, unwinding active cleanup scopes. See [the PB36 specification](docs/PB36.md#control-flow--error-handling).
 - **Nullable types** — `DIM x AS LONG?` is a value plus a presence flag; `x = v` sets it,
   `x = NOTHING` empties it, `x ?? d` is null-coalescing (value or fallback), and a nullable
   auto-unwraps to `.Value` in arithmetic / plain assignment (`.HasValue` / `.Value` also
@@ -388,7 +391,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   one (`a = b`) works in any expression.
 - **Compile-time generics** — generic types `TYPE Stack OF T … END TYPE`
   (`DIM s AS Stack OF LONG`) and generic procedures `FUNCTION Max OF T (…) AS T`
-  (the type argument is **inferred** from the call: `Max(3, 9)`, `Max("a", "b")`).
+  (the type argument is inferred from the call, including nested generic parameters,
+  or supplied explicitly). Type parameters may specify `AS NUMERIC` or `AS ANY`;
+  a recursive field must be indirect through a pointer.
   Each instantiation is monomorphized into ordinary concrete code (fully resolved at
   compile time, no runtime type info or boxing), so methods, properties and the
   trivial-method inliner all apply per instantiation.
@@ -399,18 +404,25 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   (a UDT named after it) you can store in a variable and drive with
   `.MoveNext` / `.Current` / `.Reset`, or consume with `FOR EACH`. Parameters and
   locals persist across suspensions as enumerator fields.
+- **Lazy sequence adapters** — PB36's `MAP(source, f)`, `FILTER(source, predicate)`
+  and `TAKE(source, count)` stream over generators without materializing the
+  sequence; `REDUCE(source, f, seed)` consumes it with a left fold. Callbacks
+  are named BYVAL FUNCTIONs. See [the sequence contract](docs/PB36.md#functional--iteration).
 - **`YIELD` anywhere in structured control flow** — inside `FOR`, `WHILE`/`DO`
   loops, `IF`, `SELECT CASE`, a `FOR EACH` over *another* generator (the inner
   iterator's state is preserved across the outer yields), and `TRY`/`CATCH`/`FINALLY`
   (the ON ERROR handler is saved in enumerator fields and re-armed per resume, since a
-  yield unwinds the frame); all flattened to a resumable state machine. (Only a `TRY`
-  that yields while nested inside another yielding `TRY` is not yet supported.)
+  yield unwinds the frame); all flattened to a resumable state machine, including nested
+  yielding `TRY` blocks.
 
 **Structured exception handling**
 - **`TRY` / `CATCH` / `FINALLY`** — block-structured error handling lowered onto the
   ON ERROR trap; `FINALLY` runs on every exit path.
 - **`DEFER <statement>`** — scope guard: runs the statement when the enclosing block
   exits, on normal completion or while a fault unwinds; nested DEFERs run last-in-first-out.
+- **`WITH ARENA ... END ARENA`** — scoped scratch arrays (`DIM ARENA a(1 TO n) AS INTEGER`),
+  with a saved bump boundary restored on normal or fault exit. See the [arena contract](docs/PB36.md#arena-regions-622)
+  for supported types, lifetime restrictions and limits.
 - **Filtered / typed `CATCH`** — `CATCH <errnum>`, `CATCH WHEN <cond>`, or
   `CATCH <errnum> WHEN <cond>`; several filtered clauses are tried in order (the
   `WHEN` guard is evaluated only when the number matches), an unfiltered `CATCH` is
@@ -421,6 +433,9 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
 - **`FOR EACH v IN source`** — iterate an array's elements, a `[lo..hi]` range, or
   a generator's yielded sequence.
+- **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
+  enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
+  names a loop explicitly.
 - **XMS / EMS arrays** — `DIM XMS a(...)` / `DIM EMS a(...)` storage classes
   alongside `VIRTUAL`.
 
@@ -514,7 +529,7 @@ next free number rather than displacing anything.
 | ✅ | [O0023](docs/optimizations/O0023-dead-global-elimination.md) | Dead global / data tree-shaking | Private write-only scalar globals and their stores disappear at a common fixpoint with procedure elimination, preserving observable effects. |
 | ✅ | [O0024](docs/optimizations/O0024-multi-concat.md) | Multi-concat single allocation | Three or more concatenated strings build with one heap allocation and one copy per operand instead of N−1 allocations. |
 | ✅ | [O0025](docs/optimizations/O0025-pure-function-folding.md) | Pure-function compile-time evaluation | An inferred-pure integer `FUNCTION` called with constant arguments is interpreted at compile time and replaced by the literal (`PureCallEvaluation`). |
-| ✅ | [O0026](docs/optimizations/O0026-auto-vectorization.md) | Auto-vectorization | `FOR i: c(i) = a(i) OP b(i)` over 2-byte arrays becomes 4/8/16/32-wide MMX/SSE2/AVX/AVX-512 with a scalar tail. |
+| ✅ | [O0026](docs/optimizations/O0026-auto-vectorization.md) | Auto-vectorization | `FOR i: c(i) = a(i) OP b(i)` over 2-byte arrays becomes 4/8/16/32-wide MMX/SSE2/AVX2/AVX-512BW with a masked word tail on AVX-512BW and a scalar tail otherwise. |
 | ✅ | [O0027](docs/optimizations/O0027-copy-propagation.md) | Copy propagation | A copy `y = x` redirects reads of `y` to `x`'s cell and drops the copy (`Mem2Reg`, `Gvn`, `Dce`). |
 | ✅ | [O0028](docs/optimizations/O0028-loop-invariant-code-motion.md) | Loop-invariant code motion | Hoists a pure loop-invariant subexpression to the FOR/DO preheader under `$OPTIMIZE SPEED`. |
 | ✅ | [O0029](docs/optimizations/O0029-select-jump-table.md) | `SELECT CASE` → jump table | A dense integer `SELECT CASE` dispatches through a word jump table instead of a compare chain. |
@@ -638,7 +653,7 @@ next free number rather than displacing anything.
 | ✅ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
 | ⬜ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
 | 🟡 | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
-| ⬜ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Per-lane conditionals become masks, packed min/max and blends. |
+| ⬜ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Contiguous word comparisons, blends, min/max, absolute value and equality counts. |
 | 🟡 | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
 | 🟡 | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | Range and trip guards select packed loops for near memory and common-segment descriptor streams; validation pending. |
 | ✅ | [O0153](docs/optimizations/O0153-swar-arithmetic.md) | SWAR packed arithmetic | Use ordinary registers as packed byte lanes — vectorization for the 8086, which has no SIMD. |
@@ -820,7 +835,7 @@ next free number rather than displacing anything.
 | ✅ | [O0295](docs/optimizations/O0295-string-result-buffer-forwarding.md) | String result-buffer forwarding | A string-returning `FUNCTION` builds its result in a fresh allocation, returns the handle, and the caller assigns it — freeing whatever was there. |
 | ✅ | [O0296](docs/optimizations/O0296-string-move-instead-of-copy.md) | String move instead of copy | When the source of an assignment is a temporary about to be destroyed, the copy is pure waste: transfer the handle instead. |
 | ✅ | [O0297](docs/optimizations/O0297-substring-view.md) | Substring as a view | `LEFT$`, `RIGHT$` and `MID$` allocate a copy. |
-| 🟡 | [O0298](docs/optimizations/O0298-string-compare-length-guard.md) | String comparison length guard | For `=` and `<>`, two strings of different lengths are unequal — no byte needs to be examined. |
+| 🟡 | [O0298](docs/optimizations/O0298-string-compare-length-guard.md) | String comparison length guard | Unequal lengths settle equality; optimized ordering scans words and resolves mismatches byte-wise; 386+ equality scans dwords. |
 | ✅ | [O0299](docs/optimizations/O0299-interned-literal-identity.md) | Interned literal identity comparison | The literal pool is deduplicated and packed (O0011), so two occurrences of the same literal have the same address. |
 | ✅ | [O0300](docs/optimizations/O0300-ascii-string-specialization.md) | ASCII string specialization | `UCASE$`, `LCASE$` and case-insensitive comparison have to consider the whole byte range, including the DOS code-page characters above 127. |
 | 🟡 | [O0301](docs/optimizations/O0301-encoding-conversion-elimination.md) | Encoding-conversion elimination | Back-to-back conversions that cancel out should not happen, and a value should be kept in the representation its consumers want. |

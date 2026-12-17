@@ -369,6 +369,9 @@ public sealed partial class Parser {
     switch (token.Kind) {
       case TokenKind.IntegerLiteral:
         return new IntegerLiteralExpr(this.Advance().Position, token.IntegerValue, token.Suffix);
+      case TokenKind.WideIntegerLiteral:
+        return new WideIntegerLiteralExpr(this.Advance().Position, token.WideIntegerValue,
+          token.WideIntegerBits, token.WideIntegerSigned);
       case TokenKind.FloatLiteral:
         return new FloatLiteralExpr(this.Advance().Position, token.FloatValue, this.InferFloatSuffix(token), token.Text);
       case TokenKind.StringLiteral:
@@ -396,7 +399,8 @@ public sealed partial class Parser {
           return new TupleExpr(parenPos, elements);
         }
         this.Expect(TokenKind.RParen, "')'");
-        return inner;
+        return this.Current.Kind == TokenKind.Question && DialectFacts.IsAvailable(LanguageFeature.OutcomePropagation, this._dialect)
+          ? this.ParsePostfix(inner) : inner;
       }
       case TokenKind.Hash: // file number in I/O argument position, e.g. INPUT$(2, #1)
         return new FileNumberExpr(this.Advance().Position, this.ParsePrimary());
@@ -757,6 +761,12 @@ public sealed partial class Parser {
           this.Expect(TokenKind.RBracket, "']'");
           expr = new NullConditionalExpr(qpos, expr, null, index);
         }
+        continue;
+      }
+
+      if (this.Current.Kind == TokenKind.Question) {
+        this.Require(LanguageFeature.OutcomePropagation);
+        expr = new OutcomePropagationExpr(this.Advance().Position, expr);
         continue;
       }
 

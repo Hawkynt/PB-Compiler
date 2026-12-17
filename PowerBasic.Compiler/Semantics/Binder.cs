@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Semantics;
 /// expression, lays out UDTs, folds equates, classifies call-or-index expressions
 /// and validates labels. Errors are collected, not thrown (the driver decides).
 /// </summary>
-public sealed class Binder {
+public sealed partial class Binder {
 
   private readonly SemanticModel _model;
   private CompilationUnit _unit;
@@ -31,7 +31,7 @@ public sealed class Binder {
   private readonly Dictionary<string, IReadOnlyList<string>> _generatorParams = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>Inside a generator, a FOR EACH over another generator that itself contains a YIELD: the enumerator field ($fe&lt;n&gt;) in THIS that holds the inner iterator (so its state persists across the outer YIELDs), and the inner generator's name. Keyed by AST node identity, populated before MoveNext lowering.</summary>
-  private readonly Dictionary<ForEachStmt, (string Field, string GenName)> _foreachEnumField = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<ForEachStmt, (string Field, CallOrIndexExpr Call)> _foreachEnumField = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>pb36 TYPEs with a constructor (a member SUB named like the TYPE): <c>p = Type(args)</c> calls it with the target as the BYREF THIS, after zeroing the instance.</summary>
   private readonly HashSet<string> _typeConstructors = new(StringComparer.OrdinalIgnoreCase);
@@ -98,6 +98,7 @@ public sealed class Binder {
     binder.CaptureArrayOptionBases();
     binder.ScanModule();
     binder.BindAllBodies();
+    binder.ValidateArenaReferences();
     binder.SpliceDimInitializers();
     return binder._model;
   }
@@ -138,7 +139,7 @@ public sealed class Binder {
       var rewritten = RewriteChildBlocks(statement, b => this.SpliceBody(b));
       result.Add(rewritten);
       if (statement is DimStmt dim && this._model.DimInitializers.TryGetValue(dim, out var inits))
-        result.AddRange(inits);
+        result.AddRange(this.SpliceBody(inits));
     }
     return result;
   }
@@ -159,6 +160,7 @@ public sealed class Binder {
     },
     ForStmt f => f with { Body = map(f.Body) },
     DoLoopStmt d => d with { Body = map(d.Body) },
+    ArenaStmt a => a with { Body = map(a.Body) },
     _ => s,
   };
 
@@ -206,8 +208,12 @@ public sealed class Binder {
   /// <summary>pb36 generics: each monomorphized TYPE instance mapped to its (template name, concrete type arguments), for inferring a generic procedure's type parameters from a generic-typed argument (s AS Stack OF T).</summary>
   private IReadOnlyDictionary<string, (string Template, IReadOnlyList<TypeName> Args)> _instanceArgs = new Dictionary<string, (string, IReadOnlyList<TypeName>)>();
 
+  private readonly Dictionary<string, TypeDecl> _genericTypeTemplates = new(StringComparer.OrdinalIgnoreCase);
+
   /// <summary>pb36 generics: vivify every generic instantiation into a concrete TYPE before binding, so the binder only ever sees concrete types (see <see cref="Monomorphizer"/>).</summary>
   private void ExpandGenerics() {
+    foreach (var template in this._unit.Statements.OfType<TypeDecl>().Where(t => t.TypeParameters.Count > 0))
+      this._genericTypeTemplates[template.Name] = template;
     var (statements, any, instances) = Monomorphizer.Expand(this._unit, this.Error);
     this._instanceArgs = instances;
     if (any)
@@ -398,6 +404,10 @@ public sealed class Binder {
           break;
 
         case TypeDecl t: {
+          if (this._instanceArgs.TryGetValue(t.Name, out var origin)
+              && this._genericTypeTemplates.TryGetValue(origin.Template, out var template))
+            this.CheckGenericConstraints(origin.Template, template.TypeParameters, template.TypeConstraints,
+              origin.Args, t.Position);
           // pb36 bit-fields: pack runs of AS BIT * n fields into hidden $bits<k> WORD storage, recording
           // each field's (storage, offset, width) so member access desugars to shift/mask on the word
           var packed = this.PackBitFields(t);
@@ -547,8 +557,27 @@ public sealed class Binder {
           break;
 
         default:
+          this.DeclareNestedModuleVariables(statement);
           this._model.MainBody.Add(statement);
           break;
+      }
+  }
+
+  /// <summary>
+  /// Module-level declarations remain global inside control-flow blocks. In particular,
+  /// a nested union pattern hoists a payload DIM into its enclosing arm, not to the
+  /// compilation unit. Register it before pass 2 can implicitly type the binding.
+  /// A WITH ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
+  /// </summary>
+  private void DeclareNestedModuleVariables(Statement statement) {
+    foreach (var block in ChildBlocks(statement))
+      foreach (var child in block) {
+        if (child is DimStmt { Class: ArrayClass.Arena })
+          continue;
+        if (child is DimStmt dim)
+          this.DeclareModuleVariables(dim);
+        else
+          this.DeclareNestedModuleVariables(child);
       }
   }
 
@@ -621,9 +650,17 @@ public sealed class Binder {
     }
 
     var resolved = new List<UdtField>();
+    // Publish the concrete generic identity before resolving fields so a self pointer can target it.
+    var forward = this._instanceArgs.ContainsKey(name) ? new UdtType(name, resolved, isUnion) : null;
+    if (forward != null)
+      this._model.Udts[name] = forward;
     var offset = 0;       // running pack offset (TYPE only)
     var naturalEnd = 0;   // highest field end - the natural total size
     foreach (var field in fields) {
+      if (forward != null && IsByValueSelf(field.Type, name)) {
+        this.Error(field.Position, $"recursive TYPE {name}: field {field.Name} contains itself by value");
+        continue;
+      }
       var fieldType = this.ResolveTypeName(field.Type);
       if (fieldType == null) {
         this.Error(field.Position, $"unknown type in field {name}.{field.Name}");
@@ -678,8 +715,16 @@ public sealed class Binder {
         totalSize = (int)sz;
     }
 
-    this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
+    if (forward != null)
+      forward.CompleteLayout(totalSize);
+    else
+      this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
   }
+
+  private static bool IsByValueSelf(TypeName type, string name)
+    => !type.IsPointer && !type.IsProcPtr
+      && (type.IsGenericUse && Monomorphizer.Mangle(type).Equals(name, StringComparison.OrdinalIgnoreCase)
+        || type.IsTuple && type.TupleElements!.Any(element => IsByValueSelf(element, name)));
 
   /// <summary>Natural alignment of a field type: a scalar aligns to its byte size, an array to its element's, an aggregate to its widest member; everything else to 1.</summary>
   private static int NaturalAlignment(PbType type) => type switch {
@@ -760,10 +805,10 @@ public sealed class Binder {
       return null;
     foreach (var argument in args)   // bind the arguments so their types drive type-parameter inference
       this.BindExpression(argument, scope);
-    var (typeParams, parameters, isFunction, suffix, returnType, body) = template switch {
-      FunctionDecl f => (f.TypeParameters, f.Parameters, true, f.Suffix, f.ReturnType, f.Body),
-      SubDecl s => (s.TypeParameters, s.Parameters, false, TypeSuffix.None, (TypeName?)null, s.Body),
-      _ => ([], [], false, TypeSuffix.None, null, (IReadOnlyList<Statement>)[]),
+    var (typeParams, constraints, parameters, isFunction, suffix, returnType, body) = template switch {
+      FunctionDecl f => (f.TypeParameters, f.TypeConstraints, f.Parameters, true, f.Suffix, f.ReturnType, f.Body),
+      SubDecl s => (s.TypeParameters, s.TypeConstraints, s.Parameters, false, TypeSuffix.None, (TypeName?)null, s.Body),
+      _ => ([], [], [], false, TypeSuffix.None, null, (IReadOnlyList<Statement>)[]),
     };
 
     var map = new Dictionary<string, TypeName>(StringComparer.OrdinalIgnoreCase);
@@ -776,11 +821,14 @@ public sealed class Binder {
       for (var i = 0; i < typeParams.Count; ++i)
         map[typeParams[i]] = explicitTypeArgs[i];
     } else {
-      // infer each type parameter from the first parameter declared as the bare parameter type
+      // Unify all argument patterns, including constructed generic types.
       var typeParamSet = new HashSet<string>(typeParams, StringComparer.OrdinalIgnoreCase);
       for (var i = 0; i < parameters.Count && i < args.Count; ++i)
         if (parameters[i].Type is { } pt && this.ArgTypeName(this._model.TypeOf(args[i]), position) is { } at)
-          this.UnifyTypeName(pt, at, typeParamSet, map);   // bare T, or nested e.g. Stack OF T against Stack@Long
+          if (!this.UnifyTypeName(pt, at, typeParamSet, map)) {
+            this.Error(position, $"conflicting inference for generic {(isFunction ? "FUNCTION" : "SUB")} {name}");
+            return null;
+          }
       foreach (var tp in typeParams)
         if (!map.ContainsKey(tp)) {
           this.Error(position, $"cannot infer type parameter '{tp}' of generic {(isFunction ? "FUNCTION" : "SUB")} {name} from the arguments (give explicit type arguments: {name} OF <type>)");
@@ -788,7 +836,10 @@ public sealed class Binder {
         }
     }
 
-    var mangled = Monomorphizer.MangleName(name, typeParams.Select(tp => map[tp]).ToList());
+    var typeArgs = typeParams.Select(tp => map[tp]).ToList();
+    if (!this.CheckGenericConstraints(name, typeParams, constraints, typeArgs, position))
+      return null;
+    var mangled = Monomorphizer.MangleName(name, typeArgs);
     if (this._genericProcInstances.TryGetValue(mangled, out var existing))
       return existing;
 
@@ -817,24 +868,56 @@ public sealed class Binder {
 
   /// <summary>The argument's type as a type name for generic inference: a monomorphized instance (Stack@Long) is reconstructed as the generic use it came from (Stack OF LONG), so a nested pattern can unify against it.</summary>
   private TypeName? ArgTypeName(PbType type, SourcePosition pos) {
+    if (type is UdtType outcome && this._model.OutcomeUnderlying.TryGetValue(outcome.Name, out var payload)
+        && this.ArgTypeName(payload, pos) is { } argument)
+      return new TypeName(pos, BuiltinType.None, "Outcome") { TypeArguments = [argument] };
     if (type is UdtType u && this._instanceArgs.TryGetValue(u.Name, out var origin))
       return new TypeName(pos, BuiltinType.None, origin.Template) { TypeArguments = origin.Args };
+    if (type is PointerType pointer && this.ArgTypeName(pointer.Target, pos) is { } target)
+      return new TypeName(pos, BuiltinType.None, PointerTarget: target);
+    if (type is BcdType bcd)
+      return new TypeName(pos, bcd.IsFixedPoint ? BuiltinType.Fix : BuiltinType.Bcd);
+    if (type is WideIntType wide)
+      return new TypeName(pos, (wide.ByteSize, wide.Signed) switch {
+        (16, true) => BuiltinType.Int128, (32, true) => BuiltinType.Int256, (64, true) => BuiltinType.Int512,
+        (16, false) => BuiltinType.UInt128, (32, false) => BuiltinType.UInt256, _ => BuiltinType.UInt512,
+      });
     return TypeNameOf(type, pos);
   }
 
   /// <summary>Unifies a generic parameter type pattern against a concrete argument type name, binding each type parameter: a bare T binds to the whole concrete type; a generic-use pattern (Stack OF T) unifies position-by-position against a matching concrete instance (Stack OF LONG).</summary>
-  private void UnifyTypeName(TypeName pattern, TypeName concrete, HashSet<string> typeParams, Dictionary<string, TypeName> map) {
+  private bool UnifyTypeName(TypeName pattern, TypeName concrete, HashSet<string> typeParams,
+      Dictionary<string, TypeName> map) {
     if (pattern is { IsUserDefined: true, IsGenericUse: false, UserTypeName: { } pn } && typeParams.Contains(pn)) {
-      map.TryAdd(pn, concrete);
-      return;
+      if (map.TryAdd(pn, concrete))
+        return true;
+      return Equals(this.ResolveTypeName(map[pn]), this.ResolveTypeName(concrete));
     }
-    if (pattern.IsGenericUse && concrete.IsGenericUse
-        && string.Equals(pattern.UserTypeName, concrete.UserTypeName, StringComparison.OrdinalIgnoreCase)
-        && pattern.TypeArguments!.Count == concrete.TypeArguments!.Count)
+    if (pattern.IsGenericUse) {
+      if (!concrete.IsGenericUse
+          || !string.Equals(pattern.UserTypeName, concrete.UserTypeName, StringComparison.OrdinalIgnoreCase)
+          || pattern.TypeArguments!.Count != concrete.TypeArguments!.Count)
+        return false;
       for (var i = 0; i < pattern.TypeArguments.Count; ++i)
-        this.UnifyTypeName(pattern.TypeArguments[i], concrete.TypeArguments[i], typeParams, map);
+        if (!this.UnifyTypeName(pattern.TypeArguments[i], concrete.TypeArguments[i], typeParams, map))
+          return false;
+    }
     if (pattern.IsPointer && concrete.IsPointer)
-      this.UnifyTypeName(pattern.PointerTarget!, concrete.PointerTarget!, typeParams, map);
+      return this.UnifyTypeName(pattern.PointerTarget!, concrete.PointerTarget!, typeParams, map);
+    return true;
+  }
+
+  private bool CheckGenericConstraints(string name, IReadOnlyList<string> parameters,
+      IReadOnlyList<GenericConstraint> constraints, IReadOnlyList<TypeName> arguments, SourcePosition position) {
+    var valid = true;
+    for (var i = 0; i < constraints.Count; ++i) {
+      if (constraints[i] != GenericConstraint.Numeric
+          || this.ResolveTypeName(arguments[i]) is ScalarType or WideIntType or BcdType or MbfType)
+        continue;
+      this.Error(position, $"generic {name}: type argument for '{parameters[i]}' violates constraint NUMERIC");
+      valid = false;
+    }
+    return valid;
   }
 
   /// <summary>
@@ -954,9 +1037,9 @@ public sealed class Binder {
   /// EXITs; a SELECT CASE on $state dispatches to the label after each yield on the next call,
   /// and the tail returns false. (Yields inside loops / nested control flow are a later wave.)
   /// </summary>
-  private IReadOnlyList<Statement> BuildMoveNextBody(SourcePosition pos, IReadOnlyList<Statement> genBody, string currentField) {
+  private IReadOnlyList<Statement> BuildMoveNextBody(SourcePosition pos, IReadOnlyList<Statement> genBody, string currentField, List<TypeField> fields) {
     Expression Int(long v) => new IntegerLiteralExpr(pos, v, TypeSuffix.None);
-    var ctx = new GenLower(pos, currentField);
+    var ctx = new GenLower(pos, currentField, fields);
     // structured TRY / CATCH / FINALLY is the only error model a generator supports: the inline
     // ON ERROR / RESUME handler arms a stack frame a YIELD's EXIT would unwind, so reject it
     if (ContainsOnError(genBody))
@@ -969,8 +1052,8 @@ public sealed class Binder {
       ctx.HSp = ThisField(pos, GeneratedPrefix + "gsp");
     }
     this.LowerGenBody(genBody, ctx);
-    if (ContainsYield(ctx.Body))   // a YIELD that could not be lowered (only a TRY nested in a TRY now)
-      this.Error(pos, "a YIELD here is not yet supported in a generator (it sits in a construct - e.g. a TRY nested in another TRY - the state machine cannot yet re-enter)");
+    if (ContainsYield(ctx.Body))
+      this.Error(pos, "a YIELD here is not yet supported in a generator (the state machine cannot re-enter this construct)");
 
     var state = ThisField(pos, GeneratedPrefix + "state");
     var arms = new List<CaseArm> { new(pos, [new CaseSelector(pos, Int(0), null, null)], [new GotoStmt(pos, "$start")]) };
@@ -1019,7 +1102,7 @@ public sealed class Binder {
   }
 
   /// <summary>Mutable state threaded through the generator-body flattening: the linearized output, the SELECT dispatch arms, and the running yield/label counters.</summary>
-  private sealed class GenLower(SourcePosition pos, string currentField) {
+  private sealed class GenLower(SourcePosition pos, string currentField, List<TypeField> fields) {
     public readonly SourcePosition Pos = pos;
     public readonly string CurrentField = currentField;
     public readonly List<Statement> Body = [];
@@ -1032,6 +1115,17 @@ public sealed class Binder {
     public MemberExpr? HOnerr, HBp, HSp;
     public string? TryCatchLabel;
     public HandlerRestoreStmt Restore() => new(this.Pos, this.HOnerr!, this.HBp!, this.HSp!);
+
+    // Every flattened dispatcher runs in the same MoveNext frame. The enclosing label is known
+    // lexically, so leaving an inner TRY only needs to re-arm that label (not a stack of saved SPs).
+    public Statement RestoreEnclosing() => this.TryCatchLabel is { } enclosing
+      ? new HandlerArmStmt(this.Pos, enclosing, PreserveError: true)
+      : this.Restore();
+
+    public MemberExpr AddPendingErrorField(string name) {
+      fields.Add(new(this.Pos, name, new TypeName(this.Pos, BuiltinType.Integer), null));
+      return ThisField(this.Pos, name);
+    }
   }
 
   /// <summary>
@@ -1060,7 +1154,7 @@ public sealed class Binder {
           g.Body.Add(new ExitStmt(pos, ExitKind.Function));
           g.Body.Add(new LabelStmt(pos, resume));
           if (g.TryCatchLabel is { } rearm)
-            g.Body.Add(new HandlerArmStmt(pos, rearm));        // re-arm for this fresh MoveNext frame
+            g.Body.Add(new HandlerArmStmt(pos, rearm, PreserveError: true)); // re-arm for this fresh MoveNext frame
           break;
         }
 
@@ -1146,12 +1240,8 @@ public sealed class Binder {
           // iterate an inner generator while yielding: drive its persistent enumerator field
           // (THIS.$feN) by hand so the outer resume re-enters the inner iteration mid-stream
           var enumField = ThisField(pos, feInfo.Field);
-          var call = (CallOrIndexExpr)fe.Collection;
-          // construct: reset the inner resume state and seed its captured parameters from the args
-          g.Body.Add(new AssignStmt(pos, new MemberExpr(pos, enumField, GeneratedPrefix + "state", TypeSuffix.None), Int(0)));
-          if (this._generatorParams.TryGetValue(feInfo.GenName, out var pnames))
-            for (var k = 0; k < pnames.Count && k < call.Arguments.Count; ++k)
-              g.Body.Add(new AssignStmt(pos, new MemberExpr(pos, enumField, GeneratedPrefix + pnames[k], TypeSuffix.None), call.Arguments[k]));
+          // Construct directly into the persistent field, recursively for sequence adapters.
+          this.BuildSequenceConstruction(enumField, feInfo.Call, g.Body);
           var top = NewLabel();
           var end = NewLabel();
           g.Body.Add(new LabelStmt(pos, top));
@@ -1164,34 +1254,35 @@ public sealed class Binder {
         }
 
         case TryStmt tr when ContainsYield([tr]): {
-          // a YIELD inside a TRY: flatten the protected body but keep the ON ERROR handler correct
-          // across the suspension. Arm our dispatcher on entry and on each resume; disarm (restore the
-          // caller's handler) before every YIELD's EXIT and on normal/caught completion.
-          if (g.TryCatchLabel is not null) {
-            this.Error(pos, "a YIELD inside a TRY that is nested in another TRY is not yet supported in a generator");
-            g.Body.Add(s);
-            break;
-          }
+          // On suspension restore the caller's handler; on leaving this protected body restore
+          // the enclosing dispatcher, which also protects yields in our CATCH and FINALLY.
+          var enclosing = g.TryCatchLabel;
           var catchL = NewLabel();
           var afterL = NewLabel();
           g.Body.Add(new HandlerArmStmt(pos, catchL));
           g.TryCatchLabel = catchL;
           this.LowerGenBody(tr.Body, g);                 // protected body (its YIELDs disarm / re-arm)
-          g.TryCatchLabel = null;
-          // normal completion: disarm, run FINALLY, skip the catch
-          g.Body.Add(g.Restore());
+          g.TryCatchLabel = enclosing;
+          // normal completion: leave the protected body, run FINALLY, skip the catch
+          g.Body.Add(g.RestoreEnclosing());
           if (tr.Finally != null)
             this.LowerGenBody(tr.Finally, g);
           g.Body.Add(new GotoStmt(pos, afterL));
           // fault path: rt_raise restored SP/BP to the armed frame and jumped here
           g.Body.Add(new LabelStmt(pos, catchL));
-          g.Body.Add(g.Restore());                       // disarm so a fault in CATCH reaches the outer handler
+          g.Body.Add(g.RestoreEnclosing());
+          MemberExpr? pending = null;
           if (tr.Catch != null)
             this.LowerGenBody(tr.Catch, g);
+          else {
+            // FINALLY may suspend or handle another error; the original error must survive both.
+            pending = g.AddPendingErrorField(GeneratedPrefix + "gerr" + ++g.Label);
+            g.Body.Add(new AssignStmt(pos, pending, new NameExpr(pos, "ERR", TypeSuffix.None)));
+          }
           if (tr.Finally != null)
             this.LowerGenBody(tr.Finally, g);
-          if (tr.Catch == null)
-            g.Body.Add(new HandlerReraiseStmt(pos));      // TRY ... FINALLY (no CATCH): re-propagate ERR
+          if (pending != null)
+            g.Body.Add(new ErrorStmt(pos, pending));
           g.Body.Add(new LabelStmt(pos, afterL));
           break;
         }
@@ -1279,11 +1370,10 @@ public sealed class Binder {
     // inner iteration), needs the inner enumerator to persist across the outer YIELDs - give it a
     // UDT-typed field in THIS, recorded by node identity so the MoveNext lowering reuses it
     var feIndex = 0;
-    foreach (var fe in YieldingForEachOverGenerator(f.Body)) {
-      var innerName = ((CallOrIndexExpr)fe.Collection).Name;
+    foreach (var (fe, call) in this.YieldingForEachOverGenerator(f.Body)) {
       var field = GeneratedPrefix + "fe" + ++feIndex;
-      fields.Add(new(pos, field, new TypeName(pos, BuiltinType.None, UserTypeName: innerName), null));
-      this._foreachEnumField[fe] = (field, innerName);
+      fields.Add(new(pos, field, new TypeName(pos, BuiltinType.None, UserTypeName: call.Name), null));
+      this._foreachEnumField[fe] = (field, call);
     }
 
     // a YIELD inside a TRY needs three WORD fields to hold the caller's ON ERROR handler triple
@@ -1295,7 +1385,7 @@ public sealed class Binder {
     var members = new List<TypeMember> {
       new(pos, TypeMemberKind.PropertyGet, "Current", f.Suffix, [], elementType, [], IsAuto: true),
       new(pos, TypeMemberKind.Function, "MoveNext", TypeSuffix.None, [], intType,
-        BuildMoveNextBody(pos, f.Body, GeneratedPrefix + "Current")),
+        BuildMoveNextBody(pos, f.Body, GeneratedPrefix + "Current", fields)),
       new(pos, TypeMemberKind.Sub, "Reset", TypeSuffix.None, [], null,
         [new AssignStmt(pos, ThisField(pos, GeneratedPrefix + "state"), new IntegerLiteralExpr(pos, 0, TypeSuffix.None))]),
     };
@@ -1483,8 +1573,20 @@ public sealed class Binder {
   /// </summary>
   private void BindForEach(ForEachStmt fe, Scope scope) {
     var pos = fe.Position;
+    var array = fe.Collection switch {
+      NameExpr name => this.LookupArrayVariable(name.Name, name.Suffix, scope),
+      CallOrIndexExpr call => this.LookupArrayVariable(call.Name, call.Suffix, scope),
+      _ => null,
+    };
+    if (array?.ArrayClass == ArrayClass.Arena) {
+      this.Error(pos, "arena arrays cannot be used as whole collections");
+      return;
+    }
     Statement lowered;
-    if (fe.Collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name)
+    var collection = fe.Collection is CallOrIndexExpr sequence
+      ? this.PrepareSequence(sequence, scope) ?? sequence
+      : fe.Collection;
+    if (collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name)
         && this._model.Udts.TryGetValue(gen.Name, out var enumType)) {
       // a hidden enumerator variable holds the iterator; register it directly (a synthesized DIM
       // would miss the pre-pass, so the construct could not see it as a UDT-typed variable)
@@ -1494,6 +1596,15 @@ public sealed class Binder {
       loopBody.AddRange(fe.Body);
       var loop = new DoLoopStmt(pos, LoopTestKind.While, new MemberExpr(pos, enumVar, "MoveNext", TypeSuffix.None), LoopTestKind.None, null, loopBody);
       lowered = new GroupStmt(pos, [construct, loop]);
+    } else if (collection is NameExpr enumerator
+        && this.ResolveVariable(enumerator.Name, enumerator.Suffix, scope, create: false)?.Type is UdtType stored
+        && this._generatorNames.Contains(stored.Name)) {
+      var loopBody = new List<Statement> {
+        new AssignStmt(pos, fe.Variable, new MemberExpr(pos, enumerator, "Current", TypeSuffix.None)),
+      };
+      loopBody.AddRange(fe.Body);
+      lowered = new DoLoopStmt(pos, LoopTestKind.While,
+        new MemberExpr(pos, enumerator, "MoveNext", TypeSuffix.None), LoopTestKind.None, null, loopBody);
     } else if (fe.Collection is CallOrIndexExpr { Arguments: [RangeArgExpr feRange] } feSrc
         && this.LookupArrayVariable(feSrc.Name, feSrc.Suffix, scope) is { Type: ArrayType { Rank: 1 } }) {
       // pb36 slice iteration: FOR EACH v IN a(lo TO hi) - a counted loop over the slice
@@ -1621,10 +1732,13 @@ public sealed class Binder {
   }
 
   /// <summary>Every FOR EACH over a (yield-bearing) generator that itself contains a YIELD, anywhere in a generator body (recursing nested blocks but not nested procedures) - these need a persistent inner-enumerator field.</summary>
-  private IEnumerable<ForEachStmt> YieldingForEachOverGenerator(IReadOnlyList<Statement> body) {
+  private IEnumerable<(ForEachStmt Statement, CallOrIndexExpr Call)> YieldingForEachOverGenerator(IReadOnlyList<Statement> body) {
     foreach (var s in body) {
-      if (s is ForEachStmt fe && fe.Collection is CallOrIndexExpr gen && this._generatorNames.Contains(gen.Name) && ContainsYield([fe]))
-        yield return fe;
+      if (s is ForEachStmt fe && fe.Collection is CallOrIndexExpr gen && ContainsYield([fe])) {
+        var call = this.PrepareSequence(gen, new Scope(null), planning: true) ?? gen;
+        if (this._generatorNames.Contains(call.Name) && this._generatorParams.ContainsKey(call.Name))
+          yield return (fe, call);
+      }
       if (s is SubDecl or FunctionDecl or DefFnDecl)
         continue;
       foreach (var block in ChildBlocks(s))
@@ -1964,7 +2078,7 @@ public sealed class Binder {
     // dynamic class (DYNAMIC/HUGE/VIRTUAL), or a REDIM anywhere makes the array dynamic
     var bounds = new List<(int, int)>();
     var isStatic = !this._dynamicMode
-      && arrayClass is not (ArrayClass.Dynamic or ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Absolute or ArrayClass.Ems or ArrayClass.Xms)
+      && arrayClass is not (ArrayClass.Arena or ArrayClass.Dynamic or ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Absolute or ArrayClass.Ems or ArrayClass.Xms)
       && !this._redimmedArrays.Contains(VariableKey(v.Name, v.Suffix, isArray: true));
     foreach (var (lowerExpr, upperExpr) in v.ArrayBounds) {
       var lower = lowerExpr == null ? this.ArrayOptionBase(v) : (int?)(this._folder.TryFold(lowerExpr)?.Integer);
@@ -2040,6 +2154,9 @@ public sealed class Binder {
     if (t.IsTuple)
       return this.ResolveTupleType(t);
 
+    if (t.IsGenericUse && t.UserTypeName!.Equals("Outcome", StringComparison.OrdinalIgnoreCase))
+      return this.ResolveOutcomeType(t);
+
     if (t.IsUserDefined) {
       // pb36 generics: a generic use (Stack OF LONG) resolves to its monomorphized concrete TYPE (Stack@LONG)
       var name = t.IsGenericUse ? Monomorphizer.Mangle(t) : t.UserTypeName!;
@@ -2085,6 +2202,30 @@ public sealed class Binder {
     this._model.NullableUnderlying[name] = valueType;
     return this._model.Udts[name];
   }
+
+  /// <summary>Outcome uses the ordinary packed UDT and struct-return representation.</summary>
+  private PbType ResolveOutcomeType(TypeName t) {
+    if (t.TypeArguments is not [var inner])
+      return this.ErrorType(t.Position, "Outcome takes exactly one type argument");
+    if (this.ResolveTypeName(inner) is not { } payload)
+      return this.ErrorType(t.Position, "unknown Outcome payload type");
+    foreach (var (name, existing) in this._model.OutcomeUnderlying)
+      if (Equals(existing, payload))
+        return this._model.Udts[name];
+
+    var baseName = "$outcome@" + TupleElementMangle(inner);
+    var concrete = baseName;
+    for (var i = 1; this._model.Udts.ContainsKey(concrete); ++i)
+      concrete = baseName + "@" + i;
+    this.DefineUdt(concrete, [
+      new TypeField(t.Position, "Value", inner, null),
+      new TypeField(t.Position, "ErrorCode", new TypeName(t.Position, BuiltinType.Long), null),
+    ], isUnion: false, t.Position);
+    this._model.OutcomeUnderlying[concrete] = payload;
+    return this._model.Udts[concrete];
+  }
+
+  private bool IsOutcomeType(PbType? type) => type is UdtType u && this._model.OutcomeUnderlying.ContainsKey(u.Name);
 
   /// <summary>True when <paramref name="type"/> is a synthesized nullable UDT (<c>T?</c>).</summary>
   private bool IsNullableType(PbType? type) => type is UdtType u && this._model.NullableUnderlying.ContainsKey(u.Name);
@@ -2393,6 +2534,9 @@ public sealed class Binder {
       case ForEachStmt fe:
         yield return fe.Body;
         break;
+      case ArenaStmt a:
+        yield return a.Body;
+        break;
       case TryStmt t:
         yield return t.Body;
         if (t.Catch != null)
@@ -2452,6 +2596,8 @@ public sealed class Binder {
         break;
 
       case AssignStmt a: {
+        if (this._deferredSequenceCounts.Contains(a.Value))
+          this.ValidateSequenceCount(a.Value, scope);
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;
         // x = otherNullable falls through to an ordinary UDT copy. Restricted to a plain NameExpr target
         // (binding it is side-effect-free, unlike a property/bit-field member) and a simple-lvalue value
@@ -2491,6 +2637,10 @@ public sealed class Binder {
         // into LONG temps so runtime expressions evaluate once.
         if (a.Value is CallOrIndexExpr { Arguments: [RangeArgExpr sliceRange] } sliceSrc
             && this.LookupArrayVariable(sliceSrc.Name, sliceSrc.Suffix, scope) is { Type: ArrayType { Rank: 1 } } srcArray) {
+          if (srcArray.ArrayClass == ArrayClass.Arena) {
+            this.Error(a.Position, "arena arrays cannot be used as slices");
+            break;
+          }
           var (targetName, targetSuffix) = a.Target switch {
             NameExpr tn => (tn.Name, tn.Suffix),
             CallOrIndexExpr { Arguments.Count: 0 } tc => (tc.Name, tc.Suffix),
@@ -2582,6 +2732,8 @@ public sealed class Binder {
           this._model.DesugaredStatements[a] = buildGroup;
           break;
         }
+        if (a.Value is CallOrIndexExpr seqCall && this.TryBindSequenceAssignment(a, seqCall, scope))
+          break;
         // pb36 coroutine: e = Gen(args) constructs the enumerator - reset its resume state and seed
         // the captured-parameter fields from the arguments (instead of calling a function)
         if (a is { Target: NameExpr enumTarget, Value: CallOrIndexExpr gen } && this._generatorNames.Contains(gen.Name)) {
@@ -2616,6 +2768,11 @@ public sealed class Binder {
             var callArgs = new List<Expression>(sretCall.Arguments) { a.Target };
             var call = new CallStmt(a.Position, sretCall.Name, callArgs, UsedCallKeyword: false, sretCall.TypeArguments);
             this.BindCallStatement(call, scope);
+            if (this._model.CallBindings.TryGetValue(call, out var returned) && returned.ReturnType is { } returnType) {
+              var resultTargetType = this._model.TypeOf(a.Target);
+              if (this.IsOutcomeType(resultTargetType) || this.IsOutcomeType(returnType))
+                this.CheckAssignable(resultTargetType, returnType, a.Position);
+            }
             this._model.DesugaredStatements[a] = call;
             break;
           }
@@ -2674,6 +2831,15 @@ public sealed class Binder {
         break;
 
       case DimStmt dim:
+        if (dim.Class == ArrayClass.Arena) {
+          this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of WITH ARENA");
+          break;
+        }
+        if (dim.Class != ArrayClass.Arena && dim.Variables.Any(v =>
+            v.ArrayBounds != null && this.LookupArrayVariable(v.Name, v.Suffix, scope)?.ArrayClass == ArrayClass.Arena)) {
+          this.Error(dim.Position, "cannot redeclare an arena array");
+          break;
+        }
         this.BindDimInScope(dim, scope);
         break;
 
@@ -2693,7 +2859,9 @@ public sealed class Binder {
               this.Register(created, v, scope);
               this._model.RedimBindings[v] = created;
             }
-          } else if (symbol.Type is ArrayType { IsDynamic: false })
+          } else if (symbol.ArrayClass == ArrayClass.Arena)
+            this.Error(redim.Position, "cannot REDIM an arena array");
+          else if (symbol.Type is ArrayType { IsDynamic: false })
             this.Error(redim.Position, $"REDIM on static array {v.Name} (use $DYNAMIC)");
           else if (symbol.Type is ArrayType array && (v.ArrayBounds?.Count ?? 0) != array.Rank)
             this.Error(v.Position, $"REDIM of {v.Name} changes array rank from {array.Rank} to {v.ArrayBounds?.Count ?? 0}");
@@ -2709,6 +2877,8 @@ public sealed class Binder {
             this.Error(array.Position, $"{array.Name} is not an array");
             continue;
           }
+          if (arraySymbol.ArrayClass == ArrayClass.Arena)
+            this.Error(array.Position, "cannot ERASE an arena array");
           this._model.VariableBindings[array] = arraySymbol;
           this._model.ExpressionTypes[array] = arraySymbol.Type;
         }
@@ -2786,6 +2956,10 @@ public sealed class Binder {
 
       case OnErrorStmt oe when oe.Target is { } target:
         scope.PendingLabelRefs.Add((target, oe.Position));
+        break;
+
+      case ArenaStmt arena:
+        this.BindArena(arena, scope);
         break;
 
       // PB 3.6 TRY/CATCH/FINALLY: bind each block in the same scope (the front-end
@@ -3110,6 +3284,94 @@ public sealed class Binder {
     }
   }
 
+  private bool _hasArena;
+  private readonly Dictionary<VariableSymbol, ArenaStmt> _arenaOwners = new(ReferenceEqualityComparer.Instance);
+
+  private void BindArena(ArenaStmt arena, Scope scope) {
+    this._hasArena = true;
+    var nodes = AstWalker.DescendantNodes(arena.Body).OfType<Statement>();
+    foreach (var statement in nodes)
+      if (statement is LabelStmt or GotoStmt or GotoPtrStmt or GosubStmt or GosubPtrStmt
+          or OnGotoStmt or ReturnStmt or ExitStmt or IterateStmt or ExitFarStmt or EndStmt
+          or ChainStmt or YieldStmt or OnErrorStmt or ResumeStmt or OnEventStmt or InlineAsmStmt)
+        this.Error(statement.Position, "non-local control transfer is not supported in WITH ARENA");
+
+    var declarations = true;
+    foreach (var statement in arena.Body) {
+      if (statement is DimStmt { Class: ArrayClass.Arena } dim && declarations) {
+        this.BindArenaDeclaration(arena, dim, scope);
+        continue;
+      }
+      declarations = false;
+      this.BindStatement(statement, scope);
+    }
+  }
+
+  private void BindArenaDeclaration(ArenaStmt arena, DimStmt dim, Scope scope) {
+    if (dim.SharedFlag || dim.StaticFlag || scope.Proc?.IsStatic == true
+        || dim.Variables.Any(v => v.ArrayBounds is not { Count: 1 } || v.Initializer != null)) {
+      this.Error(dim.Position, "DIM ARENA requires a non-shared rank-one numeric array with bounds");
+      return;
+    }
+    foreach (var v in dim.Variables) {
+      if (this.LookupArrayVariable(v.Name, v.Suffix, scope) != null) {
+        this.Error(v.Position, "arena array name must be unique in its procedure");
+        continue;
+      }
+      var symbol = this.CreateVariable(v, scope.Proc == null ? VariableStorage.Global : VariableStorage.Local,
+        dim.Position, ArrayClass.Arena);
+      if (symbol is not { Type: ArrayType { Element: ScalarType } }) {
+        this.Error(v.Position, "DIM ARENA requires numeric elements");
+        continue;
+      }
+      // Bind bounds before publishing the array: its descriptor is not initialized yet.
+      foreach (var (lower, upper) in v.ArrayBounds!) {
+        if (lower != null)
+          this.BindExpression(lower, scope);
+        this.BindExpression(upper, scope);
+      }
+      this.Register(symbol, v, scope);
+      this._arenaOwners.Add(symbol, arena);
+    }
+  }
+
+  private void ValidateArenaReferences() {
+    if (!this._hasArena)
+      return;
+    var all = AstWalker.DescendantNodes(this._model.MainBody)
+      .Concat(this._model.ProcedureList.Where(p => p.Body != null)
+        .SelectMany(p => AstWalker.DescendantNodes(p.Body!))).ToArray();
+    // Legacy RESUME can re-enter a cleaned region at a saved statement address; EXIT FAR can
+    // skip cleanup across a call. Neither has a lexical target that proves the boundary is safe.
+    foreach (var statement in all.OfType<Statement>())
+      if (statement is OnErrorStmt or ResumeStmt or ExitFarStmt or GotoPtrStmt or GosubPtrStmt)
+        this.Error(statement.Position, "WITH ARENA requires structured error handling and control transfers");
+    var allowed = this._arenaOwners.Values.Distinct<ArenaStmt>(ReferenceEqualityComparer.Instance)
+      .ToDictionary(a => a, a => AstWalker.DescendantNodes(a.Body).OfType<Expression>()
+        .ToHashSet<Expression>(ReferenceEqualityComparer.Instance), (IEqualityComparer<ArenaStmt>)ReferenceEqualityComparer.Instance);
+    bool IsArena(Expression e) => this._model.VariableBindings.TryGetValue(e, out var s)
+      && this._arenaOwners.ContainsKey(s);
+    bool ContainsArena(object node) => AstWalker.DescendantNodes(node).OfType<Expression>().Any(IsArena);
+    foreach (var expression in all.OfType<Expression>()) {
+      if (this._model.VariableBindings.TryGetValue(expression, out var symbol)
+          && this._arenaOwners.TryGetValue(symbol, out var owner)
+          && !allowed[owner].Contains(expression))
+        this.Error(expression.Position, "arena array used outside its owning region");
+      if (expression is CallOrIndexExpr call && !IsArena(call)
+          && !(this._model.IntrinsicBindings.ContainsKey(call)
+            && (call.Name.Equals("LBOUND", StringComparison.OrdinalIgnoreCase)
+              || call.Name.Equals("UBOUND", StringComparison.OrdinalIgnoreCase)))
+          && ContainsArena(call))
+        this.Error(call.Position, "arena array cannot be passed to a call or addressed");
+      if (expression is CallOrIndexExpr indexed && IsArena(indexed) && indexed.Arguments.Count != 1)
+        this.Error(indexed.Position, "arena array requires one element subscript");
+    }
+    foreach (var statement in all.OfType<Statement>())
+      if (statement is (CallStmt or CallPtrStmt or MemberCallStmt or CommandStmt or ArraySortStmt or ArrayScanStmt
+          or DestructureStmt) && ContainsArena(statement))
+        this.Error(statement.Position, "arena array cannot be passed to a call or command");
+  }
+
   private void BindBlock(IReadOnlyList<Statement> body, Scope scope) {
     foreach (var statement in body)
       this.BindStatement(statement, scope);
@@ -3240,6 +3502,20 @@ public sealed class Binder {
     }
     if (v.Initializer is ArrayLiteralExpr lit) {
       this.BindArrayInitializer(dim, v, lit, scope);
+      return;
+    }
+
+    if (v.Initializer is CallOrIndexExpr sequence && this.PrepareSequence(sequence, scope) is { } prepared) {
+      var inferred = this._model.Udts[prepared.Name];
+      var declared = v.Type == null ? inferred : this.ResolveTypeName(v.Type);
+      if (declared != inferred) {
+        this.Error(v.Position, "sequence initializer needs its inferred enumerator TYPE");
+        return;
+      }
+      this.DeclareInitializedVariable(dim, v, inferred, scope);
+      var construct = new AssignStmt(v.Position, new NameExpr(v.Position, v.Name, v.Suffix), prepared);
+      this.BindStatement(construct, scope);
+      this.InitListOf(dim).Add(construct);
       return;
     }
 
@@ -3651,6 +3927,9 @@ public sealed class Binder {
       case ForEachStmt fe:
         yield return fe.Body;
         break;
+      case ArenaStmt a:
+        yield return a.Body;
+        break;
       case TryStmt t:
         yield return t.Body;
         if (t.Catch != null)
@@ -3726,6 +4005,10 @@ public sealed class Binder {
   }
 
   private void CheckAssignable(PbType target, PbType value, SourcePosition position) {
+    if (this.IsOutcomeType(target) != this.IsOutcomeType(value)) {
+      this.Error(position, "type mismatch: Outcome requires explicit construction or propagation");
+      return;
+    }
     var targetIsString = target is StringType or FixedStringType or FlexType or AsciizType;
     var valueIsString = value is StringType or FixedStringType or FlexType or AsciizType;
     if (targetIsString != valueIsString)
@@ -3791,8 +4074,55 @@ public sealed class Binder {
     return this.BindExpression(target, scope);
   }
 
+  private int _outcomeCounter;
+
+  private PbType BindOutcomePropagation(OutcomePropagationExpr propagation, Scope scope) {
+    if (this._model.OutcomePropagations.TryGetValue(propagation, out var existing))
+      return this._model.TypeOf(existing.Value);
+    var pos = propagation.Position;
+    if (scope.Proc is not { IsFunction: true, HasSretParam: true } proc || !this.IsOutcomeType(proc.ReturnType))
+      return this.ErrorType(pos, "Outcome propagation requires an Outcome-returning FUNCTION");
+
+    // A struct-returning call needs a destination buffer, just like tuple destructuring.
+    // Resolve the visible arguments before adding that buffer.
+    ProcedureSymbol? called = null;
+    if (propagation.Operand is CallOrIndexExpr call && this.LookupArrayVariable(call.Name, call.Suffix, scope) is null) {
+      foreach (var argument in call.Arguments)
+        this.BindExpression(argument, scope);
+      called = this._genericProcs.ContainsKey(call.Name)
+        ? this.ResolveGenericCall(call.Name, call.Arguments, pos, scope, call.TypeArguments)
+        : this.ResolveOverload(call.Name, call.Arguments);
+    }
+    var operandType = called is { HasSretParam: true } ? called.ReturnType
+      : this.BindExpression(propagation.Operand, scope);
+    if (operandType is not UdtType outcome || !this.IsOutcomeType(outcome))
+      return this.ErrorType(pos, "the operand of '?' must be an Outcome");
+
+    var temp = this.DeclareHidden(scope, pos, "outcome" + ++this._outcomeCounter, outcome);
+    Statement materialize = called is { HasSretParam: true } && propagation.Operand is CallOrIndexExpr sourceCall
+      ? new CallStmt(pos, sourceCall.Name, [.. sourceCall.Arguments, temp], UsedCallKeyword: false, sourceCall.TypeArguments)
+      : new AssignStmt(pos, temp, propagation.Operand);
+    this.BindStatement(materialize, scope);
+    if (propagation.Operand is CallOrIndexExpr operandCall && called is { HasSretParam: true }) {
+      this._model.CallBindings[operandCall] = called;
+      this._model.ExpressionTypes[operandCall] = outcome;
+    }
+
+    var error = new MemberExpr(pos, temp, "ErrorCode", TypeSuffix.None);
+    var result = new NameExpr(pos, proc.Name, TypeSuffix.None);
+    var resultError = new MemberExpr(pos, result, "ErrorCode", TypeSuffix.None);
+    var setError = new AssignStmt(pos, resultError, error);
+    this.BindStatement(setError, scope);
+    var value = new MemberExpr(pos, temp, "Value", TypeSuffix.None);
+    var payload = this.BindExpression(value, scope);
+    this._model.OutcomePropagations[propagation] = (materialize, error, setError, value);
+    return payload;
+  }
+
   private PbType BindExpressionCore(Expression expression, Scope scope) {
     switch (expression) {
+      case WideIntegerLiteralExpr wide:
+        return new WideIntType(wide.Bits / 8, wide.Signed);
       case IntegerLiteralExpr i:
         return i.Suffix switch {
           TypeSuffix.Byte => PbType.Byte,
@@ -3891,10 +4221,15 @@ public sealed class Binder {
       case MemberExpr m: {
         // QB-style dotted variable names: when the chain root is not a UDT-typed
         // variable, the whole dotted chain is one flat variable name (Max.X)
-        if (this.TryBindDottedVariable(m, scope) is { } flatType)
+        if (m.PatternUnionName == null && this.TryBindDottedVariable(m, scope) is { } flatType)
           return flatType;
 
         var targetType = this.BindExpression(m.Target, scope);
+        if (m.PatternUnionName is { } unionName &&
+            (targetType is not UdtType carrier || !string.Equals(carrier.Name, unionName, StringComparison.OrdinalIgnoreCase))) {
+          this.Error(m.Position, $"union-pattern SELECT CASE requires a subject of type {unionName}");
+          return PbType.Integer;
+        }
         if (targetType is not UdtType udt) {
           this.Error(m.Position, "member access on non-TYPE value");
           return PbType.Integer;
@@ -3998,6 +4333,9 @@ public sealed class Binder {
       case NothingExpr nothing:
         // NOTHING is consumed by the AssignStmt binder when the target is nullable; anywhere else it has no type
         return this.ErrorType(nothing.Position, "NOTHING is only valid assigned to a nullable (T?) variable");
+
+      case OutcomePropagationExpr propagation:
+        return this.BindOutcomePropagation(propagation, scope);
 
       case CoalesceExpr coalesce: {
         // pb36 null-coalescing: v ?? d  ->  IF(v.HasValue, v.Value, d). A null-conditional access on the
@@ -4707,6 +5045,9 @@ public sealed class Binder {
     // delegate thunk FUNCTION (bound through the late-proc queue, like generic instances)
     if (this.TryBindPartialApplication(call, scope) is { } partial)
       return partial;
+
+    if (this.TryBindReduce(call, scope) is { } reduction)
+      return reduction;
 
     // 2. intrinsic
     var lookupName = call.Suffix == TypeSuffix.String ? call.Name + "$" : call.Name;
