@@ -108,6 +108,12 @@ public sealed partial class InstructionSelector {
       latch.Instructions.Add(new MInstr(MOpcode.Jmp, [new MOperand.LabelRef(loop.Exit.Label)], MInstrEffect.None));
       latch.Successors.Clear();
       latch.Successors.AddRange([loop.Body.Label, loop.Exit.Label]);
+      // The back edge now enters the body, so the body is the loop top the emitter may align.
+      var header = blocks[loop.Header.Label];
+      var body = blocks[loop.Body.Label];
+      if (header.LoopAlignmentPreference is { } preferAlignment)
+        body.MergeLoopAlignmentPreference(preferAlignment);
+      body.SuppressLoopAlignment |= header.SuppressLoopAlignment;
     }
   }
 }
