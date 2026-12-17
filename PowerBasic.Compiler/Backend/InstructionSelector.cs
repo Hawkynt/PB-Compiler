@@ -3445,6 +3445,17 @@ public sealed partial class InstructionSelector {
       }
     }
     switch (cast.Op) {
+      // A same-width integer bit cast changes only signedness (KnownBitsSimplify keeps a result's
+      // type this way); the bits are a plain copy.
+      case IrCastOp.BitCast when from.IsInteger && to.IsInteger && from.Bits == to.Bits && from.Bits is 8 or 16: {
+        if (!this.TryOperand(cast.Value, out var same))
+          return false;
+        var copy = this.FreshVreg(to);
+        var copyDest = new MOperand.Register(copy);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [copyDest, same], MovEffect(copyDest, same)));
+        this._vregs[cast] = copy;
+        return true;
+      }
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {
         this._vregs[cast] = truth;

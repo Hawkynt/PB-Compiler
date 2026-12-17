@@ -619,12 +619,39 @@ public sealed class IrBasicWriter {
     this.Line($"  {this.Define(cast)} = {temp}");
   }
 
+  /// <summary>
+  /// A same-width integer bit cast changes only signedness (KnownBitsSimplify keeps a result's type
+  /// this way). Assignment would raise an overflow instead of wrapping, so the two's-complement
+  /// reinterpretation is computed in a LONG temporary.
+  /// </summary>
+  private void Reinterpret(IrCast cast, string source) {
+    var bits = cast.Type.Bits;
+    if (cast.Type.Signed == cast.Value.Type.Signed) {
+      this.Line($"  {this.Define(cast)} = {source}");
+      return;
+    }
+    if (bits is not (8 or 16))
+      throw new IrBasicWriterException($"a {bits}-bit signedness cast");
+    var temp = this.Temp(IrType.I32);
+    var range = 1L << bits;
+    this.Line($"  {temp} = {source}");
+    this.Line(cast.Type.Signed
+      ? $"  IF {temp} > {range / 2 - 1}& THEN {temp} = {temp} - {range}&"
+      : $"  IF {temp} < 0& THEN {temp} = {temp} + {range}&");
+    this.Line($"  {this.Define(cast)} = {temp}");
+  }
+
   private void Cast(IrCast cast) {
     var source = this.Ref(cast.Value);
     if (cast.Op == IrCastOp.Trunc) {
       if (cast.Type.Bits is not (8 or 16) || cast.Value.Type.Bits <= cast.Type.Bits)
         throw new IrBasicWriterException($"a truncation to {cast.Type.Bits} bits");
       this.Truncate(cast, source, cast.Type.Bits);
+      return;
+    }
+    if (cast.Op == IrCastOp.BitCast && cast.Type.IsInteger && cast.Value.Type.IsInteger
+        && cast.Type.Bits == cast.Value.Type.Bits) {
+      this.Reinterpret(cast, source);
       return;
     }
     var text = cast.Op switch {
