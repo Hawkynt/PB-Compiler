@@ -88,5 +88,5 @@ public sealed class InterleavedAccessExecutionTests {
       ! nop
       Opaque% = v%
     END FUNCTION
-    """;
+    """.ReplaceLineEndings("\n"); // a CRLF checkout must not defeat the line-based edits above
 }

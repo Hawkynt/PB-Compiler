@@ -102,7 +102,7 @@ public sealed class AutoVectorizeTests {
       ! nop
       Opaque% = v%
     END FUNCTION
-    """;
+    """.ReplaceLineEndings("\n"); // a CRLF checkout must not defeat the callers' line-based edits
 
   [Test]
   public void Compile_GivenAddLoopWithMmxAndSpeed_ThenEmitsPaddw() {
