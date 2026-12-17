@@ -1,11 +1,10 @@
 ' O0162: an overwritten input is dead; a read, conditional return or aliased read is not.
-DECLARE SUB Reset(v%)
+DECLARE SUB Clobber(v%)
 DECLARE SUB MaybeReset(v%, BYVAL flag%)
 DECLARE SUB ReadThenReset(a%, b%)
-DIM x%, y%, z%
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
 x% = 42
-CALL Reset(x%)
+CALL Clobber(x%)
 PRINT #1, x%
 x% = 17
 CALL MaybeReset(x%, 0)
@@ -16,12 +15,12 @@ y% = 29
 CALL ReadThenReset(y%, y%)
 PRINT #1, y%
 z% = 13
-CALL Reset(z%)
+CALL Clobber(z%)
 PRINT #1, z%
 CLOSE #1
 END
 
-SUB Reset(v%)
+SUB Clobber(v%)
   v% = 0
 END SUB
 

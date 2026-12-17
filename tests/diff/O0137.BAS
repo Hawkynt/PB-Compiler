@@ -1,7 +1,7 @@
 ' O0137: short word-lane XOR loop, with input values supplied through DATA.
 $CPU 80386
 $OPTIMIZE SPEED
-DIM a%(1 TO 5), b%(1 TO 5), c%(1 TO 5), i%
+DIM a%(1 TO 5), b%(1 TO 5), c%(1 TO 5)
 FOR i% = 1 TO 5
   READ a%(i%), b%(i%)
 NEXT i%
