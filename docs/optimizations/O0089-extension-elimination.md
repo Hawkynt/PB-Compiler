@@ -5,7 +5,7 @@
 | **Status** | ✅ Implemented — known-bit round trips and target extension selection |
 | **Stage** | IR mid-end + emitter |
 | **Source** | `Ir/Passes/KnownBitsSimplify.cs` — `CollapseExtension`; `Ir/Passes/DemandedBits.cs`; `Backend/InstructionSelector.cs` — `KnownExtensionWord`, `TryEmitByteExtension` |
-| **Gate** | `--optimize`; extending moves additionally require `$CPU 80386` |
+| **Gate** | `--optimize`; extending moves additionally require O0091's Pentium-or-later SPEED cost decision |
 | **Verified by** | `ExtensionEliminationTests`, `DemandedBitsTests`, `BackendExtensionEliminationTests`, `BackendByteWideningTests` |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0090](O0090-demanded-bits.md), [C0001](C0001-386-codegen.md) |
 
@@ -45,8 +45,8 @@ unforwarded loads. DCE removes the now-unused casts.
 
 For genuinely narrow values the selector still defines every required bit.
 A known sign permits an immediate upper word, avoiding a sign smear or CWD.
-For 386 byte widening the selector emits MOVZX/MOVSX, selecting MOVZX for a
-provably non-negative signed byte as well. If the round trip is an identity,
+Where O0091 prefers extending moves (Pentium-or-later SPEED), byte widening
+emits MOVZX/MOVSX, selecting MOVZX for a provably non-negative signed byte as well. If the round trip is an identity,
 the original wide value is reused instead. A genuinely wide observation
 (including conversion to floating point) never loses a required extension.
 
@@ -67,8 +67,8 @@ memory optimization rather than introducing a second lattice or alias analysis.
 
 **Must:** given a signed widening whose input sign is known, the x86 selector
 may materialize the upper word(s) directly as zero or FFFF rather than smear
-the sign. Under optimized 386 selection, a remaining byte-to-word widening
-uses MOVZX or MOVSX; an already-wide equivalent value needs only ordinary
+the sign. Where O0091's cost decision prefers extending moves (Pentium-or-later
+SPEED), a remaining byte-to-word widening uses MOVZX or MOVSX; an already-wide equivalent value needs only ordinary
 moves. Neither a known byte sign nor a narrow memory operand alone proves that
 the rest of a physical register is initialized. Do not widen a memory access.
 

@@ -9,14 +9,16 @@ public sealed class BackendExtensionEliminationTests {
 
   [TestCase(IrCastOp.ZExt, MOpcode.Movzx)]
   [TestCase(IrCastOp.SExt, MOpcode.Movsx)]
-  public void TrySelect_Given386ByteWidening_ThenOneExtendingMoveIsSelected(
+  public void TrySelect_GivenPentiumSpeedByteWidening_ThenOneExtendingMoveIsSelected(
       IrCastOp extension, MOpcode opcode) {
     var x = new IrArgument(IrType.I8, 0);
     var fn = new IrFunction("f", IrType.I16, [x]);
     var b = new IrBuilder(fn.CreateBlock("entry"));
     b.Ret(b.Cast(extension, x, IrType.I16));
 
-    var machine = InstructionSelector.TrySelect(fn, new SelectionTarget(Optimize: true, CpuLevel: 386));
+    // O0091's cost decision admits the extending move on Pentium-or-later SPEED targets.
+    var machine = InstructionSelector.TrySelect(fn,
+      new SelectionTarget(Optimize: true, OptimizeSpeed: true, CpuLevel: 586));
 
     Assert.That(machine, Is.Not.Null);
     Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(opcode));

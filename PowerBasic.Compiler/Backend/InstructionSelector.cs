@@ -3418,9 +3418,12 @@ public sealed partial class InstructionSelector {
     return bits.AreOne(sign) ? new MOperand.Immediate(ushort.MaxValue) : null;
   }
 
-  /// <summary>Use the 386 extending move only for a genuine narrow register or memory operand.</summary>
+  /// <summary>
+  /// Use the 386 extending move only for a genuine narrow register or memory operand, and only where
+  /// O0091's cost decision prefers it (Pentium-or-later SPEED) over the byte move and clear.
+  /// </summary>
   private bool TryEmitByteExtension(IrCast cast, MOperand source, MOperand.Register ax) {
-    if (!this._target.Optimize || !this._target.Cpu386OrLater
+    if (!this.PrefersIndependentByteExtension
         || source is not (MOperand.Register or MOperand.Memory or MOperand.StackSlot
           or MOperand.DataCell or MOperand.ParamCell))
       return false;
