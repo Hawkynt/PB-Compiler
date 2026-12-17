@@ -283,14 +283,31 @@ public static class BasicBlockVersioning {
         continue;
       var whenTrue = Decide(branch, comparison, guard, ranges, facts, outcome: true);
       var whenFalse = Decide(branch, comparison, guard, ranges, facts, outcome: false);
-      if (allowPathFacts) {
-        whenTrue ??= ranges.DecideOnPath(comparison, region, truePredecessor);
-        whenFalse ??= ranges.DecideOnPath(comparison, region, falsePredecessor);
+      if (allowPathFacts && PathTo(region, comparison.Parent) is { } path) {
+        whenTrue ??= ranges.DecideOnPath(comparison, path, truePredecessor);
+        whenFalse ??= ranges.DecideOnPath(comparison, path, falsePredecessor);
       }
       if (whenTrue is not null || whenFalse is not null)
         comparisons.Add(new(comparison, whenTrue, whenFalse));
     }
     return (comparisons, conditionUsedAsGuard);
+  }
+
+  /// <summary>
+  /// The blocks every entry passes before reaching <paramref name="target"/>, or null. A branched
+  /// region is not one path, and an edge after the comparison must not refine it: the path query
+  /// would otherwise apply the comparison's own outcome, or a sibling arm's guard, to every copy.
+  /// </summary>
+  private static IReadOnlyList<IrBasicBlock>? PathTo(IReadOnlyList<IrBasicBlock> region, IrBasicBlock? target) {
+    var path = new List<IrBasicBlock>();
+    foreach (var block in region) {
+      if (path.Count > 0 && (block.Predecessors.Count() != 1 || !ReferenceEquals(block.Predecessors.First(), path[^1])))
+        return null;
+      path.Add(block);
+      if (ReferenceEquals(block, target))
+        return path;
+    }
+    return null;
   }
 
   private static bool IsGuardUse(IrCmp comparison, IReadOnlySet<IrBasicBlock> region)
