@@ -347,8 +347,11 @@ public static partial class PackedLoopVectorization {
   private static (string Kernel, IrLoad Left, IrLoad Right)? MatchByteOperation(IrValue value) {
     IrValue lhs, rhs;
     bool subtract;
-    if (value is IrCast { Op: IrCastOp.FPToUIRound or IrCastOp.FPToSIRound,
-          Value: IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } floating }) {
+    // The x87 store path may widen the sum before rounding it; widening a float is exact.
+    var rounded = value is IrCast { Op: IrCastOp.FPToUIRound or IrCastOp.FPToSIRound } rounding ? rounding.Value : null;
+    while (rounded is IrCast { Op: IrCastOp.FPExt } widened)
+      rounded = widened.Value;
+    if (rounded is IrBinary { Op: IrBinaryOp.FAdd or IrBinaryOp.FSub } floating) {
       // PB promotes even BYTE +/- to floating point. The closing unsigned store keeps the
       // low byte of an integer-valued result. Only recognize exact integer-to-float leaves:
       // each is at most 255, so every intermediate sum/difference fits even binary32 exactly.
