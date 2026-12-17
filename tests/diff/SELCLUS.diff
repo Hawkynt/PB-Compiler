@@ -1,5 +1,8 @@
 # O0098: the sparse SELECT must match the genuine output with the optimizer off
 # and optimizing for speed. BASICA and GW-BASIC have no SELECT CASE; QuickBASIC,
 # QBasic and PDS run the line-numbered copies in their own battery directories.
+# Turbo Basic 1.0 and 1.1 are not listed: their IDE-driven oracles build no EXE
+# from this program (three attempts each, CI run 49983600593) and leave no
+# compiler log to say which construct they refuse.
 modes: off speed
-batteries: pb21 pb30 tb10 tb11
+batteries: pb21 pb30
