@@ -147,6 +147,7 @@ public sealed class LoopSkewingTests {
   private static readonly Dialect[] _allDialects = Enum.GetValues<Dialect>();
 
   [TestCaseSource(nameof(_allDialects))]
+  [Category("Slow")]
   public void Program_GivenAnyDialect_ThenBothOptimizerModesPrintTheSameWavefront(Dialect dialect) {
     const string source = """
       10 DIM G%(7, 7)

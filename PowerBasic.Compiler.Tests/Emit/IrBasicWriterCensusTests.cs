@@ -22,6 +22,7 @@ public sealed class IrBasicWriterCensusTests {
   private static readonly string _repoRoot =
     Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", ".."));
 
+  [Category("Slow")]
   [Test]
   public void Write_GivenTheCorpus_ThenReportsWhatItCannotRenderYet() {
     var declines = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -82,6 +83,7 @@ public sealed class IrBasicWriterCensusTests {
   /// known gap; one it renders into text pb35 rejects is a BUG, and pinning them at one number would
   /// let the second hide behind the first.
   /// </summary>
+  [Category("Slow")]
   [Test]
   public void Write_GivenTheCorpus_ThenWhatItRendersRebindsUnderPb35() {
     var dir = Path.Combine(_repoRoot, "tests");

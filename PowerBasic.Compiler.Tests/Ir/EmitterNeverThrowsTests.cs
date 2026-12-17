@@ -85,6 +85,7 @@ public sealed class EmitterNeverThrowsTests {
 
   #region the corpus half
 
+  [Category("Slow")]
   [Test]
   public void Corpus_WhenEmittedAsCAndLlvm_ThenNothingThrows() {
     var dir = Path.Combine(_repoRoot, "tests");

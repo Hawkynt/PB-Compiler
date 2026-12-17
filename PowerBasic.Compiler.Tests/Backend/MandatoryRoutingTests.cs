@@ -81,6 +81,7 @@ public sealed class MandatoryRoutingTests {
   /// Both optimizer modes, because they route differently: the optimizer changes calling conventions
   /// and absorbs calls, so a body that routes with it on can decline with it off.
   /// </summary>
+  [Category("Slow")]
   [TestCase(false)]
   [TestCase(true)]
   public void Compile_GivenTheCorpusWithRoutingMandatory_ThenTheRoutingRefusesNoBody(bool optimize) {

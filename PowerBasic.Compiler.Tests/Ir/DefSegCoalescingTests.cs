@@ -48,6 +48,7 @@ public sealed class DefSegCoalescingTests {
   }
 
   [TestCaseSource(nameof(AllDialects))]
+  [Category("Slow")]
   public void Execute_GivenTransparentConsoleCalls_ThenOutputAndDisplayAreUnchanged(Dialect dialect) {
     var plain = Execute(dialect, false);
     var optimized = Execute(dialect, true);

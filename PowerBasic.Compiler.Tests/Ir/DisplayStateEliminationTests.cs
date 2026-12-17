@@ -110,6 +110,7 @@ public sealed class DisplayStateEliminationTests {
   }
 
   [TestCaseSource(nameof(_dialects))]
+  [Category("Slow")]
   public void Execute_GivenPortableRepeatedSetters_ThenBothOptimizerModesAgree(Dialect dialect) {
     const string source = """
       10 SCREEN 0

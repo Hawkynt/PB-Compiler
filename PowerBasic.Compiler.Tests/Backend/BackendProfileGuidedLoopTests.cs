@@ -33,6 +33,7 @@ public sealed class BackendProfileGuidedLoopTests {
   }
 
   [Test]
+  [Category("Slow")]
   public void Compile_GivenPersistedTripProfile_ThenOutputMatchesUnprofiledCompilerInEveryDialect(
       [Values] Dialect dialect, [Values] bool optimize) {
     const string source = """
