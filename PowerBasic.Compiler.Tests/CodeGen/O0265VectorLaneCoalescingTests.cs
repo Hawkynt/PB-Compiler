@@ -33,7 +33,7 @@ public sealed class O0265VectorLaneCoalescingTests {
   [TestCase("MMX")]
   [TestCase("SSE2")]
   [TestCase("AVX2")]
-  [TestCase("AVX512")]
+  [TestCase("AVX512BW")]   // word EVEX lanes need AVX-512BW, not AVX-512F alone
   public void Compile_GivenSingleUseProduct_ThenBothOperationsUseTheSameVector(string feature) {
     var (image, selected) = Compile(Loop(feature, "SPEED"));
     Assert.That(selected, Is.True, "the loop must select the coalesced kernel");
