@@ -2,7 +2,6 @@
 DECLARE SUB Clobber(v%)
 DECLARE SUB MaybeReset(v%, BYVAL flag%)
 DECLARE SUB ReadThenReset(a%, b%)
-DIM x%, y%, z%
 OPEN "RESULT.TXT" FOR OUTPUT AS #1
 x% = 42
 CALL Clobber(x%)
