@@ -169,6 +169,16 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36OutcomePropagation_ReturnsTheErrorEarly() {
+    var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = P(s)? * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("OutcomePropagationExpr"));
+      Assert.That(basic, Does.Contain("EXIT SUB"), "a failed Outcome returns from the enclosing (struct-return) FUNCTION");
+      Assert.That(basic, Does.Contain("S_sret.Value = S_outcome1.Value * 2"));
+    });
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");

@@ -546,6 +546,20 @@ public sealed class PowerBasic35Emitter {
   private void HoistNode(Expression node, List<Expression> hoisted) {
     hoisted.Add(node);
     {
+      if (node is OutcomePropagationExpr propagation) {
+        // Fetch()? : materialize the Outcome, return its error code from the enclosing Outcome
+        // FUNCTION (a SUB with a result buffer here) on failure, and use the payload otherwise
+        var (materialize, error, setError, value) = this._model.OutcomePropagations[propagation];
+        this.WriteStatement(materialize);
+        this.Line($"IF {this.Expr(error)} <> 0 THEN");
+        ++this._indent;
+        this.WriteStatement(setError);
+        this.Line("EXIT SUB");
+        --this._indent;
+        this.Line("END IF");
+        this._exprSubst[node] = this.Expr(value);
+        return;
+      }
       if (node is LambdaExpr lambda) {
         // escaping closure creation: snapshot each captured value into the lambda's cells
         var lifted = this._model.LambdaProcs[lambda];
@@ -696,6 +710,7 @@ public sealed class PowerBasic35Emitter {
       : this._model.RewrittenIndex.TryGetValue(e, out var w) ? w : e;
     if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
         || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
+        || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
         || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
       (acc ??= []).Add(r);
       return;   // a leaf to hoist; its branches/args are emitted at hoist time
