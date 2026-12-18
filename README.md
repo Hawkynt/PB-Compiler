@@ -224,11 +224,15 @@ pbc UNIT.BAS                  # $COMPILE UNIT inside -> UNIT.PBU
 pbc MAIN.BAS                  # $LINK "UNIT.PBU" / "MY.PBL" inside -> linked EXE
 pbc --emit-c PROG.BAS         # optimize through the IR and emit portable C99
 pbc --emit-llvm PROG.BAS      # ... or textual LLVM for the native toolchain
+pbc --emit-basic PROG.BAS     # un-parse back to PB 3.5 source (pb36 features lowered)
+pbc --emit-com PROG.BAS       # a flat DOS .COM image (no $LINK)
+pbc --list PROG.BAS           # also write a .LST map of the compiled image
 pbc --platform x64 PROG.BAS   # a native x64 executable (also x86-32; --emit-obj/--emit-lib)
 pbc --platform 6502 PROG.BAS  # a Commodore 64 PROG.PRG
 pbc --platform vic20 PROG.BAS # a 24 KiB-expanded VIC-20 PROG.PRG
 pbc --platform apple2 PROG.BAS # a DOS 3.3 Apple II PROG.BIN
 pbc --platform atari8 PROG.BAS # an Atari DOS PROG.XEX (BASIC disabled)
+pbc --platform freebsd-x64 PROG.BAS # a static FreeBSD ELF (also netbsd-*, *-x86-32)
 pbc lib build MY.PBL *.PBU    # bundle units into a library
 pbc lib list MY.PBL           # show exports/imports of a library or unit
 pbc --version                 # the version and the commit pbc was built from
@@ -236,8 +240,12 @@ pbc --version                 # the version and the commit pbc was built from
 
 Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 `-L <dir>` (`$LINK` search path), the runtime-check switches `-EB`/`-EN`/`-EO`/`-ES`
-(bounds/numeric/overflow/stack), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
-`pbc --help`, shown [at the top of this page](#pb-compiler).
+(bounds/numeric/overflow/stack), `-OZF` (`$OPTIMIZE SPEED`), the front-end dumps
+`--dump-tokens`/`--dump-ast`/`--dump-bind`, and the hosted C/LLVM opt-ins `--parallel-loops`
+([O0311](docs/optimizations/O0311-parallel-loop-versioning.md)) and `--gpu-offload`
+([O0319](docs/optimizations/O0319-gpu-offload.md)). `--dialect` also accepts `basica`, `gw` (or
+`gwbasic`) and `qbasic`. `pbc --help`, shown [at the top of this page](#pb-compiler), lists the rest;
+`-L` and the `-E` switches are accepted but not listed there.
 
 For DOS sample-guided layout, build a baseline and its separate sampling launcher:
 
