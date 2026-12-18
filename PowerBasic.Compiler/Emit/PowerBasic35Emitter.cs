@@ -171,16 +171,35 @@ public sealed class PowerBasic35Emitter {
     ++this._indent;
     foreach (var f in t.Fields)
       this.Line(this.FormatTypeField(f));
+    // Property backing fields ($Prop) are appended by the binder after the declared fields; the lifted
+    // accessors read and write them, so the pb35 TYPE has to carry them too (at the same offsets).
+    if (this._model.Udts.TryGetValue(t.Name, out var resolved))
+      foreach (var hidden in resolved.Fields.Where(field => field.Name.StartsWith('$')))
+        this.Line($"{Id(hidden.Name)}{(hidden.ElementCount > 1 ? $"({hidden.ElementCount - 1})" : "")} AS {TypeText(hidden.Type)}");
     --this._indent;
     this.Line("END TYPE");
   }
 
-  /// <summary>Declares synthesized (compiler-named) UDT-typed locals that have no surface DIM, so they bind to a real instance under pb35.</summary>
+  /// <summary>
+  /// Declares synthesized (compiler-named) locals that have no surface DIM: a UDT-typed one so it binds
+  /// to a real instance under pb35, and a scalar one (a tuple/destructure temp, a FOR EACH index) so it
+  /// keeps the type the binder gave it instead of falling back to pb35's default SINGLE - which would
+  /// silently round a LONG through 24 bits of mantissa.
+  /// </summary>
   private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars) {
-    foreach (var (name, sym) in vars)
-      if (name.IndexOfAny(['$', '@', '.']) >= 0 && sym.Storage != VariableStorage.Parameter && sym.Type is UdtType u)
-        this.Line($"DIM {Id(name)} AS {Id(u.Name)}");
+    foreach (var (name, sym) in vars) {
+      if (sym.Storage is VariableStorage.Parameter or VariableStorage.Captured || sym.Type is ArrayType)
+        continue;
+      if (sym.Type is UdtType ? name.IndexOfAny(['$', '@', '.']) < 0 : !IsSynthesizedName(name))
+        continue;
+      var keyword = sym.Storage == VariableStorage.Static ? "STATIC" : "DIM";
+      this.Line($"{keyword} {Id(name)} AS {TypeText(sym.Type)}");
+    }
   }
+
+  /// <summary>A compiler-generated name: the $-prefixed hidden namespace, or a mangled @ generic/. member name.</summary>
+  private static bool IsSynthesizedName(string name)
+    => name.Length > 1 && (name[0] == '$' || name[..^1].IndexOf('@') >= 0);
 
   /// <summary>Emits a resolved (synthesized or monomorphized) UDT as a pb35 TYPE block, with sanitized field names.</summary>
   private void WriteUdtType(UdtType u) {
@@ -376,6 +395,7 @@ public sealed class PowerBasic35Emitter {
     var resultTarget = sretRemap ?? name;
     if (resultTarget != proc.Name) remap[proc.Name] = resultTarget;
     if (proc.ResultName is { } rn && rn != resultTarget) remap[rn] = resultTarget;
+    if (sretRemap is not null) remap["FUNCTION"] = sretRemap;   // FUNCTION = (a, b) / FUNCTION.Item1 = ... store into the buffer too
     if (remap.Count > 0 && (proc.IsFunction || proc.HasSretParam)) this._nameRemap = remap;
     var savedOnError = this._currentOnError;
     this._currentOnError = "0";   // error handlers are per-procedure - a module-level trap is not in scope here

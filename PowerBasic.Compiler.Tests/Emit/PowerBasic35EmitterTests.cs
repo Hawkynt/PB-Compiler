@@ -109,6 +109,28 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36AnonymousProperty_KeepsBackingFieldInLiftedType() {
+    var basic = RenderAndRebind("TYPE Box\n  w AS INTEGER\n  PROPERTY Count AS LONG\nEND TYPE\nDIM b AS Box\nb.Count = 7\nPRINT b.Count\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("S_Count AS LONG"), "the lifted accessors read and write the hidden backing field, so the TYPE declares it");
+  }
+
+  [Test]
+  public void Render_Pb36TupleFunctionKeywordResult_WritesTheResultBuffer() {
+    var basic = RenderAndRebind("FUNCTION DivMod(BYVAL a AS LONG, BYVAL b AS LONG) AS (LONG, LONG)\n  FUNCTION = (a \\ b, a MOD b)\nEND FUNCTION\nq&, r& = DivMod(17, 5)\nPRINT q&; r&\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("FUNCTION.Item"), "a SUB has no FUNCTION result - the store goes through the BYREF buffer");
+      Assert.That(basic, Does.Contain("S_sret.Item1 = "));
+    });
+  }
+
+  [Test]
+  public void Render_Pb36TupleTemporaries_AreDeclaredWithTheirType() {
+    var basic = RenderAndRebind("DIM a AS LONG, b AS LONG\na = 100000: b = 3\na, b = (b, a)\nPRINT a; b\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM S_destr1 AS LONG").And.Contain("DIM S_destr2 AS LONG"),
+      "an undeclared temp would default to SINGLE under pb35 and round a LONG");
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");
