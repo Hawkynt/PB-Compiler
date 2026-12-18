@@ -540,7 +540,9 @@ public sealed class PowerBasic35Emitter {
     this.LineNoIndent($"{Id(label.Name)}:");
     if (!this._generatorCatchLabels.Contains(label.Name))
       return;
-    var saved = $"{Id(label.Name)}err%";
+    // STATIC, so a YIELD inside the CATCH does not lose it: MoveNext returns and is called again
+    var saved = $"{Id(label.Name)}err";
+    this.Line($"STATIC {saved} AS INTEGER");
     this.Line($"{saved} = ERR");
     this.Line($"RESUME {Id(label.Name)}r");
     this.LineNoIndent($"{Id(label.Name)}r:");

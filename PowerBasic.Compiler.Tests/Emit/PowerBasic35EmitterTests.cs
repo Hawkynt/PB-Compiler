@@ -215,7 +215,7 @@ public sealed class PowerBasic35EmitterTests {
     Assert.Multiple(() => {
       Assert.That(basic, Does.Match(@"ON ERROR GOTO S_L\d+"), "the TRY arms its catch label");
       Assert.That(basic, Does.Match(@"RESUME S_L\d+r"), "the catch leaves handler mode before it can YIELD");
-      Assert.That(basic, Does.Match(@"-S_L\d+err%"), "and reads the saved ERR, which RESUME cleared");
+      Assert.That(basic, Does.Match(@"-S_L\d+err\b"), "and reads the saved ERR, which RESUME cleared");
     });
   }
 
