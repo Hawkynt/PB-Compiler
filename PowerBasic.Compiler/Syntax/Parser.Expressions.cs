@@ -833,6 +833,7 @@ public sealed partial class Parser {
       return new NamedArgExpr(nameToken.Position, nameToken.Text, this.ParseExpression());
     }
     if (this.IsKeyword(0, "BYVAL")) {
+      this.Require(LanguageFeature.ByValArgument);
       var pos = this.Advance().Position;
       return new ByValArgExpr(pos, this.ParseExpression());
     }

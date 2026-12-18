@@ -200,6 +200,12 @@ public enum LanguageFeature {
   ByValParameter,
 
   /// <summary>
+  /// <c>CALL S(BYVAL x)</c>: a BYVAL override at the call site. QuickBASIC 1.00-3.00 have no such
+  /// spelling; a copy is passed there by parenthesizing the variable.
+  /// </summary>
+  ByValArgument,
+
+  /// <summary>
   /// The PB 3.0 machine-level wave: REG, and the SHIFT / ROTATE STATEMENTS. Not to be confused with
   /// <see cref="ShiftRotateOps"/>, which is the PB 3.6 operator spelling of the same idea
   /// (<c>x &lt;&lt; 1</c>) - the statement came fifteen years earlier.
@@ -352,6 +358,7 @@ public static class DialectFacts {
     [LanguageFeature.ArraySortScan] = (Dialect.Tb10, "the ARRAY SORT / ARRAY SCAN statements"),
     [LanguageFeature.BitStatements] = (Dialect.Tb10, "the BIT SET / BIT RESET / BIT TOGGLE statements"),
     [LanguageFeature.ByValParameter] = (Dialect.Tb10, "a BYVAL parameter in a procedure definition"),
+    [LanguageFeature.ByValArgument] = (Dialect.Tb10, "a BYVAL argument in a call"),
     // The precise Borland version floor remains unverified.
     [LanguageFeature.UserEventTrapping] = (Dialect.Tb10, "UEVENT event trapping"),
     [LanguageFeature.ReplaceStatement] = (Dialect.Tb10, "the REPLACE ... WITH ... IN statement"),
@@ -432,6 +439,9 @@ public static class DialectFacts {
     // illegal" and BC 7.10 compiles it - the boundary is between the two PDS releases, which is
     // where the oracles put it rather than where the manuals were consulted.
     [LanguageFeature.ByValParameter] = Dialect.Pds71,
+    // BASCOM 1.00 answers CALL S(BYVAL X!) with a syntax error and QB 3.00 with "Missing right
+    // parenthesis": before 4.00 a copy is passed by parenthesizing the variable, CALL S((X!)).
+    [LanguageFeature.ByValArgument] = Dialect.Qb40,
     // Microsoft KB Q33488: introduced in 4.00b (represented by qb40).
     [LanguageFeature.UserEventTrapping] = Dialect.Qb40,
     [LanguageFeature.ViewPrint] = Dialect.Qb10,
