@@ -1527,7 +1527,7 @@ TRY / CATCH / FINALLY with numbered, WHEN-guarded and catch-all clauses, an unma
 **Lifting.** Each TRY becomes ON ERROR GOTO a label that saves ERR and leaves with RESUME, so the CATCH and FINALLY code runs as ordinary code and can raise the error again for the outer handler. The CATCH clauses become an IF chain over the saved code; a WHEN guard runs only once its number matched. Each DEFER becomes a nested TRY with only a FINALLY, which is why the later DEFER prints first. The arena array becomes a REDIM-ed array released by ERASE on every exit.
 
 <table>
-<tr><th>PB 3.6: <a href="../tests/showcase/ERRORS.BAS">tests/showcase/ERRORS.BAS</a></th><th>Lifted to PB 3.5</th></tr>
+<tr><th>PB 3.6: <a href="../tests/showcase/EXCEPT.BAS">tests/showcase/EXCEPT.BAS</a></th><th>Lifted to PB 3.5</th></tr>
 <tr>
 <td valign="top">
 
@@ -1769,7 +1769,7 @@ WITH blocks, FOR EACH over an array and over a range, labeled ITERATE and EXIT f
 **Lifting.** WITH expands each .member to the full name, and FOR EACH becomes a counted FOR loop. A labeled ITERATE or EXIT becomes a GOTO to a label at the end or after the end of the target loop. The XMS and EMS arrays remain ordinary arrays, which PB 3.5 keeps in conventional memory - the output is the same, only the storage differs.
 
 <table>
-<tr><th>PB 3.6: <a href="../tests/showcase/CONTROL.BAS">tests/showcase/CONTROL.BAS</a></th><th>Lifted to PB 3.5</th></tr>
+<tr><th>PB 3.6: <a href="../tests/showcase/FLOW.BAS">tests/showcase/FLOW.BAS</a></th><th>Lifted to PB 3.5</th></tr>
 <tr>
 <td valign="top">
 

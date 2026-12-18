@@ -27,7 +27,7 @@ public sealed class Pb36ShowcaseTests {
 
   /// <summary>The programs in the README's order of feature groups.</summary>
   internal static readonly string[] Programs =
-    ["DECLS", "OPERS", "PROCS", "OBJECTS", "TYPES", "GENS", "ERRORS", "CONTROL"];
+    ["DECLS", "OPERS", "PROCS", "OBJECTS", "TYPES", "GENS", "EXCEPT", "FLOW"];
 
   private sealed record Program(string Name, string Title, string Feature, string Lifting, string Body, string Expected);
 
