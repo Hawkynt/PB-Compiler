@@ -571,6 +571,13 @@ public sealed class ParserDeclarationTests {
   }
 
   [Test]
+  public void Parse_GivenSpreadWithEmptyParentheses_WhenPb36_ThenWholeArraySpread() {
+    var dim = (DimStmt)Parse("DIM m%() = {1, ..p%()}", Dialect.Pb36).Statements[0];
+    var spread = (SpreadElement)((ArrayLiteralExpr)dim.Variables[0].Initializer!).Elements[1];
+    Assert.That(spread.IsSlice, Is.False, "arr() names the whole array, as it does in a procedure call");
+  }
+
+  [Test]
   public void Parse_GivenArrowBodiedFunction_WhenPb36_ThenSameAsEqualsForm() {
     var fn = (FunctionDecl)Parse("FUNCTION Twice(BYVAL n AS INTEGER) AS LONG => n + n", Dialect.Pb36).Statements[0];
     Assert.That(((AssignStmt)fn.Body.Single()).Value, Is.InstanceOf<BinaryExpr>());
