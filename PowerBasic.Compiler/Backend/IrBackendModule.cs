@@ -97,6 +97,13 @@ public sealed class IrBackendModule {
     // a flat machine's code address does not fit the offset half of a PB code pointer
     if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502)
       ComputedJumpOrdinals.Run(module);
+    // MBF cells convert through the portable runtime's routines, the DOS runtime's twins
+    if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502
+        && options.PortableRuntimeHeapBytes is not null
+        && MbfStorageConversion.Run(module) is { } mbfDeclined) {
+      declinedBecause = mbfDeclined;
+      return null;
+    }
     if (options.PortableRuntimeHeapBytes is { } heap) {
       // Only O0290's private producer candidates need to be seen before the runtime is defined.
       // Keep ordinary console/file/string routines on their established early-definition path.
