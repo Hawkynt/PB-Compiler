@@ -169,6 +169,25 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36CatchReadingErr_ReadsTheSavedCodeAfterResume() {
+    var basic = RenderAndRebind("DIM x AS INTEGER\nTRY\n  x = 1 \\ 0\nCATCH\n  PRINT \"caught\"; ERR\nEND TRY\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("RESUME Stryjoin"), "the handler is left with RESUME, so the CATCH runs as ordinary code");
+      Assert.That(basic, Does.Contain("PRINT \"caught\"; Stryerr"), "RESUME and ON ERROR GOTO 0 clear ERR, so the CATCH reads the saved code");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36Arena_LiftsToDynamicArrayErasedOnEveryExit() {
+    var basic = RenderAndRebind("SUB S(BYVAL n AS INTEGER)\n  WITH ARENA\n    DIM ARENA a(1 TO n) AS INTEGER\n    a(1) = 42\n    PRINT a(1)\n  END ARENA\nEND SUB\nS 3\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("unsupported"));
+      Assert.That(basic, Does.Contain("REDIM a(1 TO n) AS INTEGER"));
+      Assert.That(basic, Does.Contain("ERASE a"), "the region's release runs on the shared exit");
+    });
+  }
+
+  [Test]
   public void Render_Pb36OutcomePropagation_ReturnsTheErrorEarly() {
     var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = P(s)? * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
     Assert.Multiple(() => {
@@ -182,6 +201,12 @@ public sealed class PowerBasic35EmitterTests {
   public void Render_Pb36GenericArrayField_KeepsItsLowerBound() {
     var basic = RenderAndRebind("TYPE Bag OF T\n  items(1 TO 8) AS T\nEND TYPE\nDIM b AS Bag OF LONG\nb.items(8) = 7\nPRINT b.items(8)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("items(1 TO 8) AS LONG"), "items(7) would make b.items(8) run past the field");
+  }
+
+  [Test]
+  public void Render_Pb36Reduce_DeclaresItsIteratorOnce() {
+    var basic = RenderAndRebind("FUNCTION Sq(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    YIELD i * i\n  NEXT\nEND FUNCTION\nFUNCTION Sum(BYVAL a AS LONG, BYVAL v AS LONG) AS LONG\n  Sum = a + v\nEND FUNCTION\nPRINT REDUCE(Sq(4), Sum, 0)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Not.Contain("$iterator"));
   }
 
   [Test]

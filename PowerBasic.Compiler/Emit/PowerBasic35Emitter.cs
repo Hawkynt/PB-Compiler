@@ -245,10 +245,15 @@ public sealed class PowerBasic35Emitter {
         continue;   // the function's own result, and a closure's env pointer (replaced by the capture cells)
       if (sym.Type is UdtType ? name.IndexOfAny(['$', '@', '.']) < 0 : !IsSynthesizedName(name))
         continue;
+      this._preDeclared.Add(sym);
       var keyword = sym.Storage == VariableStorage.Static ? "STATIC" : "DIM";
       this.Line($"{keyword} {Id(name)} AS {TypeText(sym.Type)}");
     }
   }
+
+  // synthesized variables already declared at the top of the current scope: a binder-made DIM of the
+  // same variable in the body (a REDUCE's $iterator) must not declare it twice
+  private readonly HashSet<VariableSymbol> _preDeclared = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>A compiler-generated name: the $-prefixed hidden namespace, or a mangled @ generic/. member name.</summary>
   private static bool IsSynthesizedName(string name)
@@ -830,6 +835,7 @@ public sealed class PowerBasic35Emitter {
       case DoLoopStmt s: this.WriteDoLoop(s); break;
       case SelectStmt s: this.WriteSelect(s); break;
       case TryStmt s: this.WriteTry(s); break;
+      case ArenaStmt s: this.WriteArena(s); break;
       case DestructureStmt s: this.Line($"{string.Join(", ", s.Targets.Select(t => this.Expr(t)))} = {this.Expr(s.Value)}"); break;
       case DeferStmt s: this.Line("' DEFER:"); this.WriteStatement(s.Deferred); break;
       case MetaStmt s: this.WriteMeta(s); break;
@@ -906,6 +912,17 @@ public sealed class PowerBasic35Emitter {
         return;
       if (moved.Count > 0)
         s = s with { Variables = [.. s.Variables.Except(moved)] };
+    }
+    if (this._preDeclared.Count > 0) {
+      var kept = s.Variables.Where(v => (this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name)) is not { } sym || !this._preDeclared.Contains(sym)).ToList();
+      if (kept.Count == 0)
+        return;
+      if (kept.Count < s.Variables.Count)
+        s = s with { Variables = kept };
+    }
+    if (s.Class == ArrayClass.Arena) {   // an arena scratch array is an ordinary dynamic one in pb35
+      this.Line($"REDIM {string.Join(", ", s.Variables.Select(this.FormatVarDecl))}");
+      return;
     }
     var keyword = s.Storage switch {
       StorageClass.Local => "LOCAL", StorageClass.Static => "STATIC", StorageClass.Public => "PUBLIC",
@@ -1173,63 +1190,69 @@ public sealed class PowerBasic35Emitter {
 
   private static string Quote(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
 
+  // The saved error code a CATCH body reads where the source says ERR (null outside a CATCH).
+  private string? _errAlias;
+
   private void WriteTry(TryStmt s) {
-    // Lower TRY/CATCH/FINALLY onto pb35 ON ERROR (the same machinery the binder uses, no RESUME):
-    // a fault in the body jumps to the catch label with ERR set; FINALLY runs on both the normal and
-    // the caught path. (A no-CATCH TRY runs body then finally; full fault-propagation of an uncaught
-    // error is beyond what a source-level reconstruction expresses, so this covers the CATCH form.)
+    // TRY/CATCH/FINALLY on pb35 ON ERROR. A fault jumps to the catch label, which saves ERR and
+    // leaves the handler with RESUME - so the CATCH/FINALLY code runs as ordinary code, where a new
+    // fault or a re-raise reaches the handler outside this TRY instead of re-entering this one, and
+    // the handler lexically armed at TRY entry is re-armed at the join (ON ERROR GOTO 0 when none),
+    // mirroring the codegen's restore of the entry handler. RESUME and ON ERROR GOTO 0 both clear
+    // ERR, so the CATCH body reads the saved code wherever the source reads ERR.
     var id = ++this._tempCounter;
     var catchLabel = $"Strycatch{id}";
-    var finallyLabel = $"Stryfinally{id}";
-    // The exit edges disarm with ON ERROR GOTO 0 (which leaves ERR readable - arming a real target
-    // clears the error cell), and the handler lexically armed at TRY entry is re-armed once at the
-    // shared exit, mirroring the codegen's restore of the entry handler. "0" when none - then the
-    // re-arm is omitted and an uncaught re-raise is fatal exactly like the compiled form.
+    var joinLabel = $"Stryjoin{id}";
+    var errVar = $"Stryerr{id}%";
     var previous = this._currentOnError;
-    if (s.Catch is { } c) {
-      this.Line($"ON ERROR GOTO {catchLabel}");
-      this._currentOnError = catchLabel;
+    if (s.Catch is null && s.Finally is null) {
       this.Block(s.Body);
-      this.Line("ON ERROR GOTO 0");
-      this.Line($"GOTO {finallyLabel}");
-      this.LineNoIndent($"{catchLabel}:");
-      this.Line("ON ERROR GOTO 0");   // disarm only - the catch body still reads the faulting ERR
-      this._currentOnError = "0";
-      this.Block(c);
-      this.LineNoIndent($"{finallyLabel}:");
-      if (s.Finally is { } f1)
-        this.Block(f1);
-      if (previous != "0")
-        this.Line($"ON ERROR GOTO {previous}");
-    } else if (s.Finally is { } fin) {
-      // no CATCH but a FINALLY (the DEFER shape): the cleanup must run on the fault path too, so arm
-      // a handler over the body. The FINALLY body is emitted ONCE and shared by both edges via GOTO;
-      // the fault edge saves ERR into a variable FIRST (the FINALLY statements may raise/handle
-      // errors of their own and change ERR) and a nonzero saved code is re-raised after the cleanup,
-      // reaching the re-armed previous handler.
-      var fid = ++this._tempCounter;
-      var faultLabel = $"Stryfault{fid}";
-      var finLabel = $"Stryfin{fid}";
-      var errVar = $"Stryerr{fid}%";
-      this.Line($"{errVar} = 0");
-      this.Line($"ON ERROR GOTO {faultLabel}");
-      this._currentOnError = faultLabel;
-      this.Block(s.Body);
-      this.Line("ON ERROR GOTO 0");
-      this.Line($"GOTO {finLabel}");
-      this.LineNoIndent($"{faultLabel}:");
-      this.Line($"{errVar} = ERR");
-      this.Line("ON ERROR GOTO 0");
-      this._currentOnError = "0";
-      this.LineNoIndent($"{finLabel}:");
-      this.Block(fin);
-      if (previous != "0")
-        this.Line($"ON ERROR GOTO {previous}");
-      this.Line($"IF {errVar} <> 0 THEN ERROR {errVar}");
-    } else {
-      this.Block(s.Body);
+      return;
     }
+    this.Line($"{errVar} = 0");
+    this.Line($"ON ERROR GOTO {catchLabel}");
+    this._currentOnError = catchLabel;
+    this.Block(s.Body);
+    this.Line($"GOTO {joinLabel}");
+    this.LineNoIndent($"{catchLabel}:");
+    this.Line($"{errVar} = ERR");
+    this.Line($"RESUME {joinLabel}");
+    this.LineNoIndent($"{joinLabel}:");
+    this.Line($"ON ERROR GOTO {previous}");
     this._currentOnError = previous;
+    if (s.Catch is { } c) {
+      // the CATCH chain (with its own re-raise of an unmatched error) runs only after a fault
+      this.Line($"IF {errVar} <> 0 THEN");
+      var savedAlias = this._errAlias;
+      this._errAlias = errVar;
+      this.Block(c);
+      this._errAlias = savedAlias;
+      this.Line("END IF");
+      if (s.Finally is { } f1)
+        this.WriteBlockUnindented(f1);
+    } else {
+      // no CATCH, only FINALLY (the DEFER shape): the cleanup runs on both edges, and a fault is
+      // re-raised after it - the saved code, because the cleanup may fault and handle errors itself
+      this.WriteBlockUnindented(s.Finally!);
+      this.Line($"IF {errVar} <> 0 THEN ERROR {errVar}");
+    }
+  }
+
+  private void WriteBlockUnindented(IReadOnlyList<Statement> body) {
+    foreach (var statement in body)
+      this.WriteStatement(statement);
+  }
+
+  /// <summary>
+  /// WITH ARENA: its scratch arrays become ordinary dynamic arrays (REDIM, emitted where their DIM
+  /// ARENA stood) and the region's group release becomes an ERASE that runs on every exit - the
+  /// normal one and a fault, which is then re-raised - exactly the TRY/FINALLY shape.
+  /// </summary>
+  private void WriteArena(ArenaStmt arena) {
+    var arrays = arena.Body.OfType<DimStmt>().Where(d => d.Class == ArrayClass.Arena)
+      .SelectMany(d => d.Variables).Select(v => new NameExpr(v.Position, v.Name, v.Suffix)).ToList();
+    this.Line("' WITH ARENA: scratch arrays, released on every exit");
+    this.WriteTry(new TryStmt(arena.Position, arena.Body, null, arrays.Count > 0 ? [new EraseStmt(arena.Position, arrays)] : []));
   }
 
   private string FormatSelector(CaseSelector c) {
@@ -1265,6 +1288,8 @@ public sealed class PowerBasic35Emitter {
       FloatLiteralExpr x => this.FormatFloatLiteral(x),
       StringLiteralExpr x => "\"" + x.Value.Replace("\"", "\"\"") + "\"",
       NamedConstantExpr x => "%" + x.Name,
+      NameExpr { Name: var errName } when this._errAlias is { } alias && errName.Equals("ERR", StringComparison.OrdinalIgnoreCase) => alias,
+      CallOrIndexExpr { Name: var errCall, Arguments.Count: 0 } when this._errAlias is { } alias2 && errCall.Equals("ERR", StringComparison.OrdinalIgnoreCase) => alias2,
       NameExpr x when this.CaptureCellOf(x) is { } cell => cell,
       NameExpr x => (this._nameRemap is { } m && m.TryGetValue(x.Name, out var rn) ? rn : Id(x.Name)) + Suffix(x.Suffix),   // remap a renamed overload's result; Id() maps synthesized locals
       // O25 pure-function folding: a foldable constant-argument call becomes its computed literal
