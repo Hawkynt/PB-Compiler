@@ -75,6 +75,10 @@ public sealed partial class Cpu8086 {
   private sealed class OpenFile {
     public MemoryFile File = new();
     public int Position;
+    /// <summary>The access code AL gave AH=3Dh: 0 read, 1 write, 2 read/write. Create opens read/write.</summary>
+    public int Access = 2;
+    public bool CanRead => this.Access != 1;
+    public bool CanWrite => this.Access != 0;
   }
 
   private readonly record struct EmsMapping(ushort Handle, ushort LogicalPage);
@@ -1238,14 +1242,19 @@ public sealed partial class Cpu8086 {
 
     public static X87Value Extended(Extended80 value) => new(value.ToDouble(), value);
 
+    public static X87Value NegativeZero => Extended(Extended80.NegativeZero);
+
+    public bool IsNegative => this.Integer is { } exact ? exact < 0 : this.AsExtended.IsNegative;
+
     public X87Value Abs() => this.Integer is { } exact
       ? Exact(Int128.Abs(exact))
       : this.ExtendedValue is { } extended
         ? Extended(Extended80.Abs(extended))
         : Floating(Math.Abs(this.Approximation));
 
+    // The integer form has no negative zero; the coprocessor's FCHS of +0 is -0.
     public X87Value Negate() => this.Integer is { } exact
-      ? Exact(-exact)
+      ? exact == 0 ? NegativeZero : Exact(-exact)
       : this.ExtendedValue is { } extended
         ? Extended(Extended80.Negate(extended))
         : Floating(-this.Approximation);
@@ -1387,6 +1396,7 @@ public sealed partial class Cpu8086 {
       case (0xD9, 0xEC): this.FPush(Math.Log10(2)); return;                   // FLDLG2
       case (0xD9, 0xED): this.FPush(Math.Log(2)); return;                     // FLDLN2
       case (0xD9, 0xFA):
+        this.RequireExtendedPrecision();
         this.SetSt(0, this._exactFloatingPoint
           ? X87Value.Extended(Extended80.SquareRoot(this.St(0).AsExtended, this.RoundingMode))
           : X87Value.Floating(Math.Sqrt(this.St(0).AsDouble)));
@@ -1499,6 +1509,7 @@ public sealed partial class Cpu8086 {
   }
 
   private X87Value Arithmetic(int op, X87Value a, X87Value b) {
+    this.RequireExtendedPrecision();
     if (a.Integer is { } ai && b.Integer is { } bi) {
       var exact = op switch {
         0 => ai + bi,
@@ -1512,7 +1523,7 @@ public sealed partial class Cpu8086 {
       // A signed QUAD result is within this range, and every such integer fits the x87's 64-bit
       // significand exactly. Wider intermediate integers fall back to the floating approximation.
       if (exact.HasValue && exact.Value >= long.MinValue && exact.Value <= long.MaxValue)
-        return X87Value.Exact(exact.Value);
+        return exact.Value == 0 && ZeroIsNegative(op, ai, bi) ? X87Value.NegativeZero : X87Value.Exact(exact.Value);
     }
 
     if (this._exactFloatingPoint)
@@ -1537,6 +1548,28 @@ public sealed partial class Cpu8086 {
       7 => bd / ad,
       _ => throw new Cpu8086Exception($"unimplemented x87 arithmetic {op}"),
     });
+  }
+
+  /// <summary>
+  /// The sign IEEE 754 gives an exactly zero result of two integer operands (neither of which can be
+  /// -0): a cancelling sum or difference is -0 only when rounding downward, and a product or quotient
+  /// carries the exclusive-or of the operand signs.
+  /// </summary>
+  private bool ZeroIsNegative(int op, Int128 a, Int128 b) => op switch {
+    0 or 4 or 5 => this.RoundingMode == FloatRounding.Down,
+    _ => (a < 0) != (b < 0),
+  };
+
+  /// <summary>
+  /// The precision-control field (bits 9-8). Exact mode rounds every result to the 64-bit extended
+  /// significand; the 24- and 53-bit settings round the significand once at that width while keeping
+  /// the extended exponent range, which this executor does not model. FINIT's 11 is what the runtime
+  /// uses, so anything else stops the run instead of producing quietly over-precise results.
+  /// </summary>
+  private void RequireExtendedPrecision() {
+    if (this._exactFloatingPoint && (this._controlWord & 0x0300) != 0x0300)
+      throw new Cpu8086Exception(
+        $"x87 precision control {(this._controlWord >> 8) & 3} (control word {this._controlWord:X4}h) is not modelled");
   }
 
   /// <summary>FISTP stores by the control word, which FINIT leaves at nearest-ties-to-even.</summary>
@@ -1575,13 +1608,14 @@ public sealed partial class Cpu8086 {
   private X87Value RoundToIntegral(X87Value value) {
     if (value.Integer is not null)
       return value;
+    // An integral zero keeps the operand's sign: FRNDINT of -0.3 (or of -0) is -0.
     if (this._exactFloatingPoint) {
       if (value.AsExtended.ToInt64(this.RoundingMode) is { } rounded)
-        return X87Value.Exact(rounded);
+        return rounded == 0 && value.IsNegative ? X87Value.NegativeZero : X87Value.Exact(rounded);
     } else {
       var rounded = this.RoundToInteger(value);
       if (rounded != Int128.MinValue)
-        return X87Value.Exact(rounded);
+        return rounded == 0 && value.IsNegative ? X87Value.NegativeZero : X87Value.Exact(rounded);
     }
     // At magnitudes outside Int64, extended precision's unit is at least one: a finite value is
     // already integral. Infinities and NaNs are unchanged by FRNDINT as well.
@@ -2266,7 +2300,15 @@ public sealed partial class Cpu8086 {
         // RANDOM PUT to record 3 before record 1 would have produced a file whose CONTENTS were right
         // for a compiler that seeked to the wrong place. A gap past the end reads back as zeroes, and
         // a write of zero bytes is DOS's own truncate-here, which is how SETEOF is spelled.
-        else if (this._files.TryGetValue(handle, out var open)) {
+        else if (!this._files.TryGetValue(handle, out var open)) {
+          this._cf = true;                                     // not an open handle: DOS error 6
+          this._r[_AX] = 6;
+          return;
+        } else if (!open.CanWrite) {
+          this._cf = true;                                     // opened for reading only: access denied
+          this._r[_AX] = 5;
+          return;
+        } else {
           var bytes = open.File.Bytes;
           while (bytes.Count < open.Position)
             bytes.Add(0);
@@ -2286,11 +2328,16 @@ public sealed partial class Cpu8086 {
         this._cf = false;
         return;
       }
-      case 0x3C or 0x5B: {                                     // create file - truncates an existing one
+      case 0x3C or 0x5B: {                                     // create file - 3Ch truncates an existing one
         var name = this.CString(Linear(this._ds, this._r[_DX]));
         if (name.Contains('\\') || name.Contains('/')) {         // no directories, so no path to create in
           this._cf = true;
           this._r[_AX] = 3;
+          return;
+        }
+        if (ah == 0x5B && this._byName.ContainsKey(name)) {   // create NEW refuses an existing name
+          this._cf = true;
+          this._r[_AX] = 0x50;                                 // file exists
           return;
         }
         if (!this._byName.TryGetValue(name, out var file))
@@ -2301,7 +2348,13 @@ public sealed partial class Cpu8086 {
         this._cf = false;
         return;
       }
-      case 0x3D: {                                             // open file
+      case 0x3D: {                                             // open file, AL = access code
+        var access = this.Reg8(_AX) & 7;
+        if (access > 2) {
+          this._cf = true;
+          this._r[_AX] = 0x0C;                                 // invalid access code
+          return;
+        }
         var name = this.CString(Linear(this._ds, this._r[_DX]));
         if (!this._byName.TryGetValue(name, out var file)) {
           this._cf = true;
@@ -2309,14 +2362,22 @@ public sealed partial class Cpu8086 {
           this._r[_AX] = (ushort)(name.Contains('\\') || name.Contains('/') ? 3 : 2);
           return;
         }
-        this._files[this._nextHandle] = new OpenFile { File = file };
+        this._files[this._nextHandle] = new OpenFile { File = file, Access = access };
         this._r[_AX] = (ushort)this._nextHandle++;
         this._cf = false;
         return;
       }
-      case 0x3E: this._files.Remove(this._r[_BX]); this._cf = false; return;
+      case 0x3E:                                               // close - a handle that is not open is error 6
+        if (this._files.Remove(this._r[_BX]) || this._r[_BX] <= 4) {
+          this._cf = false;
+        } else {
+          this._cf = true;
+          this._r[_AX] = 6;
+        }
+        return;
       case 0x3F: {                                             // read
         if (!this._files.TryGetValue(this._r[_BX], out var open)) { this._cf = true; this._r[_AX] = 6; return; }
+        if (!open.CanRead) { this._cf = true; this._r[_AX] = 5; return; }
         var at = Linear(this._ds, this._r[_DX]);
         var wanted = Math.Max(0, Math.Min(this._r[_CX], open.File.Bytes.Count - open.Position));
         for (var i = 0; i < wanted; ++i)
@@ -2328,8 +2389,10 @@ public sealed partial class Cpu8086 {
       }
       case 0x42: {                                             // seek
         if (!this._files.TryGetValue(this._r[_BX], out var open)) { this._cf = true; this._r[_AX] = 6; return; }
+        var origin = this.Reg8(_AX);
+        if (origin > 2) { this._cf = true; this._r[_AX] = 1; return; }   // invalid function
         var offset = (this._r[_CX] << 16) | this._r[_DX];
-        open.Position = this.Reg8(_AX) switch {
+        open.Position = origin switch {
           0 => offset,
           1 => open.Position + offset,
           _ => open.File.Bytes.Count + offset,
@@ -2344,13 +2407,17 @@ public sealed partial class Cpu8086 {
       case 0x56: {
         var from = this.CString(Linear(this._ds, this._r[_DX]));
         var to = this.CString(Linear(this._es, this._r[_DI]));
-        if (!this._byName.Remove(from, out var file) || this._byName.ContainsKey(to)) {
-          if (file is not null)
-            this._byName[from] = file;
+        if (!this._byName.TryGetValue(from, out var file)) {
           this._cf = true;
-          this._r[_AX] = 2;
+          this._r[_AX] = 2;                                    // file not found
           return;
         }
+        if (this._byName.ContainsKey(to)) {
+          this._cf = true;
+          this._r[_AX] = 5;                                    // the new name is taken: access denied
+          return;
+        }
+        this._byName.Remove(from);
         file.Name = to;
         this._byName[to] = file;
         this._cf = false;

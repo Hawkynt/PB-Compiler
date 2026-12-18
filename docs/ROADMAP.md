@@ -601,7 +601,8 @@ on the physical result pair.
 module ownership moves **127 → 129 of 142**, and allocation declines remain zero. The differential
 moves to **260 participating, 251 agreeing, 9 emulator-limited, and 0 disagreeing**. `DIFF58` agrees
 in both modes; both `DIFF08` executions stop only because the test executor does not yet implement DOS
-device-information call `AX=4400h`.
+device-information call `AX=4400h`. (The executor has since gained that call and the other DOS file services; see
+the differential-execution section below.)
 
 ### Segmented raw-memory comparison - DS globals and SS locals
 
@@ -1133,8 +1134,28 @@ The rule that makes it worth trusting is that it **fails loudly**: an unimplemen
 unhandled DOS call or a runaway program throws, and the test is skipped rather than passed. Its x87
 model keeps integral values exact through `FILD`, integral arithmetic, comparison and `FISTP`; this is
 required because the real extended format has a 64-bit significand and represents every signed QUAD.
-Non-integral values still use a host `double`, so the executor does not claim fidelity for differences
-that depend on the extra eleven fraction bits of a real 8087 temporary.
+
+**Non-integral fidelity (#613).** The corpus differential runs the executor in its exact mode. Every
+non-integral x87 value is then an `Extended80`: `FLD`/`FST` of SINGLE, DOUBLE and EXT, add, subtract,
+multiply, divide, square root, comparison, `FRNDINT` and the integer stores round as the control
+word's rounding field says, and SINGLE/DOUBLE stores narrow from the full 64-bit significand, so a
+difference that lives in the eleven extra fraction bits of an 8087 temporary is a difference the
+comparison sees. Signed zeros are kept, including the integer shortcut's cases (`FCHS` of +0, a zero
+product with a negative operand, `x - x` rounded downward, `FRNDINT` of a small negative value).
+Transcendentals (`FSIN` … `FPATAN`, `F2XM1`, `FYL2X`, `FSCALE`, `FPREM`, the constant loads) run the
+production software-x87 engine, so they are deterministic and keep every operand bit, but they are not
+a model of a particular Intel microcode revision. MBF values are bytes the runtime converts through
+these same instructions, so they inherit the same exactness. The 24- and 53-bit precision-control
+settings are not modelled: arithmetic under either one stops the run rather than rounding at the wrong
+width.
+
+**DOS file services.** Create (3Ch), create-new (5Bh), open (3Dh, with its read/write/read-write
+access code), close, read, write, seek, delete, rename, find-first/next, IOCTL device information,
+directories and free space run against an in-memory disk, and the error codes are MS-DOS's: 2 file
+not found, 3 path not found, 5 access denied (writing a read-only handle, reading a write-only one,
+renaming onto an existing name), 6 invalid handle (closing, reading or writing one that is not open),
+0Ch invalid access code, 1 invalid seek origin, 50h create-new onto an existing file.
+`Cpu8086DosFileTests` and `Cpu8086X87SignedZeroTests` pin both halves.
 
 What it already proves, on programs it can run end to end: routed and directly-emitted code agree on
 integer arithmetic, a constant divide, control flow through a loop and a merge, a value spilled across
@@ -1142,9 +1163,9 @@ a call, a SHARED global written by one path and read by the other, and a whole m
 end owns.
 
 `BackendCorpusDifferentialTests` runs the same comparison over the **whole battery**, optimized and
-unoptimized. The current run has 266 compilations in which the back end participates: 256 run both
-ways and agree, 10 cannot be compared because the 8086 executor lacks one required instruction or DOS
-service, and 0 disagree. No participating compilation throws. The outcomes stay separate deliberately: "not
+unoptimized. The current run has 588 programs in which the back end participates: all 588 run both ways
+and agree, 0 cannot be compared, and 0 disagree; `DIFF08` and every other file-writing program is
+among the agreeing ones. No participating compilation throws. The outcomes stay separate deliberately: "not
 compared" is never counted as agreement, because collapsing them is how a coverage number starts
 lying. Any disagreement fails the build.
 
