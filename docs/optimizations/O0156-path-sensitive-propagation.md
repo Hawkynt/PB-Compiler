@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded path queries, consensus folding and guard versioning; execution/oracle validation pending |
+| **Status** | 🟡 Partial — bounded path queries, consensus folding and guard versioning; `PATHPROP` has no off/on oracle lanes outside pb36 |
 | **Source** | `Ir/Analysis/IrRangeAnalysis.cs`, `Ir/Passes/BasicBlockVersioning.cs`, `Ir/Passes/RangeCheckElim.cs` |
 | **Tests** | `PathSensitivePropagationTests`, `BackendDialectDifferentialTests`, `tests/diff/**/PATHPROP.BAS` |
 | **Stage** | SSA mid-end |
@@ -49,8 +49,8 @@ An exhausted context or expression budget abandons the proof.
 The native-dialect execution fixture compares optimizer modes, and the
 PATHPROP programs exercise both branch outcomes and a correlated arithmetic
 check in the staged vintage oracle batteries. PB36 uses the PB35 oracle;
-no separate PB32 oracle is staged. Full oracle comparison still requires the
-repository's full validation tier.
+no separate PB32 oracle is staged. PATHPROP agrees with every configured oracle,
+but without a `modes:` sidecar only the pb36 lane runs it optimized.
 
 ## Specification
 
