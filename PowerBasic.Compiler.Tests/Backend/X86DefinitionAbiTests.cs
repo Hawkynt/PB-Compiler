@@ -238,6 +238,21 @@ public sealed class X86DefinitionAbiTests {
     });
   }
 
+  // Given a pb36 delegate call (environment offset, segment, then a LONG argument), Then the
+  // environment pair travels in BX and CX, where a capturing lambda's prologue reads it, and only
+  // the real argument is pushed. Planning nothing for it pushed the pair and left BX:CX stale.
+  [Test]
+  public void Plan_GivenClosureCall_ThenTheEnvironmentPairTakesBxAndCx() {
+    var plan = X86CallAbi.PlanRegisterArguments(IrCallConvention.BasicClosure,
+      [X86ArgumentClass.Word, X86ArgumentClass.Word, X86ArgumentClass.Long]);
+    Assert.Multiple(() => {
+      Assert.That(plan.UnsupportedRegisterArgumentIndex, Is.Null);
+      Assert.That(plan.RegisterArguments.Select(argument => argument.WordRegisters),
+        Is.EqualTo(new[] { new[] { Reg.BX }, new[] { Reg.CX } }));
+      Assert.That(plan.StackArguments(3), Is.EqualTo(new[] { 2 }));
+    });
+  }
+
   [Test]
   public void Classify_GivenFarHeapPointer_ThenItIsAFarPointer()
     => Assert.That(X86CallAbi.Classify(IrType.FarPtr), Is.EqualTo(X86ArgumentClass.FarPointer));
