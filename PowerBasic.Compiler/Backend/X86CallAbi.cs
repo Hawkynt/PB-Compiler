@@ -148,8 +148,8 @@ public sealed record X86CallAbi(
 
   /// <summary>
   /// Selects the register arguments of <paramref name="convention"/> for arguments of the given classes.
-  /// A stack convention places nothing. An argument whose class the convention has no modelled rule
-  /// for is reported in <see cref="X86RegisterArgumentLayout.UnsupportedRegisterArgumentIndex"/>.
+  /// A stack convention places nothing; a pb36 closure call places its leading environment pair in
+  /// BX and CX. An argument whose class the convention has no modelled rule for is reported in <see cref="X86RegisterArgumentLayout.UnsupportedRegisterArgumentIndex"/>.
   /// </summary>
   public static X86RegisterArgumentLayout PlanRegisterArguments(IrCallConvention convention,
       IReadOnlyList<X86ArgumentClass> classes) {
@@ -159,8 +159,21 @@ public sealed record X86CallAbi(
       IrCallConvention.WatcallFpc => PlanWatcomArguments(classes, registerFloats: true),
       IrCallConvention.Fastcall => PlanWordFastcallArguments(classes),
       IrCallConvention.MsFastcall or IrCallConvention.BcFastcall => PlanVendorFastcallArguments(convention, classes),
+      IrCallConvention.BasicClosure => PlanClosureEnvironmentArguments(classes),
       _ => new([], 0),
     };
+  }
+
+  /// <summary>
+  /// A pb36 delegate call: the first two arguments are the environment's offset and segment, which
+  /// travel in BX and CX by position, where a capturing lambda's prologue reads them; the rest are
+  /// ordinary BASIC stack arguments. Each register argument must be one word, which the callers check
+  /// against <see cref="WordsOf"/>.
+  /// </summary>
+  private static X86RegisterArgumentLayout PlanClosureEnvironmentArguments(IReadOnlyList<X86ArgumentClass> classes) {
+    var count = Math.Min(_CLOSURE_ENV_REGISTERS.Count, classes.Count);
+    return new([.. Enumerable.Range(0, count)
+      .Select(index => new X86RegisterArgumentPlacement(index, new[] { _CLOSURE_ENV_REGISTERS[index] }))], count);
   }
 
   /// <summary>
