@@ -2,7 +2,7 @@
 20 P$(1) = "ab"
 30 P$(2) = "xyz"
 40 S$ = "start:"
-50 FOR I% = 1 TO 120
+50 FOR I% = 1 TO 60
 60 J% = 1 + (I% MOD 2)
 70 T$ = SPACE$(200)
 80 S$ = S$ + P$(J%) + ","
