@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 277 | 57 | 76 | 410 |
+| O — optimization passes | 378 | 31 | 1 | 410 |
 | P — lean output | 7 | 0 | 0 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **291** | **57** | **76** | **424** |
+| **all** | **392** | **31** | **1** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -77,9 +77,9 @@ Conventions used on every page:
 | ✅ | [O0007](O0007-loop-unrolling.md) | Loop unrolling |
 | ✅ | [O0008](O0008-peephole-zero-idiom.md) | Peephole / zero-idiom |
 | ✅ | [O0009](O0009-string-temp-economy.md) | String-temp economy |
-| 🟡 | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
+| ✅ | [O0010](O0010-redundant-statement-elimination.md) | Redundant-statement / `DEF SEG` coalescing |
 | ✅ | [O0011](O0011-literal-overlap-pooling.md) | Literal overlap pooling |
-| 🟡 | [O0012](O0012-float-demotion.md) | Float demotion |
+| ✅ | [O0012](O0012-float-demotion.md) | Float demotion |
 | ✅ | [O0013](O0013-promotion-lowering.md) | Promotion lowering |
 | ✅ | [O0014](O0014-tail-call-optimization.md) | Tail-call optimization |
 | ✅ | [O0015](O0015-udt-zero-cost.md) | UDT zero-cost copy/compare |
@@ -87,7 +87,7 @@ Conventions used on every page:
 | ✅ | [O0017](O0017-sccp.md) | SCCP / branch folding |
 | ✅ | [O0018](O0018-interprocedural-constant-propagation.md) | Interprocedural constant propagation |
 | ✅ | [O0019](O0019-zero-elision.md) | Definite-assignment zero elision |
-| 🟡 | [O0020](O0020-idiom-replacement.md) | Algorithmic idiom replacement |
+| ✅ | [O0020](O0020-idiom-replacement.md) | Algorithmic idiom replacement |
 | ✅ | [O0021](O0021-register-parameters.md) | Register parameters |
 | ✅ | [O0022](O0022-dead-procedure-elimination.md) | Dead procedure elimination |
 | ✅ | [O0023](O0023-dead-global-elimination.md) | Dead global / data tree-shaking |
@@ -104,7 +104,7 @@ Conventions used on every page:
 | ✅ | [O0034](O0034-redundant-load-elimination.md) | Redundant-load elimination |
 | ✅ | [O0035](O0035-jump-relaxation.md) | Jump relaxation & threading |
 | ✅ | [O0036](O0036-constant-subscript-folding.md) | Constant subscript folding |
-| ⬜ | [O0037](O0037-fixed-point-for-counters.md) | Fixed-point FOR counters |
+| ✅ | [O0037](O0037-fixed-point-for-counters.md) | Fixed-point FOR counters |
 | ✅ | [O0038](O0038-instruction-scheduling.md) | Instruction scheduling |
 | ✅ | [O0039](O0039-inline-asm-scheduling.md) | Inline-asm scheduling |
 | ✅ | [O0040](O0040-identical-code-folding.md) | Identical-code folding |
@@ -128,7 +128,7 @@ Conventions used on every page:
 | ✅ | [O0058](O0058-386-register-allocation.md) | 386/486 register allocation |
 | 🟡 | [O0059](O0059-scalar-replacement.md) | Scalar replacement of aggregates |
 | ✅ | [O0060](O0060-memory-ssa.md) | Memory SSA / alias analysis |
-| 🟡 | [O0061](O0061-reassociation.md) | Reassociation |
+| ✅ | [O0061](O0061-reassociation.md) | Reassociation |
 | 🟡 | [O0062](O0062-loop-restructuring.md) | Loop rotation, IV simplification, fusion |
 | ✅ | [O0063](O0063-duff-unrolling.md) | Duff's-device unrolling |
 | ✅ | [O0064](O0064-lea-fusion.md) | `LEA` multiply-add fusion |
@@ -140,14 +140,14 @@ Conventions used on every page:
 | ✅ | [O0070](O0070-leaf-frame-elision.md) | Leaf-frame elision |
 | ✅ | [O0071](O0071-segment-register-allocation.md) | Segment-register allocation |
 | ✅ | [O0072](O0072-register-reassignment.md) | Register reassignment |
-| ⬜ | [O0073](O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog |
-| ⬜ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
-| ⬜ | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
+| 🟡 | [O0073](O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog |
+| ✅ | [O0074](O0074-wider-vectorization.md) | Wider auto-vectorization |
+| 🟡 | [O0075](O0075-silent-fixed-point.md) | Silent fixed-point arithmetic |
 | ✅ | [O0076](O0076-algebraic-identities.md) | Algebraic identities & annihilators |
 | ✅ | [O0077](O0077-negation-idioms.md) | Negation idioms |
 | ✅ | [O0078](O0078-multiply-decomposition.md) | General multiply decomposition |
 | ✅ | [O0079](O0079-shared-divide.md) | Shared divide (quotient + remainder) |
-| 🟡 | [O0080](O0080-division-special-cases.md) | Division special cases |
+| ✅ | [O0080](O0080-division-special-cases.md) | Division special cases |
 | ✅ | [O0081](O0081-flag-reuse.md) | Flag reuse / `TEST` for zero compare |
 | ✅ | [O0082](O0082-memory-operand-folding.md) | Memory operand folding |
 | ✅ | [O0083](O0083-store-to-load-forwarding.md) | Store-to-load forwarding |
@@ -156,7 +156,7 @@ Conventions used on every page:
 | ✅ | [O0086](O0086-spill-slot-reuse.md) | Spill-slot reuse |
 | ✅ | [O0087](O0087-rematerialization.md) | Rematerialization |
 | ✅ | [O0088](O0088-boolean-materialization-sbb.md) | Branchless truth values |
-| 🟡 | [O0089](O0089-extension-elimination.md) | Extension elimination |
+| ✅ | [O0089](O0089-extension-elimination.md) | Extension elimination |
 | ✅ | [O0090](O0090-demanded-bits.md) | Demanded bits |
 | ✅ | [O0091](O0091-partial-register-hazards.md) | Partial-register hazards |
 | ✅ | [O0092](O0092-encoding-selection.md) | Encoding selection |
@@ -169,35 +169,35 @@ Conventions used on every page:
 | ✅ | [O0099](O0099-bit-test-dispatch.md) | Bit-test dispatch |
 | ✅ | [O0100](O0100-perfect-hash-dispatch.md) | Perfect-hash dispatch |
 | ✅ | [O0101](O0101-jump-table-compression.md) | Jump-table sharing & compression |
-| 🟡 | [O0102](O0102-return-value-forwarding.md) | Return-value forwarding |
+| ✅ | [O0102](O0102-return-value-forwarding.md) | Return-value forwarding |
 | ✅ | [O0103](O0103-shared-epilogue.md) | Shared epilogue |
 | ✅ | [O0104](O0104-block-placement.md) | Block placement |
 | ✅ | [O0105](O0105-hot-cold-splitting.md) | Hot/cold splitting |
-| ⬜ | [O0106](O0106-trace-formation.md) | Trace formation |
-| 🟡 | [O0107](O0107-branch-folding-through-phi.md) | Branch folding through phi |
+| ✅ | [O0106](O0106-trace-formation.md) | Trace formation |
+| ✅ | [O0107](O0107-branch-folding-through-phi.md) | Branch folding through phi |
 | ✅ | [O0108](O0108-branchless-select.md) | Branchless select / min / max / abs |
 | ✅ | [O0109](O0109-macro-fusion-placement.md) | Macro-fusion placement |
-| ⬜ | [O0110](O0110-general-induction-variables.md) | General induction variables |
-| 🟡 | [O0111](O0111-redundant-induction-variables.md) | Redundant IV elimination |
+| 🟡 | [O0110](O0110-general-induction-variables.md) | General induction variables |
+| ✅ | [O0111](O0111-redundant-induction-variables.md) | Redundant IV elimination |
 | ✅ | [O0112](O0112-countdown-loop.md) | Countdown loops |
 | ✅ | [O0113](O0113-loop-bounds-hoisted.md) | Loop bounds in registers |
 | ✅ | [O0114](O0114-loop-unswitching.md) | Loop unswitching |
-| ⬜ | [O0115](O0115-loop-peeling.md) | Loop peeling |
+| ✅ | [O0115](O0115-loop-peeling.md) | Loop peeling |
 | ✅ | [O0116](O0116-loop-guard-hoisting.md) | Loop guard hoisting |
-| ⬜ | [O0117](O0117-bounds-check-merging.md) | Bounds-check merging & hoisting |
-| ⬜ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
-| ⬜ | [O0119](O0119-reduction-recognition.md) | Reduction recognition |
-| ⬜ | [O0120](O0120-multiple-accumulators.md) | Multiple accumulators |
-| ⬜ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
+| ✅ | [O0117](O0117-bounds-check-merging.md) | Bounds-check merging & hoisting |
+| ✅ | [O0118](O0118-loop-dead-store-elimination.md) | Loop dead stores |
+| ✅ | [O0119](O0119-reduction-recognition.md) | Reduction recognition |
+| ✅ | [O0120](O0120-multiple-accumulators.md) | Multiple accumulators |
+| ✅ | [O0121](O0121-reduction-tree-balancing.md) | Reduction tree balancing |
 | 🟡 | [O0122](O0122-loop-interchange.md) | Loop interchange |
-| ⬜ | [O0123](O0123-loop-distribution.md) | Loop distribution / fission |
-| ⬜ | [O0124](O0124-loop-tiling.md) | Loop tiling |
-| ⬜ | [O0125](O0125-loop-skewing.md) | Loop skewing |
-| ⬜ | [O0126](O0126-unroll-and-jam.md) | Unroll and jam |
-| ⬜ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
-| ⬜ | [O0128](O0128-software-pipelining.md) | Software pipelining |
-| 🟡 | [O0129](O0129-unroll-factor-cost-model.md) | Unroll factor by cost model |
-| 🟡 | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
+| ✅ | [O0123](O0123-loop-distribution.md) | Loop distribution / fission |
+| ✅ | [O0124](O0124-loop-tiling.md) | Loop tiling |
+| 🟡 | [O0125](O0125-loop-skewing.md) | Loop skewing |
+| ✅ | [O0126](O0126-unroll-and-jam.md) | Unroll and jam |
+| ✅ | [O0127](O0127-loop-interleaving.md) | Loop interleaving |
+| 🟡 | [O0128](O0128-software-pipelining.md) | Software pipelining |
+| ✅ | [O0129](O0129-unroll-factor-cost-model.md) | Unroll factor by cost model |
+| ✅ | [O0130](O0130-trip-count-versioning.md) | Trip-count versioning |
 | 🟡 | [O0131](O0131-exact-trip-count.md) | Exact trip count |
 | ✅ | [O0132](O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation |
 | ✅ | [O0133](O0133-loop-prefix-evaluation.md) | Loop prefix evaluation |
@@ -206,7 +206,7 @@ Conventions used on every page:
 | ✅ | [O0136](O0136-adjacent-access-merging.md) | Adjacent access merging |
 | ✅ | [O0137](O0137-load-widening.md) | Load widening across iterations |
 | ✅ | [O0138](O0138-overlapping-load-combining.md) | Overlapping loads combined |
-| ⬜ | [O0139](O0139-alignment-versioning.md) | Alignment peeling & versioning |
+| ✅ | [O0139](O0139-alignment-versioning.md) | Alignment peeling & versioning |
 | ✅ | [O0140](O0140-load-store-motion.md) | Load hoisting & store sinking |
 | ✅ | [O0141](O0141-access-clustering.md) | Access clustering |
 | ✅ | [O0142](O0142-non-temporal-stores.md) | Non-temporal stores |
@@ -215,33 +215,33 @@ Conventions used on every page:
 | ✅ | [O0145](O0145-vector-reduction.md) | Vector reduction |
 | ✅ | [O0146](O0146-vector-tail.md) | Vector tails |
 | ✅ | [O0147](O0147-vector-width-cost-model.md) | Vector width by cost model |
-| ⬜ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |
+| ✅ | [O0148](O0148-packed-width-selection.md) | Packed vs widening lanes |
 | 🟡 | [O0149](O0149-saturating-pack.md) | Saturating pack recognition |
-| ⬜ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
+| ✅ | [O0150](O0150-vector-compare-select.md) | Vector compare & select |
 | 🟡 | [O0151](O0151-gather-scatter.md) | Gather / scatter |
 | 🟡 | [O0152](O0152-vector-alias-versioning.md) | Runtime dependence checks |
 | ✅ | [O0153](O0153-swar-arithmetic.md) | SWAR packed arithmetic |
-| ⬜ | [O0154](O0154-swar-search.md) | SWAR search idioms |
+| ✅ | [O0154](O0154-swar-search.md) | SWAR search idioms |
 | ✅ | [O0155](O0155-bit-plane-transformation.md) | Bit planes / bit slicing |
-| ⬜ | [O0156](O0156-path-sensitive-propagation.md) | Path-sensitive propagation |
-| ⬜ | [O0157](O0157-relational-range-propagation.md) | Relational ranges |
-| ⬜ | [O0158](O0158-interprocedural-range-propagation.md) | Interprocedural ranges |
+| 🟡 | [O0156](O0156-path-sensitive-propagation.md) | Path-sensitive propagation |
+| ✅ | [O0157](O0157-relational-range-propagation.md) | Relational ranges |
+| ✅ | [O0158](O0158-interprocedural-range-propagation.md) | Interprocedural ranges |
 | ✅ | [O0159](O0159-return-value-propagation.md) | Return-value propagation |
 | ✅ | [O0160](O0160-call-site-cloning.md) | Call-site cloning |
-| 🟡 | [O0161](O0161-function-summaries.md) | Function summaries |
+| ✅ | [O0161](O0161-function-summaries.md) | Function summaries |
 | ✅ | [O0162](O0162-interprocedural-dead-store.md) | Interprocedural dead stores |
 | 🟡 | [O0163](O0163-dead-field-elimination.md) | Dead field elimination |
 | ✅ | [O0164](O0164-partial-evaluation.md) | Partial evaluation |
 | ✅ | [O0165](O0165-readonly-global-propagation.md) | Read-only global propagation |
 | ✅ | [O0166](O0166-dead-call-result-elimination.md) | Dead call results |
 | ✅ | [O0167](O0167-tail-call-fact-propagation.md) | Tail-call fact propagation |
-| ⬜ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
+| ✅ | [O0168](O0168-recursive-argument-evolution.md) | Recursive argument evolution |
 | ✅ | [O0169](O0169-returned-condition-propagation.md) | Returned conditions |
 | ✅ | [O0170](O0170-leaf-register-save-elision.md) | Leaf save/restore elision |
 | 🟡 | [O0171](O0171-alias-analysis.md) | Alias analysis |
-| 🟡 | [O0172](O0172-loop-dependence-analysis.md) | Loop dependence analysis |
+| ✅ | [O0172](O0172-loop-dependence-analysis.md) | Loop dependence analysis |
 | ✅ | [O0173](O0173-speculative-load-hoisting.md) | Speculative load hoisting |
-| 🟡 | [O0174](O0174-target-cost-models.md) | Per-target cost models |
+| ✅ | [O0174](O0174-target-cost-models.md) | Per-target cost models |
 | ✅ | [O0175](O0175-critical-path-scheduling.md) | Latency & port scheduling |
 | ✅ | [O0176](O0176-register-pressure-scheduling.md) | Pressure-aware scheduling |
 | ✅ | [O0177](O0177-cycle-estimate-battery.md) | Cycle-estimate assertions (tests) |
@@ -283,19 +283,19 @@ Conventions used on every page:
 | ✅ | [O0208](O0208-inplace-literal-append.md) | In-place literal append |
 | ✅ | [O0209](O0209-inplace-variable-append.md) | In-place variable append |
 | ✅ | [O0210](O0210-concat-chain-temp-reuse.md) | Concat-chain dead-temp reuse |
-| 🟡 | [O0211](O0211-console-setter-elimination.md) | Redundant console-setter elimination |
+| ✅ | [O0211](O0211-console-setter-elimination.md) | Redundant console-setter elimination |
 | ✅ | [O0212](O0212-promotion-lowering-32.md) | 32-bit promotion lowering |
 | ✅ | [O0213](O0213-cross-procedure-tail-call.md) | Cross-procedure tail call |
 | ✅ | [O0214](O0214-udt-compare-widening.md) | Whole-UDT compare widening |
 | ✅ | [O0215](O0215-udt-self-copy-elision.md) | UDT self-copy elision |
 | ✅ | [O0216](O0216-udt-self-compare-fold.md) | UDT self-compare folding |
 | ✅ | [O0217](O0217-bounds-check-elimination.md) | Bounds-check elimination by range |
-| 🟡 | [O0218](O0218-range-comparison-folding.md) | Range-invariant comparison folding |
+| ✅ | [O0218](O0218-range-comparison-folding.md) | Range-invariant comparison folding |
 | ✅ | [O0219](O0219-overflow-check-elimination.md) | Overflow-check elimination |
 | ✅ | [O0220](O0220-divide-guard-elimination.md) | Divide-by-zero guard elimination |
 | ✅ | [O0221](O0221-operation-narrowing.md) | 32-bit operation narrowing |
-| 🟡 | [O0222](O0222-identity-operation-removal.md) | Fact-proven identity removal |
-| 🟡 | [O0223](O0223-constant-result-folding.md) | Fact-proven constant result |
+| ✅ | [O0222](O0222-identity-operation-removal.md) | Fact-proven identity removal |
+| ✅ | [O0223](O0223-constant-result-folding.md) | Fact-proven constant result |
 | ✅ | [O0224](O0224-bounded-multiply-off-fpu.md) | Bounded multiply stays off the FPU |
 | ✅ | [O0225](O0225-ssa-construction.md) | SSA construction (CFG, dominators, phi placement) |
 | ✅ | [O0226](O0226-proven-constant-reads.md) | Cross-block proven-constant reads |
@@ -314,35 +314,35 @@ Conventions used on every page:
 | ✅ | [O0239](O0239-stosd-array-zero.md) | `REP STOSD` array zero-fill |
 | ✅ | [O0240](O0240-stosd-loop-fill.md) | `REP STOSD` constant loop fill |
 | ✅ | [O0241](O0241-dword-string-copy.md) | DWORD-wide string copy |
-| 🟡 | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |
+| ✅ | [O0242](O0242-movsd-block-copy.md) | DWORD block copy for TYPE and `LSET` |
 
 ### O — planned sub-passes (dissected from the entries above)
 
 | | # | Optimization |
 |---|---|---|
 | ✅ | [O0243](O0243-byte-register-packing.md) | 8-bit sub-register packing |
-| ⬜ | [O0244](O0244-microop-selection.md) | Micro-op count selection |
-| ⬜ | [O0245](O0245-decode-width-scheduling.md) | Decode-width-aware scheduling |
-| ⬜ | [O0246](O0246-move-elimination-aware.md) | Move-elimination-aware allocation |
+| ✅ | [O0244](O0244-microop-selection.md) | Micro-op count selection |
+| ✅ | [O0245](O0245-decode-width-scheduling.md) | Decode-width-aware scheduling |
+| ✅ | [O0246](O0246-move-elimination-aware.md) | Move-elimination-aware allocation |
 | ✅ | [O0247](O0247-jump-table-entry-compression.md) | Jump-table entry compression |
 | 🟡 | [O0248](O0248-branchless-minmax.md) | Branchless min/max |
 | ✅ | [O0249](O0249-branchless-abs.md) | Branchless absolute value |
 | ✅ | [O0250](O0250-adjacent-store-merging.md) | Adjacent store merging |
 | ✅ | [O0251](O0251-misaligned-versioning.md) | Misaligned access versioning |
-| ⬜ | [O0252](O0252-safe-overread-versioning.md) | Safe over-read versioning |
+| ✅ | [O0252](O0252-safe-overread-versioning.md) | Safe over-read versioning |
 | ✅ | [O0253](O0253-store-sinking.md) | Store sinking |
-| ⬜ | [O0254](O0254-masked-vector-tail.md) | Masked vector tail |
-| ⬜ | [O0255](O0255-overlapping-vector-tail.md) | Overlapping final vector |
+| ✅ | [O0254](O0254-masked-vector-tail.md) | Masked vector tail |
+| ✅ | [O0255](O0255-overlapping-vector-tail.md) | Overlapping final vector |
 | ✅ | [O0256](O0256-vector-blend-select.md) | Vector select / blend |
 | 🟡 | [O0257](O0257-vector-minmax.md) | Packed min/max |
 | 🟡 | [O0258](O0258-vector-abs.md) | Packed absolute value |
 | ✅ | [O0259](O0259-scatter-stores.md) | Scatter stores |
 | ✅ | [O0260](O0260-escape-analysis.md) | Escape analysis |
 | ✅ | [O0261](O0261-termination-analysis.md) | Termination analysis |
-| ⬜ | [O0262](O0262-type-based-alias.md) | Type-based alias analysis |
+| ✅ | [O0262](O0262-type-based-alias.md) | Type-based alias analysis |
 | ✅ | [O0263](O0263-allocation-site-alias.md) | Allocation-site alias analysis |
 | ✅ | [O0264](O0264-live-range-splitting.md) | Live-range splitting around calls |
-| ⬜ | [O0265](O0265-vector-lane-coalescing.md) | Vector lane register coalescing |
+| ✅ | [O0265](O0265-vector-lane-coalescing.md) | Vector lane register coalescing |
 | ✅ | [O0266](O0266-zero-length-intrinsic-folding.md) | Zero-length string intrinsic folding |
 | ✅ | [O0267](O0267-modulo-scheduling.md) | Modulo scheduling |
 
@@ -385,20 +385,20 @@ Conventions used on every page:
 | 🟡 | [O0290](O0290-loop-temporary-reuse.md) | Temporary reuse across loop iterations |
 | ✅ | [O0291](O0291-handle-ownership-elision.md) | Handle ownership elision |
 | ✅ | [O0292](O0292-ownership-batching.md) | Ownership operation batching |
-| 🟡 | [O0293](O0293-copy-on-write-elision.md) | Copy-on-write elision |
+| ✅ | [O0293](O0293-copy-on-write-elision.md) | Copy-on-write elision |
 
 ### O — strings
 
 | | # | Optimization |
 |---|---|---|
-| 🟡 | [O0294](O0294-string-builder-recognition.md) | String-builder recognition |
+| ✅ | [O0294](O0294-string-builder-recognition.md) | String-builder recognition |
 | ✅ | [O0295](O0295-string-result-buffer-forwarding.md) | String result-buffer forwarding |
 | ✅ | [O0296](O0296-string-move-instead-of-copy.md) | String move instead of copy |
 | ✅ | [O0297](O0297-substring-view.md) | Substring as a view |
-| 🟡 | [O0298](O0298-string-compare-length-guard.md) | String comparison length guard |
+| ✅ | [O0298](O0298-string-compare-length-guard.md) | String comparison length guard |
 | ✅ | [O0299](O0299-interned-literal-identity.md) | Interned literal identity comparison |
 | ✅ | [O0300](O0300-ascii-string-specialization.md) | ASCII string specialization |
-| 🟡 | [O0301](O0301-encoding-conversion-elimination.md) | Encoding-conversion elimination |
+| ✅ | [O0301](O0301-encoding-conversion-elimination.md) | Encoding-conversion elimination |
 | ✅ | [O0302](O0302-search-algorithm-selection.md) | Search algorithm selection by pattern |
 | ✅ | [O0303](O0303-formatted-print-specialization.md) | Formatted-print specialization |
 
@@ -407,11 +407,11 @@ Conventions used on every page:
 | | # | Optimization |
 |---|---|---|
 | ✅ | [O0304](O0304-guarded-specialization.md) | Guarded specialization |
-| 🟡 | [O0305](O0305-basic-block-versioning.md) | Basic-block versioning |
+| ✅ | [O0305](O0305-basic-block-versioning.md) | Basic-block versioning |
 | 🟡 | [O0306](O0306-loop-versioning.md) | Loop versioning |
 | ✅ | [O0307](O0307-speculative-devirtualization.md) | Speculative devirtualization |
 | ✅ | [O0308](O0308-speculative-overflow-elimination.md) | Speculative overflow elimination |
-| 🟡 | [O0309](O0309-speculative-narrowing.md) | Speculative integer narrowing |
+| ✅ | [O0309](O0309-speculative-narrowing.md) | Speculative integer narrowing |
 | ✅ | [O0310](O0310-side-exit-deoptimization.md) | Side exits and deoptimization |
 
 ### O — automatic parallelization (hosted back ends only)
@@ -420,11 +420,11 @@ Conventions used on every page:
 |---|---|---|
 | ✅ | [O0311](O0311-parallel-loop-versioning.md) | Parallel loop versioning |
 | ✅ | [O0312](O0312-parallel-reduction.md) | Parallel reduction |
-| 🟡 | [O0313](O0313-parallel-prefix-scan.md) | Parallel prefix scan |
+| ✅ | [O0313](O0313-parallel-prefix-scan.md) | Parallel prefix scan |
 | ✅ | [O0314](O0314-task-graph-extraction.md) | Task-graph extraction |
 | ✅ | [O0315](O0315-pipeline-parallelization.md) | Pipeline parallelization |
 | ✅ | [O0316](O0316-parallel-loop-collapse.md) | Parallel loop collapse |
-| ⬜ | [O0317](O0317-false-sharing-avoidance.md) | False-sharing avoidance |
+| ✅ | [O0317](O0317-false-sharing-avoidance.md) | False-sharing avoidance |
 | ✅ | [O0318](O0318-numa-partitioning.md) | NUMA-aware partitioning |
 | ⬜ | [O0319](O0319-gpu-offload.md) | Automatic GPU offload |
 
@@ -436,7 +436,7 @@ Conventions used on every page:
 | ✅ | [O0321](O0321-field-reordering.md) | Field reordering |
 | ✅ | [O0322](O0322-hot-cold-field-splitting.md) | Hot/cold field splitting |
 | ✅ | [O0323](O0323-structure-packing-by-range.md) | Structure packing by range |
-| 🟡 | [O0324](O0324-pointer-compression.md) | Pointer compression |
+| ✅ | [O0324](O0324-pointer-compression.md) | Pointer compression |
 | ✅ | [O0325](O0325-array-padding-alignment.md) | Array padding for alignment |
 | ✅ | [O0326](O0326-cache-conflict-padding.md) | Cache-conflict padding |
 | ✅ | [O0327](O0327-data-transposition.md) | Data transposition |
@@ -447,10 +447,10 @@ Conventions used on every page:
 
 | | # | Optimization |
 |---|---|---|
-| 🟡 | [O0330](O0330-library-call-recognition.md) | Library call recognition |
-| 🟡 | [O0331](O0331-bitset-substitution.md) | Bitset substitution |
+| ✅ | [O0330](O0330-library-call-recognition.md) | Library call recognition |
+| ✅ | [O0331](O0331-bitset-substitution.md) | Bitset substitution |
 | 🟡 | [O0332](O0332-lookup-table-generation.md) | Lookup-table generation |
-| 🟡 | [O0333](O0333-lookup-table-elimination.md) | Lookup-table elimination |
+| ✅ | [O0333](O0333-lookup-table-elimination.md) | Lookup-table elimination |
 | 🟡 | [O0334](O0334-binary-search-recognition.md) | Binary-search recognition |
 | 🟡 | [O0335](O0335-perfect-hash-data.md) | Perfect-hash generation for static key sets |
 | ✅ | [O0336](O0336-fsm-compilation.md) | Finite-state-machine compilation |
@@ -464,12 +464,12 @@ Conventions used on every page:
 |---|---|---|
 | ✅ | [O0340](O0340-fma-contraction.md) | Fused multiply-add contraction |
 | ✅ | [O0341](O0341-reciprocal-approximation.md) | Reciprocal approximation with refinement |
-| 🟡 | [O0342](O0342-rsqrt-approximation.md) | Reciprocal square-root approximation |
+| ✅ | [O0342](O0342-rsqrt-approximation.md) | Reciprocal square-root approximation |
 | ✅ | [O0343](O0343-transcendental-specialization.md) | Transcendental function specialization |
-| 🟡 | [O0344](O0344-fp-reassociation.md) | Floating-point reassociation |
+| ✅ | [O0344](O0344-fp-reassociation.md) | Floating-point reassociation |
 | ✅ | [O0345](O0345-common-denominator-factoring.md) | Common-denominator factoring |
 | ✅ | [O0346](O0346-fp-classification-simplification.md) | Floating-point classification simplification |
-| 🟡 | [O0347](O0347-mixed-precision.md) | Mixed-precision computation |
+| ✅ | [O0347](O0347-mixed-precision.md) | Mixed-precision computation |
 | ✅ | [O0348](O0348-x87-stack-scheduling.md) | x87 stack scheduling |
 | ✅ | [O0349](O0349-x87-value-retention.md) | x87 value retention across expressions |
 
@@ -498,52 +498,52 @@ Conventions used on every page:
 | | # | Optimization |
 |---|---|---|
 | ✅ | [O0360](O0360-basic-block-fragments.md) | Relocatable basic-block fragments |
-| ⬜ | [O0361](O0361-weighted-call-graph-clustering.md) | Weighted call-graph function clustering |
-| ⬜ | [O0362](O0362-temporal-function-clustering.md) | Temporal function clustering |
-| ⬜ | [O0363](O0363-interprocedural-block-placement.md) | Interprocedural basic-block placement |
-| ⬜ | [O0364](O0364-hot-path-block-chaining.md) | Hot-path block chaining |
-| ⬜ | [O0365](O0365-maximum-weighted-fallthrough.md) | Maximum weighted fall-through |
-| ⬜ | [O0366](O0366-hot-cold-function-splitting.md) | Hot/cold function splitting |
-| ⬜ | [O0367](O0367-exception-handler-outlining.md) | Exception-handler outlining |
-| ⬜ | [O0368](O0368-unlikely-case-arm-outlining.md) | Unlikely `CASE` arm outlining |
-| ⬜ | [O0369](O0369-cold-return-path-outlining.md) | Cold return-path outlining |
-| ⬜ | [O0370](O0370-startup-code-clustering.md) | Startup code clustering |
-| ⬜ | [O0371](O0371-steady-state-clustering.md) | Steady-state code clustering |
-| ⬜ | [O0372](O0372-shutdown-code-isolation.md) | Shutdown code isolation |
-| ⬜ | [O0373](O0373-phase-aware-layout.md) | Phase-aware layout |
-| ⬜ | [O0374](O0374-hot-page-packing.md) | Hot page packing |
-| ⬜ | [O0375](O0375-working-set-minimization.md) | Working-set minimization |
-| ⬜ | [O0376](O0376-itlb-aware-placement.md) | Instruction-TLB-aware placement |
-| ⬜ | [O0377](O0377-icache-set-aware-placement.md) | Instruction-cache-set-aware placement |
-| ⬜ | [O0378](O0378-cache-line-block-placement.md) | Cache-line-aware block placement |
-| ⬜ | [O0379](O0379-selective-loop-alignment.md) | Selective loop alignment |
-| ⬜ | [O0380](O0380-selective-function-alignment.md) | Selective function alignment |
-| ⬜ | [O0381](O0381-branch-distance-minimization.md) | Branch distance minimization |
+| ✅ | [O0361](O0361-weighted-call-graph-clustering.md) | Weighted call-graph function clustering |
+| ✅ | [O0362](O0362-temporal-function-clustering.md) | Temporal function clustering |
+| ✅ | [O0363](O0363-interprocedural-block-placement.md) | Interprocedural basic-block placement |
+| ✅ | [O0364](O0364-hot-path-block-chaining.md) | Hot-path block chaining |
+| ✅ | [O0365](O0365-maximum-weighted-fallthrough.md) | Maximum weighted fall-through |
+| ✅ | [O0366](O0366-hot-cold-function-splitting.md) | Hot/cold function splitting |
+| ✅ | [O0367](O0367-exception-handler-outlining.md) | Exception-handler outlining |
+| ✅ | [O0368](O0368-unlikely-case-arm-outlining.md) | Unlikely `CASE` arm outlining |
+| ✅ | [O0369](O0369-cold-return-path-outlining.md) | Cold return-path outlining |
+| ✅ | [O0370](O0370-startup-code-clustering.md) | Startup code clustering |
+| ✅ | [O0371](O0371-steady-state-clustering.md) | Steady-state code clustering |
+| ✅ | [O0372](O0372-shutdown-code-isolation.md) | Shutdown code isolation |
+| ✅ | [O0373](O0373-phase-aware-layout.md) | Phase-aware layout |
+| ✅ | [O0374](O0374-hot-page-packing.md) | Hot page packing |
+| ✅ | [O0375](O0375-working-set-minimization.md) | Working-set minimization |
+| ✅ | [O0376](O0376-itlb-aware-placement.md) | Instruction-TLB-aware placement |
+| ✅ | [O0377](O0377-icache-set-aware-placement.md) | Instruction-cache-set-aware placement |
+| ✅ | [O0378](O0378-cache-line-block-placement.md) | Cache-line-aware block placement |
+| ✅ | [O0379](O0379-selective-loop-alignment.md) | Selective loop alignment |
+| ✅ | [O0380](O0380-selective-function-alignment.md) | Selective function alignment |
+| ✅ | [O0381](O0381-branch-distance-minimization.md) | Branch distance minimization |
 | ✅ | [O0382](O0382-post-layout-branch-relaxation.md) | Post-layout branch relaxation |
-| ⬜ | [O0383](O0383-call-displacement-optimization.md) | Call displacement optimization |
-| ⬜ | [O0384](O0384-branch-island-minimization.md) | Branch island minimization |
-| ⬜ | [O0385](O0385-cross-function-fallthrough.md) | Cross-function fall-through |
-| ⬜ | [O0386](O0386-caller-callee-colocation.md) | Caller/callee hot-path co-location |
-| ⬜ | [O0387](O0387-return-continuation-clustering.md) | Return-continuation clustering |
-| ⬜ | [O0388](O0388-tail-call-layout.md) | Tail-call layout |
-| ⬜ | [O0389](O0389-hot-trace-layout.md) | Cross-function hot-trace layout |
+| ✅ | [O0383](O0383-call-displacement-optimization.md) | Call displacement optimization |
+| ✅ | [O0384](O0384-branch-island-minimization.md) | Branch island minimization |
+| ✅ | [O0385](O0385-cross-function-fallthrough.md) | Cross-function fall-through |
+| ✅ | [O0386](O0386-caller-callee-colocation.md) | Caller/callee hot-path co-location |
+| ✅ | [O0387](O0387-return-continuation-clustering.md) | Return-continuation clustering |
+| ✅ | [O0388](O0388-tail-call-layout.md) | Tail-call layout |
+| ✅ | [O0389](O0389-hot-trace-layout.md) | Cross-function hot-trace layout |
 | ✅ | [O0390](O0390-superblock-side-entry.md) | Superblock formation by side-entry duplication |
 | ✅ | [O0391](O0391-cold-code-deduplication.md) | Cold-code deduplication |
 | ✅ | [O0392](O0392-hot-code-duplication.md) | Hot-code duplication |
-| ⬜ | [O0393](O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch |
-| ⬜ | [O0394](O0394-literal-pool-placement.md) | Literal pool placement |
-| ⬜ | [O0395](O0395-runtime-helper-clustering.md) | Runtime helper clustering |
-| ⬜ | [O0396](O0396-import-thunk-placement.md) | Import thunk placement |
-| ⬜ | [O0397](O0397-indirect-target-clustering.md) | Indirect target clustering |
-| ⬜ | [O0398](O0398-branch-target-alignment.md) | Branch target alignment |
-| ⬜ | [O0399](O0399-profile-weighted-tail-merging.md) | Profile-weighted tail merging |
-| ⬜ | [O0400](O0400-page-boundary-outlining.md) | Page-boundary outlining |
+| ✅ | [O0393](O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch |
+| 🟡 | [O0394](O0394-literal-pool-placement.md) | Literal pool placement |
+| ✅ | [O0395](O0395-runtime-helper-clustering.md) | Runtime helper clustering |
+| ✅ | [O0396](O0396-import-thunk-placement.md) | Import thunk placement |
+| ✅ | [O0397](O0397-indirect-target-clustering.md) | Indirect target clustering |
+| ✅ | [O0398](O0398-branch-target-alignment.md) | Branch target alignment |
+| ✅ | [O0399](O0399-profile-weighted-tail-merging.md) | Profile-weighted tail merging |
+| ✅ | [O0400](O0400-page-boundary-outlining.md) | Page-boundary outlining |
 | ✅ | [O0401](O0401-layout-aware-inlining.md) | Layout-aware inlining |
-| ⬜ | [O0402](O0402-layout-aware-outlining.md) | Layout-aware outlining |
-| ⬜ | [O0403](O0403-scenario-weighted-layout.md) | Scenario-weighted layout |
-| ⬜ | [O0404](O0404-stale-profile-matching.md) | Stale profile matching |
+| ✅ | [O0402](O0402-layout-aware-outlining.md) | Layout-aware outlining |
+| ✅ | [O0403](O0403-scenario-weighted-layout.md) | Scenario-weighted layout |
+| ✅ | [O0404](O0404-stale-profile-matching.md) | Stale profile matching |
 | ✅ | [O0405](O0405-sample-based-reordering.md) | Sample-based binary reordering |
-| ⬜ | [O0406](O0406-layout-assertion-battery.md) | Executable-layout assertion battery |
+| ✅ | [O0406](O0406-layout-assertion-battery.md) | Executable-layout assertion battery |
 | ✅ | [O0407](O0407-dead-loop-elimination.md) | Dead loop elimination |
 | ✅ | [O0408](O0408-6502-frame-slot-sharing.md) | Frame slot sharing (6502, x86-32, x64) |
 | ✅ | [O0409](O0409-6502-accumulator-load-elimination.md) | 6502 accumulator-load elimination |
