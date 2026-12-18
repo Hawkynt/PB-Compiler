@@ -32,6 +32,8 @@ PB scalar types map directly (`IrTypeMapper`): INTEGER→`i16` and WORD→`u16`,
 LONG→`i32` and DWORD→`u32`, QUAD→`i64` and QWORD→`u64`, BYTE→`u8` and SBYTE→`i8`,
 SINGLE/DOUBLE/EXT→`f32/f64/f80`. Non-scalars (strings, UDTs, dynamic arrays) are
 not yet mapped.
+`f80` constants keep their exact x87 bit pattern; see
+[exact floating constants in the IR](IR-FLOATING-CONSTANTS.md).
 
 ### Wide integers and fixed vectors (#610)
 

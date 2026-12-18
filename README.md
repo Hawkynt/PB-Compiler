@@ -1058,6 +1058,8 @@ execution tests.
 | `PowerBasic.Compiler.Tests/` | NUnit test suite (TDD, Given-When-Then) |
 | `tests/` | PowerBASIC test battery executed under DOSBox (incl. `tests/diff/` differential oracles) |
 | `scripts/` | DOSBox integration & differential harness |
+| `runtime/` | C runtime for `--emit-c`/`--emit-llvm` output (`pbc_rt`), plus the OpenMP support for `--parallel-loops` and `--gpu-offload` |
+| `tools/` | Encrypted vintage-compiler oracle archives ([tools/README.md](tools/README.md)) |
 | `docs/` | Dialect matrices, quirks, the `pb36` design, and [one page per optimization](docs/optimizations/README.md) |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | The open frontier, and the evidence behind each closed item |
 | [`INDEX.md`](INDEX.md) | Symbol locator - every type, method and global with its `file:line` |

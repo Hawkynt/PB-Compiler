@@ -235,3 +235,8 @@ clipping, fill topology, logical raster operations, style phase, B/N cursor effe
 errors. Merely recognizing a visually rectangular or overwritten shape is not sufficient.
 
 See [IR-proven DRAW text](../X86-BACKEND.md#ir-proven-draw-text) for the implemented pipeline.
+
+Background and measurement: the [runtime-aware optimization PRD](../prd/runtime-aware-optimization.md),
+the [graphics measurement protocol](../prd/graphics-span-dispatch-battery.md),
+[bounded-memory graphics acceleration](../performance/BOUNDED-GRAPHICS.md) and
+[reproducible SCREEN 12 hardware measurements](../performance/SCREEN12-HARDWARE.md).
