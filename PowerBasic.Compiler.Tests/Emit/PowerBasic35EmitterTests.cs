@@ -131,6 +131,18 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36ShiftAndRotateOperators_LowerToPb35Statements() {
+    var basic = RenderAndRebind("DIM n AS INTEGER\nn = -16\nPRINT n >> 2; n >>> 12; n <<> 1\nn <<= 3\nPRINT n\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain(" SHR ").And.Not.Contain(" ROL ").And.Not.Contain(" SHL "), "pb35 has no shift operators in expressions");
+      Assert.That(basic, Does.Contain("SHIFT RIGHT pbtmp"), "a shift in an expression becomes the statement on a typed temp");
+      Assert.That(basic, Does.Contain("ROTATE LEFT pbtmp"));
+      Assert.That(basic, Does.Contain("= NOT pbtmp"), "an arithmetic shift of a signed value goes through its complement");
+      Assert.That(basic, Does.Contain("SHIFT LEFT n, 3"), "n <<= 3 is the SHIFT statement itself");
+    });
+  }
+
+  [Test]
   public void Render_Pb36SuffixedArrayInitializer_DeclaresTheBoundsOnce() {
     var basic = RenderAndRebind("DIM p%() = {2, 3}\nDIM m%() = {1, 10 TO 12, ..p%()}\nPRINT UBOUND(m%)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM m%(5)").And.Not.Contain("AS INTEGER"), "the spread literal is sized, and the suffix is the element type");

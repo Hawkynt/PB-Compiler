@@ -452,6 +452,9 @@ public sealed class PowerBasic35Emitter {
       this.WriteStatement(lowered);
       return;
     }
+    // n <<= k (n = n << k) is the pb35 SHIFT/ROTATE statement itself: no temp needed
+    if (this.TryWriteInPlaceShift(statement))
+      return;
     // Value-position constructs with no pb35 expression form (a ternary IfExpr, a function called
     // through a code pointer) are hoisted to a temp computed before this statement, then substituted
     // at their use site.
@@ -472,7 +475,26 @@ public sealed class PowerBasic35Emitter {
       this.CollectHoistable(e, ref top);
     if (top is null)
       return null;
-    foreach (var node in top) {
+    var hoisted = new List<Expression>();
+    foreach (var node in top)
+      this.HoistNode(node, hoisted);
+    return hoisted;
+  }
+
+  /// <summary>Hoists one value-position construct into a temp (its own hoistable operands first), recording every substituted node.</summary>
+  private void HoistNode(Expression node, List<Expression> hoisted) {
+    hoisted.Add(node);
+    {
+      if (node is BinaryExpr shift && IsShiftOrRotate(shift.Op)) {
+        // operands are evaluated before the shift, so their own hoistables go first (nested shifts)
+        List<Expression>? inner = null;
+        this.CollectHoistable(shift.Left, ref inner);
+        this.CollectHoistable(shift.Right, ref inner);
+        foreach (var operand in inner ?? [])
+          this.HoistNode(operand, hoisted);
+        this._exprSubst[node] = this.WriteShiftTemp(shift);
+        return;
+      }
       var temp = "pbtmp" + (++this._tempCounter);
       if (IsSegmentedPeek(node)) {
         // PEEK(seg:offset) has no inline pb35 form: set DEF SEG = seg before the statement and render
@@ -480,7 +502,7 @@ public sealed class PowerBasic35Emitter {
         var peek = (CallOrIndexExpr)node;
         this.Line($"DEF SEG = {this.Expr(peek.Arguments[0])}");
         this._exprSubst[node] = $"{peek.Name}{Suffix(peek.Suffix)}({this.Expr(peek.Arguments[1])})";
-        continue;
+        return;
       }
       if (node is IfExpr ife) {
         this.Line($"DIM {temp} AS {TypeText(this._model.TypeOf(ife))}");
@@ -505,14 +527,92 @@ public sealed class PowerBasic35Emitter {
       }
       this._exprSubst[node] = temp;
     }
-    return top;
+  }
+
+  /// <summary>Writes <c>v = v OP k</c> (a shift/rotate of a variable into itself) as the pb35 statement on <c>v</c>.</summary>
+  private bool TryWriteInPlaceShift(Statement statement) {
+    if (statement is not AssignStmt assign)
+      return false;
+    var value = this._model.Desugared.TryGetValue(assign.Value, out var d) ? d : assign.Value;
+    if (value is not BinaryExpr shift || !IsShiftOrRotate(shift.Op) || !Equals(this.LoweredType(assign.Target), this.LoweredType(shift)))
+      return false;
+    List<Expression>? nested = null;
+    this.CollectHoistable(shift.Right, ref nested);
+    var target = this.Expr(assign.Target);
+    if (nested is not null || this.Expr(shift.Left) != target)
+      return false;
+    this.WriteShiftStatement(target, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
+    return true;
+  }
+
+  private static bool IsShiftOrRotate(BinaryOp op)
+    => op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical or BinaryOp.RotateLeft or BinaryOp.RotateRight;
+
+  /// <summary>
+  /// A pb36 shift/rotate operator has no pb35 expression form, but pb35 has the statements: SHIFT
+  /// LEFT/RIGHT (logical) and ROTATE LEFT/RIGHT, at the variable's own width. So the operator becomes
+  /// a temp of the operand's type, the statement on it, and the temp in the expression. An arithmetic
+  /// right shift of a signed value is the logical shift of its complement, complemented back.
+  /// </summary>
+  private string WriteShiftTemp(BinaryExpr shift) {
+    var temp = "pbtmp" + (++this._tempCounter);
+    this.Line($"DIM {temp} AS {TypeText(this.LoweredType(shift))}");
+    this.Line($"{temp} = {this.Expr(shift.Left)}");
+    this.WriteShiftStatement(temp, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
+    return temp;
+  }
+
+  /// <summary>Emits the pb35 statement(s) that apply <paramref name="op"/> to the variable <paramref name="target"/> in place.</summary>
+  private void WriteShiftStatement(string target, BinaryOp op, string count, PbType type) {
+    if (op == BinaryOp.ShiftRightArith && type is ScalarType { Signed: true }) {
+      this.Line($"IF {target} < 0 THEN");
+      ++this._indent;
+      this.Line($"{target} = NOT {target}");
+      this.Line($"SHIFT RIGHT {target}, {count}");
+      this.Line($"{target} = NOT {target}");
+      --this._indent;
+      this.Line("ELSE");
+      ++this._indent;
+      this.Line($"SHIFT RIGHT {target}, {count}");
+      --this._indent;
+      this.Line("END IF");
+      return;
+    }
+    var statement = op switch {
+      BinaryOp.ShiftLeft => "SHIFT LEFT",
+      BinaryOp.RotateLeft => "ROTATE LEFT",
+      BinaryOp.RotateRight => "ROTATE RIGHT",
+      _ => "SHIFT RIGHT",   // logical, and arithmetic of an unsigned value (no sign to keep)
+    };
+    this.Line($"{statement} {target}, {count}");
+  }
+
+  /// <summary>
+  /// Shifts with an exact arithmetic equivalent stay in the expression, which keeps bit-field code
+  /// readable: a constant right shift of an UNSIGNED value is an integer division (a bit-field read),
+  /// and a constant left shift of a value masked so that nothing reaches the sign bit is a multiply
+  /// (a bit-field write). Anything else needs the statement form.
+  /// </summary>
+  private bool HasPureShiftForm(BinaryExpr shift) {
+    if (this.ConstInt(shift.Right) is not { } k || k is < 0 or >= 31)
+      return false;
+    var type = this.LoweredType(shift);
+    if (shift.Op is BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical)
+      return type is ScalarType { Signed: false };
+    if (shift.Op != BinaryOp.ShiftLeft || type is not ScalarType { Size: > 0 } scalar)
+      return false;
+    var left = this._model.Desugared.TryGetValue(shift.Left, out var d) ? d : shift.Left;
+    var mask = left is BinaryExpr { Op: BinaryOp.And } masked ? this.ConstInt(masked.Right) ?? this.ConstInt(masked.Left) : null;
+    var limit = scalar.Signed ? (1L << (scalar.Size * 8 - 1)) - 1 : (1L << (scalar.Size * 8)) - 1;
+    return mask is >= 0 && mask.Value << (int)k <= limit;
   }
 
   /// <summary>Collects the topmost hoistable nodes (a ternary IfExpr, a code-pointer call) - not descending into a ternary's branches (preserving short-circuit).</summary>
   private void CollectHoistable(Expression e, ref List<Expression>? acc) {
     var r = this._model.Desugared.TryGetValue(e, out var d) ? d
       : this._model.RewrittenIndex.TryGetValue(e, out var w) ? w : e;
-    if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)) {
+    if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
+        || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
       (acc ??= []).Add(r);
       return;   // a leaf to hoist; its branches/args are emitted at hoist time
     }
@@ -1110,11 +1210,12 @@ public sealed class PowerBasic35Emitter {
       var op = x.Op == BinaryOp.PointerAdd ? "+" : "-";
       return Paren(parentPrec, 4, $"{this.Expr(x.Left, 4)} {op} {this.Expr(x.Right, 8)} * {pt.Target.Size}");
     }
-    // A constant-amount logical shift has no pb35 operator usable in expression position (SHL/SHR
-    // parse only inside PRINT), so lower it to the equivalent multiply/integer-divide by 2^k - exact
-    // for the unsigned/masked values bit-fields use, and recompilable everywhere. Arithmetic shift
-    // and rotates have no such equivalent and keep their operator (illustrative only).
-    if (x.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightLogical && this.ConstInt(x.Right) is { } k && k is >= 0 and < 31) {
+    // A shift has no pb35 operator usable in expression position (SHL/SHR parse only inside PRINT).
+    // In a statement the hoister has already replaced it by a temp and a SHIFT/ROTATE statement;
+    // what reaches here is either a shift with an exact multiply/integer-divide equivalent (the
+    // unsigned/masked values bit-fields use) or one in a position nothing can be hoisted out of (a
+    // loop condition), which keeps the same arithmetic form as the nearest readable rendering.
+    if ((this.HasPureShiftForm(x) || x.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightLogical) && this.ConstInt(x.Right) is { } k && k is >= 0 and < 31) {
       var factor = 1L << (int)k;
       return x.Op == BinaryOp.ShiftLeft
         ? Paren(parentPrec, 7, $"{this.Expr(x.Left, 7)} * {factor}")
