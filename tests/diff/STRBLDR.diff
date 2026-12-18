@@ -1,4 +1,6 @@
 # O0294: string-builder recognition must match the genuine output with the
-# optimizer off and on, in every dialect battery.
+# optimizer off and on, in every dialect battery. The builder stays under 255
+# characters (216 after 60 trips): BASICA and GW-BASIC stop with "String too long"
+# past that and never write RESULT.TXT (CI run 50218974341).
 modes: off on
 batteries: all

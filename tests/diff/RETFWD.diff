@@ -1,1 +1,5 @@
+# O0102: owned string results must match the genuine output by default, with the
+# optimizer off and on. QuickBASIC 1.0 has no DEF FN copy: genuine BASCOM 1.0
+# returns "B?" from the ELSE arm where the IF arm ran ("B!", as QB 2.0 and later
+# print), CI run 50218974341.
 modes: default off on
