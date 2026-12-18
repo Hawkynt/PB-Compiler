@@ -789,6 +789,8 @@ public sealed class PowerBasic35Emitter {
     WriteStmt w => w.Items,
     CallStmt c => c.Arguments,
     IncrDecrStmt d when d.Amount is { } amt => [amt],
+    IfStmt i => [i.Condition],          // evaluated once, before any arm - unlike its ELSEIF conditions
+    SelectStmt sel => [sel.Subject],
     ReturnStmt or GotoStmt or LabelStmt => [],
     _ => [],
   };
@@ -1159,7 +1161,21 @@ public sealed class PowerBasic35Emitter {
   private void WriteIf(IfStmt s) {
     this.Line($"IF {this.Expr(s.Condition)} THEN");
     this.Block(s.Then);
-    foreach (var (cond, body) in s.ElseIfs) {
+    for (var k = 0; k < s.ElseIfs.Count; ++k) {
+      var (cond, body) = s.ElseIfs[k];
+      List<Expression>? needsHoist = null;
+      this.CollectHoistable(cond, ref needsHoist);
+      if (needsHoist is not null) {
+        // an ELSEIF condition with no pb35 expression form (CATCH n WHEN c is a ternary) cannot be
+        // hoisted before the IF - it must run only when the earlier arms failed - so the rest of the
+        // chain nests under ELSE, where the condition is an ordinary IF's
+        this.Line("ELSE");
+        ++this._indent;
+        this.WriteStatement(new IfStmt(s.Position, cond, body, s.ElseIfs.Skip(k + 1).ToList(), s.Else));
+        --this._indent;
+        this.Line("END IF");
+        return;
+      }
       this.Line($"ELSEIF {this.Expr(cond)} THEN");
       this.Block(body);
     }

@@ -220,6 +220,16 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36CatchNumberWhen_GuardRunsOnlyAfterEarlierClausesFail() {
+    var basic = RenderAndRebind("SUB S(BYVAL code AS INTEGER)\n  TRY\n    ERROR code\n  CATCH 11\n    PRINT \"eleven\"\n  CATCH 61 WHEN code > 60\n    PRINT \"disk\"\n  CATCH\n    PRINT \"other\"\n  END TRY\nEND SUB\nS 61\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("IIF("), "pb35 has no IIF");
+      Assert.That(basic.ReplaceLineEndings("\n"), Does.Match(@"ELSE\n\s+DIM pbtmp\d+ AS INTEGER\n\s+IF Stryerr\d+% = 61 THEN"),
+        "the guarded clause nests under ELSE, so its WHEN runs only once the number matched and clause 11 did not");
+    });
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");
