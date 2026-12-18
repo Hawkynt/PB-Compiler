@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (intra-block) |
 | **Stage** | IR mid-end, after GVN and load/store forwarding |
 | **Source** | `Ir/Passes/DeadStoreElim.cs` |
+| **Verified by** | `DeadStoreElimTests` |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0047](O0047-ir-redundant-memory.md), [O0050](O0050-ir-dce.md), [O0171](O0171-alias-analysis.md) |
 
 ## What it is

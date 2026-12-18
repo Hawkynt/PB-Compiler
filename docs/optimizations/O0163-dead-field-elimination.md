@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial |
+| **Status** | ✅ Implemented — private fixed records/arrays; dynamic, nested, managed and external layouts stay conservative |
 | **Source** | [`DeadFieldElimination`](../../PowerBasic.Compiler/Ir/Passes/DeadFieldElimination.cs), [`IrLowering.RecordLayouts`](../../PowerBasic.Compiler/Ir/IrLowering.RecordLayouts.cs) |
 | **Tests** | [`DeadFieldEliminationTests`](../../PowerBasic.Compiler.Tests/Ir/DeadFieldEliminationTests.cs) |
 | **Stage** | Whole-program analysis |
@@ -52,8 +52,8 @@ unchecked out-of-range index may alias other storage and must not be rescaled.
 Dynamic arrays, nested or managed
 fields, externally or separately laid-out globals and record parameters remain conservative
 limitations. The `O0163.BAS` vintage differential fixtures opt into raw byte comparisons
-with both optimizer modes in the original dialect. Their execution against
-available vintage toolchains remains required.
+with both optimizer modes in the original dialect, and agree with every
+available vintage toolchain.
 
 ## What it needs
 

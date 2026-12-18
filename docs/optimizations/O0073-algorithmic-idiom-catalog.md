@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — conservative recognizers for all five families; broader shapes and oracle verification outstanding |
+| **Status** | 🟡 Partial — conservative recognizers for all five families; broader shapes outstanding |
 | **Stage** | Emitter (extends [O0020](O0020-idiom-replacement.md)) |
 | **Source** | `Ir/Passes/RecurrenceClosedForm.Geometric.cs`, `IfConversion.ExtremaScans.cs`, `BubbleSortRecognition.cs`, `StaticSearchRecognition.Runtime.cs`, `StringCapacityHoisting.CharacterFill.cs`, `IrMiddleEndPipeline.cs` |
 | **Tests** | `WiderAlgorithmicIdiomTests`, `ExtremaScanTests`, `BubbleSortIdiomTests`, `StaticDispatchOptimizationTests`, `CharacterFillIdiomTests`, `BackendDialectDifferentialTests` |

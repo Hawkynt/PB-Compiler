@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (explicit dominated null tests) |
 | **Stage** | Mid-end |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/PointerCheckElim.cs` |
+| **Verified by** | `O0351PointerCheckElimTests`, `O0350O0353MiddleEndTests` (`PointerCheckElim_*`) |
 | **Related** | [O0097](O0097-repeated-comparison-elimination.md), [O0045](O0045-ir-correlated-value-propagation.md), [O0181](O0181-empty-string-comparison.md) |
 
 ## The idea

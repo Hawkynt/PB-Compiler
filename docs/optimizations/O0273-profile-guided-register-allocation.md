@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Stage** | Register allocation |
+| **Source** | `Backend/ProfileGuidedSpillCost.cs`, used by `Backend/Spiller.cs` |
+| **Verified by** | `O0273ProfileGuidedRegisterAllocationTests` |
 | **Related** | [O0058](O0058-386-register-allocation.md), [O0176](O0176-register-pressure-scheduling.md), [O0268](O0268-profile-collection.md) |
 
 ## The idea

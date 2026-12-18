@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented (bounded exhaustive search) |
 | **Stage** | After instruction selection |
+| **Source** | `Backend/SuperoptimizedPeepholes.cs` |
+| **Verified by** | `O0355O0358MachineOptimizationTests` (`Superoptimizer_*`) |
 | **Related** | [O0008](O0008-peephole-zero-idiom.md), [O0092](O0092-encoding-selection.md), [O0354](O0354-equality-saturation.md), [O0359](O0359-verified-arithmetic-lowering.md) |
 
 ## The idea

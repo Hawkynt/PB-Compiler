@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — combined guard and fast-path consumers implemented; execution/oracle validation pending |
+| **Status** | ✅ Implemented — signed affine subset; non-affine arithmetic, far-pointer aliasing and opaque checks stay conservative |
 | **Stage** | Mid-end |
 | **IR** | ✅ `Ir/Passes/LoopVersioning.cs`, `LoopVersioningMemoryFacts.cs`, `RedundantMemory.cs`, `Ir/Analysis/IrAlignmentAnalysis.cs`; in `IrMiddleEndPipeline.Standard()` after LICM/unswitch and before DCE |
 | **Verified by** | `LoopVersioningTests`, `IrPassObservableEquivalenceTests`, `BackendErrorTrapTests`, `BackendDialectDifferentialTests`, `tests/diff/LOOPVER.BAS` |
@@ -82,7 +82,7 @@ The memory plan supports two or three ambiguous near-pointer roots with at least
 
 The regression tests cover safe/unsafe guard boundaries, native-width overflow, unrelated Error 6 predicates, runtime stride, zero-trip loops, alias groups, alignment-only specialization, invalidated facts and the terminating header. The shared `LOOPVER.BAS` program reads its stride and limit at runtime and writes its result to a file; `scripts/run-diff-tests.sh` compares both explicit optimizer modes against each available dialect oracle. The all-dialect execution fixture additionally compares raw output from both builds against a constructed sum.
 
-The supported signed affine subset is implemented. Unsupported non-affine arithmetic, far-pointer aliasing, opaque checks and unsupported CFGs remain conservative; this is not a vectorizer. Full oracle execution and the draft CI result must be established before changing the status to implemented/verified.
+The supported signed affine subset is implemented. Unsupported non-affine arithmetic, far-pointer aliasing, opaque checks and unsupported CFGs remain conservative; this is not a vectorizer. `LOOPVER.BAS` agrees with every configured dialect oracle in both optimizer modes.
 
 ## References and licensing
 

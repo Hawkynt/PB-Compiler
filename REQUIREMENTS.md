@@ -13,7 +13,9 @@ unchanged under DOSBox / real DOS on 16-bit real-mode x86.
 PB 3.5 is the reference point rather than the boundary: `--dialect` reaches back
 to Turbo Basic 1.0 and across to the Microsoft line (BASICA/GW-BASIC through
 QuickBASIC to BASIC PDS 7.1), each verified against its own genuine compiler or
-interpreter (M13, M14).
+interpreter (M13, M14). The same optimized IR also builds static Linux, FreeBSD and
+NetBSD ELF programs for x86-32/x64 and 6502 programs for the Commodore 64, VIC-20,
+Apple II and Atari 8-bit (`--platform`, [docs/BACKENDS.md](docs/BACKENDS.md)).
 
 ## Stakeholders & context
 
@@ -42,9 +44,9 @@ interpreter (M13, M14).
   flex strings, the complete string intrinsic set (`MID$`, `INSTR`, `STR$`,
   `VAL`, `LTRIM$`, …) including statement form `MID$(a$, n) = b$`.
 - **M4** Numeric machinery: `INTEGER`, `LONG`, `WORD`/`DWORD`, `QUAD`
-  (storage, +, −, ×, compare, PRINT/STR$ — `\`/`MOD`/bitwise deferred),
-  `SINGLE`/`DOUBLE`/`EXT` (80-bit) via x87, FIX/BCD storage (arithmetic
-  deferred); math intrinsics; `&H`/`&O`/`&B` literals with the verified
+  (every operator, including `\`, `MOD` and the bitwise set),
+  `SINGLE`/`DOUBLE`/`EXT` (80-bit) via x87, FIX/BCD (computed as EXT, stored
+  as scaled int64 / EXT; see [docs/DIALECTS.md](docs/DIALECTS.md)); math intrinsics; `&H`/`&O`/`&B` literals with the verified
   PB 3.1+ signedness rules (bit-length sizing, leading-zero unsigned,
   typed suffixes).
 - **M5** Console & file I/O: `PRINT`/`PRINT USING`/`LPRINT`, `INPUT`,
@@ -110,7 +112,8 @@ interpreter (M13, M14).
 ### Could
 
 - **C1** `$COM` serial I/O statements (`OPEN "COM1:…"`).
-- **C2** Listing/map file output, `$DEBUG` symbolic info.
+- **C2** Listing/map file output, `$DEBUG` symbolic info. The `.LST` image map is
+  delivered (`--list`, [docs/PIPELINE.md](docs/PIPELINE.md)); symbolic debug info is open.
 - **C3** ~~Optimizations: constant folding, dead-code elimination, peephole.~~
   Delivered and long since overtaken: an SSA mid-end (`Ir/Passes/`) feeding the
   C and LLVM back ends, plus emitter, peephole, scheduler and layout tiers. The
@@ -122,8 +125,11 @@ interpreter (M13, M14).
 - **W1** Protected-mode / DPMI output, Windows PB/CC or PB/Win dialects.
 - **W2** Bit-for-bit compatibility with proprietary `.PBU`/`.PBL`/`PBC.EXE`
   binary formats (we define our own, documented in `docs/FORMATS.md`).
-- **W3** A floating-point software emulation library — x87 presence is
-  assumed (DOSBox always emulates one).
+- **W3** ~~A floating-point software emulation library — x87 presence is
+  assumed (DOSBox always emulates one).~~ Reversed: `$FLOAT PROCEDURE` forces, and
+  `$FLOAT EMULATE` falls back to, a shared software-x87 engine
+  ([docs/X86-BACKEND.md](docs/X86-BACKEND.md#floating-negation-and-shared-software-fpu-state));
+  complete software-FPU fidelity remains open.
 
 ## Non-functional requirements
 

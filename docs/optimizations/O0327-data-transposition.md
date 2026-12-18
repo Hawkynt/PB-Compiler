@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for private zero-based affine 2D scalar arrays |
 | **Stage** | Whole-program data layout |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — recovers row/column coefficients and transposes storage when a counted innermost loop walks the strided dimension; opaque/escaping layouts decline |
+| **Verified by** | `DataTranspositionTests`, `DataLayoutTransformsTests` (`O0327_*`) |
 | **Related** | [O0320](O0320-aos-to-soa.md), [O0122](O0122-loop-interchange.md), [O0144](O0144-interleaved-access-vectorization.md) |
 
 ## The idea

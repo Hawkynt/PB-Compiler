@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented (16-bit exhaustively verified families) |
 | **Stage** | Mid-end before target lowering |
+| **Source** | `Ir/Passes/VerifiedArithmeticLowering.cs` |
+| **Verified by** | `O0354O0359MiddleEndTests` (`VerifiedArithmetic_*`) |
 | **Related** | [O0056](O0056-reciprocal-division.md), [O0078](O0078-multiply-decomposition.md), [O0355](O0355-superoptimized-peepholes.md) |
 
 ## The idea

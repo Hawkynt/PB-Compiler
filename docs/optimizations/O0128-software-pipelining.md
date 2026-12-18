@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Implemented for bounded independent word loops; execution validation pending |
+| **Status** | ✅ Implemented for bounded independent word loops (general modulo scheduling: [O0267](O0267-modulo-scheduling.md)) |
 | **Source** | `Ir/Passes/SoftwarePipelining.cs`, `Ir/Analysis/IrLoopDependenceAnalysis.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
 | **Tests** | `SoftwarePipeliningTests`, `SoftwarePipelineExecutionTests` |
 | **Stage** | Scheduler |

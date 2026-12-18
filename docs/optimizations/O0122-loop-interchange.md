@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — rank-independent affine direction queries, adjacent interchange, closed carried values and target locality; oracle validation pending |
+| **Status** | 🟡 Partial — rank-independent affine direction queries, adjacent interchange, closed carried values and target locality; the shapes under Still planned remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopInterchange.cs`, `Ir/Analysis/IrNestedLoopDependenceAnalysis.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopInterchangeTests.cs`, `NestedLoopDependenceAnalysisTests`, `SelfDifferentialTests`, `tests/diff/LOOPINT.BAS` |

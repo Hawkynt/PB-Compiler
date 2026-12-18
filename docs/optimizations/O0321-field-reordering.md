@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for private packed scalar records |
 | **Stage** | Binder layout |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — infers complete non-overlapping field coverage, estimates access frequency from static references plus exact counted-loop trip counts, and rewrites all affine field offsets without changing record stride |
+| **Verified by** | `DataLayoutTransformsTests` (`O0321_*`) |
 | **Related** | [O0322](O0322-hot-cold-field-splitting.md), [O0163](O0163-dead-field-elimination.md), [O0320](O0320-aos-to-soa.md) |
 
 ## The idea

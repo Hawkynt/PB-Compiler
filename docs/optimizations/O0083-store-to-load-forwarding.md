@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Done — frame slots and ordinary unprefixed direct-variable cells forward through the assembler's recorded stream |
 | **Stage** | Assembler |
+| **Source** | `Asm/Assembler.LoadForward.cs` |
+| **Verified by** | `LoadForwardingTests` (frame cells and direct DS-relative variables) |
 | **Related** | [O0034](O0034-redundant-load-elimination.md), [O0084](O0084-cross-statement-register-caching.md), [O0027](O0027-copy-propagation.md) |
 
 ## The idea

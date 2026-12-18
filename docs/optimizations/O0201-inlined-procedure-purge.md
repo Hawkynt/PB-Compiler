@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | Whole-program, end of the IR middle end |
 | **Source** | `Ir/Passes/GlobalDce.cs` — `Run`, called from `Ir/Passes/IrMiddleEndPipeline.cs` — `RunNativeModule` |
+| **Verified by** | `OptimizerTests` (`Emit_GivenEveryCallInlines_WhenPb36_ThenProcedurePurged`), `GlobalDceTests` |
 | **Gate** | `--optimize`, module owns every procedure's callers (`IrModule.OwnsProcedureAbi`) |
 | **Split from** | [O0006](O0006-inlining.md) |
 

@@ -6,6 +6,7 @@
 | **Stage** | IR middle end + target lowering |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED` / `-OZF` |
 | **IR** | `IrFastMathFlags.AllowReciprocal` + `NoInfs` on `FDiv`; emitted as LLVM `arcp ninf` plus `"reciprocal-estimates"="divf[,divd]"` |
+| **Verified by** | `ReciprocalApproximationTests`, `FpOptimizationTests` (`Reciprocal_*`) |
 | **Related** | [O0338](O0338-reciprocal-sequence-reuse.md), [O0340](O0340-fma-contraction.md), [O0342](O0342-rsqrt-approximation.md) |
 
 ## What is implemented

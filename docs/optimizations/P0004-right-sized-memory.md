@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (demand-driven heap segments, MinAlloc from actual use) |
 | **Stage** | MZ image layout |
 | **Source** | `Emit/MzExeWriter.cs`, the runtime's segment setup |
+| **Verified by** | `OptimizerTests.Emit_GivenHelloWorld_WhenPb36_ThenUnusedHeapSegmentsNotReserved` (MZ `MinAlloc` and COM block size keep only the 64 KiB main segment) |
 | **Gate** | `--optimize` |
 | **Related** | [P0003](P0003-bss.md), [P0001](P0001-runtime-trimming.md) |
 
