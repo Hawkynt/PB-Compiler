@@ -284,7 +284,9 @@ It is the **language-features** dialect — a strict superset of `pb35` that add
 opt-in modern syntax and compiler sugar while keeping the same observable behavior.
 Every `pb36` construct is rejected below 3.6 with a `requires PowerBASIC 3.6`
 diagnostic, and none of it changes the meaning of an existing `pb35` program. Full
-detail in [docs/PB36.md](docs/PB36.md); the highlights:
+detail in [docs/PB36.md](docs/PB36.md); the [PB 3.6 showcase](docs/PB36-SHOWCASE.md)
+runs every feature below and shows each program next to the PB 3.5 source
+`--emit-basic` lifts it to. The highlights:
 
 > **Optimization is a separate, dialect-independent axis.** The full optimization
 > pipeline (below) is always reachable from the command line in *any* dialect via
