@@ -37,6 +37,14 @@ public sealed class TupleBinderTests {
   }
 
   [Test]
+  public void Bind_GivenFunctionKeywordTupleResult_WhenBound_ThenStoresIntoResultBuffer() {
+    var model = Bind("FUNCTION DivMod(BYVAL a AS LONG, BYVAL b AS LONG) AS (LONG, LONG)\n  FUNCTION = (a \\ b, a MOD b)\nEND FUNCTION\nq&, r& = DivMod(17, 5)\n");
+    var proc = model.Procedures["DivMod"];
+    Assert.That(proc.Variables.Keys.Where(k => k.StartsWith("FUNCTION", System.StringComparison.OrdinalIgnoreCase)), Is.Empty,
+      "FUNCTION.Item1 is the result buffer's field, not a QB-style dotted local named FUNCTION.Item1");
+  }
+
+  [Test]
   public void Bind_GivenTupleReturningFunction_WhenBound_ThenStructReturn() {
     var model = Bind("FUNCTION DivMod(BYVAL a AS LONG, BYVAL b AS LONG) AS (LONG, LONG)\n  DivMod.Item1 = a \\ b\n  DivMod.Item2 = a MOD b\nEND FUNCTION\nDIM q&, r&\nq&, r& = DivMod(17, 5)\n");
     Assert.That(model.Procedures["DivMod"].HasSretParam, Is.True, "a tuple-returning function returns by struct return");

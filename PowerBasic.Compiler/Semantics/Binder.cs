@@ -4419,6 +4419,10 @@ public sealed partial class Binder {
     var declared = this.LookupVariable(VariableKey(flatName, m.Suffix), scope)
       ?? this.LookupVariable(VariableKey(flatName, m.Suffix, isArray: true), scope);
     if (declared == null) {
+      // FUNCTION.field inside a TYPE/tuple-returning FUNCTION is the result buffer's field (the
+      // FUNCTION keyword names the result exactly as the function's own name does)
+      if (root.Name.Equals("FUNCTION", StringComparison.OrdinalIgnoreCase) && scope.Proc is { IsFunction: true, ReturnType: UdtType })
+        return null;
       // root resolving to a UDT-typed variable means real member access
       var rootSymbol = this.LookupVariable(VariableKey(root.Name, TypeSuffix.None), scope);
       if (rootSymbol?.Type is UdtType)
