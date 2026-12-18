@@ -100,20 +100,21 @@ historical VIRTUAL compatibility distinction.
 Extends the OMF reader/linker + calling-convention work already landed.
 
 ### Must
-- **Routed near ABIs. Done for common-word callers and WATCALL LONGs.** `IrCall` preserves the declared BASIC, PASCAL,
-  CDECL, STDCALL, FASTCALL or WATCALL identity. The x86-16 descriptor maps order, cleanup, distance and
+- **Routed near ABIs. Done.** `IrCall` preserves the declared BASIC, PASCAL,
+  CDECL, STDCALL, FASTCALL, MSFASTCALL, BCFASTCALL or WATCALL identity. The x86-16 descriptor maps order, cleanup, distance and
   register slots; routed CDECL/STDCALL callers use right-to-left argument groups and CDECL caller
   cleanup. Routed FASTCALL callers stage leading 8/16-bit or near-pointer values in AX/DX/BX.
   WATCALL also assigns LONGs to DX:AX or CX:BX, stops register allocation when no legal pair remains,
   pushes overflow right-to-left and removes it in the caller. Source
-  procedure DEFINITIONS route under all six conventions as well, the register ones through a prologue
-  that spills those same registers into their frame cells. Wider register value classes remain below,
-  as does a GENERATED definition under a register convention: its layout comes from the IR signature
-  alone, which carries no spill plan.
-- **Vendor-specific register ABI identities.** The current BASIC `FASTCALL` surface names the
-  repository's established AX/DX/BX convention, but Microsoft and Borland register conventions are not
-  interchangeable across compiler versions. Split those identities, decoration rules and size classes
-  before claiming bit-exact foreign FASTCALL compatibility; keep WATCALL distinct.
+  procedure DEFINITIONS route under every convention as well, the register ones through a prologue
+  that spills those same registers into their frame cells, and so do GENERATED definitions (clones):
+  `X86CallAbi.TryDefinitionStackLayout` derives their spill plan from the IR signature and convention
+  alone (`BackendGeneratedCloneRoutingTests` runs an O0283 clone under every register convention).
+- **Vendor-specific register ABI identities. Done (#586).** `FASTCALL` stays the repository's own
+  positional AX/DX/BX word convention. `MSFASTCALL` (Microsoft C 6.0/7.0 `_fastcall`) and `BCFASTCALL`
+  (Borland C++ 3.1 `_fastcall`) are separate identities with the vendors' typed allocation, Pascal-order
+  callee-cleaned stack and `@name` decoration; `WATCALL` remains distinct. The rules, their sources and
+  what is verified against genuine objects are in docs/LINKER.md ("fastcall / watcall").
 - **C++ name mangling / demangling.** Today only case-sensitive resolution +
   `ALIAS`. To link C++ objects we must resolve (and ideally demangle for
   diagnostics) the mangled publics of MSVC, Borland and Watcom — each scheme
@@ -134,10 +135,13 @@ Extends the OMF reader/linker + calling-convention work already landed.
   `LinkedImage`.
 
 ### Should
-- **Remaining register arg-size rules**: WATCALL LONG pairs are done. Float/far-pointer
-  WATCALL classes and vendor-specific FASTCALL LONG/float/pointer allocation remain.
-  *Touch points:* `X86CallAbi.cs`, `InstructionSelector.cs`, `MachineEmitter.cs`,
-  `PrivateCallingConvention.cs`.
+- **Register argument classes. Done (#588).** WATCALL LONG and far-pointer pairs (segment in the
+  high register; a far-typed IR argument at a call site, or O0282's private far pair - BASIC source
+  has no far-pointer parameter, so no source definition takes one); WATCALL floats follow wcc's default `-fpi` rule (on the stack, and every later
+  argument with them), while O0282's private `WatcallFpc` identity keeps Watcom's `-fpc` register
+  floats; MSFASTCALL/BCFASTCALL allocate ints, near pointers and LONGs by the vendors' tables and push
+  floats. One planner, `X86CallAbi.PlanRegisterArguments`, serves call sites, source definitions and
+  generated definitions. A Microsoft far pointer declines (QuickC 2.5 and C/C++ 7.0 disagree).
 - **C-runtime linking (M3).** *No-crt0 subset done.* Beyond leaf `strlen`, a genuine
   `printf`-family routine now links and runs: Borland/Turbo C small-model **`sprintf`**
   formats an integer into a buffer through the real `CS.LIB` formatting engine
@@ -359,8 +363,8 @@ the body — before the selector is asked, so a procedure it skips lands in neit
 and 263/263 means "of the functions we attempted, how many succeeded". The routed rows come from the
 production code generator's own record of its own decision (`CodeGenerator.BackendDeclines`). The
 optimized corpus gap is now empty: `LINKDEMO` routes when the census supplies the `MATHUNIT.PBU` named
-by its `$LINK`; near CDECL/STDCALL declarations route too, as do word FASTCALL and word/LONG
-WATCALL call shapes. Other wider register values still decline individually. With optimization
+by its `$LINK`; near CDECL/STDCALL declarations route too, as do FASTCALL, MSFASTCALL, BCFASTCALL
+and WATCALL call shapes, including their LONG, far-pointer and float classes. With optimization
 off, four selector gaps remain: two phi edge-copy cycles, one `FPToSI f80 -> i64`, and one `f32`
 `select`. Near BYREF
 INTEGER/WORD/LONG/DWORD/SINGLE/DOUBLE

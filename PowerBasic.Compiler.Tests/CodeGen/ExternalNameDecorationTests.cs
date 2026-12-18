@@ -39,6 +39,8 @@ public sealed class ExternalNameDecorationTests {
   [TestCase("STDCALL", "_Ext@4")]                 // two BYVAL INTEGER stack words
   [TestCase("PASCAL", "EXT")]
   [TestCase("FASTCALL", "@Ext")]
+  [TestCase("MSFASTCALL", "@Ext")]
+  [TestCase("BCFASTCALL", "@Ext")]
   [TestCase("WATCALL", "Ext_")]
   public void Import_GivenConventionWithoutAlias_ThenTheDecoratedPublicIsImported(string convention, string expected) {
     var unit = Unit($"""

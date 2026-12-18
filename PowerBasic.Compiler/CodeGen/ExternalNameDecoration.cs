@@ -42,7 +42,7 @@ internal static class ExternalNameDecoration {
     CallConvention.Cdecl => "_" + name,
     CallConvention.Stdcall => $"_{name}@{stackArgumentBytes}",
     CallConvention.Pascal => name.ToUpperInvariant(),
-    CallConvention.Fastcall => "@" + name,
+    CallConvention.Fastcall or CallConvention.MsFastcall or CallConvention.BcFastcall => "@" + name,
     CallConvention.Watcall => name + "_",
     _ => name,
   };

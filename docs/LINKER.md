@@ -118,29 +118,59 @@ constrains what foreign code can be linked and is the crux of the whole feature.
   C compiler we ship emits it, so it is supported but not validated against a real object.)
 
 - **fastcall / watcall (register conventions).** Args go in registers, not (only) on
-  the stack:
-  - **fastcall** is currently the repository's common Microsoft/Borland **word-only**
-    subset: leading word args use **AX, DX, BX**, overflow is left-to-right and the
-    callee cleans it. The vendors' typed allocation and cleanup rules diverge, so a
-    LONG is rejected until separate ABI identities replace this compatibility surface.
-  - **watcall** follows Watcom's documented 16-bit allocator. Word args take the first
-    free register from **AX, DX, BX, CX**. A LONG takes **DX:AX** or **CX:BX**
-    (high:low); if neither pair is free, that argument and every later one use the stack.
-    Overflow is pushed right-to-left and removed by the **caller**; the public name has
-    a trailing underscore (`name_`).
+  the stack. There are four identities, because the vendors' rules are not interchangeable:
 
-  Both are emitted for **calling and defining** by the direct emitter. The call site
-  evaluates register args through temporary pushes so they survive later evaluation; a
-  defined `SUB/FUNCTION WATCALL|FASTCALL` spills the incoming registers into its frame.
-  FASTCALL returns with `RET n`; WATCALL returns with `RET` and its caller restores SP.
-  The experimental x86 back end routes both halves too: external call sites keep their
-  physical register uses live through the call, and a routed definition's prologue pushes
-  the incoming words into the negative frame cells `LayoutFrame` assigns them, so the
-  body reads ordinary frame parameters from there on. WATCALL LONG cells remain contiguous
-  and little-endian because the prologue spills each pair high-to-low. Float, aggregate and
-  far-pointer register classes remain diagnostic rather than guessed. `CInteropTests` calls
-  genuine watcall/fastcall/pascal objects, including Watcom's mixed word/LONG allocation;
-  `CallingConventionTests` round-trips direct and routed definitions plus stack overflow.
+  | keyword | registers by argument class | stack part | public |
+  |---|---|---|---|
+  | `FASTCALL` | the repository's own: arguments 1-3 by position in AX, DX, BX, each one word (BYVAL <= 2 bytes or BYREF) | left to right, callee pops | `@name` |
+  | `MSFASTCALL` | int/char AX, DX, BX; near pointer (BYREF) BX, AX, DX; LONG DX:AX only; float, double, aggregate on the stack; far pointer declines | left to right (Pascal), callee pops | `@name` |
+  | `BCFASTCALL` | as `MSFASTCALL`, but a far pointer is pushed | left to right, callee pops | `@name` |
+  | `WATCALL` | word AX, DX, BX, CX (first free); LONG and far pointer DX:AX or CX:BX (high word / segment in DX or CX); float and double on the stack, and every later argument with them | right to left, caller pops | `name_` |
+
+  Sources, by rung of the sourcing ladder (AGENTS.md):
+  - **Microsoft** (vendor documentation): C/C++ 7.0 `clang.hlp` topic "__fastcall" gives the type
+    table, "Arguments are allocated to suitable registers if available, and are pushed onto the stack
+    otherwise", and "Structs, unions, and all floating-point types are always pushed onto the stack";
+    `cl.hlp` "/Gr" says the remaining parameters use the Pascal convention, and "Calling Conventions
+    (/Gr, /Gc, /Gd)" gives the "leading @, and mixed case" name. QuickC 2.5 `qc.hlp` "_fastcall" has
+    the same table except that a far pointer travels in **ES:BX**, where C/C++ 7.0 pushes it. Which of
+    the two Microsoft C 6.0 follows could not be confirmed from documentation, so a far pointer under
+    `MSFASTCALL` is a diagnostic rather than a guess (BASIC source cannot produce one today anyway).
+  - **Borland** (vendor documentation): C++ 3.1 User's Guide, Appendix A, "Parameter rules" and Table
+    A.2 (char AL/DL/BL, int AX/DX/BX, long DX:AX, near pointer AX/DX/BX; far pointer, union, structure
+    and floating point on the stack; at most three parameters in registers) and "Function naming"
+    (`@` prefix); C++ 4.0 Programmer's Guide, Table 2.9 (`__fastcall` pushes "Left first", the callee
+    pops). **Unconfirmed detail:** Table A.2 lists near pointers as AX, DX, BX, while the same page
+    warns not to assume the register assignment follows parameter order, and a published capture of
+    Borland C 3.1 `bcc -S` output (17 signatures, ali-mosavian/llrm issue 241 - a rung-4 source) shows
+    BX, AX, DX, matching Microsoft. The implementation follows the observed BX-first order; the
+    `CInteropTests` case `VendorRegister_PointerFirst_bcc31` settles it wherever the genuine compiler
+    runs.
+  - **Watcom** (vendor documentation): Open Watcom C/C++ User's Guide, "Passing Arguments Using
+    Register-Based Calling Conventions" (the word, pair and far-pointer rules), "Calling Conventions
+    for 80x87-based Applications" (with `-fpi`/`-fpi87`, wcc's default, "all floating-point arguments
+    are passed on the 80x86 stack" and a later argument follows an earlier stacked one), and the
+    predefined `__watcall` alias `"*_"`. Watcom's `-fpc` rule - a float in a pair, a double in AX, BX,
+    CX, DX - is the private `WatcallFpc` identity O0282 uses between procedures it compiles on both
+    sides; no source keyword selects it.
+
+  All four are emitted for **calling and defining**: a defined `SUB/FUNCTION` with a register
+  convention spills the incoming registers into its frame cells, after which the body reads ordinary
+  frame parameters; pair spills run high-to-low so each cell is little-endian. FASTCALL, MSFASTCALL and
+  BCFASTCALL return with `RET n`; WATCALL returns with `RET` and its caller restores SP. Call sites,
+  source definitions and generated definitions (clones) all place arguments through one planner,
+  `X86CallAbi.PlanRegisterArguments`, so they cannot disagree. Aggregate register classes remain a
+  diagnostic.
+
+  Verification. Against **genuine objects**, where the vintage toolchains run (CI): Borland and
+  Microsoft `FASTCALL` word calls and Watcom's mixed word/LONG allocation (`CInteropTests`), plus the
+  `VendorRegister_*` cases for `BCFASTCALL`/`MSFASTCALL` near-pointer and LONG placement and `WATCALL`
+  floats. Those toolchains are not available on every machine, so these vendor cases have not yet run
+  against a genuine object here. By **specification only**: `VendorRegisterConventionTests` links
+  hand-assembled leaf objects written from the tables above (pointer in BX, LONG in DX:AX, a second
+  LONG and a float pushed while a later int still takes a register, Watcom's stacked float) and runs
+  them; `X86DefinitionAbiTests` pins the definition layouts; `BackendRegisterConventionRoutingTests`
+  round-trips every value class through a BASIC definition and its callers.
 
 - **PowerBASIC.** A 3rd-party PB `.LIB` (genuine PBC output) uses PB's BYREF
   convention and PB's string/runtime entry points. We already *emulate* PB's runtime
@@ -207,7 +237,7 @@ decoded structurally but not validated against a genuine Watcom C++ object.)
 
 - `$LINK "name.OBJ" | "name.LIB"` — extend the existing `$LINK` (today PBU/PBL) to
   sniff the OMF signature and route to `OmfReader`.
-- `DECLARE SUB|FUNCTION Name [CDECL|STDCALL|PASCAL|FASTCALL|WATCALL] [ALIAS "public"] (params...) [AS type]` —
+- `DECLARE SUB|FUNCTION Name [CDECL|STDCALL|PASCAL|FASTCALL|MSFASTCALL|BCFASTCALL|WATCALL] [ALIAS "public"] (params...) [AS type]` —
   already parsed. The keyword selects the foreign convention; absence selects the BASIC
   (BYREF) one; `ALIAS` gives the exact public name, and without it the name is decorated
   for the convention; `BYVAL`/`BYREF`/`SEG` per param.
@@ -223,7 +253,7 @@ its convention's C compiler writes (`ExternalNameDecoration`, `ExternalNameDecor
 | `CDECL` | `_Name` | Microsoft C/C++ 7.0 `cl.hlp` "C Calling Convention (/Gd)"; Borland C++ 4.0 Programmer's Guide, Table 2.9 |
 | `STDCALL` | `_Name@N` | Microsoft's Win32 rule, N = argument bytes pushed (one word per BYREF, the value rounded up to words per BYVAL). Borland's Table 2.9 lists "No change" for its own `__stdcall`; no 16-bit DOS compiler in the toolchain set emits stdcall, so the Microsoft form is chosen and `ALIAS` covers the other |
 | `PASCAL` | `NAME` | upper case: Microsoft `cl.hlp` "Pascal Calling Convention (/Gc)"; Borland Table 2.9 |
-| `FASTCALL` | `@Name` | Microsoft `cl.hlp` "Calling Conventions (/Gr, /Gc, /Gd)": "leading @, and mixed case" (the 16-bit compilers add no `@N` suffix); Borland C++ 3.1 User's Guide, Appendix A, "Function naming" |
+| `FASTCALL`, `MSFASTCALL`, `BCFASTCALL` | `@Name` | Microsoft `cl.hlp` "Calling Conventions (/Gr, /Gc, /Gd)": "leading @, and mixed case" (the 16-bit compilers add no `@N` suffix); Borland C++ 3.1 User's Guide, Appendix A, "Function naming" |
 | `WATCALL` | `Name_` | Open Watcom C/C++ User's Guide, predefined `__watcall` alias `"*_"` |
 
 `Name` keeps the case it was declared with, because foreign publics match case-sensitively; the

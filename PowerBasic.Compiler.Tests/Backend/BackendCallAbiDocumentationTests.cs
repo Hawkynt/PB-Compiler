@@ -28,11 +28,13 @@ public sealed class BackendCallAbiDocumentationTests {
   /// <summary>
   /// The conventions a program can DECLARE. <see cref="IrCallConvention.BasicClosure"/> is deliberately
   /// absent: it is a call-site-only identity the pb36 delegate lowering synthesizes, it has no source
-  /// spelling for a reader to look up, and it is the one far descriptor here.
+  /// spelling for a reader to look up, and it is the one far descriptor here. So is
+  /// <see cref="IrCallConvention.WatcallFpc"/>, which only O0282 assigns.
   /// </summary>
   private static readonly IrCallConvention[] _declarable = [
     IrCallConvention.Basic, IrCallConvention.Pascal, IrCallConvention.Cdecl,
-    IrCallConvention.Stdcall, IrCallConvention.Fastcall, IrCallConvention.Watcall,
+    IrCallConvention.Stdcall, IrCallConvention.Fastcall, IrCallConvention.MsFastcall,
+    IrCallConvention.BcFastcall, IrCallConvention.Watcall,
   ];
 
   /// <summary>The row the document should carry for <paramref name="convention"/>, built from its descriptor.</summary>

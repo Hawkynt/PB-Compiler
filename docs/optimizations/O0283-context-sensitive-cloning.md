@@ -70,8 +70,9 @@ cleanup directly from its IR signature and convention:
 - BASIC/PASCAL: left-to-right stack arguments, callee cleanup;
 - CDECL: right-to-left stack arguments, caller cleanup;
 - STDCALL: right-to-left stack arguments, callee cleanup;
-- FASTCALL/WATCALL: deliberately declined until generated definitions have an
-  explicit incoming-register spill plan.
+- the register conventions: the spill plan comes from the same
+  `X86CallAbi.PlanRegisterArguments` the call sites use, so a clone of a FASTCALL, MSFASTCALL,
+  BCFASTCALL or WATCALL procedure routes (`BackendGeneratedCloneRoutingTests`).
 
 Generated definitions receive private assembler labels and go through the same
 selection, scheduling and register-allocation stages as source procedures. A
