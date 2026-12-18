@@ -16,10 +16,10 @@ the equivalent BASIC the transformed program behaves like.
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 378 | 31 | 1 | 410 |
+| O — optimization passes | 379 | 30 | 1 | 410 |
 | P — lean output | 7 | 0 | 0 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **392** | **31** | **1** | **424** |
+| **all** | **393** | **30** | **1** | **424** |
 
 **A 🟡 page's "Still planned" list can be behind the code, so check before building
 from it.** Of eight partial pages read closely on 2026-08-06, four named work that
@@ -177,7 +177,7 @@ Conventions used on every page:
 | ✅ | [O0107](O0107-branch-folding-through-phi.md) | Branch folding through phi |
 | ✅ | [O0108](O0108-branchless-select.md) | Branchless select / min / max / abs |
 | ✅ | [O0109](O0109-macro-fusion-placement.md) | Macro-fusion placement |
-| 🟡 | [O0110](O0110-general-induction-variables.md) | General induction variables |
+| ✅ | [O0110](O0110-general-induction-variables.md) | General induction variables |
 | ✅ | [O0111](O0111-redundant-induction-variables.md) | Redundant IV elimination |
 | ✅ | [O0112](O0112-countdown-loop.md) | Countdown loops |
 | ✅ | [O0113](O0113-loop-bounds-hoisted.md) | Loop bounds in registers |
