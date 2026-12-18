@@ -71,6 +71,12 @@ public sealed class SemanticModel {
   public bool FastVideo { get; set; }
 
   /// <summary>
+  /// The <c>$ERROR</c> trap state before the first metastatement: what PBC.EXE's <c>-EB</c>, <c>-EN</c>,
+  /// <c>-EO</c> and <c>-ES</c> switches preset. A <c>$ERROR ... ON|OFF</c> in the source overrides it.
+  /// </summary>
+  public RuntimeChecks DefaultRuntimeChecks { get; set; }
+
+  /// <summary>
   /// PB36 <c>$OPTION ASCII</c>: the program promises that every string byte remains in the 7-bit
   /// ASCII repertoire. This is a compile-time contract, not a run-time validator; the IR may select
   /// ASCII-only implementations whose correctness relies on the promise.

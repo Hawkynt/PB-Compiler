@@ -240,12 +240,12 @@ pbc --version                 # the version and the commit pbc was built from
 
 Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 `-L <dir>` (`$LINK` search path), the runtime-check switches `-EB`/`-EN`/`-EO`/`-ES`
-(bounds/numeric/overflow/stack), `-OZF` (`$OPTIMIZE SPEED`), the front-end dumps
+(preset `$ERROR BOUNDS`/`NUMERIC`/`OVERFLOW`/`STACK ON`; a `$ERROR` metastatement in the
+source still wins), `-OZF` (`$OPTIMIZE SPEED`), the front-end dumps
 `--dump-tokens`/`--dump-ast`/`--dump-bind`, and the hosted C/LLVM opt-ins `--parallel-loops`
 ([O0311](docs/optimizations/O0311-parallel-loop-versioning.md)) and `--gpu-offload`
 ([O0319](docs/optimizations/O0319-gpu-offload.md)). `--dialect` also accepts `basica`, `gw` (or
-`gwbasic`) and `qbasic`. `pbc --help`, shown [at the top of this page](#pb-compiler), lists the rest;
-`-L` and the `-E` switches are accepted but not listed there.
+`gwbasic`) and `qbasic`. The full list is `pbc --help`, shown [at the top of this page](#pb-compiler).
 
 For DOS sample-guided layout, build a baseline and its separate sampling launcher:
 
