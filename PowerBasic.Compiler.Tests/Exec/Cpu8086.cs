@@ -75,6 +75,10 @@ public sealed partial class Cpu8086 {
   private sealed class OpenFile {
     public MemoryFile File = new();
     public int Position;
+    /// <summary>The access code AL gave AH=3Dh: 0 read, 1 write, 2 read/write. Create opens read/write.</summary>
+    public int Access = 2;
+    public bool CanRead => this.Access != 1;
+    public bool CanWrite => this.Access != 0;
   }
 
   private readonly record struct EmsMapping(ushort Handle, ushort LogicalPage);
@@ -2266,7 +2270,15 @@ public sealed partial class Cpu8086 {
         // RANDOM PUT to record 3 before record 1 would have produced a file whose CONTENTS were right
         // for a compiler that seeked to the wrong place. A gap past the end reads back as zeroes, and
         // a write of zero bytes is DOS's own truncate-here, which is how SETEOF is spelled.
-        else if (this._files.TryGetValue(handle, out var open)) {
+        else if (!this._files.TryGetValue(handle, out var open)) {
+          this._cf = true;                                     // not an open handle: DOS error 6
+          this._r[_AX] = 6;
+          return;
+        } else if (!open.CanWrite) {
+          this._cf = true;                                     // opened for reading only: access denied
+          this._r[_AX] = 5;
+          return;
+        } else {
           var bytes = open.File.Bytes;
           while (bytes.Count < open.Position)
             bytes.Add(0);
@@ -2286,11 +2298,16 @@ public sealed partial class Cpu8086 {
         this._cf = false;
         return;
       }
-      case 0x3C or 0x5B: {                                     // create file - truncates an existing one
+      case 0x3C or 0x5B: {                                     // create file - 3Ch truncates an existing one
         var name = this.CString(Linear(this._ds, this._r[_DX]));
         if (name.Contains('\\') || name.Contains('/')) {         // no directories, so no path to create in
           this._cf = true;
           this._r[_AX] = 3;
+          return;
+        }
+        if (ah == 0x5B && this._byName.ContainsKey(name)) {   // create NEW refuses an existing name
+          this._cf = true;
+          this._r[_AX] = 0x50;                                 // file exists
           return;
         }
         if (!this._byName.TryGetValue(name, out var file))
@@ -2301,7 +2318,13 @@ public sealed partial class Cpu8086 {
         this._cf = false;
         return;
       }
-      case 0x3D: {                                             // open file
+      case 0x3D: {                                             // open file, AL = access code
+        var access = this.Reg8(_AX) & 7;
+        if (access > 2) {
+          this._cf = true;
+          this._r[_AX] = 0x0C;                                 // invalid access code
+          return;
+        }
         var name = this.CString(Linear(this._ds, this._r[_DX]));
         if (!this._byName.TryGetValue(name, out var file)) {
           this._cf = true;
@@ -2309,14 +2332,22 @@ public sealed partial class Cpu8086 {
           this._r[_AX] = (ushort)(name.Contains('\\') || name.Contains('/') ? 3 : 2);
           return;
         }
-        this._files[this._nextHandle] = new OpenFile { File = file };
+        this._files[this._nextHandle] = new OpenFile { File = file, Access = access };
         this._r[_AX] = (ushort)this._nextHandle++;
         this._cf = false;
         return;
       }
-      case 0x3E: this._files.Remove(this._r[_BX]); this._cf = false; return;
+      case 0x3E:                                               // close - a handle that is not open is error 6
+        if (this._files.Remove(this._r[_BX]) || this._r[_BX] <= 4) {
+          this._cf = false;
+        } else {
+          this._cf = true;
+          this._r[_AX] = 6;
+        }
+        return;
       case 0x3F: {                                             // read
         if (!this._files.TryGetValue(this._r[_BX], out var open)) { this._cf = true; this._r[_AX] = 6; return; }
+        if (!open.CanRead) { this._cf = true; this._r[_AX] = 5; return; }
         var at = Linear(this._ds, this._r[_DX]);
         var wanted = Math.Max(0, Math.Min(this._r[_CX], open.File.Bytes.Count - open.Position));
         for (var i = 0; i < wanted; ++i)
@@ -2328,8 +2359,10 @@ public sealed partial class Cpu8086 {
       }
       case 0x42: {                                             // seek
         if (!this._files.TryGetValue(this._r[_BX], out var open)) { this._cf = true; this._r[_AX] = 6; return; }
+        var origin = this.Reg8(_AX);
+        if (origin > 2) { this._cf = true; this._r[_AX] = 1; return; }   // invalid function
         var offset = (this._r[_CX] << 16) | this._r[_DX];
-        open.Position = this.Reg8(_AX) switch {
+        open.Position = origin switch {
           0 => offset,
           1 => open.Position + offset,
           _ => open.File.Bytes.Count + offset,
@@ -2344,13 +2377,17 @@ public sealed partial class Cpu8086 {
       case 0x56: {
         var from = this.CString(Linear(this._ds, this._r[_DX]));
         var to = this.CString(Linear(this._es, this._r[_DI]));
-        if (!this._byName.Remove(from, out var file) || this._byName.ContainsKey(to)) {
-          if (file is not null)
-            this._byName[from] = file;
+        if (!this._byName.TryGetValue(from, out var file)) {
           this._cf = true;
-          this._r[_AX] = 2;
+          this._r[_AX] = 2;                                    // file not found
           return;
         }
+        if (this._byName.ContainsKey(to)) {
+          this._cf = true;
+          this._r[_AX] = 5;                                    // the new name is taken: access denied
+          return;
+        }
+        this._byName.Remove(from);
         file.Name = to;
         this._byName[to] = file;
         this._cf = false;
