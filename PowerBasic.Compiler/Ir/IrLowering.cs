@@ -163,6 +163,10 @@ public sealed partial class IrLowering {
         || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
         || model.MetaStatements.Any(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase)),
     };
+    // $STRING n caps every string's length; the DOS runtime holds it in rt_strmaxlen, the portable one here
+    if (model.MetaStatements.FirstOrDefault(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase))
+        is { Arguments: [{ Kind: TokenKind.IntegerLiteral } granularity, ..] })
+      module.StringLengthLimit = IrModule.StringLengthLimitFor(granularity.IntegerValue);
     var procMap = new Dictionary<ProcedureSymbol, IrFunction>(ReferenceEqualityComparer.Instance);
 
     // An EXTERNAL procedure is included too, as a signature with no body - which is exactly what
