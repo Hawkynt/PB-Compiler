@@ -80,7 +80,8 @@ merges in a later extension.
 
 **Won't:** enable native DOS threads, floating-point reassociation, or
 introduce a new dependency. The existing OpenMP runtime owns worker-private
-storage and combination; no shared per-iteration accumulator is introduced.
+storage and combination; no shared per-iteration accumulator is introduced,
+which is why [O0317](O0317-false-sharing-avoidance.md) needs no padded slots here.
 
 ## Reference model
 
