@@ -90,8 +90,13 @@ public sealed partial class IrLowering {
     this._usesGraphicsWindow = AllProgramBodies(model)
       .SelectMany(body => Syntax.Ast.AstWalker.DescendantNodes(body))
       .Any(node => node is CommandStmt { Keyword: "WINDOW" or "WINDOW SCREEN" });
+    // -EB/-EN/-EO/-ES preset the traps; the module body starts from them and its own $ERROR
+    // directives toggle them from there
+    var preset = model.DefaultRuntimeChecks;
+    (this._checkBounds, this._checkOverflow, this._checkNumeric)
+      = (preset.Bounds, preset.Overflow, preset.Numeric);
     this._armed = ArmedForProcedures(model);
-    if (module is not null && this._armed.Overflow)
+    if (module is not null && (this._armed.Overflow || preset.Overflow))
       module.HasOverflowChecking = true;
     this._checkStack = this._armed.Stack;
   }
@@ -1464,11 +1469,8 @@ public sealed partial class IrLowering {
   /// </summary>
   private bool _checkStack;
 
-  /// <summary>The <c>$ERROR</c> traps a procedure body is compiled with (see <see cref="ArmedForProcedures"/>).</summary>
-  private readonly record struct ErrorChecks(bool Bounds, bool Overflow, bool Numeric, bool Stack);
-
   /// <summary>What the module-level directives armed, read once and spent at each procedure's entry.</summary>
-  private readonly ErrorChecks _armed;
+  private readonly RuntimeChecks _armed;
 
   /// <summary>
   /// Which <c>$ERROR</c> traps are armed when a PROCEDURE body is lowered.
@@ -1489,11 +1491,13 @@ public sealed partial class IrLowering {
   /// <see cref="CodeGen.CodeGenerator"/> field set by the metastatement handler, the module body is
   /// emitted first, and nothing resets them at a procedure boundary.
   /// <see cref="SemanticModel.MetaStatements"/> holds the module-level directives in source order,
-  /// so folding them in order IS that state.
+  /// so folding them in order, starting from <see cref="SemanticModel.DefaultRuntimeChecks"/> (the
+  /// state the <c>-EB/-EN/-EO/-ES</c> switches preset), IS that state.
   /// </para>
   /// </summary>
-  private static ErrorChecks ArmedForProcedures(SemanticModel model) {
-    var (bounds, overflow, numeric, stack) = (false, false, false, false);
+  private static RuntimeChecks ArmedForProcedures(SemanticModel model) {
+    var preset = model.DefaultRuntimeChecks;
+    var (bounds, overflow, numeric, stack) = (preset.Bounds, preset.Overflow, preset.Numeric, preset.Stack);
     foreach (var meta in model.MetaStatements) {
       if (!meta.Command.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
           || meta.Arguments is not [{ } arm, { } state, ..])
@@ -1507,7 +1511,7 @@ public sealed partial class IrLowering {
         case "ALL": bounds = overflow = numeric = stack = on; break;
       }
     }
-    return new ErrorChecks(bounds, overflow, numeric, stack);
+    return new RuntimeChecks(bounds, numeric, overflow, stack);
   }
 
   /// <summary>
@@ -7895,7 +7899,7 @@ public sealed partial class IrLowering {
       case "FLOAT":
         return;
       // $ERROR BOUNDS ON: every subscript is checked against its dimension and Error 9 raised when it
-      // falls outside - the same guard CodeGenerator.Arrays emits when CheckBounds is set
+      // falls outside (-EB presets it, see SemanticModel.DefaultRuntimeChecks)
       case "ERROR" when arm.Equals("BOUNDS", StringComparison.OrdinalIgnoreCase):
         this._checkBounds = on;
         return;

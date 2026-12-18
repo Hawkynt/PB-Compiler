@@ -241,7 +241,14 @@ public static class Driver {
         return 0;
       }
 
-      var model = Binder.Bind(unit, dialect);
+      var runtimeChecks = new RuntimeChecks(checkBounds, checkNumeric, checkOverflow, checkStack);
+      SemanticModel Bind(Syntax.Ast.CompilationUnit parsed) {
+        var bound = Binder.Bind(parsed, dialect);
+        bound.DefaultRuntimeChecks = runtimeChecks;    // -EB/-EN/-EO/-ES; $ERROR in the source overrides
+        return bound;
+      }
+
+      var model = Bind(unit);
       foreach (var warning in model.Warnings)
         stderr.WriteLine($"warning: {warning}");
       if (!model.Success) {
@@ -346,10 +353,6 @@ public static class Driver {
 
       CodeGenerator CreateGenerator(SemanticModel bound) {
         var result = new CodeGenerator(bound) {
-          CheckBounds = checkBounds,
-          CheckNumeric = checkNumeric,
-          CheckOverflow = checkOverflow,
-          CheckStack = checkStack,
           OptimizeSpeed = optimizeSpeed,
           Profile = profile,
           ProfileOutput = profileOutput,
@@ -365,7 +368,7 @@ public static class Driver {
       var generator = CreateGenerator(model);
       byte[] EmitStandalone(bool emitCom) {
         var result = CodeGenerator.CompileLayoutAwareDos(generator,
-          () => CreateGenerator(Binder.Bind(Parser.Parse(tokens, source, dialect), dialect)), emitCom);
+          () => CreateGenerator(Bind(Parser.Parse(tokens, source, dialect))), emitCom);
         generator = result.Generator;
         return result.Image;
       }

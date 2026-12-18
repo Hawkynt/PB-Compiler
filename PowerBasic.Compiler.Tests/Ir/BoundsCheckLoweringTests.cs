@@ -8,8 +8,7 @@ namespace PowerBasic.Compiler.Tests.Ir;
 
 /// <summary>
 /// <c>$ERROR BOUNDS ON</c> in the IR lowering: every subscript is compared against its dimension and
-/// Error 9 raised when it falls outside, which is the same guard the direct emitter writes when
-/// <c>CheckBounds</c> is set.
+/// Error 9 raised when it falls outside, which is the same guard the direct emitter wrote.
 ///
 /// A dynamic array keeps its bounds in a runtime descriptor rather than in its type, so checking one
 /// means reading that descriptor back - the lowering already keeps the lower bound and the size of

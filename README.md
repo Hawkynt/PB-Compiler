@@ -236,7 +236,8 @@ pbc --version                 # the version and the commit pbc was built from
 
 Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 `-L <dir>` (`$LINK` search path), the runtime-check switches `-EB`/`-EN`/`-EO`/`-ES`
-(bounds/numeric/overflow/stack), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
+(preset `$ERROR BOUNDS`/`NUMERIC`/`OVERFLOW`/`STACK ON`; a `$ERROR` metastatement in the
+source still wins), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
 `pbc --help`, shown [at the top of this page](#pb-compiler).
 
 For DOS sample-guided layout, build a baseline and its separate sampling launcher:
