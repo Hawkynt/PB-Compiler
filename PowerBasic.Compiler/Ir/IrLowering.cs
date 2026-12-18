@@ -3018,6 +3018,12 @@ public sealed partial class IrLowering {
   /// <see cref="IrFarPtr"/> and nothing was asking.
   /// </para>
   /// </summary>
+  /// <summary>An expression that denotes a pointer: a pointer variable, or pointer arithmetic on one.</summary>
+  private bool IsPointerOperand(Expression e)
+    => this._model.TypeOf(e) is PointerType
+      || (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var symbol) && symbol.Type is PointerType)
+      || (e is BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract or BinaryOp.PointerAdd or BinaryOp.PointerSub } inner && this.IsPointerOperand(inner.Left));
+
   private IrValue PointerValue(Expression e) {
     if (e is OutcomePropagationExpr propagation) {
       var (address, _) = this.MemberLValue((MemberExpr)this.LowerOutcomePropagation(propagation));
@@ -3031,6 +3037,14 @@ public sealed partial class IrLowering {
       return address.Type.IsFarPointer
         ? throw new IrLoweringException("VARPTR32 of storage outside the default data segment")
         : address;
+    }
+    // PB's own pointer arithmetic, ptr + n / ptr - n, is UNSCALED: n bytes, whatever the target type
+    // (the pb36 +* / -* below are the scaled spelling). It is the form the back-emitter lowers +* to.
+    if (e is BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract } raw
+        && this.IsPointerOperand(raw.Left) && this._model.TypeOf(raw.Right) is ScalarType) {
+      var bytes = this.Coerce(this.LowerExpr(raw.Right), this._model.TypeOf(raw.Right), PbType.Integer);
+      return this._b.Gep(this.PointerValue(raw.Left),
+        raw.Op == BinaryOp.Add ? bytes : this._b.Binary(IrBinaryOp.Sub, new IrConstantInt(IrType.I16, 0), bytes));
     }
     if (this._model.TypeOf(e) is not PointerType)
       throw new IrLoweringException("unsupported pointer value");
@@ -7681,7 +7695,7 @@ public sealed partial class IrLowering {
       // or logical is the operand's own signedness, exactly as the direct emitter picks SAR or SHR:
       // a right shift of a signed value keeps its sign, and of an unsigned one does not.
       BinaryOp.ShiftLeft => IrBinaryOp.Shl,
-      BinaryOp.ShiftRightArith => IrBinaryOp.AShr,
+      BinaryOp.ShiftRightArith => signed ? IrBinaryOp.AShr : IrBinaryOp.LShr,
       BinaryOp.ShiftRightLogical => IrBinaryOp.LShr,
       _ => throw new IrLoweringException($"unsupported binary op {expr.Op}"),
     };

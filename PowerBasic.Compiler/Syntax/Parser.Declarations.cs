@@ -61,9 +61,10 @@ public sealed partial class Parser {
         break;
     }
 
-    // expression-bodied function (PB 3.6): FUNCTION F(...) [AS T] = expression
-    // desugars to a single FUNCTION-result assignment, mirroring DEF FN's '= expr'.
-    if (this.Current.Kind == TokenKind.Equals) {
+    // expression-bodied function (PB 3.6): FUNCTION F(...) [AS T] = expression (or => expression,
+    // the arrow PROPERTY and lambdas use) desugars to a single FUNCTION-result assignment, mirroring
+    // DEF FN's '= expr'.
+    if (this.Current.Kind is TokenKind.Equals or TokenKind.FatArrow) {
       this.Require(LanguageFeature.ExpressionBodiedProc);
       var eq = this.Advance();
       var result = new NameExpr(eq.Position, "FUNCTION", TypeSuffix.None);
@@ -630,6 +631,14 @@ public sealed partial class Parser {
       var name = this.Expect(TokenKind.Identifier, "method name");
       var parameters = this.Current.Kind == TokenKind.LParen ? this.ParseParameterList() : [];
       var returnType = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;
+      // expression-bodied method, the same two spellings a top-level FUNCTION accepts:
+      // FUNCTION Sum() AS LONG = THIS.x + THIS.y  /  FUNCTION Sum() AS LONG => THIS.x + THIS.y
+      if (this.Current.Kind is TokenKind.Equals or TokenKind.FatArrow) {
+        this.Require(LanguageFeature.ExpressionBodiedProc);
+        var arrow = this.Advance();
+        IReadOnlyList<Statement> exprBody = [new AssignStmt(arrow.Position, new NameExpr(arrow.Position, "FUNCTION", TypeSuffix.None), this.ParseExpression())];
+        return [new TypeMember(pos, TypeMemberKind.Function, name.Text, name.Suffix, parameters, returnType, exprBody)];
+      }
       var body = this.ParseBody("END FUNCTION");
       this.Advance();
       this.Advance();

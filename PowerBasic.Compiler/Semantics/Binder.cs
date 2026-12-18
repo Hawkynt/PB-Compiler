@@ -1352,13 +1352,20 @@ public sealed partial class Binder {
       seededParams.Add(p.Name);
     }
 
-    // locals assigned in the body persist across resumes as enumerator fields (type from suffix/DEFtype)
+    // locals assigned in the body persist across resumes as enumerator fields, typed as the body's
+    // DIM declares them (DIM v AS LONG), else by suffix/DEFtype
+    var declared = new Dictionary<string, TypeName>(StringComparer.OrdinalIgnoreCase);
+    foreach (var dim in AstWalker.DescendantNodes(f.Body).OfType<DimStmt>())
+      foreach (var v in dim.Variables)
+        if (v is { ArrayBounds: null, Type: { } declaredType })
+          declared.TryAdd(v.Name, declaredType);
     var locals = new Dictionary<string, TypeSuffix>(StringComparer.OrdinalIgnoreCase);
     CollectAssignedNames(f.Body, locals);
     foreach (var (local, suffix) in locals) {
       if (paramNames.Contains(local) || captures.ContainsKey(local))
         continue;
-      if (LocalFieldTypeName(pos, this.TypeFromSuffixOrDefault(local, suffix)) is not { } localType) {
+      if ((suffix == TypeSuffix.None && declared.TryGetValue(local, out var dimType) ? dimType
+          : LocalFieldTypeName(pos, this.TypeFromSuffixOrDefault(local, suffix))) is not { } localType) {
         this.Error(pos, $"generator local '{local}' has an unsupported type (only scalars and strings persist across YIELDs)");
         continue;
       }
@@ -1414,18 +1421,29 @@ public sealed partial class Binder {
   /// </summary>
   internal const string GeneratedPrefix = "$";
 
-  /// <summary>The hidden backing field synthesized for each property: name (<c>$Prop</c>) and type (GET result / SET value type).</summary>
+  /// <summary>
+  /// The hidden backing field synthesized for each property that has storage: name (<c>$Prop</c>) and
+  /// type (GET result / SET value type). Only an auto-implemented accessor or a body that names FIELD
+  /// uses one - a computed property (<c>PROPERTY GET Area AS LONG => THIS.W * THIS.H</c>) adds nothing
+  /// to the instance.
+  /// </summary>
   private static List<(string Prop, string Field, TypeName Type)> PropertyBackingFields(TypeDecl t) {
     var result = new List<(string, string, TypeName)>();
     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     foreach (var m in t.Members) {
       if (m.Kind is not (TypeMemberKind.PropertyGet or TypeMemberKind.PropertySet) || !seen.Add(m.Name))
         continue;
-      if (PropertyType(t, m.Name) is { } type)
+      if (PropertyType(t, m.Name) is { } type && PropertyUsesStorage(t, m.Name))
         result.Add((m.Name, GeneratedPrefix + m.Name, type));
     }
     return result;
   }
+
+  private static bool PropertyUsesStorage(TypeDecl t, string prop)
+    => t.Members.Any(m => m.Kind is TypeMemberKind.PropertyGet or TypeMemberKind.PropertySet
+      && m.Name.Equals(prop, StringComparison.OrdinalIgnoreCase)
+      && (m.IsAuto || AstWalker.DescendantNodes(m.Body).Any(n => n is NameExpr { Suffix: TypeSuffix.None } name
+        && name.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase))));
 
   /// <summary>The declared type of a property: a GET result type, a SET value type (AS), or a SET first parameter type.</summary>
   private static TypeName? PropertyType(TypeDecl t, string prop) {
@@ -3522,6 +3540,10 @@ public sealed partial class Binder {
     // resolve the declared type first, so a lambda initializer can infer its
     // omitted parameter/result types from a delegate target (DIM f AS Cmp = (a,b) => ...)
     var declaredType = v.Type != null ? this.ResolveTypeName(v.Type) : null;
+    // a type suffix declares the type exactly as AS does: DIM v# = 1.1 is a DOUBLE holding the
+    // SINGLE literal, not a SINGLE inferred from the literal and merely spelled with '#'
+    if (declaredType == null && v.Suffix != TypeSuffix.None)
+      declaredType = this.TypeFromSuffixOrDefault(v.Name, v.Suffix);
     var valueType = this.BindWithExpected(v.Initializer!, declaredType as ProcPtrType, scope);
     // a lambda initializer with no declared type infers a full delegate type from the lifted proc's
     // signature (not a bare DWORD), so the variable is directly callable (x 15 / CALL x(15) / x(15))
@@ -4419,6 +4441,10 @@ public sealed partial class Binder {
     var declared = this.LookupVariable(VariableKey(flatName, m.Suffix), scope)
       ?? this.LookupVariable(VariableKey(flatName, m.Suffix, isArray: true), scope);
     if (declared == null) {
+      // FUNCTION.field inside a TYPE/tuple-returning FUNCTION is the result buffer's field (the
+      // FUNCTION keyword names the result exactly as the function's own name does)
+      if (root.Name.Equals("FUNCTION", StringComparison.OrdinalIgnoreCase) && scope.Proc is { IsFunction: true, ReturnType: UdtType })
+        return null;
       // root resolving to a UDT-typed variable means real member access
       var rootSymbol = this.LookupVariable(VariableKey(root.Name, TypeSuffix.None), scope);
       if (rootSymbol?.Type is UdtType)
