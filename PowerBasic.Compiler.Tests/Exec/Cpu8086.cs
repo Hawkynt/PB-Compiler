@@ -1242,14 +1242,19 @@ public sealed partial class Cpu8086 {
 
     public static X87Value Extended(Extended80 value) => new(value.ToDouble(), value);
 
+    public static X87Value NegativeZero => Extended(Extended80.NegativeZero);
+
+    public bool IsNegative => this.Integer is { } exact ? exact < 0 : this.AsExtended.IsNegative;
+
     public X87Value Abs() => this.Integer is { } exact
       ? Exact(Int128.Abs(exact))
       : this.ExtendedValue is { } extended
         ? Extended(Extended80.Abs(extended))
         : Floating(Math.Abs(this.Approximation));
 
+    // The integer form has no negative zero; the coprocessor's FCHS of +0 is -0.
     public X87Value Negate() => this.Integer is { } exact
-      ? Exact(-exact)
+      ? exact == 0 ? NegativeZero : Exact(-exact)
       : this.ExtendedValue is { } extended
         ? Extended(Extended80.Negate(extended))
         : Floating(-this.Approximation);
@@ -1391,6 +1396,7 @@ public sealed partial class Cpu8086 {
       case (0xD9, 0xEC): this.FPush(Math.Log10(2)); return;                   // FLDLG2
       case (0xD9, 0xED): this.FPush(Math.Log(2)); return;                     // FLDLN2
       case (0xD9, 0xFA):
+        this.RequireExtendedPrecision();
         this.SetSt(0, this._exactFloatingPoint
           ? X87Value.Extended(Extended80.SquareRoot(this.St(0).AsExtended, this.RoundingMode))
           : X87Value.Floating(Math.Sqrt(this.St(0).AsDouble)));
@@ -1503,6 +1509,7 @@ public sealed partial class Cpu8086 {
   }
 
   private X87Value Arithmetic(int op, X87Value a, X87Value b) {
+    this.RequireExtendedPrecision();
     if (a.Integer is { } ai && b.Integer is { } bi) {
       var exact = op switch {
         0 => ai + bi,
@@ -1516,7 +1523,7 @@ public sealed partial class Cpu8086 {
       // A signed QUAD result is within this range, and every such integer fits the x87's 64-bit
       // significand exactly. Wider intermediate integers fall back to the floating approximation.
       if (exact.HasValue && exact.Value >= long.MinValue && exact.Value <= long.MaxValue)
-        return X87Value.Exact(exact.Value);
+        return exact.Value == 0 && ZeroIsNegative(op, ai, bi) ? X87Value.NegativeZero : X87Value.Exact(exact.Value);
     }
 
     if (this._exactFloatingPoint)
@@ -1541,6 +1548,28 @@ public sealed partial class Cpu8086 {
       7 => bd / ad,
       _ => throw new Cpu8086Exception($"unimplemented x87 arithmetic {op}"),
     });
+  }
+
+  /// <summary>
+  /// The sign IEEE 754 gives an exactly zero result of two integer operands (neither of which can be
+  /// -0): a cancelling sum or difference is -0 only when rounding downward, and a product or quotient
+  /// carries the exclusive-or of the operand signs.
+  /// </summary>
+  private bool ZeroIsNegative(int op, Int128 a, Int128 b) => op switch {
+    0 or 4 or 5 => this.RoundingMode == FloatRounding.Down,
+    _ => (a < 0) != (b < 0),
+  };
+
+  /// <summary>
+  /// The precision-control field (bits 9-8). Exact mode rounds every result to the 64-bit extended
+  /// significand; the 24- and 53-bit settings round the significand once at that width while keeping
+  /// the extended exponent range, which this executor does not model. FINIT's 11 is what the runtime
+  /// uses, so anything else stops the run instead of producing quietly over-precise results.
+  /// </summary>
+  private void RequireExtendedPrecision() {
+    if (this._exactFloatingPoint && (this._controlWord & 0x0300) != 0x0300)
+      throw new Cpu8086Exception(
+        $"x87 precision control {(this._controlWord >> 8) & 3} (control word {this._controlWord:X4}h) is not modelled");
   }
 
   /// <summary>FISTP stores by the control word, which FINIT leaves at nearest-ties-to-even.</summary>
@@ -1579,13 +1608,14 @@ public sealed partial class Cpu8086 {
   private X87Value RoundToIntegral(X87Value value) {
     if (value.Integer is not null)
       return value;
+    // An integral zero keeps the operand's sign: FRNDINT of -0.3 (or of -0) is -0.
     if (this._exactFloatingPoint) {
       if (value.AsExtended.ToInt64(this.RoundingMode) is { } rounded)
-        return X87Value.Exact(rounded);
+        return rounded == 0 && value.IsNegative ? X87Value.NegativeZero : X87Value.Exact(rounded);
     } else {
       var rounded = this.RoundToInteger(value);
       if (rounded != Int128.MinValue)
-        return X87Value.Exact(rounded);
+        return rounded == 0 && value.IsNegative ? X87Value.NegativeZero : X87Value.Exact(rounded);
     }
     // At magnitudes outside Int64, extended precision's unit is at least one: a finite value is
     // already integral. Infinities and NaNs are unchanged by FRNDINT as well.
