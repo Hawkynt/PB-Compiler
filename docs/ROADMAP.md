@@ -227,8 +227,17 @@ front-ends:
 ### Could
 - Broaden each dialect's diff battery beyond `DIFF01` (arrays, string functions,
   DATA/READ, error model under the interpreter oracles).
-- Per-family intrinsic-catalog gaps (e.g. GW vs QB `INSTR` start arg) verified
-  against the oracle.
+- ~~Per-family intrinsic-catalog gaps (e.g. GW vs QB `INSTR` start arg) verified
+  against the oracle~~ - done: every name of the built-in catalog was compiled as a plain
+  variable by genuine BASCOM 1.00, QB 3.00, BC 4.00/4.50/7.00/7.10 and run by GW-BASIC 3.23.
+  `DialectFacts` records which release reserves each (QB 4.00 added `CLNG`, `SEEK`, `UCASE$` and
+  nine more; PDS 7.00 `DIR$`/`CURDIR$`), and in a Microsoft dialect the rest belong to the program:
+  its own `FUNCTION Round!` or `Repeat$`, an array `TALLY`. PowerBASIC's extra argument forms
+  (`STR$` digits, `LTRIM$` set, `HEX$` width, `ASC` position, `CHR$` list, `RND` range, `PEEK`
+  segment, bare `POS`/`FRE`/`LPOS`) are refused, as every original refuses them. GW-BASIC has
+  `INSTR`'s start argument like the rest. Batteries `INTRNAME` (QB 4.0-PDS 7.1, QBasic) and
+  `INTRNAMA` (GW, BASICA, QB 1.0-3.0). QBasic's own catalog was not probed (it validates the whole
+  program before running it); it is taken as QB 4.5's.
 
 ### Known issue (oracle environment, not codegen)
 - `pds70`/`pds71` diff batteries currently FAIL with "real PBC produced no RESULT.TXT":

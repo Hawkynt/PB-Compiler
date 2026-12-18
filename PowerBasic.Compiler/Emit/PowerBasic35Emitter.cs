@@ -319,7 +319,9 @@ public sealed class PowerBasic35Emitter {
   private void WriteDeclare(DeclareStmt d) {
     var ret = d.ReturnType is { } rt ? $" AS {this.TypeNameText(rt)}" : "";
     var pars = d.Parameters is { } ps ? "(" + string.Join(", ", ps.Select(this.FormatParam)) + ")" : "";
-    this.Line($"DECLARE {(d.IsFunction ? "FUNCTION" : "SUB")} {d.Name}{Suffix(d.Suffix)}{pars}{ret}");
+    var name = d.IsFunction && this._model.Procedures.TryGetValue(d.Name, out var proc) && this.ShadowsPb35Intrinsic(proc)
+      ? this.OverloadName(proc) : d.Name;
+    this.Line($"DECLARE {(d.IsFunction ? "FUNCTION" : "SUB")} {name}{Suffix(d.Suffix)}{pars}{ret}");
   }
 
   private void WriteDefFn(DefFnDecl df) {
@@ -654,7 +656,18 @@ public sealed class PowerBasic35Emitter {
   private bool IsOverloaded(string name) => this._model.Overloads.TryGetValue(name, out var set) && set.Count > 1;
 
   /// <summary>The distinct pb35 name for an overload: the primary keeps its name, later overloads get a __N suffix.</summary>
-  private string OverloadName(ProcedureSymbol p) => p.OverloadIndex > 0 && this.IsOverloaded(p.Name) ? $"{Id(p.Name)}__{p.OverloadIndex}" : Id(p.Name);
+  private string OverloadName(ProcedureSymbol p) => p.OverloadIndex > 0 && this.IsOverloaded(p.Name) ? $"{Id(p.Name)}__{p.OverloadIndex}"
+    : this.ShadowsPb35Intrinsic(p) ? $"{Id(p.Name)}__FN"
+    : Id(p.Name);
+
+  /// <summary>
+  /// A FUNCTION whose name the source dialect leaves to the program but pb35 reserves for a built-in
+  /// (QuickBASIC's own <c>FUNCTION Round!</c> or <c>Repeat$</c>). Recompiled under pb35 the built-in
+  /// would win every call, so the definition, its DECLARE and its calls take a distinct name.
+  /// </summary>
+  private bool ShadowsPb35Intrinsic(ProcedureSymbol p)
+    => p.IsFunction && (Intrinsics.TryGet(p.Name, out var builtin) || Intrinsics.TryGet(p.Name + "$", out builtin))
+      && !this._model.Dialect.HasIntrinsic(builtin.Name);
 
   /// <summary>
   /// The name to emit at a call site. When the call resolves to a procedure whose emitted name differs
@@ -664,7 +677,7 @@ public sealed class PowerBasic35Emitter {
   /// </summary>
   private string CallName(object callSite, string bareName, TypeSuffix suffix = TypeSuffix.None) {
     if (this._model.CallBindings.TryGetValue(callSite, out var p) && this.OverloadName(p) is var resolved && resolved != bareName)
-      return resolved;
+      return this.ShadowsPb35Intrinsic(p) ? resolved + Suffix(suffix) : resolved;
     return Id(bareName) + Suffix(suffix);
   }
 

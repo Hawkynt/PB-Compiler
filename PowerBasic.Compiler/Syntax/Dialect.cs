@@ -558,6 +558,73 @@ public static class DialectFacts {
       : $"{what} is not available in the PowerBASIC / Turbo Basic family (current dialect: {dialect.DisplayName()})";
   }
 
+  /// <summary>
+  /// The names of the built-in function catalog (<c>Semantics.Intrinsics</c>) that the Microsoft lineage
+  /// reserves, each with the first release that does. Measured rather than read from manuals: every
+  /// catalog name was assigned to as a plain variable (<c>NAME = 1</c>, <c>NAME$ = "A"</c>) and compiled
+  /// by genuine BASCOM 1.00, QB 3.00, BC 4.00, BC 4.50, BC 7.00 and BC 7.10, and run by GW-BASIC 3.23
+  /// under ON ERROR; a line the original refused names one of its built-ins. QB 2.00 prints no listing
+  /// to redirect and sits between two identical answers. Four names the probe cannot settle come from
+  /// the language itself: TIME$ and DATE$ assign as statements, GW reads INPUT$ = as an INPUT that
+  /// waits for the keyboard, and the run never came back from TAB.
+  /// A catalog name missing here is PowerBASIC's alone. A Microsoft program is free to call its own
+  /// FUNCTION Round! or Repeat$, or to keep an array named TALLY, and the original compilers let it.
+  /// </summary>
+  private static readonly Dictionary<string, Dialect> _microsoftIntrinsics = new(StringComparer.OrdinalIgnoreCase) {
+    // GW-BASIC 3.23 and BASICA
+    ["CHR$"] = Dialect.Basica, ["STR$"] = Dialect.Basica, ["STRING$"] = Dialect.Basica, ["SPACE$"] = Dialect.Basica,
+    ["LEFT$"] = Dialect.Basica, ["RIGHT$"] = Dialect.Basica, ["MID$"] = Dialect.Basica, ["HEX$"] = Dialect.Basica,
+    ["OCT$"] = Dialect.Basica, ["INKEY$"] = Dialect.Basica, ["ENVIRON$"] = Dialect.Basica, ["TIME$"] = Dialect.Basica,
+    ["DATE$"] = Dialect.Basica, ["ERDEV$"] = Dialect.Basica, ["MKI$"] = Dialect.Basica, ["MKS$"] = Dialect.Basica,
+    ["MKD$"] = Dialect.Basica, ["CINT"] = Dialect.Basica, ["CSNG"] = Dialect.Basica, ["CDBL"] = Dialect.Basica,
+    ["CVI"] = Dialect.Basica, ["CVS"] = Dialect.Basica, ["CVD"] = Dialect.Basica, ["VAL"] = Dialect.Basica,
+    ["ABS"] = Dialect.Basica, ["SGN"] = Dialect.Basica, ["INT"] = Dialect.Basica, ["FIX"] = Dialect.Basica,
+    ["SQR"] = Dialect.Basica, ["SIN"] = Dialect.Basica, ["COS"] = Dialect.Basica, ["TAN"] = Dialect.Basica,
+    ["ATN"] = Dialect.Basica, ["EXP"] = Dialect.Basica, ["LOG"] = Dialect.Basica, ["RND"] = Dialect.Basica,
+    ["LEN"] = Dialect.Basica, ["ASC"] = Dialect.Basica, ["INSTR"] = Dialect.Basica, ["ERR"] = Dialect.Basica,
+    ["ERL"] = Dialect.Basica, ["ERDEV"] = Dialect.Basica, ["FRE"] = Dialect.Basica, ["EOF"] = Dialect.Basica,
+    ["LOF"] = Dialect.Basica, ["LOC"] = Dialect.Basica, ["TIMER"] = Dialect.Basica, ["CSRLIN"] = Dialect.Basica,
+    ["POS"] = Dialect.Basica, ["LPOS"] = Dialect.Basica, ["SCREEN"] = Dialect.Basica, ["POINT"] = Dialect.Basica,
+    ["PMAP"] = Dialect.Basica, ["PLAY"] = Dialect.Basica, ["INPUT$"] = Dialect.Basica, ["PEEK"] = Dialect.Basica,
+    ["INP"] = Dialect.Basica, ["VARPTR"] = Dialect.Basica, ["SPC"] = Dialect.Basica, ["TAB"] = Dialect.Basica,
+    // added by QuickBASIC 1.00
+    ["COMMAND$"] = Dialect.Qb10, ["UBOUND"] = Dialect.Qb10, ["LBOUND"] = Dialect.Qb10,
+    // added by QuickBASIC 4.00 (QB 1.00-3.00 still let a program name a variable CLNG or SEEK)
+    ["UCASE$"] = Dialect.Qb40, ["LCASE$"] = Dialect.Qb40, ["LTRIM$"] = Dialect.Qb40, ["RTRIM$"] = Dialect.Qb40,
+    ["MKL$"] = Dialect.Qb40, ["CLNG"] = Dialect.Qb40, ["CVL"] = Dialect.Qb40, ["FREEFILE"] = Dialect.Qb40,
+    ["SEEK"] = Dialect.Qb40, ["SETMEM"] = Dialect.Qb40, ["FILEATTR"] = Dialect.Qb40, ["VARSEG"] = Dialect.Qb40,
+    // added by BASIC PDS 7.00
+    ["DIR$"] = Dialect.Pds70, ["CURDIR$"] = Dialect.Pds70,
+  };
+
+  /// <summary>
+  /// Whether <paramref name="dialect"/> has the catalog built-in <paramref name="name"/>. The Borland
+  /// lineage shares one catalog, narrowed per release by <see cref="IntrinsicGate"/>; a Microsoft dialect
+  /// has only what <see cref="_microsoftIntrinsics"/> records for it. QBasic is the QB 4.5 language, so
+  /// what 4.5 lacks it lacks too.
+  /// </summary>
+  public static bool HasIntrinsic(this Dialect dialect, string name)
+    => dialect.Family() != DialectFamily.Microsoft
+      || _microsoftIntrinsics.TryGetValue(name, out var min) && dialect >= min;
+
+  /// <summary>
+  /// Argument counts the Microsoft lineage allows where PowerBASIC allows more (or fewer). Every
+  /// Microsoft compiler measured - BASCOM 1.00, BC 4.00, BC 4.50, BC 7.10 - and GW-BASIC 3.23 refuse
+  /// PowerBASIC's extra forms (STR$ with digits, LTRIM$ with a character set, HEX$ with a width, ASC
+  /// with a position, CHR$ with a list, RND with a range, PEEK with a segment) and want POS, FRE and
+  /// LPOS called with their dummy argument. INSTR's start position is in every one of them, GW-BASIC
+  /// included.
+  /// </summary>
+  private static readonly Dictionary<string, (int Min, int Max)> _microsoftArity = new(StringComparer.OrdinalIgnoreCase) {
+    ["STR$"] = (1, 1), ["LTRIM$"] = (1, 1), ["RTRIM$"] = (1, 1), ["HEX$"] = (1, 1), ["OCT$"] = (1, 1),
+    ["ASC"] = (1, 1), ["CHR$"] = (1, 1), ["RND"] = (0, 1), ["PEEK"] = (1, 1),
+    ["POS"] = (1, 1), ["FRE"] = (1, 1), ["LPOS"] = (1, 1),
+  };
+
+  /// <summary>The argument counts <paramref name="dialect"/> accepts for a catalog built-in.</summary>
+  public static (int Min, int Max) IntrinsicArity(this Dialect dialect, string name, int min, int max)
+    => dialect.Family() == DialectFamily.Microsoft && _microsoftArity.TryGetValue(name, out var arity) ? arity : (min, max);
+
   /// <summary>Gate of an intrinsic function name; null when the intrinsic is available everywhere.</summary>
   public static LanguageFeature? IntrinsicGate(string name) => _intrinsicGates.TryGetValue(name, out var feature) ? feature : null;
 }
