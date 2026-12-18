@@ -557,6 +557,25 @@ public sealed class ParserDeclarationTests {
     });
   }
 
+  [TestCase("=")]
+  [TestCase("=>")]
+  public void Parse_GivenExpressionBodiedMethod_WhenPb36_ThenBodyIsSingleResultAssignment(string arrow) {
+    var unit = Parse($"TYPE P\nx AS INTEGER\nFUNCTION Twice() AS INTEGER {arrow} THIS.x * 2\nEND TYPE", Dialect.Pb36);
+    var member = ((TypeDecl)unit.Statements[0]).Members.Single();
+    Assert.Multiple(() => {
+      Assert.That(member.Kind, Is.EqualTo(TypeMemberKind.Function));
+      Assert.That(member.ReturnType!.Builtin, Is.EqualTo(BuiltinType.Integer));
+      Assert.That(member.Body, Has.Count.EqualTo(1));
+      Assert.That(((NameExpr)((AssignStmt)member.Body[0]).Target).Name, Is.EqualTo("FUNCTION"));
+    });
+  }
+
+  [Test]
+  public void Parse_GivenArrowBodiedFunction_WhenPb36_ThenSameAsEqualsForm() {
+    var fn = (FunctionDecl)Parse("FUNCTION Twice(BYVAL n AS INTEGER) AS LONG => n + n", Dialect.Pb36).Statements[0];
+    Assert.That(((AssignStmt)fn.Body.Single()).Value, Is.InstanceOf<BinaryExpr>());
+  }
+
   #endregion
 
   #region DEF FN / DEFtype / DEF SEG
