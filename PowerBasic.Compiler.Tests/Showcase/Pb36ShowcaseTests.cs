@@ -152,7 +152,18 @@ public sealed class Pb36ShowcaseTests {
       .Append("compiles its lifted form with `--dialect pb35`, runs all three under DOSBox and requires each to\n")
       .Append("print the output shown below the pair. Lifted names starting with `S_`, `S` or `pbtmp` are the\n")
       .Append("compiler's own (`$`-prefixed names in the binder). The language itself is described in\n")
-      .Append("[PB36.md](PB36.md).\n\n");
+      .Append("[PB36.md](PB36.md).\n\n")
+      .Append("The lifted programs are checked with this compiler's pb35 dialect, not with genuine PBC 3.5.\n")
+      .Append("Where a lift is not exact:\n\n")
+      .Append("- `INT128` … `UINT512` lift to `QUAD`, which is exact only while every value fits in 64 bits.\n")
+      .Append("- A closure's captured local becomes one `SHARED` cell per defining procedure, so a recursive or\n")
+      .Append("  re-entrant call of that procedure shares it.\n")
+      .Append("- `Fetch()?` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.\n")
+      .Append("- In a generator's `CATCH`, `ERR` reads a copy saved in a `STATIC` of `MoveNext`, shared by every\n")
+      .Append("  enumerator of that generator.\n")
+      .Append("- `XMS` and `EMS` arrays become ordinary arrays in conventional memory, with PB 3.5's size limits.\n")
+      .Append("- A `STRING` property with storage lifts to a variable-length `STRING` field in the `TYPE`, which\n")
+      .Append("  this compiler's pb35 accepts and genuine PB 3.5 does not.\n\n");
     for (var i = 0; i < programs.Count; ++i)
       text.Append($"{i + 1}. [{programs[i].Title}](#{Anchor(i + 1, programs[i].Title)})\n");
     text.Append('\n');

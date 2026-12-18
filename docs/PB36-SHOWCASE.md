@@ -11,6 +11,19 @@ print the output shown below the pair. Lifted names starting with `S_`, `S` or `
 compiler's own (`$`-prefixed names in the binder). The language itself is described in
 [PB36.md](PB36.md).
 
+The lifted programs are checked with this compiler's pb35 dialect, not with genuine PBC 3.5.
+Where a lift is not exact:
+
+- `INT128` … `UINT512` lift to `QUAD`, which is exact only while every value fits in 64 bits.
+- A closure's captured local becomes one `SHARED` cell per defining procedure, so a recursive or
+  re-entrant call of that procedure shares it.
+- `Fetch()?` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.
+- In a generator's `CATCH`, `ERR` reads a copy saved in a `STATIC` of `MoveNext`, shared by every
+  enumerator of that generator.
+- `XMS` and `EMS` arrays become ordinary arrays in conventional memory, with PB 3.5's size limits.
+- A `STRING` property with storage lifts to a variable-length `STRING` field in the `TYPE`, which
+  this compiler's pb35 accepts and genuine PB 3.5 does not.
+
 1. [Declarations and initialization](#1-declarations-and-initialization)
 2. [Expressions and operators](#2-expressions-and-operators)
 3. [Procedures](#3-procedures)
@@ -1370,11 +1383,12 @@ S_r1:
   ON ERROR GOTO 0
   GOTO S_L4
 S_L3:
-  S_L3err% = ERR
+  STATIC S_L3err AS INTEGER
+  S_L3err = ERR
   RESUME S_L3r
 S_L3r:
   ON ERROR GOTO 0
-  THIS.S_Current = -S_L3err%
+  THIS.S_Current = -S_L3err
   THIS.S_state = 2
   Guarded_MoveNext = -1
   EXIT FUNCTION
