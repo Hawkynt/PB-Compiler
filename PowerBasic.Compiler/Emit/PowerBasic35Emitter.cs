@@ -715,8 +715,11 @@ public sealed class PowerBasic35Emitter {
     // stream. Emit just the declaration (with the inferred type from the bound symbol when none was
     // written, and array bounds from the symbol), so the result is compilable PB 3.5.
     if (v.Initializer is not null) {
-      if (this.ScopeSymbol(v.Name)?.Type is ArrayType arr && arr.StaticBounds is { } sb)
-        return $"{v.Name}{Suffix(v.Suffix)}({string.Join(", ", sb.Select(b => b.Lower == 0 ? b.Upper.ToString() : $"{b.Lower} TO {b.Upper}"))}) AS {TypeText(arr.Element)}";
+      // the symbol is keyed with its type suffix (primes%() is "primes%()"), so probe that first; a
+      // suffixed name already carries its element type, and repeating it with AS is a pb35 error
+      if ((this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name))?.Type is ArrayType arr && arr.StaticBounds is { } sb)
+        return $"{v.Name}{Suffix(v.Suffix)}({string.Join(", ", sb.Select(b => b.Lower == 0 ? b.Upper.ToString() : $"{b.Lower} TO {b.Upper}"))})"
+          + (v.Suffix == TypeSuffix.None ? $" AS {TypeText(arr.Element)}" : "");
       // an array-initializer literal ({ v1, v2, lo TO hi }) is spliced to per-element stores at indices
       // 0..N-1, so size the array to its element count.
       if (v.Initializer is ArrayLiteralExpr lit && this.CountLiteralElements(lit) is { } n) {

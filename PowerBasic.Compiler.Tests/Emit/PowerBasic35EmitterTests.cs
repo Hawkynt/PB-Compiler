@@ -131,6 +131,12 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36SuffixedArrayInitializer_DeclaresTheBoundsOnce() {
+    var basic = RenderAndRebind("DIM p%() = {2, 3}\nDIM m%() = {1, 10 TO 12, ..p%()}\nPRINT UBOUND(m%)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM m%(5)").And.Not.Contain("AS INTEGER"), "the spread literal is sized, and the suffix is the element type");
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");
