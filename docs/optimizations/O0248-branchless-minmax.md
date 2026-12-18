@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — scalar word/LONG carry-mask and CMOV selection, native P6 x87 FCMOV selection implemented; source spelling and oracle verification outstanding |
+| **Status** | ✅ Implemented — scalar word/LONG carry-mask and CMOV, native P6 x87 FCMOV; native P6 execution is not oracle-covered |
 | **Stage** | Emitter |
 | **Source** | [Instruction selector](../../PowerBasic.Compiler/Backend/InstructionSelector.Idioms.cs), [machine emitter](../../PowerBasic.Compiler/Backend/MachineEmitter.cs) |
 | **Tests** | [BranchlessMinMaxTests](../../PowerBasic.Compiler.Tests/Backend/BranchlessMinMaxTests.cs), [vintage oracle probe](../../tests/diff/MINMAX.BAS) |
@@ -73,7 +73,6 @@ and off) in the battery.
 
 ## Still planned
 
-- Complete the genuine vintage-compiler oracle comparison across dialects and optimization modes; run the signed-boundary DOSBox tests.
 - Packed PMAXSW/PMINSW reduction lowering is tracked separately in [O0257](O0257-vector-minmax.md).
 - Native P6 execution is not covered by the DOSBox oracle.
 

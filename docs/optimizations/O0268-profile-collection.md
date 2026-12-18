@@ -63,6 +63,23 @@ Legacy counter-only profiles remain readable but cannot prove structural identit
 
 ## Profile input contract (O0268)
 
+```bash
+pbc --platform x64 --profile-generate profile.raw PROG.BAS     # Linux training executable (also x86-32)
+pbc --platform 6502 --profile-generate TRAIN.RAW PROG.BAS      # C64; written to device 8
+pbc --platform x86-16 --profile-generate TRAIN.RAW PROG.BAS    # DOS block/edge counters
+pbc --platform x86-16 --profile-sample SAMPLE.RAW PROG.BAS     # DOS BIOS timer-tick samples
+pbc --optimize --profile-use TRAIN.RAW PROG.BAS                # consume either form
+```
+
+- A training build rejects `--optimize`, `-OZF`, `--profile-use` and every emit/dump stage
+  except a DOS `--emit-com`. It must be a standalone executable: units and non-DOS `.COM`
+  output are rejected, and on DOS so are `$LINK` programs and `$COMPILE CHAIN` targets.
+- The output name must be a 1–16 character disk file name on the 6502 and an ASCII
+  path on DOS; `--profile-sample` is DOS-only.
+- `--profile-use` reads the JSON profile or a native snapshot (recognised by its magic,
+  `IrNativeProfile.LoadAny`). It needs IR compilation, so the dump stages and
+  `--emit-basic` reject it.
+
 Reference: [Ralf Brown's Interrupt List, IRQ0](https://fd.lod.bz/rbil/interrup/hardware/08.html)
 and [DOS vector services](https://fd.lod.bz/rbil/interrup/dos_kernel/index.html).
 Public ABI facts only; no external implementation code.

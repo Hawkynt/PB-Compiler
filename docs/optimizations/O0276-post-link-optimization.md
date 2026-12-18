@@ -5,6 +5,7 @@
 | **Status** | ✅ Linker rewriter implemented for O0360-aware routed x86-16 fragments; sampled-profile production/CLI remains separate O0405/O0268 infrastructure |
 | **Stage** | After library extraction, before final unit bases/fixups |
 | **Source** | `Emit/PostLinkLayout.cs`, `Emit/Linker.cs`, `CodeGen/CodeGenerator.PostLink.cs` |
+| **Verified by** | `PostLinkLayoutTests` (rewriter and linker), `PostLinkOptimizationTests` (layout planning) |
 | **Related** | [O0274](O0274-profile-guided-code-layout.md), [O0360](O0360-basic-block-fragments.md), [O0405](O0405-sample-based-reordering.md) |
 
 ## The idea

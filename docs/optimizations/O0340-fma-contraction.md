@@ -6,6 +6,7 @@
 | **Stage** | IR middle end + LLVM back end |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED` / `-OZF` |
 | **IR** | `IrFastMathFlags.AllowContract`, applied by `FpFastMath`; emitted as LLVM `contract` |
+| **Verified by** | `FmaContractionTests`, `FpOptimizationTests` (`Fma_*`) |
 | **Related** | [O0344](O0344-fp-reassociation.md), [O0347](O0347-mixed-precision.md), [docs/BACKENDS.md](../BACKENDS.md) |
 
 ## What is implemented

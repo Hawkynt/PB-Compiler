@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (shared finite/non-NaN FP domain) |
 | **Stage** | IR middle end |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/ConversionRangeCheckElim.cs` |
+| **Verified by** | `O0352ConversionRangeCheckElimTests`, `O0350O0353MiddleEndTests` (`ConversionRangeElim_*`) |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0089](O0089-extension-elimination.md), [O0346](O0346-fp-classification-simplification.md) |
 
 ## The idea

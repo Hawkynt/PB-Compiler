@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (direct calls, non-recursive callees, size budget 64 instructions) |
 | **Stage** | IR mid-end (module level) |
 | **Source** | `Ir/Passes/Inliner.cs`, `Ir/IrCloner.cs` |
+| **Verified by** | `InlinerTests` |
 | **Related** | [O0006](O0006-inlining.md) (the x86 tier), [O0054](O0054-ir-global-dce.md) |
 
 ## What it is

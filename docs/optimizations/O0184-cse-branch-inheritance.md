@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/Gvn.cs` — dominator-scoped value table; loads keyed by their Memory SSA version (`Ir/Analysis/IrMemorySsa.cs`) |
+| **Verified by** | `GvnTests` (`Run_EliminatesRedundancyAcrossDominatingBlocks`, `Run_DoesNotMergeAcrossNonDominatingBlocks`, `Run_EliminatesDominatedLoadAcrossNonAliasingStore`) |
 | **Gate** | `--optimize` |
 | **Split from** | [O0003](O0003-common-subexpression-elimination.md) |
 

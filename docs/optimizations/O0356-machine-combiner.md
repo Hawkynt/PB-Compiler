@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Stage** | After instruction selection, before scheduling/RA |
+| **Source** | `Backend/MachineCombiner.cs` |
+| **Verified by** | `O0355O0358MachineOptimizationTests` (`MachineCombiner_*`) |
 | **Related** | [O0082](O0082-memory-operand-folding.md), [O0064](O0064-lea-fusion.md), [O0038](O0038-instruction-scheduling.md) |
 
 ## The idea

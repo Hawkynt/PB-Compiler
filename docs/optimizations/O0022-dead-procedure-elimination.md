@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (transitive, when the module owns every procedure's callers) |
 | **Stage** | IR module pass, after the middle end |
 | **Source** | `Ir/Passes/GlobalDce.cs` — `Run`, `FarEntryTargets`; called from `Ir/Passes/IrMiddleEndPipeline.cs` — `RunNativeModule`; `CodeGen/CodeGenerator.Backend.cs` does not emit the procedures it removed |
+| **Verified by** | `DeadProcedureEliminationTests`, `GlobalDceTests` |
 | **Gate** | `--optimize`; only when `IrModule.OwnsProcedureAbi` (no unit compile, nothing linked) |
 | **Related** | [O0006](O0006-inlining.md), [O0023](O0023-dead-global-elimination.md), [O0054](O0054-ir-global-dce.md), [P0001](P0001-runtime-trimming.md) |
 

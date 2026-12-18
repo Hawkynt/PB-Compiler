@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (simple diamonds) |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/IfConversion.cs` |
+| **Verified by** | `IfConversionTests` |
 | **Related** | [O0042](O0042-ir-mem2reg.md), [O0052](O0052-ir-simplify-cfg.md) |
 
 ## What it is

@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (intra-block) |
 | **Stage** | IR mid-end, after GVN |
 | **Source** | `Ir/Passes/RedundantMemory.cs` |
+| **Verified by** | `RedundantMemoryTests` |
 | **Related** | [O0042](O0042-ir-mem2reg.md), [O0046](O0046-ir-gvn.md), [O0048](O0048-ir-dead-store-elimination.md), [O0171](O0171-alias-analysis.md) |
 
 ## What it is

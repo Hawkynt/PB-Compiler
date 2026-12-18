@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented — `ConstantDataMerging`, registered in `IrPassManager.Standard` |
 | **Stage** | Linker / image writer |
 | **IR** | ✅ `Ir/Passes/ConstantDataMerging.cs` — module-level exact, containment and prefix/suffix pooling for provably non-escaping read-only byte blobs; cross-unit pooling still awaits [O0277](O0277-link-time-optimization.md) |
+| **Verified by** | `ConstantDataMergingTests` |
 | **Gate** | `--optimize` |
 | **Related** | [O0011](O0011-literal-overlap-pooling.md), [O0040](O0040-identical-code-folding.md), [P0006](P0006-header-squeeze.md) |
 

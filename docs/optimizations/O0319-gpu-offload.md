@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ⬜ Planned — first hosted array-chain slice implemented; general loop nests outstanding |
+| **Status** | 🟡 Partial — first hosted array-chain slice implemented; general loop nests outstanding |
 | **Stage** | Back end |
 | **Source** | `Ir/Passes/AutomaticGpuOffload.cs`, `runtime/pbc_gpu.c` |
 | **Tests** | `Ir/AutomaticGpuOffloadTests.cs`, `Ir/CBackendTests.cs` |
