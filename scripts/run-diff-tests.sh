@@ -267,6 +267,20 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
   fi
 
   rm -rf "build/diff/$label" && mkdir -p "build/diff/$label/real" "build/diff/$label/ours"
+
+  # An oracle driven through its IDE by autotype runs on a FIXED, modest cycle count. autotype
+  # types on the host's clock, the IDE advances on the emulated one. cycles=max fills every
+  # emulated millisecond with as much work as the host allows, so on a busy host the emulated
+  # clock falls behind the host's: the keys arrive while the IDE is still loading or compiling,
+  # it swallows them and never returns to DOS. A fixed 30000 cycles leaves each millisecond
+  # light enough to keep pace. Measured with pb21/DIFF01 on a CPU shared with one busy loop:
+  # cycles=max wrote no RESULT.TXT in 3 of 3 runs, fixed 30000 passed 4 of 4, and 3 of 3 with
+  # three busy loops. It narrows the race rather than closing it - a host slow enough still
+  # loses keys, which the retry below absorbs.
+  local oracleCycles=max tpl
+  for tpl in "$template" "$interp"; do
+    [ -n "$tpl" ] && grep -qiw autotype "$tpl" && oracleCycles="fixed ${ORACLE_AUTOTYPE_CYCLES:-30000}"
+  done
   [ -z "$template" ] && [ -z "$interp" ] && cp "$oracle/PBC.EXE" "build/diff/$label/real/"
 
   # O0106 uses one common source across dialects; interpreter oracles need SYSTEM
@@ -296,7 +310,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       echo "[sdl]"
       echo "windowposition=-10000,-10000"   # dosbox-x key; others warn-and-ignore
       echo "window_position = -10000,-10000" # dosbox-staging key
-      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+      echo "[cpu]"; echo "core=auto"; echo "cycles=$oracleCycles"
       echo "[dosbox]"; echo "ems=true"
       echo "[autoexec]"
       echo "mount c \"$(winpath "build/diff/$label/real")\""

@@ -165,6 +165,10 @@ fi
 rm -f "$sandbox/tests/diff/"*
 printf "PRINT \"OURSBAD\"\n" > "$sandbox/tests/diff/OURSBAD.BAS"
 printf "PRINT \"MISSING\"\n" > "$sandbox/tests/diff/MISSING.BAS"
+# An IDE oracle driven by autotype gets a fixed cycle count; a command-line oracle keeps max.
+mkdir -p "$sandbox/tests/diff/ide" "$sandbox/tools/ide"
+printf 'autotype -w 2 -p 0.5 f10 c\nIDE.EXE T.BAS\n' > "$sandbox/tests/diff/ide/oracle.conf"
+printf "PRINT \"IDE\"\n" > "$sandbox/tests/diff/ide/IDE.BAS"
 : > "$testRoot/emulator.log"
 status=$(run_harness "$testRoot/harness2.log")
 [ "$status" -eq 1 ] || { echo "FAIL: expected mismatch status 1, got $status" >&2; cat "$testRoot/harness2.log" >&2; exit 1; }
@@ -173,6 +177,10 @@ for dialect in pb35 pb36; do
   expect "^INFRA $dialect/MISSING " "$testRoot/harness2.log"
 done
 reject 'RETRY [a-z0-9]*/OURSBAD' "$testRoot/harness2.log"
+expect '^PASS  ide/IDE ' "$testRoot/harness2.log"
+expect '^cycles=fixed 30000$' "$sandbox/build/diff/ide/real.conf"
+expect '^cycles=max$' "$sandbox/build/diff/pb35/real.conf"
+expect '^cycles=max$' "$sandbox/build/diff/ide/ours.conf"
 [ "$(grep -c '^ours .*OURSBAD' "$testRoot/emulator.log")" -eq 2 ] \
   || { echo "FAIL: our side of OURSBAD did not run exactly once per battery" >&2; exit 1; }
 [ "$(grep -c '^real .*OURSBAD' "$testRoot/emulator.log")" -eq 2 ] \
