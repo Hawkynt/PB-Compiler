@@ -116,6 +116,19 @@ public sealed class TypeMemberBinderTests {
   }
 
   [Test]
+  public void Bind_GivenComputedProperty_WhenBound_ThenAddsNoBackingField() {
+    // a GET whose body never names FIELD computes its value - it needs no storage in the instance
+    var model = Bind("TYPE R\n  w AS INTEGER\n  h AS INTEGER\n  PROPERTY GET Area AS LONG => CLNG(THIS.w) * THIS.h\n" +
+      "  PROPERTY GET Scale() AS INTEGER\n    Scale = FIELD\n  END PROPERTY\nEND TYPE\nDIM r AS R\nz& = r.Area\n");
+    var udt = model.Udts["R"];
+    Assert.Multiple(() => {
+      Assert.That(udt.FindField("$Area"), Is.Null, "a computed property adds nothing to the layout");
+      Assert.That(udt.FindField("$Scale"), Is.Not.Null, "a body that reads FIELD keeps its storage");
+      Assert.That(udt.Size, Is.EqualTo(6));
+    });
+  }
+
+  [Test]
   public void Bind_GivenAnonymousProperty_WhenBound_ThenSynthesizesAutoGetAndSetOverOneField() {
     // PROPERTY Count AS LONG (no GET/SET) -> a backing field with both a trivial getter and setter
     var model = Bind("TYPE Box\n  PROPERTY Count AS LONG\nEND TYPE\nDIM b AS Box\nb.Count = 3\nz& = b.Count\n");

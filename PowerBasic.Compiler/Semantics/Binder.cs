@@ -1414,18 +1414,29 @@ public sealed partial class Binder {
   /// </summary>
   internal const string GeneratedPrefix = "$";
 
-  /// <summary>The hidden backing field synthesized for each property: name (<c>$Prop</c>) and type (GET result / SET value type).</summary>
+  /// <summary>
+  /// The hidden backing field synthesized for each property that has storage: name (<c>$Prop</c>) and
+  /// type (GET result / SET value type). Only an auto-implemented accessor or a body that names FIELD
+  /// uses one - a computed property (<c>PROPERTY GET Area AS LONG => THIS.W * THIS.H</c>) adds nothing
+  /// to the instance.
+  /// </summary>
   private static List<(string Prop, string Field, TypeName Type)> PropertyBackingFields(TypeDecl t) {
     var result = new List<(string, string, TypeName)>();
     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     foreach (var m in t.Members) {
       if (m.Kind is not (TypeMemberKind.PropertyGet or TypeMemberKind.PropertySet) || !seen.Add(m.Name))
         continue;
-      if (PropertyType(t, m.Name) is { } type)
+      if (PropertyType(t, m.Name) is { } type && PropertyUsesStorage(t, m.Name))
         result.Add((m.Name, GeneratedPrefix + m.Name, type));
     }
     return result;
   }
+
+  private static bool PropertyUsesStorage(TypeDecl t, string prop)
+    => t.Members.Any(m => m.Kind is TypeMemberKind.PropertyGet or TypeMemberKind.PropertySet
+      && m.Name.Equals(prop, StringComparison.OrdinalIgnoreCase)
+      && (m.IsAuto || AstWalker.DescendantNodes(m.Body).Any(n => n is NameExpr { Suffix: TypeSuffix.None } name
+        && name.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase))));
 
   /// <summary>The declared type of a property: a GET result type, a SET value type (AS), or a SET first parameter type.</summary>
   private static TypeName? PropertyType(TypeDecl t, string prop) {
