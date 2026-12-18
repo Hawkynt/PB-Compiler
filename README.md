@@ -299,8 +299,8 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **`DIM` with initializer** — `DIM x = value` (type inferred) or
   `DIM x AS type = value`.
 - **Array initializer literals** — `DIM a%() = {10, 20, 30}`, with inclusive
-  ranges (`lo..hi`) and spread of a static array (`..arr`); the same literal in
-  square brackets — `DIM a%() = [99..105]` — doubles as a range/collection literal.
+  ranges (`lo TO hi`) and spread of a static array (`..arr()`); the same literal in
+  square brackets — `DIM a%() = [99 TO 105]` — doubles as a range/collection literal.
 - **Object initializers** — `DIM p = NEW Udt { .field = value, ... }`.
 - **`ENUM` blocks** — named compile-time integer constants in their own
   namespace; the enum name aliases its underlying integer type.
@@ -317,7 +317,8 @@ runs every feature below and shows each program next to the PB 3.5 source
   3.6 spelling; the wordy `SHIFT LEFT`/`SHIFT RIGHT` and `ROTATE LEFT`/`ROTATE
   RIGHT` statements are older (PB 3.0) and still accepted. They are not quite
   synonyms: the statements shift **logically**, so `SHIFT RIGHT n%, 1` is
-  `n% >>>= 1` rather than the arithmetic `n% >>= 1`.
+  `n% >>>= 1` rather than the arithmetic `n% >>= 1`. `>>` is arithmetic only for a
+  signed operand; on a BYTE, WORD or DWORD it fills with zeros like `>>>`.
 - **Scaled pointer arithmetic** — `ptr +* index` / `ptr -* index` step a typed
   pointer by element size (leaving raw `ptr + n` unscaled, as before).
 - **From-end array index** — `arr(^1)` is the last element.
@@ -374,9 +375,10 @@ runs every feature below and shows each program next to the PB 3.5 source
   write-once: assignable only inside the type's own constructor, rejected
   elsewhere at compile time.
 - **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..16 bits) packs
-  consecutive bit-fields into a hidden 16-bit storage word; a read becomes a
-  shift-and-mask and a write a read-modify-write that preserves the neighbouring
-  fields — pure binder desugar over WORD arithmetic, ideal for register/hardware structs.
+  consecutive bit-fields into a hidden storage cell (a BYTE when the run fits in 8 bits,
+  else a WORD); a read becomes a shift-and-mask and a write a read-modify-write that
+  preserves the neighbouring fields — pure binder desugar over integer arithmetic, ideal
+  for register/hardware structs.
 - **Layout control** — `TYPE T PACKED` (the byte-packed default), `TYPE T ALIGN n`
   (each field on an n-byte boundary capped at its natural alignment, total rounded to n),
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit
@@ -442,7 +444,7 @@ runs every feature below and shows each program next to the PB 3.5 source
 
 **Memory and control flow**
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
-- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo..hi]` range, or
+- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo TO hi]` range, or
   a generator's yielded sequence.
 - **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
   enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
