@@ -3522,6 +3522,10 @@ public sealed partial class Binder {
     // resolve the declared type first, so a lambda initializer can infer its
     // omitted parameter/result types from a delegate target (DIM f AS Cmp = (a,b) => ...)
     var declaredType = v.Type != null ? this.ResolveTypeName(v.Type) : null;
+    // a type suffix declares the type exactly as AS does: DIM v# = 1.1 is a DOUBLE holding the
+    // SINGLE literal, not a SINGLE inferred from the literal and merely spelled with '#'
+    if (declaredType == null && v.Suffix != TypeSuffix.None)
+      declaredType = this.TypeFromSuffixOrDefault(v.Name, v.Suffix);
     var valueType = this.BindWithExpected(v.Initializer!, declaredType as ProcPtrType, scope);
     // a lambda initializer with no declared type infers a full delegate type from the lifted proc's
     // signature (not a bare DWORD), so the variable is directly callable (x 15 / CALL x(15) / x(15))

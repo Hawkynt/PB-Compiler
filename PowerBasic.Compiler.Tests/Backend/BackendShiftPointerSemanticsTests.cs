@@ -55,4 +55,16 @@ public sealed class BackendShiftPointerSemanticsTests {
       """;
     Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo(" 30  20"));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenSuffixedDimInitializer_ThenTheSuffixDeclaresTheType(bool optimize) {
+    const string source = """
+      DIM v# = 1.1
+      DIM n% = 3.7
+      PRINT v#; n%
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(" 1.10000002384186  4"),
+      "v# is a DOUBLE holding the SINGLE literal, exactly as DIM v#: v# = 1.1");
+  }
 }
