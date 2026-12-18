@@ -790,6 +790,7 @@ public sealed class PowerBasic35Emitter {
     CallStmt c => c.Arguments,
     IncrDecrStmt d when d.Amount is { } amt => [amt],
     IfStmt i => [i.Condition],          // evaluated once, before any arm - unlike its ELSEIF conditions
+    ForStmt f => f.Step is { } step ? [f.From, f.To, step] : [f.From, f.To],   // evaluated once, at entry
     SelectStmt sel => [sel.Subject],
     ReturnStmt or GotoStmt or LabelStmt => [],
     _ => [],
@@ -1186,6 +1187,11 @@ public sealed class PowerBasic35Emitter {
     this.Line("END IF");
   }
 
+  private static IfStmt LoopExit(LoopTestKind kind, Expression condition) {
+    var exit = kind == LoopTestKind.While ? new UnaryExpr(condition.Position, UnaryOp.Not, condition) : condition;
+    return new IfStmt(condition.Position, exit, [new ExitStmt(condition.Position, ExitKind.Do)], [], null);
+  }
+
   private void WriteFor(ForStmt s) {
     var step = s.Step is { } st ? $" STEP {this.Expr(st)}" : "";
     this.Line($"FOR {this.Expr(s.Variable)} = {this.Expr(s.From)} TO {this.Expr(s.To)}{step}");
@@ -1199,7 +1205,31 @@ public sealed class PowerBasic35Emitter {
     this.Line("NEXT");
   }
 
+  private bool NeedsHoisting(Expression? e) {
+    if (e is null)
+      return false;
+    List<Expression>? found = null;
+    this.CollectHoistable(e, ref found);
+    return found is not null;
+  }
+
   private void WriteDoLoop(DoLoopStmt s) {
+    if (this.NeedsHoisting(s.PreCondition) || this.NeedsHoisting(s.PostCondition)) {
+      // a test with no pb35 expression form (a shift operator, a ternary) must be recomputed on every
+      // pass, so it moves into the loop as a statement-level IF ... EXIT DO, where it can be hoisted
+      this.Line("DO");
+      ++this._indent;
+      if (s.PreTest != LoopTestKind.None)
+        this.WriteStatement(LoopExit(s.PreTest, s.PreCondition!));
+      --this._indent;
+      this.Block(s.Body);
+      ++this._indent;
+      if (s.PostTest != LoopTestKind.None)
+        this.WriteStatement(LoopExit(s.PostTest, s.PostCondition!));
+      --this._indent;
+      this.Line("LOOP");
+      return;
+    }
     this.Line("DO" + Test(s.PreTest, s.PreCondition));
     this.Block(s.Body);
     this.Line("LOOP" + Test(s.PostTest, s.PostCondition));

@@ -230,6 +230,17 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36ShiftInLoopTestAndForLimit_IsHoistedIntoStatements() {
+    var basic = RenderAndRebind("DIM n AS INTEGER, k AS INTEGER\nn = 64\nDO WHILE (n >> 1) > 4\n  n = n - 8\nLOOP\nFOR k = 1 TO n >> 3\n  PRINT k;\nNEXT\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("SHR"), "pb35 has no shift operator");
+      Assert.That(basic.ReplaceLineEndings("\n"), Does.Match(@"DO\n\s+DIM pbtmp\d+ AS INTEGER\n"), "the loop test is recomputed inside the loop on every pass");
+      Assert.That(basic, Does.Contain("EXIT DO"));
+      Assert.That(basic, Does.Match(@"FOR k = 1 TO pbtmp\d+"), "the FOR limit, evaluated once, is hoisted before the loop");
+    });
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");
