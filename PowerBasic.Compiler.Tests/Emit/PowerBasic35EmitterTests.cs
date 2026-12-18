@@ -179,6 +179,12 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36GenericArrayField_KeepsItsLowerBound() {
+    var basic = RenderAndRebind("TYPE Bag OF T\n  items(1 TO 8) AS T\nEND TYPE\nDIM b AS Bag OF LONG\nb.items(8) = 7\nPRINT b.items(8)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("items(1 TO 8) AS LONG"), "items(7) would make b.items(8) run past the field");
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");

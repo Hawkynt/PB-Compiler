@@ -226,7 +226,7 @@ public sealed class PowerBasic35Emitter {
     // accessors read and write them, so the pb35 TYPE has to carry them too (at the same offsets).
     if (this._model.Udts.TryGetValue(t.Name, out var resolved))
       foreach (var hidden in resolved.Fields.Where(field => field.Name.StartsWith('$')))
-        this.Line($"{Id(hidden.Name)}{(hidden.ElementCount > 1 ? $"({hidden.ElementCount - 1})" : "")} AS {TypeText(hidden.Type)}");
+        this.Line($"{Id(hidden.Name)}{FieldDims(hidden)} AS {TypeText(hidden.Type)}");
     --this._indent;
     this.Line("END TYPE");
   }
@@ -260,10 +260,16 @@ public sealed class PowerBasic35Emitter {
     this.Line($"{(u.IsUnion ? "UNION" : "TYPE")} {Id(u.Name)}");
     ++this._indent;
     foreach (var fld in u.Fields)
-      this.Line($"{Id(fld.Name)}{(fld.ElementCount > 1 ? $"({fld.ElementCount - 1})" : "")} AS {TypeText(fld.Type)}");
+      this.Line($"{Id(fld.Name)}{FieldDims(fld)} AS {TypeText(fld.Type)}");
     --this._indent;
     this.Line(u.IsUnion ? "END UNION" : "END TYPE");
   }
+
+  /// <summary>An array field's dimensions with their own lower bounds (items(1 TO 8)), so subscripts keep meaning what they did.</summary>
+  private static string FieldDims(UdtField field)
+    => field.Bounds is { Count: > 0 } bounds
+      ? "(" + string.Join(", ", bounds.Select(b => b.Lower == 0 ? $"{b.Upper}" : $"{b.Lower} TO {b.Upper}")) + ")"
+      : field.ElementCount > 1 ? $"({field.ElementCount - 1})" : "";
 
   /// <summary>A TYPE whose pb35 layout differs from its surface fields: bit-fields, ALIGN/SIZE padding, or explicit AT offsets.</summary>
   private static bool IsLayoutTransformed(TypeDecl t)
@@ -331,7 +337,7 @@ public sealed class PowerBasic35Emitter {
     foreach (var fld in fields) {
       if (fld.Offset > cursor)
         lines.Add($"Spad{++pad} AS STRING * {fld.Offset - cursor}");
-      lines.Add($"{Id(fld.Name)}{(fld.ElementCount > 1 ? $"({fld.ElementCount - 1})" : "")} AS {TypeText(fld.Type)}");
+      lines.Add($"{Id(fld.Name)}{FieldDims(fld)} AS {TypeText(fld.Type)}");
       cursor = fld.Offset + fld.TotalSize;
     }
     if (totalSize > cursor)
