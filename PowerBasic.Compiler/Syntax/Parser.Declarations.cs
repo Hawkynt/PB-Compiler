@@ -158,6 +158,14 @@ public sealed partial class Parser {
       convention = CallConvention.Watcall;
       return true;
     }
+    if (this.TryMatchKeyword("MSFASTCALL")) {
+      convention = CallConvention.MsFastcall;
+      return true;
+    }
+    if (this.TryMatchKeyword("BCFASTCALL")) {
+      convention = CallConvention.BcFastcall;
+      return true;
+    }
     if (this.IsKeyword(0, "ALIAS")) {
       this.Require(LanguageFeature.AliasClause);
       this.Advance();

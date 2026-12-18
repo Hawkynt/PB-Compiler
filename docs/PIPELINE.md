@@ -172,7 +172,7 @@ flowchart LR
   OBJ[".OBJ / .LIB (Intel OMF)<br/>C, asm, BASIC"] --> RD["OmfReader to OmfToPbu<br/>(lower to a synthetic unit)"]
   RD --> LK["Linker"]
   OURS["our PBU/PBL units"] --> LK
-  LK --> RES["resolve imports vs exports<br/>(case-sensitive foreign;<br/>cdecl/stdcall/pascal/fastcall/watcall)"]
+  LK --> RES["resolve imports vs exports<br/>(case-sensitive foreign;<br/>cdecl/stdcall/pascal/fastcall/<br/>msfastcall/bcfastcall/watcall)"]
   RES --> TRIM["selective .LIB extraction<br/>(only referenced members)"]
   TRIM --> ONE["lay into one 64 KiB segment"]
   ONE --> MZ2["MzExeWriter"]

@@ -53,7 +53,9 @@ for each procedure:
   outside callers are not visible (`IrModule.OwnsProcedureAbi`).
 
 When the register candidate wins, the definition and every call site are respecified to
-`IrCallConvention.Watcall` together, and the back end reads both from the IR. At the definition,
+`IrCallConvention.WatcallFpc` together - Watcom's register convention as compiled with `-fpc`, whose
+floats travel in registers; the source keyword `WATCALL` follows wcc's default `-fpi` and pushes them -
+and the back end reads both from the IR. At the definition,
 `MachineEmitter.EmitFunction` moves the register arguments straight into their
 allocated registers when nothing needs them in the frame, and otherwise spills
 them below BP and reads them back like stack parameters. No source-visible

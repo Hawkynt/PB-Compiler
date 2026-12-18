@@ -138,9 +138,9 @@ public sealed partial class CodeGenerator {
   /// routed prologue pushes into the negative frame cells LayoutFrame assigned them.
   ///
   /// <para>
-  /// WATCALL models Watcom's LONG pairs as well as its word arguments. FASTCALL stays word-only until
-  /// its Microsoft and Borland identities are distinct; their typed allocation and cleanup rules are
-  /// not interchangeable. Sharing <see cref="HasUnsupportedRegisterParam"/> with the call side keeps
+  /// WATCALL models Watcom's LONG pairs and stacked floats as well as its word arguments; MSFASTCALL
+  /// and BCFASTCALL carry the vendors' typed rules, and the repository's FASTCALL stays word-only.
+  /// Sharing <see cref="HasUnsupportedRegisterParam"/> with the call side keeps
   /// a definition and its call sites from disagreeing about which shapes exist.
   /// </para>
   /// </summary>
@@ -152,8 +152,7 @@ public sealed partial class CodeGenerator {
 
   /// <summary>
   /// Why a call site cannot use a declared external ABI. Every near convention is selectable for
-  /// its implemented value shapes. WATCALL includes word and LONG register values; FASTCALL remains
-  /// limited to words until its vendor-specific identities and typed allocation rules are modelled.
+  /// its implemented value shapes; the register conventions share X86CallAbi.PlanRegisterArguments.
   /// </summary>
   private static string? BackendCallAbiReason(ProcedureSymbol proc) {
     if (HasUnsupportedRegisterParam(proc))
