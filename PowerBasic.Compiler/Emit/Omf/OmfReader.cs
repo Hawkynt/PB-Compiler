@@ -152,10 +152,13 @@ public sealed class OmfReader {
         case 0x9C: // FIXUPP (16-bit)
           this.Fixupp(m, bodyEnd, frameThread, targetThread);
           break;
+        case 0x9A: // GRPDEF: name index, then (0xFF, segment index) per member
+          this.GrpDef(m, bodyEnd);
+          break;
         case 0x8A or 0x8B: // MODEND
           end = recEnd;
           return m;
-        // COMENT(0x88), GRPDEF(0x9A), and everything else: skip the body
+        // COMENT(0x88) and everything else: skip the body
       }
       this._pos = recEnd;
     }
@@ -180,7 +183,8 @@ public sealed class OmfReader {
     var acbp = this.U8();
     if ((acbp >> 5) == 0)        // A == 0: absolute segment -> frame(2) + offset(1)
       this._pos += 3;
-    var length = this.U16();     // 16-bit segment length (B bit => 64K, ignored here)
+    var length = this.U16();     // 16-bit segment length; the B bit with length 0 means 64 KiB
+    if ((acbp & 0x02) != 0 && length == 0) length = 0x10000;
     var nameIdx = this.Index();
     var classIdx = this.Index();
     this.Index();                // overlay name index
@@ -190,6 +194,19 @@ public sealed class OmfReader {
       Length = length,
       Data = new byte[length],
     });
+  }
+
+  private void GrpDef(OmfModule m, int bodyEnd) {
+    var nameIdx = this.Index();
+    var members = new List<int>();
+    while (this._pos < bodyEnd) {
+      var kind = this.U8();
+      var index = this.Index();
+      if (kind != 0xFF) continue;     // only segment-index components occur in 16-bit objects
+      members.Add(index);
+      if (index >= 1 && index <= m.Segments.Count) m.Segments[index - 1].Group = m.Groups.Count + 1;
+    }
+    m.Groups.Add(new OmfGroup(nameIdx < this._names.Count ? this._names[nameIdx] : "", members));
   }
 
   private void PubDef(OmfModule m, int bodyEnd) {
@@ -268,8 +285,9 @@ public sealed class OmfReader {
       var targetByThread = (fixdat & 0x8) != 0;
       var noDisp = (fixdat & 0x4) != 0;
       var targetMethod = fixdat & 0x3;
-      if (frameByThread) frameMethod = frameThread[(fixdat >> 4) & 0x3].Method;
-      else if (frameMethod is 0 or 1 or 2) this.Index();   // frame datum (unused here)
+      var frameDatum = 0;
+      if (frameByThread) (frameMethod, frameDatum) = frameThread[(fixdat >> 4) & 0x3];
+      else if (frameMethod is 0 or 1 or 2) frameDatum = this.Index();
       int targetDatum;
       if (targetByThread) { var t = targetThread[fixdat & 0x3]; targetMethod = t.Method; targetDatum = t.Datum; }
       else targetDatum = this.Index();
@@ -281,7 +299,7 @@ public sealed class OmfReader {
       // segment may span several LEDATAs - the offset field is only 10 bits). Every location
       // kind is recorded; OmfToPbu lowers near offsets, far segment/pointer words and
       // data-segment sites alike into the single-segment model.
-      m.Fixups.Add(new OmfFixup(this._lastDataSeg, this._lastDataBase + dataOffset, selfRel, kind, targetDatum, location, disp));
+      m.Fixups.Add(new OmfFixup(this._lastDataSeg, this._lastDataBase + dataOffset, selfRel, kind, targetDatum, location, disp, frameMethod, frameDatum));
     }
   }
 

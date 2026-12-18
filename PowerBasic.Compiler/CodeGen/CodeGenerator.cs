@@ -425,7 +425,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       DosRuntime.BindComParagraphs(asm, 0x1000 + heapParagraphs);   // the whole 64 KiB segment, then the heaps
 
     RelocatableImage? comImage = null;
-    var image = (this._allowExternalCalls && !this._closedLto) || sampleLink
+    var linkedImage = (this._allowExternalCalls && !this._closedLto) || sampleLink;
+    var image = linkedImage
       ? this.LinkImage(units, libraries, omfLibraries)
       : emitCom
         ? (comImage = asm.ToRelocatable()).Image
@@ -456,7 +457,11 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // grow the single segment to its full 64 KiB so data + stack always fit,
     // then reserve the far string and array heap segments behind it - under
     // pb36 trimming unused heap segments are not reserved at all (P4)
-    var extraParagraphs = (ushort)((0x10000 - image.Length % 0x10000 + 15) / 16 + heapParagraphs);
+    // (a multi-segment link's image already spans the whole main segment plus its paragraph-
+    // aligned far segments, so only the heaps remain)
+    var extraParagraphs = linkedImage && this._linkedFarParagraphs > 0
+      ? (ushort)heapParagraphs
+      : (ushort)((0x10000 - image.Length % 0x10000 + 15) / 16 + heapParagraphs);
     var writer = new MzExeWriter(image) {
       EntrySegment = 0,
       EntryOffset = 0,
@@ -467,7 +472,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // conventional memory for SHELL/EXEC and DOS 48h allocations (HUGE arrays)
       MaxExtraParagraphs = extraParagraphs,
     };
-    writer.AddRelocations((this._allowExternalCalls && !this._closedLto) || sampleLink ? this._linkedSegmentSites : asm.SegmentRelocations);
+    writer.AddRelocations(linkedImage ? this._linkedSegmentSites : asm.SegmentRelocations);
     return writer.ToArray();
   }
 

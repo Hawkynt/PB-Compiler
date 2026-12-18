@@ -1456,6 +1456,7 @@ public static partial class PostLinkLayoutRewriter {
     };
     result.Imports.AddRange(source.Imports);
     result.Commons.AddRange(source.Commons);
+    result.FarSegments.AddRange(source.FarSegments);
     return result;
   }
 

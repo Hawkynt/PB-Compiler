@@ -112,6 +112,122 @@ public sealed class GeneralInductionVariableTests {
     Assert.That(product.Parent, Is.SameAs(body));
   }
 
+  private sealed record RuntimeLoop(IrFunction Fn, IrBasicBlock Entry, IrBasicBlock Header, IrBasicBlock Body,
+    IrBasicBlock Latch, IrPhi Counter, IrBinary Scaled, IrBinary Derived, IrArgument Start, IrArgument Basis,
+    IrArgument Stride, IrArgument Sink);
+
+  /// <summary>
+  /// <c>FOR i = start TO 99 : j = basis + i*stride : ... : NEXT</c>, the body ending in <paramref name="use"/>
+  /// which receives the derived value and the block that continues to the latch.
+  /// </summary>
+  private static RuntimeLoop CreateRuntimeLoop(Action<IrBinary, IrBasicBlock, IrBasicBlock, IrArgument> use) {
+    var start = new IrArgument(IrType.I16, 0, "start");
+    var basis = new IrArgument(IrType.I16, 1, "basis");
+    var stride = new IrArgument(IrType.I16, 2, "stride");
+    var sink = new IrArgument(IrType.Ptr, 3, "sink");
+    var fn = new IrFunction("f", IrType.Void, [start, basis, stride, sink]);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var body = fn.CreateBlock("body");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    entry.Append(new IrBr(header));
+    var counter = header.AppendPhi(new IrPhi(IrType.I16) { Name = "i" });
+    var condition = header.Append(new IrCmp(IrCmpPred.Sle, counter, new IrConstantInt(IrType.I16, 99)));
+    header.Append(new IrCondBr(condition, body, exit));
+    var scaled = body.Append(new IrBinary(IrBinaryOp.Mul, counter, stride));
+    var derived = body.Append(new IrBinary(IrBinaryOp.Add, basis, scaled) { Name = "j" });
+    use(derived, body, latch, sink);
+    var next = latch.Append(new IrBinary(IrBinaryOp.Add, counter, new IrConstantInt(IrType.I16, 1)));
+    latch.Append(new IrBr(header));
+    exit.Append(new IrRet());
+    counter.AddIncoming(start, entry);
+    counter.AddIncoming(next, latch);
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+    return new(fn, entry, header, body, latch, counter, scaled, derived, start, basis, stride, sink);
+  }
+
+  [Test]
+  public void Run_GivenRuntimeAffineValueComparedPrintedAndCarried_ThenOneRecurrenceServesEveryUse() {
+    // j = basis + i*stride : IF j > 0 THEN ... : PRINT j - the value is also carried out of the loop
+    // through a header phi, which is how a BASIC variable assigned in the body reaches the code after it.
+    var print = new IrFunction("print", IrType.Void, [new IrArgument(IrType.I16, 0)]);
+    IrCmp? test = null;
+    IrCall? call = null;
+    IrPhi? last = null;
+    var loop = CreateRuntimeLoop((derived, body, latch, _) => {
+      test = body.Append(new IrCmp(IrCmpPred.Sgt, derived, new IrConstantInt(IrType.I16, 0)));
+      var then = body.Parent!.CreateBlock("then");
+      body.Append(new IrCondBr(test, then, latch));
+      call = then.Append(new IrCall(IrType.Void, print, [derived]));
+      then.Append(new IrBr(latch));
+    });
+    last = loop.Header.AppendPhi(new IrPhi(IrType.I16) { Name = "j.last" });
+    last.AddIncoming(new IrConstantInt(IrType.I16, 0), loop.Entry);
+    last.AddIncoming(loop.Derived, loop.Latch);
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.EqualTo(1));
+
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    var iv = loop.Header.Phis.Single(phi => phi.Name == "j.iv");
+    Assert.That(test!.Lhs, Is.SameAs(iv));
+    Assert.That(call!.Args.Single(), Is.SameAs(iv));
+    Assert.That(last.IncomingFrom(loop.Latch), Is.SameAs(iv), "the carried value is the current iteration's");
+    Assert.That(loop.Derived.Parent, Is.Null);
+    Assert.That(loop.Scaled.Parent, Is.Null);
+    Assert.That(loop.Fn.AllInstructions.OfType<IrBinary>()
+      .Where(binary => binary.Op == IrBinaryOp.Mul)
+      .All(binary => binary.Parent == loop.Entry), "the multiply leaves the loop");
+
+    var advance = (IrBinary)iv.IncomingFrom(loop.Latch)!;
+    foreach (var (initial, offset, scale) in new (short, short, short)[] {
+      (0, 7, 6), (32760, 30000, 13), (-32767, -30000, -17), (5, 1, 0),
+    }) {
+      var inputs = new Dictionary<IrValue, short> { [loop.Start] = initial, [loop.Basis] = offset, [loop.Stride] = scale };
+      var value = Evaluate(iv.IncomingFrom(loop.Entry)!, inputs);
+      var delta = Evaluate(advance.Rhs, inputs);
+      var i = initial;
+      for (var n = 0; n < 20; ++n) {
+        Assert.That(value, Is.EqualTo(unchecked((short)(offset + i * scale))));
+        i = unchecked((short)(i + 1));
+        value = unchecked((short)(value + delta));
+      }
+    }
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.Zero, "the pass must reach a fixed point");
+  }
+
+  [Test]
+  public void Run_GivenRuntimeAffineValueOnlyCarriedByPhi_ThenDeclines() {
+    // A value whose only use is a phi edge is the shape O0111 reconstructs; carrying it again would
+    // undo that and make the two passes trade the same value back and forth.
+    var loop = CreateRuntimeLoop((_, body, latch, _) => body.Append(new IrBr(latch)));
+    var carried = loop.Header.AppendPhi(new IrPhi(IrType.I16) { Name = "carried" });
+    carried.AddIncoming(new IrConstantInt(IrType.I16, 0), loop.Entry);
+    carried.AddIncoming(loop.Derived, loop.Latch);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.Zero);
+    Assert.That(loop.Derived.Parent, Is.SameAs(loop.Body));
+    Assert.That(carried.IncomingFrom(loop.Latch), Is.SameAs(loop.Derived));
+  }
+
+  [Test]
+  public void Run_GivenRuntimeAffineValueFeedingFurtherArithmetic_ThenDeclines() {
+    // A partial tree (here the dividend of a division, elsewhere an address or a wide product)
+    // belongs to the consumer that recognises it; only complete values are carried.
+    IrBinary? quotient = null;
+    var loop = CreateRuntimeLoop((derived, body, latch, sink) => {
+      quotient = body.Append(new IrBinary(IrBinaryOp.SDiv, derived, new IrConstantInt(IrType.I16, 3)));
+      body.Append(new IrStore(quotient, sink));
+      body.Append(new IrCmp(IrCmpPred.Eq, derived, new IrConstantInt(IrType.I16, 0)));
+      body.Append(new IrBr(latch));
+    });
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.Zero);
+    Assert.That(loop.Scaled.Parent, Is.SameAs(loop.Body));
+    Assert.That(quotient!.Lhs, Is.SameAs(loop.Derived));
+  }
+
   private static short Evaluate(IrValue value, Dictionary<IrValue, short> inputs) {
     if (value is IrConstantInt constant)
       return unchecked((short)constant.Value);
