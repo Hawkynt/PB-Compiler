@@ -20,6 +20,10 @@
 # battery produces no RESULT.TXT at all, and reporting that as a failure makes
 # a missing toolchain indistinguishable from the fidelity divergence this
 # harness exists to catch. A FAIL now always means the oracle ran and disagreed.
+# An oracle that should run but leaves no RESULT.TXT is retried (ORACLE_ATTEMPTS,
+# default 3) and then reported as INFRA - an infrastructure error, nothing was
+# compared - with every attempt's DOSBox log under build/diff-failures.
+# Exit status: 0 all compared programs passed, 1 a FAIL or setup error, 2 INFRA only.
 #
 # DIFF_SHARD=k/n (e.g. 2/4) runs only every n-th program of each battery, starting at the k-th.
 #
@@ -124,8 +128,10 @@ run_dosbox() { # $1 = conf file, $2 = sentinel dir
     { [ -f "$2/DONE.TXT" ] || ! kill -0 "$pid" 2>/dev/null; } && break
     sleep 0.2
   done
+  DOSBOX_WATCHDOG=
   if kill -0 "$pid" 2>/dev/null; then
     sleep 0.3
+    [ -f "$2/DONE.TXT" ] || DOSBOX_WATCHDOG=1   # still running without its sentinel: killed, not finished
     dosbox_kill "$pid"
     wait "$pid" 2>/dev/null || true
   fi
@@ -224,7 +230,7 @@ battery_blocker() { # $1 = tests/diff/<dialect>, $2 = oracle dir
   return 0
 }
 
-fail=0
+fail=0 infra=0
 mkdir -p build/diff-failures
 diagnosticsRoot=$(mktemp -d "$PWD/build/diff-failures/run.XXXXXX")
 
@@ -313,24 +319,32 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
     } > "build/diff/$label/real.conf"
     # The genuine side alone is retried when it leaves no RESULT.TXT: the IDE-only
     # oracles (pb21, tb10, tb11) are driven by autotype, and under a loaded runner a
-    # keystroke can land before the menu exists - the oracle then never compiles,
-    # which no change to OUR compiler can cause or fix. Our side is never retried,
-    # so a flaky result of ours still fails the first time.
-    local attempt oracleRan=
-    for ((attempt = 1; attempt <= ${ORACLE_ATTEMPTS:-3}; ++attempt)); do
+    # keystroke can land before the menu exists or while it is still compiling - the
+    # oracle then never returns to DOS, which no change to OUR compiler can cause or
+    # fix. Every failed attempt keeps its DOSBox log. An oracle that still writes
+    # nothing is reported as INFRA, an infrastructure error and not an output
+    # mismatch: no comparison took place. Our side is never retried, so a flaky
+    # result of ours still fails the first time.
+    local attempt oracleRan='' attempts=${ORACLE_ATTEMPTS:-3} evidence="$diagnosticsRoot/$label/$name/oracle" why="never started (ORACLE_ATTEMPTS < 1)"
+    for ((attempt = 1; attempt <= attempts; ++attempt)); do
       if run_dosbox "build/diff/$label/real.conf" "build/diff/$label/real" && [ -f "build/diff/$label/real/RESULT.TXT" ]; then
         oracleRan=1; break
       fi
-      [ "$attempt" -lt "${ORACLE_ATTEMPTS:-3}" ] || break
-      echo "RETRY $label/$name (real PBC produced no RESULT.TXT, attempt $attempt)"
+      why="DOSBox exited without RESULT.TXT"
+      [ -n "$DOSBOX_WATCHDOG" ] && why="watchdog killed DOSBox after $(( ${DOSBOX_TICKS:-600} / 5 )) s"
+      [ -f "build/diff/$label/real/T.EXE" ] && why="$why; T.EXE was built"
+      mkdir -p "$evidence"
+      [ -f "build/diff/$label/real.conf.log" ] && cp "build/diff/$label/real.conf.log" "$evidence/DOSBOX.attempt$attempt.LOG"
+      [ "$attempt" -lt "$attempts" ] || break
+      echo "RETRY $label/$name (real PBC produced no RESULT.TXT, attempt $attempt: $why)"
       rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE" "build/diff/$label/real/PBCOUT.TXT"
     done
     if [ -z "$oracleRan" ]; then
-      echo "FAIL  $label/$name (real PBC produced no RESULT.TXT)"
-      diff_capture_failure "$diagnosticsRoot/$label/$name/oracle" \
-        "build/diff/$label/real" "build/diff/$label/real.conf"
+      echo "INFRA $label/$name (real PBC produced no RESULT.TXT in $attempts attempt(s), last: $why - infrastructure error, not an output mismatch)"
+      echo "::error title=Oracle infrastructure error::$label/$name: the genuine compiler produced no RESULT.TXT in $attempts attempt(s) ($why); nothing was compared"
+      diff_capture_failure "$evidence" "build/diff/$label/real" "build/diff/$label/real.conf"
       [ -f "build/diff/$label/real/PBCOUT.TXT" ] && tail -5 "build/diff/$label/real/PBCOUT.TXT" | sed 's/^/      /'
-      fail=1; continue
+      infra=$((infra + 1)); continue
     fi
 
     # --- our compiler: compile on host, run inside DOSBox -------------------
@@ -538,4 +552,12 @@ for dir in "${dirs[@]}"; do
   fi
 done
 
-exit $fail
+# Exit 1: our output differed from the oracle's (or ours produced none). Exit 2: only
+# infrastructure errors - a genuine oracle never wrote RESULT.TXT, so those programs
+# were not compared at all. Both fail the job; neither is reported as the other.
+if [ "$infra" -gt 0 ]; then
+  echo "INFRA $infra program(s) not compared: the genuine oracle produced no RESULT.TXT (evidence under $diagnosticsRoot)"
+fi
+[ "$fail" -eq 0 ] || exit 1
+[ "$infra" -eq 0 ] || exit 2
+exit 0
