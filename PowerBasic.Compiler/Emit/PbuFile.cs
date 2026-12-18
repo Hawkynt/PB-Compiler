@@ -17,9 +17,47 @@ public enum PbuFixupKind : byte {
   ImportCall = 3,
   /// <summary>16-bit absolute offset of the import (data cells, CODEPTR); the site's addend is kept.</summary>
   ImportOffset = 4,
+  /// <summary>
+  /// In-memory only (foreign OMF): a 16-bit offset measured against an explicit frame - the
+  /// target's own far segment, the location's, or the main segment (<see cref="PbuFarRef"/>).
+  /// </summary>
+  FarOffset = 5,
+  /// <summary>In-memory only (foreign OMF): the paragraph of a frame; becomes an MZ relocation.</summary>
+  FarSegment = 6,
 }
 
-public sealed record PbuExport(string Name, PbuExportKind Kind, uint SignatureHash, uint CodeOffset);
+/// <summary>
+/// Section numbers for <see cref="PbuFarRef"/>: the unit's code or data image, or (0 and up)
+/// one of its <see cref="PbuFile.FarSegments"/>.
+/// </summary>
+public static class PbuSection {
+  public const int Code = -2;
+  public const int Data = -1;
+  /// <summary>Frame only: the frame of whatever the fixup targets (OMF frame method F5/F2).</summary>
+  public const int OfTarget = int.MinValue;
+}
+
+/// <summary>
+/// Where a <see cref="PbuFixupKind.FarOffset"/>/<see cref="PbuFixupKind.FarSegment"/> fixup sits and
+/// points. <paramref name="Site"/> is the section holding the location (its
+/// <see cref="PbuFixup.Offset"/> is relative to that section); the target is either section
+/// <paramref name="Target"/> or - when <paramref name="TargetIsImport"/> - the import with
+/// <see cref="PbuFixup.Target"/>'s index; <paramref name="Frame"/> is the section whose frame
+/// (paragraph) the offset is measured against / the segment word receives.
+/// </summary>
+public sealed record PbuFarRef(int Site, int Target, bool TargetIsImport, int Frame, bool SelfRelative = false);
+
+/// <summary>
+/// In-memory only: a foreign segment addressed through its own frame (OMF far data, medium/large
+/// model code). The linker folds it into the single segment while the image fits 64 KiB, else gives
+/// it its own paragraph behind the 64 KiB main segment. <paramref name="Bytes"/> include zero BSS fill.
+/// </summary>
+public sealed record PbuFarSegment(string Name, byte[] Bytes);
+
+public sealed record PbuExport(string Name, PbuExportKind Kind, uint SignatureHash, uint CodeOffset) {
+  /// <summary>In-memory only: index into <see cref="PbuFile.FarSegments"/> when the symbol lives there (then <see cref="CodeOffset"/> is relative to that segment), else -1.</summary>
+  public int FarSegment { get; init; } = -1;
+}
 
 public sealed record PbuImport(string Name, uint SignatureHash);
 
@@ -32,7 +70,10 @@ public sealed record PbuCommonBlock(string Name, uint Size);
 /// is in-memory only: it occurs solely on foreign OMF objects (lowered, never persisted),
 /// since BASIC codegen emits only code-site fixups, so it is not serialized.
 /// </summary>
-public sealed record PbuFixup(uint Offset, PbuFixupKind Kind, ushort Target, bool InData = false);
+public sealed record PbuFixup(uint Offset, PbuFixupKind Kind, ushort Target, bool InData = false) {
+  /// <summary>In-memory only: the site/target/frame sections of a FarOffset/FarSegment fixup.</summary>
+  public PbuFarRef? Far { get; init; }
+}
 
 /// <summary>CPU/feature requirement flags of a unit.</summary>
 [Flags]
@@ -104,6 +145,8 @@ public sealed class PbuFile {
   public byte[] Data { get; set; } = [];
   public uint BssSize { get; set; }
   public List<PbuFixup> Fixups { get; } = [];
+  /// <summary>In-memory only (foreign OMF): segments addressed through their own frame. Never serialized.</summary>
+  public List<PbuFarSegment> FarSegments { get; } = [];
   public List<PbuFragment> Fragments { get; } = [];
   public List<PbuRelativeFixup> RelativeFixups { get; } = [];
   /// <summary>Optional pre-optimization IR for semantic linking; native code remains authoritative.</summary>
@@ -120,6 +163,8 @@ public sealed class PbuFile {
   }
 
   public void Write(Stream stream) {
+    if (this.FarSegments.Count > 0 || this.Fixups.Any(f => f.Far is not null))
+      throw new InvalidDataException("far segments of a foreign object are in-memory only and cannot be written to a PBU");
     using var w = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
     w.Write(_magic);
     if (this.LinkTimeIr.Length > _MAX_IR_BYTES)

@@ -40,14 +40,18 @@ public sealed class MzExeWriter(byte[] image) {
   /// <summary>Registers a word at load-time <paramref name="segment"/>:<paramref name="offset"/> for loader patching.</summary>
   public void AddRelocation(ushort segment, ushort offset) => this._relocations.Add(new(segment, offset));
 
-  /// <summary>Registers relocations for flat image offsets (segment 0).</summary>
+  /// <summary>
+  /// Registers relocations for flat image offsets. An offset inside the first 64 KiB is
+  /// recorded at segment 0; one further into a multi-segment image is recorded relative to
+  /// its 64 KiB window (segment <c>0x1000 * n</c>, offset modulo 64 KiB).
+  /// </summary>
   public void AddRelocations(IEnumerable<int> imageOffsets) {
     ArgumentNullException.ThrowIfNull(imageOffsets);
     foreach (var offset in imageOffsets) {
-      if (offset is < 0 or > ushort.MaxValue)
-        throw new ArgumentOutOfRangeException(nameof(imageOffsets), offset, "Relocation offsets must fit in 16 bits.");
+      if (offset is < 0 or > 0xFFFFF)
+        throw new ArgumentOutOfRangeException(nameof(imageOffsets), offset, "Relocation offsets must lie within the first megabyte.");
 
-      this.AddRelocation(0, (ushort)offset);
+      this.AddRelocation((ushort)((offset >> 16) << 12), (ushort)offset);
     }
   }
 

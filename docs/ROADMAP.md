@@ -120,19 +120,16 @@ Extends the OMF reader/linker + calling-convention work already landed.
   diagnostics) the mangled publics of MSVC, Borland and Watcom — each scheme
   differs. *Touch points:* `Linker.Resolve`, a new `Demangle` helper, `ALIAS`
   surface. This is the original question that opened the interop thread.
-- **Far pointers & non-tiny memory models.** *Single-segment subset done.*
-  `OmfToPbu` now lowers far (`Base16`/`Pointer32`) fixups and data-segment fixup
-  sites instead of rejecting them: because the whole program lives in one combined
-  segment loaded at a single paragraph, every far reference's segment is just the
-  load segment (an MZ relocation) and its offset is the target's place in the
-  image, so compact/large-model objects that still fit 64 KiB link and run (a far
-  `int far g` read; a far-pointer initializer in data — `OmfTests`, plus the
-  `Link_GivenObjectUsingFarData_…` interop case). *Still TODO:* genuinely
-  multi-segment images **larger than 64 KiB** need real per-segment paragraph
-  layout (each foreign far segment its own paragraph) and far FIXUPP frames that
-  are not the load segment. The linker's existing 64 KiB size check fires the clear
-  diagnostic until then. *Touch points:* `OmfToPbu`, `Linker`, `MzExeWriter`,
-  `LinkedImage`.
+- **Far pointers & non-tiny memory models.** *Foreign far segments done.*
+  `OmfToPbu` lowers far (`Base16`/`Pointer32`) fixups and data-segment fixup sites; segments
+  addressed through their own frame (ungrouped `FAR_DATA`/`FAR_BSS`, medium/large-model
+  `MODULE_TEXT`) fold into the one 64 KiB segment while it fits and otherwise get their own
+  paragraph behind it, with every far FIXUPP measured against its real frame and an MZ
+  relocation per segment word (docs/LINKER.md "Multi-segment images",
+  `MultiSegmentLinkTests`: a 184 KiB large-model image runs under DOSBox). *Still TODO:* the
+  BASIC program's own code beyond 64 KiB (`$SEGMENT`, QUIRKS 2.8) and calling a far
+  procedure directly from BASIC. *Touch points:* parser/binder for `$SEGMENT`,
+  `CodeGenerator`, far `CALL` in `InstructionSelector`.
 
 ### Should
 - **Register argument classes. Done (#588).** WATCALL LONG and far-pointer pairs (segment in the

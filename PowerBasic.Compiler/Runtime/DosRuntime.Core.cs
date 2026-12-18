@@ -28,6 +28,9 @@ public sealed partial class DosRuntime {
   /// <summary>Paragraphs to reserve beyond the 64 KiB main segment: string heap + array heap.</summary>
   public const int ExtraHeapParagraphs = 0x2000;
 
+  /// <summary>Marks the startup's <c>ADD AX,1000h</c> that puts the string heap behind the 64 KiB main segment.</summary>
+  public const string HeapBaseLabel = "rt_heapbase";
+
   /// <summary>
   /// Dialect whose runtime behavior to replicate. Turbo Basic formats every
   /// float with 16 significant digits, zero-padded three-digit exponents
@@ -246,6 +249,9 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_pspseg")), Reg.AX);
     asm.Mov(Reg.AX, Reg.CS);
     asm.Mov(Mem.Word(asm.Lbl("rt_defseg")), Reg.AX);
+    // the heaps sit behind the main segment and any far segments of a multi-segment link,
+    // whose linker raises this immediate by their paragraphs (CodeGenerator.PlaceHeapsBehindFarSegments)
+    asm.MarkLabel(HeapBaseLabel);
     asm.Add(Reg.AX, 0x1000);
     asm.Mov(Mem.Word(asm.Lbl("rt_strseg")), Reg.AX);
     asm.Add(Reg.AX, 0x1000);

@@ -525,6 +525,54 @@ public sealed class CBackendTests {
     }
   }
 
+  // O0317: the O0312 runtime keeps no shared per-worker partial array, because its OpenMP
+  // reduction clause gives every thread a private accumulator. Pin that premise: the runtime must
+  // still use the clause, and the clause must place each thread's partial on its own cache line.
+  [Test]
+  public void FalseSharing_GivenReductionRuntime_ThenWorkerPartialsOccupyDistinctCacheLines() {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH");
+    var runtime = File.ReadAllText(Path.Combine(_repoRoot, "runtime", "pbc_parallel.c"));
+    Assert.That(runtime, Does.Contain("omp parallel for schedule(static) reduction(op:result)"));
+    var line = FalseSharingAvoidance.HostedTarget.CacheLineBytes;
+    var driver = """
+      #include <omp.h>
+      #include <stdint.h>
+      #define WORKERS 4
+      static uintptr_t where[WORKERS];
+      int main(void) {
+        uint64_t result = 0;
+        int64_t ordinal;
+        omp_set_dynamic(0);
+        omp_set_num_threads(WORKERS);
+      #pragma omp parallel for schedule(static) reduction(+:result)
+        for (ordinal = 0; ordinal < 4096; ++ordinal) {
+          where[omp_get_thread_num()] = (uintptr_t)&result;
+          result += (uint64_t)ordinal;
+        }
+        if (result != 4096u * 4095u / 2u) return 1;
+        for (int i = 0; i < WORKERS; ++i)
+          for (int j = i + 1; j < WORKERS; ++j)
+            if (!where[i] || !where[j] || where[i] / LINE == where[j] / LINE) return 2;
+        return 0;
+      }
+      """.Replace("LINE", line.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    var work = Directory.CreateTempSubdirectory("pbc-false-sharing-").FullName;
+    try {
+      var source = Path.Combine(work, "partials.c");
+      var executable = Path.Combine(work, "partials.exe");
+      File.WriteAllText(source, "#include <omp.h>\nint main(void) { return omp_get_max_threads() < 1; }");
+      var probe = Run(_cc!, $"-std=c99 -fopenmp -o \"{executable}\" \"{source}\"", work, null);
+      Assume.That(probe.ExitCode, Is.Zero, "OpenMP unavailable: " + probe.Output);
+      File.WriteAllText(source, driver);
+      var build = Run(_cc!, $"-std=c99 -O2 -fopenmp -o \"{executable}\" \"{source}\"", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.ExitCode, Is.Zero, run.Output);
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
   [TestCaseSource(nameof(Programs))]
   public void Emit_GivenBatteryProgram_WhenBuiltThroughCBackend_ThenPrintsTheDosGoldenOutput(string program) {
     Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");

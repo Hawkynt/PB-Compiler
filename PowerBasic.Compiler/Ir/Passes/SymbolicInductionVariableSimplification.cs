@@ -97,15 +97,33 @@ internal static class SymbolicInductionVariableSimplification {
       : null;
   }
 
-  // Keep the symbolic extension on complete value expressions. Counter-indexed address trees
-  // are the input to packed-loop recognition, native address induction and BASIC subscript
-  // reconstruction. Partial arithmetic trees can likewise be target idioms (e.g. the wide
-  // product in a multiply-high reciprocal division). Replacing either with a phi prematurely
-  // destroys information those consumers require. Ordinary constant affine IV handling is unchanged.
-  private static bool IsValueRoot(IrBinary root)
-    => !root.HasNoUsers && root.Users.All(user => user is IrStore store
-      && ReferenceEquals(store.Value, root) && !ReferenceEquals(store.Pointer, root)
-      || user is IrRet);
+  // Keep the symbolic extension on complete value expressions: a value that is stored, returned,
+  // compared, passed to a call or converted to floating point, and possibly carried by a phi as
+  // well - which is how a BASIC variable assigned in the body reaches the code after the loop.
+  // Counter-indexed address trees are the input to packed-loop recognition, native address
+  // induction and BASIC subscript reconstruction, and reach their consumer through an integer
+  // cast, a GEP or further arithmetic. Partial arithmetic trees can likewise be target idioms
+  // (e.g. the wide product in a multiply-high reciprocal division). Replacing either with a phi
+  // prematurely destroys information those consumers require, so any such user disqualifies the
+  // root. A value only carried by phis is O0111's reconstruction and is left to it.
+  private static bool IsValueRoot(IrBinary root) {
+    var observed = false;
+    foreach (var user in root.Users)
+      switch (user) {
+        case IrStore store when ReferenceEquals(store.Value, root) && !ReferenceEquals(store.Pointer, root):
+        case IrRet:
+        case IrCmp:
+        case IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP }:
+        case IrCall call when !ReferenceEquals(call.Callee, root):
+          observed = true;
+          break;
+        case IrPhi:
+          break;
+        default:
+          return false;
+      }
+    return observed;
+  }
 
   private static bool Supported(IrType type) => type.IsInteger && type.Bits is 8 or 16 or 32 or 64;
 

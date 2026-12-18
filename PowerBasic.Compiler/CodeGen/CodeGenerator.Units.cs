@@ -13,6 +13,8 @@ public sealed partial class CodeGenerator {
   private bool _isUnit;
   private bool _allowExternalCalls;
   private IReadOnlyList<int> _linkedSegmentSites = [];
+  /// <summary>Paragraphs of foreign far segments placed behind the 64 KiB main segment by the last link (0 = single segment).</summary>
+  private int _linkedFarParagraphs;
 
   // listing (--list) bookkeeping: the code/data split captured at emission time
   // (the data area begins where the code ends). Pure reporting, never affects output.
@@ -265,6 +267,7 @@ public sealed partial class CodeGenerator {
       return linker;
     }
     this.PostLinkProfileMatchReport = null;
+    this._linkedFarParagraphs = 0;
 
     try {
       var linker = CreateLinker(this.PostLinkProfile);
@@ -289,7 +292,11 @@ public sealed partial class CodeGenerator {
       this._listingLinkedFragments = linked.Fragments;
       this._listingLinkedExports = linked.ResolvedExports;
       this._listingLinkedImage = linked;
-      return [.. linked.Code, .. linked.Data];
+      this._linkedFarParagraphs = linked.FarParagraphs;
+      if (linked.Far.Length == 0)
+        return [.. linked.Code, .. linked.Data];
+      PlaceHeapsBehindFarSegments(linked);
+      return linked.ToLoadImage();
     } catch (Exception e) when (e is LinkException or InvalidDataException) {
       this.Errors.Add(new(default, $"link: {e.Message}"));
       return [];
@@ -298,6 +305,27 @@ public sealed partial class CodeGenerator {
       this.Errors.Add(new(default, $"link: {e.Message}"));
       return [];
     }
+  }
+
+  /// <summary>
+  /// A multi-segment link puts foreign far segments at paragraph 1000h behind the main segment -
+  /// exactly where the startup places the string and array heaps. Raise the startup's
+  /// <c>ADD AX,1000h</c> by the far area's paragraphs so the heaps follow it instead.
+  /// </summary>
+  private static void PlaceHeapsBehindFarSegments(LinkedImage linked) {
+    if (!linked.ResolvedExports.TryGetValue(Runtime.DosRuntime.HeapBaseLabel, out var at))
+      throw new LinkException("the runtime startup has no heap base to move behind the far segments");
+    var site = (int)at + linked.Code[(int)at] switch {
+      0x05 => 1,                                                   // ADD AX,imm16
+      0x81 when linked.Code[(int)at + 1] == 0xC0 => 2,             // ADD AX,imm16 (ModR/M form)
+      _ => throw new LinkException($"unexpected heap base instruction {linked.Code[(int)at]:X2}"),
+    };
+    var value = linked.Code[site] | linked.Code[site + 1] << 8;
+    if (value != 0x1000)
+      throw new LinkException($"unexpected heap base {value:X4}");
+    value += linked.FarParagraphs;
+    linked.Code[site] = (byte)value;
+    linked.Code[site + 1] = (byte)(value >> 8);
   }
 
   /// <summary>

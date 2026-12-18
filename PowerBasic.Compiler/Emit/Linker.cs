@@ -15,6 +15,34 @@ public sealed record LinkedImage(byte[] Code, byte[] Data, uint BssSize, IReadOn
   internal IReadOnlyDictionary<string, string>? ProfileStructure { get; init; }
   public IReadOnlyList<PbuRelativeFixup> RelativeFixups { get; init; } = [];
   public IReadOnlyList<(uint Offset, uint Length)> KnownPadding { get; init; } = [];
+
+  /// <summary>
+  /// Foreign far segments that did not fit the 64 KiB main segment, each at its own paragraph:
+  /// the bytes loaded from linear offset 0x10000 on (paragraph 0x1000 relative to the load
+  /// segment). Empty while everything fits one segment (far segments are then folded into
+  /// <see cref="Data"/>). <see cref="SegmentRelocationSites"/> may then exceed 0xFFFF.
+  /// </summary>
+  public byte[] Far { get; init; } = [];
+
+  /// <summary>Paragraphs <see cref="Far"/> occupies behind the 64 KiB main segment.</summary>
+  public int FarParagraphs => (this.Far.Length + 15) / 16;
+
+  /// <summary>Where each far segment landed: name, paragraph relative to the load segment, length.</summary>
+  public IReadOnlyList<(string Name, int Paragraph, int Length)> FarSegments { get; init; } = [];
+
+  /// <summary>The complete load image: code, data, and - when present - the far area behind the padded 64 KiB main segment.</summary>
+  public byte[] ToLoadImage() {
+    if (this.Far.Length == 0)
+      return [.. this.Code, .. this.Data];
+    var image = new byte[MainSegmentBytes + this.FarParagraphs * 16];
+    this.Code.CopyTo(image, 0);
+    this.Data.CopyTo(image, this.Code.Length);
+    this.Far.CopyTo(image, MainSegmentBytes);
+    return image;
+  }
+
+  /// <summary>The main segment's size; far segments start at this linear offset.</summary>
+  public const int MainSegmentBytes = 0x10000;
 }
 
 /// <summary>Raised when symbol resolution fails or signatures mismatch.</summary>
@@ -248,11 +276,50 @@ public sealed class Linker {
       bssSize += unit.BssSize;
     }
 
+    // 3b. far segments (foreign OMF far data / medium-large model code): folded behind the data
+    //     while the whole image still fits the one 64 KiB segment - every frame is then the load
+    //     segment, exactly the single-segment model - otherwise each gets its own paragraph-aligned
+    //     frame behind the full 64 KiB main segment (docs/LINKER.md "Multi-segment images").
+    var farLinear = new Dictionary<(PbuFile Unit, int Index), uint>();
+    var farFrame = new Dictionary<(PbuFile Unit, int Index), int>();
+    var farPlaced = new List<(string Name, int Paragraph, int Length)>();
+    var folded = dataSize;
+    foreach (var unit in participating)
+      foreach (var segment in unit.FarSegments)
+        folded = ((folded + 1) & ~1u) + (uint)segment.Bytes.Length;
+    var split = codeSize + (ulong)folded > 0x10000;
+    var farSize = 0u;
+    foreach (var unit in participating)
+      for (var index = 0; index < unit.FarSegments.Count; ++index) {
+        var length = (uint)unit.FarSegments[index].Bytes.Length;
+        if (split) {
+          farSize = (farSize + 15) & ~15u;
+          farLinear[(unit, index)] = LinkedImage.MainSegmentBytes + farSize;
+          farFrame[(unit, index)] = (int)((LinkedImage.MainSegmentBytes + farSize) / 16);
+          farPlaced.Add((unit.FarSegments[index].Name, farFrame[(unit, index)], (int)length));
+          farSize += length;
+          if (LinkedImage.MainSegmentBytes + (ulong)farSize > 0xA0000)
+            throw new LinkException($"far segment {unit.FarSegments[index].Name} ends beyond conventional memory ({LinkedImage.MainSegmentBytes + (ulong)farSize} bytes)");
+        } else {
+          dataSize = (dataSize + 1) & ~1u;
+          farLinear[(unit, index)] = codeSize + dataSize;
+          farFrame[(unit, index)] = 0;
+          farPlaced.Add((unit.FarSegments[index].Name, 0, (int)length));
+          dataSize += length;
+        }
+      }
+
     var code = new byte[codeSize];
     var data = new byte[dataSize];
+    var far = new byte[(farSize + 15) & ~15u];
     foreach (var unit in participating) {
       unit.Code.CopyTo(code, codeBase[unit]);
       unit.Data.CopyTo(data, dataBase[unit]);
+      for (var index = 0; index < unit.FarSegments.Count; ++index) {
+        var linear = farLinear[(unit, index)];
+        if (split) unit.FarSegments[index].Bytes.CopyTo(far, linear - LinkedImage.MainSegmentBytes);
+        else unit.FarSegments[index].Bytes.CopyTo(data, linear - codeSize);
+      }
     }
 
     // 4. apply fixups. A site sits in the code image, or - for a foreign far/data
@@ -280,12 +347,17 @@ public sealed class Linker {
             segmentSites.Add(imageOffset);
             break;
 
+          case PbuFixupKind.FarOffset or PbuFixupKind.FarSegment:
+            ApplyFar(unit, fixup, Linear, FrameOfSection, Import, code, data, far, segmentSites);
+            break;
+
           case PbuFixupKind.ImportCall or PbuFixupKind.ImportOffset: {
-            if (fixup.Target >= unit.Imports.Count)
-              throw new LinkException($"fixup in {unit.Name} references import #{fixup.Target} of {unit.Imports.Count}");
-            var import = unit.Imports[fixup.Target];
-            var (providerUnit, export) = symbols.Resolve(import.Name)!.Value;
-            var target = codeBase[providerUnit] + export.CodeOffset;
+            var (providerUnit, export) = Import(unit, fixup);
+            if (export.FarSegment >= 0 && farFrame[(providerUnit, export.FarSegment)] != 0)
+              throw new LinkException($"{unit.Name} reaches {export.Name} with a near reference, but it lives in far segment {providerUnit.FarSegments[export.FarSegment].Name} outside the 64 KiB main segment");
+            var target = export.FarSegment >= 0
+              ? farLinear[(providerUnit, export.FarSegment)] + export.CodeOffset
+              : codeBase[providerUnit] + export.CodeOffset;
             if (fixup.Kind == PbuFixupKind.ImportOffset)
               Patch16(blob, site, (ushort)(Read16(blob, site) + target)); // site keeps its addend
             else
@@ -303,7 +375,10 @@ public sealed class Linker {
     // ResolvedExports holds every export at its final offset, keyed case-sensitively so
     // foreign case-only variants (_foo/_FOO) stay distinct. BASIC names are matched
     // case-insensitively during resolution (above); lookups here use the exact name.
-    var resolved = symbols.BySensitive.ToDictionary(kv => kv.Key, kv => codeBase[kv.Value.Unit] + kv.Value.Export.CodeOffset, StringComparer.Ordinal);
+    // A far-segment export's value is its linear offset in the load image.
+    var resolved = symbols.BySensitive.ToDictionary(kv => kv.Key, kv => kv.Value.Export.FarSegment >= 0
+      ? farLinear[(kv.Value.Unit, kv.Value.Export.FarSegment)] + kv.Value.Export.CodeOffset
+      : codeBase[kv.Value.Unit] + kv.Value.Export.CodeOffset, StringComparer.Ordinal);
     var fragments = participating
       .SelectMany(unit => LinkedLayoutMap.DescribeFragments(unit, codeBase[unit]).Select(fragment => fragment with {
         ProfileSuccessors = profileSuccessors.GetValueOrDefault((unit, new(fragment.Function, fragment.BlockId))),
@@ -318,7 +393,77 @@ public sealed class Linker {
       RelativeFixups = participating.SelectMany(unit => LinkedLayoutMap.DescribeFixups(unit, codeBase[unit]))
         .OrderBy(fixup => fixup.InstructionOffset).ToArray(),
       KnownPadding = padding,
+      Far = far,
+      FarSegments = farPlaced,
     };
+
+    (PbuFile Unit, PbuExport Export) Import(PbuFile unit, PbuFixup fixup) {
+      if (fixup.Target >= unit.Imports.Count)
+        throw new LinkException($"fixup in {unit.Name} references import #{fixup.Target} of {unit.Imports.Count}");
+      return symbols.Resolve(unit.Imports[fixup.Target].Name)!.Value;
+    }
+
+    // linear offset (in the load image) of a unit section offset
+    uint Linear(PbuFile unit, int section, uint offset) => section switch {
+      PbuSection.Code => codeBase[unit] + offset,
+      PbuSection.Data => codeSize + dataBase[unit] + offset,
+      _ => farLinear[(unit, section)] + offset,
+    };
+
+    // paragraph (relative to the load segment) of the frame a section lives in
+    int FrameOfSection(PbuFile unit, int section) => section >= 0 ? farFrame[(unit, section)] : 0;
+  }
+
+  /// <summary>
+  /// Applies a frame-aware foreign fixup: an offset is the target's linear offset minus its
+  /// frame's base (a self-relative one minus the location after it, both in one frame); a
+  /// segment word receives the frame's paragraph plus an MZ relocation so the loader adds the
+  /// load segment.
+  /// </summary>
+  private static void ApplyFar(PbuFile unit, PbuFixup fixup, Func<PbuFile, int, uint, uint> linear,
+      Func<PbuFile, int, int> frameOf, Func<PbuFile, PbuFixup, (PbuFile Unit, PbuExport Export)> import,
+      byte[] code, byte[] data, byte[] far, List<int> segmentSites) {
+    var reference = fixup.Far ?? throw new LinkException($"far fixup in {unit.Name} carries no frame");
+    var siteLinear = linear(unit, reference.Site, fixup.Offset);
+    var (blob, site) = reference.Site switch {
+      PbuSection.Code => (code, (int)siteLinear),
+      PbuSection.Data => (data, (int)(siteLinear - (uint)code.Length)),
+      _ => siteLinear >= LinkedImage.MainSegmentBytes
+        ? (far, (int)(siteLinear - LinkedImage.MainSegmentBytes))
+        : (data, (int)(siteLinear - (uint)code.Length)),
+    };
+
+    uint targetLinear;
+    int targetFrame;
+    string targetName;
+    if (reference.TargetIsImport) {
+      var (provider, export) = import(unit, fixup);
+      var section = export.FarSegment >= 0 ? export.FarSegment : PbuSection.Code;
+      targetLinear = linear(provider, section, export.CodeOffset);
+      targetFrame = frameOf(provider, section);
+      targetName = export.Name;
+    } else {
+      targetLinear = linear(unit, reference.Target, 0);
+      targetFrame = frameOf(unit, reference.Target);
+      targetName = reference.Target >= 0 ? unit.FarSegments[reference.Target].Name : unit.Name;
+    }
+    var frame = reference.Frame == PbuSection.OfTarget ? targetFrame : frameOf(unit, reference.Frame);
+
+    if (fixup.Kind == PbuFixupKind.FarSegment) {
+      Patch16(blob, site, (ushort)(Read16(blob, site) + frame));
+      segmentSites.Add((int)siteLinear);
+      return;
+    }
+
+    var frameBase = (long)frame * 16;
+    if (targetLinear - frameBase is < 0 or > 0xFFFF)
+      throw new LinkException($"fixup in {unit.Name} cannot reach {targetName}: it lies outside the frame at paragraph {frame:X4}");
+    if (reference.SelfRelative) {
+      if (frameOf(unit, reference.Site) != frame)
+        throw new LinkException($"self-relative fixup in {unit.Name} crosses from one frame to another ({targetName})");
+      Patch16(blob, site, unchecked((ushort)(Read16(blob, site) + targetLinear - (siteLinear + 2))));
+    } else
+      Patch16(blob, site, unchecked((ushort)(Read16(blob, site) + targetLinear - frameBase)));
   }
 
   private static void EnsureNearSegmentSize(uint size) {
