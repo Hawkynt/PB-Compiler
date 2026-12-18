@@ -96,6 +96,15 @@ public sealed class FlatTargetRuntimeTests {
       e% = ERR
       RESUME AfterAppend
       """, " 8174\n 15  0\n 15  8174"),
+    // SCREEN 0 asks for the text mode a program already has, which changes nothing; the cursor stays
+    // where LOCATE put it (CONSET, DEFSEG)
+    ("screen-text-mode", """
+      LOCATE 3, 2
+      SCREEN 0
+      r% = CSRLIN
+      SCREEN 0, 0
+      PRINT r%; CSRLIN
+      """, " 3  3"),
   ];
 
   private static IEnumerable<TestCaseData> Cases()
