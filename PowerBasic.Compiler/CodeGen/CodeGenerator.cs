@@ -531,7 +531,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // definitions (PB 3.6) get an index suffix so each has its own label (the
       // first/only one keeps the plain p_<name> for byte-identical output).
       this._procLabels[proc] = label = proc.IsExternal && this._allowExternalCalls
-        ? this._asm.External(proc.Alias ?? proc.Name)   // ALIAS names the external (link) symbol, e.g. a C public "_foo"
+        ? this._asm.External(ExternalNameDecoration.LinkName(proc))   // ALIAS, or the convention's decorated public (C "_foo")
         : this._asm.DefineLabel(proc.OverloadIndex == 0 ? $"p_{proc.Name}" : $"p_{proc.Name}__{proc.OverloadIndex}");
     return label;
   }

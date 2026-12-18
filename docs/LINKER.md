@@ -113,9 +113,8 @@ constrains what foreign code can be linked and is the crux of the whole feature.
   toolchains. **stdcall** pushes args right-to-left like cdecl but the *callee*
   cleans the stack (its `RET n`), so the caller emits no `add sp`. **pascal** pushes
   left-to-right and the callee cleans. Both are emitted: `DECLARE ... STDCALL|PASCAL
-  ALIAS "..."` gets the argument order and stack discipline right. Name decoration
-  differs (stdcall `_name@N`, pascal often uppercase) but is left to `ALIAS` plus the
-  linker's underscore fallback for now. (stdcall is a Win32 convention — no 16-bit DOS
+  ALIAS "..."` gets the argument order and stack discipline right. Without an `ALIAS`
+  the public is decorated automatically (see "Automatic name decoration" below). (stdcall is a Win32 convention — no 16-bit DOS
   C compiler we ship emits it, so it is supported but not validated against a real object.)
 
 - **fastcall / watcall (register conventions).** Args go in registers, not (only) on
@@ -208,10 +207,31 @@ decoded structurally but not validated against a genuine Watcom C++ object.)
 
 - `$LINK "name.OBJ" | "name.LIB"` — extend the existing `$LINK` (today PBU/PBL) to
   sniff the OMF signature and route to `OmfReader`.
-- `DECLARE SUB|FUNCTION Name [CDECL|STDCALL|PASCAL] [ALIAS "public"] (params...) [AS type]` —
-  already parsed. `CDECL`/`STDCALL`/`PASCAL` select the foreign convention; absence
-  selects the BASIC (BYREF) one; `ALIAS` gives the exact (decorated) public name;
-  `BYVAL`/`BYREF`/`SEG` per param.
+- `DECLARE SUB|FUNCTION Name [CDECL|STDCALL|PASCAL|FASTCALL|WATCALL] [ALIAS "public"] (params...) [AS type]` —
+  already parsed. The keyword selects the foreign convention; absence selects the BASIC
+  (BYREF) one; `ALIAS` gives the exact public name, and without it the name is decorated
+  for the convention; `BYVAL`/`BYREF`/`SEG` per param.
+
+### Automatic name decoration
+
+A procedure with no `ALIAS` is imported - and, when defined here, exported - under the public
+its convention's C compiler writes (`ExternalNameDecoration`, `ExternalNameDecorationTests`):
+
+| convention | public | reference |
+|---|---|---|
+| BASIC | `Name` | unchanged; every PB unit has always exported this |
+| `CDECL` | `_Name` | Microsoft C/C++ 7.0 `cl.hlp` "C Calling Convention (/Gd)"; Borland C++ 4.0 Programmer's Guide, Table 2.9 |
+| `STDCALL` | `_Name@N` | Microsoft's Win32 rule, N = argument bytes pushed (one word per BYREF, the value rounded up to words per BYVAL). Borland's Table 2.9 lists "No change" for its own `__stdcall`; no 16-bit DOS compiler in the toolchain set emits stdcall, so the Microsoft form is chosen and `ALIAS` covers the other |
+| `PASCAL` | `NAME` | upper case: Microsoft `cl.hlp` "Pascal Calling Convention (/Gc)"; Borland Table 2.9 |
+| `FASTCALL` | `@Name` | Microsoft `cl.hlp` "Calling Conventions (/Gr, /Gc, /Gd)": "leading @, and mixed case" (the 16-bit compilers add no `@N` suffix); Borland C++ 3.1 User's Guide, Appendix A, "Function naming" |
+| `WATCALL` | `Name_` | Open Watcom C/C++ User's Guide, predefined `__watcall` alias `"*_"` |
+
+`Name` keeps the case it was declared with, because foreign publics match case-sensitively; the
+linker's leading-underscore fallback still applies on top. A BASIC importer and a BASIC definition
+that use the same convention agree without either writing an `ALIAS`. Verification: the decorated
+imports and exports are asserted on emitted units, and a STDCALL object publishing `_addone@4` links
+and runs without an `ALIAS`; the publics of genuine Borland, Microsoft and Watcom objects are the
+ones the `CInteropTests` cases name, which run only where the vintage toolchains are available.
 - New diagnostics: unresolved external, duplicate public, unsupported memory
   model/fixup, ABI mismatch.
 
@@ -302,8 +322,8 @@ Without a profile, the historical unit order is retained.
   diagnostic instead.
 - CRT and BASIC-runtime dependencies are transitive; a single `printf` can pull in a
   large dependency graph.
-- Name decoration differs by convention (cdecl `_name`, pascal/stdcall uppercase) —
-  `ALIAS` lets the program state the exact public when inference is ambiguous.
+- Name decoration differs by convention; it is applied automatically (below), and
+  `ALIAS` states the exact public whenever the default is not the one the object uses.
 
 ## Testing
 

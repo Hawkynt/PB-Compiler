@@ -173,8 +173,9 @@ Extends the OMF reader/linker + calling-convention work already landed.
   `OmfLibraryWriterTests`, `LinkOracleTests`). The CLI exposes both: `pbc --emit-obj`
   writes a linkable `.OBJ`, `pbc lib build out.LIB ...` writes an OMF archive
   (`EmitObjTests`, `LibBuildTests`).
-- **Per-convention auto name-decoration** (stdcall `_name@N`, fastcall `@name`,
-  watcall `name_`, pascal upper) instead of requiring `ALIAS`.
+- **Per-convention auto name-decoration. Done (#591).** Without an `ALIAS`, an import or a defined
+  procedure's public is decorated for its convention: cdecl `_name`, stdcall `_name@N`, fastcall
+  `@name`, watcall `name_`, pascal upper case (docs/LINKER.md, "Automatic name decoration").
 
 ## B. BASIC language features codegen still rejects
 
