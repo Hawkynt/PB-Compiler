@@ -115,11 +115,12 @@ Extends the OMF reader/linker + calling-convention work already landed.
   repository's established AX/DX/BX convention, but Microsoft and Borland register conventions are not
   interchangeable across compiler versions. Split those identities, decoration rules and size classes
   before claiming bit-exact foreign FASTCALL compatibility; keep WATCALL distinct.
-- **C++ name mangling / demangling.** Today only case-sensitive resolution +
-  `ALIAS`. To link C++ objects we must resolve (and ideally demangle for
-  diagnostics) the mangled publics of MSVC, Borland and Watcom — each scheme
-  differs. *Touch points:* `Linker.Resolve`, a new `Demangle` helper, `ALIAS`
-  surface. This is the original question that opened the interop thread.
+- **C++ name mangling / demangling.** *Diagnostic half done:* a C++ free function links
+  through `ALIAS "<mangled public>"`, and `Emit/Omf/Demangle.cs` turns an unresolved
+  Borland, MSVC or Watcom public back into `name(types)` in the link error
+  (`DemangleTests`, [docs/LINKER.md](LINKER.md#c-mangled-symbols)). *Still TODO:* resolving
+  a declaration to its mangled public without a hand-written `ALIAS`. *Touch points:*
+  `Linker.Resolve`, `ALIAS` surface. This is the original question that opened the interop thread.
 - **Far pointers & non-tiny memory models.** *Single-segment subset done.*
   `OmfToPbu` now lowers far (`Base16`/`Pointer32`) fixups and data-segment fixup
   sites instead of rejecting them: because the whole program lives in one combined
@@ -180,14 +181,10 @@ Extends the OMF reader/linker + calling-convention work already landed.
 ## B. BASIC language features codegen still rejects
 
 ### Oracle-confirmed fidelity gap (found once the pb35 differential battery could run locally)
-- **LONG multiply overflow should trap Error 6, not store the sentinel.** Genuine PBC 3.50 raises
-  Error 6 when an overflowing signed-LONG product is narrowed into a LONG store (goes to the
-  `ON ERROR` handler; halts the program without one) - a *wide use* like `PRINT a& * b&` shows the
-  full product with no trap, and a DWORD multiply wraps silently. PB-Compiler currently stores the
-  x87 integer-indefinite sentinel (`8000_0000h`) instead of trapping: the float->LONG store needs
-  an overflow check that raises Error 6 under checked arithmetic (and by default). Marker: the
-  advisory differential test `DIFF105`. The sibling LONG `+`/`-` overflow bug (should wrap, was
-  storing the sentinel) is already fixed and byte-identical (`DIFF113`). See docs/QUIRKS.md.
+- ~~**LONG multiply overflow should trap Error 6, not store the sentinel.**~~ - done: an
+  overflowing signed-LONG product narrowed into a LONG store range-checks before `FISTP` and raises
+  Error 6, a wide use prints the full product, and DWORD multiply wraps - byte-identical vs PBC 3.50
+  (`DIFF105`; the LONG `+`/`-` wrap is `DIFF113`). See docs/QUIRKS.md.
 
 
 Straight from the `Unsupported(...)` survey.
@@ -198,22 +195,14 @@ Straight from the `Unsupported(...)` survey.
 - ~~Finish `QUAD` (64-bit integer) operators~~ - done: every `QUAD` operator (`+ - * \ MOD AND OR XOR EQV IMP`, comparisons, unary `- NOT`, and the float-typed `/` and `^`) is byte-identical vs PBC 3.50 (battery `DIFF85`). The remaining `Unsupported` arm in `EmitInt64Op` is an unreachable guard: the binder types `QUAD /` as DOUBLE and `QUAD ^` as EXT, so both run on the float path, never reaching the integral op switch.
 
 ### Could
-- **Graphics statements (`LINE`/`PSET`/`PRESET`/`CIRCLE`/`PAINT`/`DRAW`)** - parsed and bound,
-  but codegen answers `not yet generated: LineStmt`. Two oracle-verified notes for whoever
-  implements them: the parser also rejects the relative-coordinate form
-  `LINE (x,y)-STEP(dx,dy), c, BF` (`expected '(', found 'STEP'`), which PBC 3.50 accepts - it
-  compiles PB-VGAEditor's SPRITE.SUB, which uses it; and `STEP`'s base differs by position (the
-  cursor for a first/only point, the first point for a LINE's endpoint), so it belongs in
-  `ParsePoint` as a flag on the point, not as a statement-level switch.
-- **Constant-propagate the counter into unrolled loop bodies.** O7 fully unrolls a tiny
-  constant-trip FOR (`TryEmitUnrolledFor`), but each copy still reads the counter cell and
-  recomputes: `FOR i%=0 TO 3: a%(i%) = i%*i%` emits an `IMUL` and an address computation per
-  iteration where the counter is a known constant (0,1,2,3), so `i%*i%` and the `a%(i%)` index
-  should fold to `a%(0)=0, a%(1)=1, …`. The blocker is architectural: the emitter is keyed by
-  original-AST-node identity (`VariableBindings`, `TypeOf`, `ResolvedConstants`), so substituting
-  the counter with a literal per iteration would need every semantic side-table repopulated for
-  the cloned nodes. A per-iteration constant-override consulted by the folder and
-  `IndexRangeOf`/`TryFoldSubscripts` is the smaller path.
+- ~~**Graphics statements (`LINE`/`PSET`/`PRESET`/`CIRCLE`/`PAINT`/`DRAW`)**~~ - done: all are
+  generated, including `LINE (x,y)-STEP(dx,dy), c, BF` (`LineStatementTests`, `CircleStatementTests`,
+  `PaintStatementTests`, `DrawStatementTests`, `PlanarGraphicsDosBoxTests`); the remaining graphics
+  gaps are listed under Features in the README.
+- ~~**Constant-propagate the counter into unrolled loop bodies.**~~ - done in the IR middle end:
+  each fully-unrolled copy is seeded with its counter literal
+  ([O0066](optimizations/O0066-unrolled-counter-propagation.md)); the direct-emitter blocker
+  described here went away with that emitter.
 - `REDIM PRESERVE` of multidimensional memory-class arrays.
 - Remaining `PRINT USING` mask tokens and numeric range (S2); see [runtime masks](PRINT-USING.md).
 - ~~UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment~~ — implemented for
