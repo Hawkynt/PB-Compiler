@@ -38,4 +38,21 @@ public sealed class BackendShiftPointerSemanticsTests {
       """;
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(" 16384  64  1073741824 -4"));
   }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenUnscaledPointerArithmetic_ThenStepsBytes(bool optimize) {
+    const string source = """
+      DIM a(0 TO 3) AS INTEGER
+      DIM p AS INTEGER PTR
+      DIM k AS INTEGER
+      a(1) = 20: a(2) = 30: k = 2
+      p = VARPTR32(a(0))
+      p = p + k * 2
+      PRINT @p;
+      p = p - 2
+      PRINT @p
+      """;
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo(" 30  20"));
+  }
 }
