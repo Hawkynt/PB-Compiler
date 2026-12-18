@@ -1,0 +1,10 @@
+10 REM Repeated console setters must preserve the observable cursor.
+20 SCREEN 0
+30 COLOR 6:COLOR 6
+50 CLS
+60 LOCATE 3,2:LOCATE 5,6
+70 R%=CSRLIN:C%=POS(0)
+80 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+90 PRINT #1, R%; C%
+100 CLOSE #1
+110 END

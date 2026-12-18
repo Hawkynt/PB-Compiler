@@ -7,10 +7,8 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// so profile mismatch cannot change program behaviour.
 ///
 /// <para>
-/// This is the first independent O0272 slice. It deliberately does not collect profiles (O0268),
-/// invent vector widths, or assume the bimodal versioning machinery from O0130 exists. A future
-/// profile loader only has to attach <see cref="IrLoopTripCountProfile"/> to the loop header through
-/// <see cref="IrProfileMetadata"/>; this pass is otherwise independent of the profile file format.
+/// Trip distributions also select runtime unroll factors, bimodal versioning and packed vector widths.
+/// Native collection (O0268) remains a separate concern.
 /// </para>
 /// </summary>
 public static class ProfileGuidedLoopOptimization {
@@ -54,6 +52,84 @@ public static class ProfileGuidedLoopOptimization {
     };
   }
 
+  /// <summary>
+  /// Selects the widest power-of-two runtime unroll factor reached by at least 90% of invocations.
+  /// A missing or sparse profile preserves the original factor-four policy.
+  /// </summary>
+  public static int ChooseRuntimeUnrollFactor(IrBasicBlock header, int maximumFactor) {
+    ArgumentNullException.ThrowIfNull(header);
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return maximumFactor >= 4 ? 4 : 0;
+
+    foreach (var factor in new[] { 8, 4, 2 }) {
+      if (factor > maximumFactor)
+        continue;
+      ulong reached = 0;
+      foreach (var (trips, samples) in profile.Histogram)
+        if (trips >= factor)
+          reached += samples;
+      if ((decimal)reached * 10 >= (decimal)profile.TotalSamples * 9)
+        return factor;
+    }
+    return 0;
+  }
+
+  /// <summary>Finds separated small and large populations suitable for runtime versioning.</summary>
+  internal static int ChooseRuntimeVersionFactor(IrBasicBlock header, int maximumFactor) {
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return 0;
+    foreach (var factor in new[] { 8, 4, 2 }) {
+      if (factor > maximumFactor)
+        continue;
+      ulong small = 0, large = 0;
+      foreach (var (trips, samples) in profile.Histogram)
+        if (trips < factor)
+          small += samples;
+        else if (trips >= 4 * factor)
+          large += samples;
+      var total = (decimal)profile.TotalSamples;
+      if ((decimal)small * 5 >= total && (decimal)large * 5 >= total
+          && (decimal)(small + large) * 10 >= total * 9)
+        return factor;
+    }
+    return 0;
+  }
+
+  /// <summary>Selects a supported packed integer width without treating a profile as a legality proof.</summary>
+  public static int ChooseVectorWidth(IrBasicBlock header, int maximumBytes, long actualTrips, bool checkedLoop) {
+    ArgumentNullException.ThrowIfNull(header);
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return maximumBytes;
+
+    foreach (var width in new[] { 64, 32, 16, 8 }) {
+      // SSE2 and later targets need not declare MMX, and MMX aliases the x87 stack.
+      if (width > maximumBytes || width == 8 && maximumBytes != 8)
+        continue;
+      var minimum = checkedLoop ? Math.Max(32, width) : Math.Max(8, width / 2);
+      if (actualTrips < minimum)
+        continue;
+      ulong reached = 0;
+      foreach (var (trips, samples) in profile.Histogram)
+        if (trips >= minimum)
+          reached += samples;
+      if ((decimal)reached * 10 >= (decimal)profile.TotalSamples * 9)
+        return width;
+    }
+    return 0;
+  }
+
+  /// <summary>Cold loops do not justify loop-top padding on an otherwise eligible target.</summary>
+  public static bool SuppressLoopAlignment(IrBasicBlock header) {
+    ArgumentNullException.ThrowIfNull(header);
+    if (!IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) || profile.TotalSamples < _MIN_SAMPLES)
+      return false;
+    ulong repeated = 0;
+    foreach (var (trips, samples) in profile.Histogram)
+      if (trips >= 2)
+        repeated += samples;
+    return (decimal)repeated * 10 < profile.TotalSamples;
+  }
+
   private sealed record Loop(
     IrBasicBlock Header,
     IrBasicBlock Preheader,
@@ -76,7 +152,8 @@ public static class ProfileGuidedLoopOptimization {
     if (phis.Count == 0
         || header.Instructions.Count != phis.Count + 2
         || !ReferenceEquals(header.Instructions[^2], test)
-        || !ReferenceEquals(header.Instructions[^1], branch))
+        || !ReferenceEquals(header.Instructions[^1], branch)
+        || test.Users.Count != 1 || !ReferenceEquals(test.Users[0], branch))
       return null;
 
     var exit = branch.IfFalse;
@@ -86,7 +163,7 @@ public static class ProfileGuidedLoopOptimization {
       if (ReferenceEquals(at, header) || ReferenceEquals(at, exit) || body.Contains(at))
         return null;
       body.Add(at);
-      if (at.Terminator is not IrBr next)
+      if (at.Phis.Any() || at.Terminator is not IrBr next)
         return null;
       if (ReferenceEquals(next.Target, header))
         latch = at;
@@ -114,6 +191,12 @@ public static class ProfileGuidedLoopOptimization {
         foreach (var successor in terminator.Successors)
           if (body.Contains(successor))
             return null;
+
+    foreach (var block in body)
+      foreach (var instruction in block.Instructions)
+        if (instruction.Users.Any(user => user.Parent is { } where && !body.Contains(where)
+            && !ReferenceEquals(where, header)))
+          return null;
 
     var addressTaken = fn.AddressTakenBlocks();
     if (addressTaken.Contains(preheader) || addressTaken.Contains(header) || addressTaken.Overlaps(body))
@@ -144,12 +227,16 @@ public static class ProfileGuidedLoopOptimization {
       latchValues[phi] = phi.IncomingFrom(loop.Latch)!;
     }
 
+    var stem = "pgo.peel";
+    for (var suffix = 1; fn.Blocks.Any(block => block.Label.StartsWith(stem, StringComparison.Ordinal)); ++suffix)
+      stem = $"pgo.{suffix}.peel";
+
     var guardIncomings = new List<(IrBasicBlock Guard, Dictionary<IrPhi, IrValue> Values)>(peelCount);
     IrBasicBlock? firstGuard = null;
     IrBasicBlock? previousLatch = null;
 
     for (var trip = 0; trip < peelCount; ++trip) {
-      var guard = fn.CreateBlock($"pgo.peel{trip}.guard");
+      var guard = fn.CreateBlock($"{stem}{trip}.guard");
       firstGuard ??= guard;
       if (previousLatch is not null)
         Retarget(previousLatch, guard);
@@ -159,7 +246,7 @@ public static class ProfileGuidedLoopOptimization {
       foreach (var phi in loop.Phis)
         seed[phi] = current[phi];
 
-      var clones = IrCloner.Clone(fn, loop.Body, seed, $"pgo.peel{trip}.");
+      var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}{trip}.");
       var clonedEntry = clones[loop.Body[0]];
       var clonedLatch = clones[loop.Latch];
 

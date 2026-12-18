@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact-size, non-escaping PRINT temporaries up to 64 bytes |
+| **Status** | 🟡 Partial — exact-size PRINT trees up to 64 bytes and signed INTEGER/LONG STR$ frame promotion; full dialect verification pending |
 | **Stage** | Mid-end |
-| **IR** | ✅ `Ir/Passes/StringStackPromotion.cs`, run by `CodeGenerator.Backend` after the string canonicalizers and before O0339 |
+| **IR** | `Ir/Passes/StringStackPromotion.cs`, run by `IrMiddleEndPipeline` after the string canonicalizers and before O0339 |
+| **Tests** | `O0287StackPromotionTests`, `BackendStringLifetimeTests`, `BackendDialectDifferentialTests`, `STRSTACK.BAS` in the differential batteries |
 | **Related** | [O0260](O0260-escape-analysis.md), [O0286](O0286-allocation-elimination.md), [O0182](O0182-small-array-scalar-replacement.md) |
 
 ## The idea
@@ -44,12 +45,12 @@ heap block, allocation or free is created.
 
 That staging copy is what makes the finished shape x86-16 specific rather than
 target-neutral, so the pass is not part of `IrPassManager.Standard()`. It runs
-from `CodeGenerator.Backend` alongside the other steps that want the final,
+from `IrMiddleEndPipeline` alongside the other steps that want the final,
 target-shaped IR - after every string canonicalizer, and before
 [O0339](O0339-memory-routine-by-size.md), which expands the two small
-copies the same way it expands any other constant-size transfer. A hosted target
-would pay for the staging copy and gain nothing, and the IR->BASIC writer has no
-way to name a frame object, so neither sees it: both keep the handle graph.
+copies the same way it expands any other constant-size transfer. The hosted portable-runtime path retains the existing exact-size rewrite,
+but does not enable the DOS-only numeric rewrite. The IR-to-BASIC writer
+keeps the handle graph.
 
 LLVM's `alloca` lifetime model is the reference for the frame object: storage is
 part of the current function's stack frame and is reclaimed on return. The pass's
@@ -67,9 +68,9 @@ END SUB
 The temporary two-byte dynamic string is built in the frame and printed as raw
 bytes; the string heap is not involved.
 
-## Still pending
+## Bounded numeric values — requirements
 
-The broader motivating shape remains future work:
+The motivating shape is a signed numeric value whose decimal representation has a known maximum length:
 
 ```basic
 SUB Format(BYVAL n&)
@@ -79,10 +80,70 @@ SUB Format(BYVAL n&)
 END SUB
 ```
 
-It needs both a bounded raw formatter for numeric `STR$` and a representation
-proof for a local string variable that remains handle-visible in today's IR.
-O0260 is the natural shared home for the latter. Substrings with data-dependent
-lengths and other handle-visible temporaries likewise stay on the string heap.
+**Must:** given signed INTEGER or LONG STR$ with a direct PRINT/PRINT # use,
+or a private SSA value with only consuming PRINT duplicates and its terminal
+free on every reachable normal exit or before re-executing the producer,
+optimized DOS compilation shall allocate at most
+12 bytes in the frame and materialize the value at the original producer.
+The formatter returns the actual byte count (including the leading sign/space,
+excluding the PRINT trailing space), not the maximum length. The signed
+minimum, zero and positive maximum must retain their exact bytes. Printing
+must follow the dynamic-string output path, including file column accounting
+and capture behavior, but without a descriptor or heap free.
+
+**Must:** given a store, returned handle, phi, unknown use, or a duplicate
+used for anything except one PRINT, the handle graph remains intact.
+
+**Must:** for a cross-block numeric lifetime, track whether the frame holds a
+live value along each reachable control-flow edge. A producer may execute only
+when dead; copies and their PRINTs require a live value; a consuming PRINT or
+free ends that lifetime. Reject a normal exit with a live value, a second
+release, an observation after release, and re-entry to a live producer.
+Each copied handle and its consuming PRINT must still be in the same block.
+This permits a local read in a loop and a release after the loop, and permits
+mutually exclusive release sites, without moving the allocation across effects.
+The optimizer-off and portable runtime paths must not acquire DOS-only calls.
+The existing exact-size tree rules and 64-byte cap remain unchanged.
+
+**Should:** reuse the DOS decimal printer rather than introduce a second
+conversion algorithm. The segmented destination is explicitly SS-relative;
+the raw consumer receives a pointer and a length, never a fake handle.
+
+**Must:** given a single-use, same-block tree of bounded literal, CHR$, signed
+STR$, concatenation or substring producers, promote the complete tree when
+its conservative capacity is at most 64 bytes. Track actual lengths separately
+from capacities. A concatenation copies exactly the produced bytes into a
+separate frame slot; a substring of a bounded frame value is a pointer/length
+view. LEFT$, RIGHT$ and MID$ clamp signed-word counts and 1-based starts,
+including empty results. Decline counts or starts not proven representable
+in the DOS word ABI, and leave unknown/escaping producers unchanged.
+
+**Could:** extend the proof to arbitrary heap-source substrings, additional
+numeric types and additional consuming operations.
+
+**Won't:** invent a general representation for escaping dynamic strings or
+implement O0260 in this pass. Unsupported graphs remain on the heap.
+
+Reference: [LLVM alloca](https://llvm.org/docs/LangRef.html#alloca-instruction)
+for frame lifetime; DOS formatting and ownership are defined by the existing
+repository runtime. No external implementation code is imported.
+
+## Numeric implementation and verification
+
+The DOS numeric formatter captures the existing signed decimal printer, removes
+its trailing PRINT space, and copies the actual bytes into a 12-byte frame
+slot at the original STR$ evaluation. The length is an SSA result. The frame
+printer uses the segmented address and the dynamic-string output path, without
+allocating a descriptor or freeing a handle. Private copies may be removed
+only when all their uses are PRINT and the owner is released along every
+normal exiting path. A finite two-state CFG walk verifies the lifetime,
+including backedges; the byte slot remains fixed in the entry frame.
+
+The `STRSTACK.BAS` fixtures exercise signed integer boundaries and direct and
+assigned strings against the configured historical dialect oracles. The harness
+explicitly runs the original source with optimization both disabled and enabled.
+The full oracle matrix remains to be verified. Arbitrary heap-source slices
+and other handle-visible uses remain outside the bounded-tree proof.
 
 ## Correctness constraints
 
@@ -90,7 +151,7 @@ lengths and other handle-visible temporaries likewise stay on the string heap.
   budget.
 - No promoted byte pointer may be passed where a dynamic-string **handle** is
   expected.
-- An escaping or multiply-observed value must stay a handle.
+- An escaping value or one with an unsupported observation must stay a handle.
 - `ON ERROR` / `RESUME` functions are excluded; their hidden control flow and
   handle cleanup cannot observe a frame-backed pseudo-string.
 - The DS staging buffer is only used in the straight-line copy-then-print

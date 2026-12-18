@@ -93,6 +93,34 @@ public sealed class X86DefinitionAbiTests {
   }
 
   [Test]
+  public void Layout_GivenSingleThenDouble_ThenPairAndStackSuffixAgree() {
+    var function = new IrFunction("f", IrType.Void,
+      [new IrArgument(IrType.F32, 0), new IrArgument(IrType.F64, 1), new IrArgument(IrType.I16, 2)]) {
+        Convention = IrCallConvention.Watcall,
+      };
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out var decline), Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { -4, 4, 12 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(10));
+      Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.DX, Reg.AX }));
+    });
+  }
+
+  [Test]
+  public void Layout_GivenLeadingDouble_ThenAllFourRegistersSpillHighToLow() {
+    var function = new IrFunction("f", IrType.Void,
+      [new IrArgument(IrType.F64, 0), new IrArgument(IrType.I16, 1)]) {
+        Convention = IrCallConvention.Watcall,
+      };
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out var decline), Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { -8, 4 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(2));
+      Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.AX, Reg.BX, Reg.CX, Reg.DX }));
+    });
+  }
+
+  [Test]
   public void Layout_GivenFastcallWithFourWords_ThenThreeSpillBelowBp() {
     Assert.That(X86CallAbi.TryDefinitionStackLayout(
       Words(IrCallConvention.Fastcall, 4), out var layout, out var decline), Is.True, decline);

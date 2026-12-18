@@ -1,0 +1,4 @@
+# O0020: algorithmic idiom replacement must match the genuine output in the
+# default lane, with the optimizer off and optimizing for speed, in every battery.
+modes: default off speed
+batteries: all

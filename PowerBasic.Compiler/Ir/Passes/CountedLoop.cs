@@ -28,7 +28,11 @@ internal sealed record CountedLoop(
   private const int _MAX_TRIPS = 1 << 20;
 
   /// <summary>Recognizes the loop headed by <paramref name="header"/>, or null when it is not one.</summary>
-  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header) {
+  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header)
+    => Match(fn, header, false);
+
+  /// <summary>Optionally admits unsigned predicates within a proven nonnegative signed range.</summary>
+  public static CountedLoop? Match(IrFunction fn, IrBasicBlock header, bool allowNonnegativeUnsigned) {
     if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch)
       return null;
 
@@ -44,7 +48,8 @@ internal sealed record CountedLoop(
     if (preheader is null)
       return null;
 
-    if (TripCount(header, test, preheader, latch) is not { } trips || trips == 0 || trips > _MAX_TRIPS)
+    if (TripCount(header, test, preheader, latch, allowNonnegativeUnsigned) is not { } trips || trips == 0
+        || trips > _MAX_TRIPS)
       return null;
 
     return new(header, preheader, latch, exit, region, test, (IrPhi)test.Lhs, trips);
@@ -138,6 +143,73 @@ internal sealed record CountedLoop(
   }
 
   /// <summary>
+  /// Proves that removing the region removes exactly one acyclic body execution per counted iteration.
+  /// The header's false edge is the sole exit and the latch-to-header edge is the sole cycle.
+  /// </summary>
+  public bool HasSingleIterationControlFlow() {
+    var indegree = this.Region.ToDictionary<IrBasicBlock, IrBasicBlock, int>(
+      block => block,
+      _ => 0,
+      ReferenceEqualityComparer.Instance);
+
+    foreach (var block in this.Region) {
+      if (!ReferenceEquals(block, this.Header)
+          && block.Predecessors.Any(predecessor => !this.Region.Contains(predecessor)))
+        return false;                               // deleting the region would strand a side entrance
+      if (block.Terminator is not { } terminator || terminator is IrRet or IrUnreachable)
+        return false;                               // EXIT SUB/FUNCTION is observable control flow
+
+      foreach (var successor in terminator.Successors) {
+        if (!this.Region.Contains(successor)) {
+          if (!ReferenceEquals(block, this.Header) || !ReferenceEquals(successor, this.Exit))
+            return false;                           // EXIT LOOP or another side exit
+          continue;
+        }
+        if (ReferenceEquals(block, this.Latch) && ReferenceEquals(successor, this.Header))
+          continue;                                // the one counted-loop backedge
+        ++indegree[successor];
+      }
+    }
+
+    // After removing the counted backedge, one iteration must be a DAG. Otherwise a store could run
+    // more than once before the induction variable advances (an inner/self loop), which no single
+    // memcpy/memset call can reproduce.
+    var ready = new Queue<IrBasicBlock>(indegree.Where(pair => pair.Value == 0).Select(pair => pair.Key));
+    var visited = 0;
+    while (ready.Count > 0) {
+      var block = ready.Dequeue();
+      ++visited;
+      foreach (var successor in block.Successors) {
+        if (!this.Region.Contains(successor)
+            || ReferenceEquals(block, this.Latch) && ReferenceEquals(successor, this.Header))
+          continue;
+        if (--indegree[successor] == 0)
+          ready.Enqueue(successor);
+      }
+    }
+    return visited == this.Region.Count;
+  }
+
+  /// <summary>
+  /// Follows branch-only bridges within this region, preserving the predecessor of the destination
+  /// for phi translation. Never walks past the counted loop's exit or through a forwarding cycle.
+  /// </summary>
+  public bool TryFollowEmpty(IrBasicBlock predecessor, IrBasicBlock target, HashSet<IrBasicBlock> bridges,
+      out IrBasicBlock end, out IrBasicBlock incoming) {
+    end = target;
+    incoming = predecessor;
+    var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    while (!ReferenceEquals(end, this.Exit) && end.Instructions is [IrBr branch]) {
+      if (!this.Region.Contains(end) || !seen.Add(end))
+        return false;
+      bridges.Add(end);
+      incoming = end;
+      end = branch.Target;
+    }
+    return this.Region.Contains(end) || ReferenceEquals(end, this.Exit);
+  }
+
+  /// <summary>
   /// The counter's first value and its step when both are constants of the counter's type and the
   /// latch advances it by an add - the arithmetic progression the induction-variable passes rewrite.
   /// </summary>
@@ -186,8 +258,10 @@ internal sealed record CountedLoop(
   }
 
   /// <summary>The header-test count, subject to the historical consumer budget.</summary>
-  private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader, IrBasicBlock latch) {
-    if (!SupportsCountedPredicate(test.Pred)
+  private static long? TripCount(IrBasicBlock header, IrCmp test, IrBasicBlock preheader,
+      IrBasicBlock latch, bool allowNonnegativeUnsigned) {
+    var unsigned = test.Pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge;
+    if (!(SupportsCountedPredicate(test.Pred) || unsigned && allowNonnegativeUnsigned)
         || test.Lhs is not IrPhi counter || !ReferenceEquals(counter.Parent, header)
         || test.Rhs is not IrConstantInt limit
         || counter.IncomingFrom(preheader) is not IrConstantInt init
@@ -196,7 +270,19 @@ internal sealed record CountedLoop(
         || !Equals(init.Type, counter.Type) || !Equals(limit.Type, counter.Type)
         || !Equals(step.Type, counter.Type))
       return null;
-    return IrTripCount.Calculate(counter.Type, init.Value, limit.Value, step.Value, test.Pred);
+    if (unsigned && (init.Value < 0 || limit.Value < 0
+        || Truncate(counter.Type, init.Value) != init.Value
+        || Truncate(counter.Type, limit.Value) != limit.Value))
+      return null;
+    var trips = IrTripCount.Calculate(counter.Type, init.Value, limit.Value, step.Value, test.Pred);
+    if (unsigned && trips is { } count) {
+      // Signed and unsigned ordering agree only while the sign bit is clear: every counter value,
+      // including the one that leaves the loop, must stay nonnegative and unwrapped.
+      var exit = (Int128)init.Value + (Int128)step.Value * count;
+      if (exit < 0 || exit > (Int128)((1UL << (counter.Type.Bits - 1)) - 1))
+        return null;
+    }
+    return trips;
   }
 
   private static bool SupportsCountedPredicate(IrCmpPred predicate)

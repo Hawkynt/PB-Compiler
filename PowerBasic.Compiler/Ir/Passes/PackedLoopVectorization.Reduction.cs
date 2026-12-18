@@ -1,8 +1,11 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 public static partial class PackedLoopVectorization {
 
-  private static bool TryRewriteReduction(IrModule module, IrFunction function, IrBasicBlock header, int lanes) {
+  private static bool TryRewriteReduction(IrModule module, IrAnalysisManager analyses, IrBasicBlock header, int lanes) {
+    var function = analyses.Function;
     // Match the narrow, two-block native loop before asking the shared reduction analysis.
     if (header.Instructions.Count != 4 || header.Phis.ToArray() is not [var first, var second]
         || header.Terminator is not IrCondBr { Condition: IrCmp compare } branch
@@ -21,7 +24,7 @@ public static partial class PackedLoopVectorization {
         || function.AddressTakenBlocks().Overlaps(loop.Region))
       return false;
     var accumulator = ReferenceEquals(first, counter) ? second : first;
-    if (ParallelReduction.TryMatch(loop, accumulator) is not {
+    if (ParallelReduction.TryMatch(loop, accumulator, analyses.Get(IrAnalyses.Reductions)) is not {
         Update: { Op: IrBinaryOp.Add } update, Input: IrLoad load, Identity: { Value: 0 }
       } reduction || accumulator.Type is not { IsInteger: true, Bits: 16 }
         || load.Type is not { IsInteger: true, Bits: 16 } || load.IsDeviceRead

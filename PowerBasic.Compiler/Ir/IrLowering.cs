@@ -149,7 +149,19 @@ public sealed partial class IrLowering {
     }
     var model = hir.BoundModel;
     var hirProcedures = hir.Functions.Where(function => !function.IsEntryPoint).ToArray();
-    var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) { FlatArrayDescriptors = flatArrayDescriptors };
+    // FRE may lower to an advisory constant, but it is a heap query in the source contract.
+    // Keep this fact even if its body or result is subsequently folded away.
+    static bool ContainsFre(IReadOnlyList<Statement> body) => AstWalker.DescendantNodes(body).Any(node => node switch {
+      NameExpr name => name.Name.Equals("FRE", StringComparison.OrdinalIgnoreCase),
+      CallOrIndexExpr call => call.Name.Equals("FRE", StringComparison.OrdinalIgnoreCase),
+      _ => false,
+    });
+    var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
+      FlatArrayDescriptors = flatArrayDescriptors,
+      AllocationSinkingDenied = ContainsFre(model.MainBody)
+        || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
+        || model.MetaStatements.Any(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase)),
+    };
     var procMap = new Dictionary<ProcedureSymbol, IrFunction>(ReferenceEqualityComparer.Instance);
 
     // An EXTERNAL procedure is included too, as a signature with no body - which is exactly what
@@ -369,10 +381,12 @@ public sealed partial class IrLowering {
       return false;
     var ret = IrType.Void;
     var returnsClosure = false;
-    if (proc.IsFunction) {
-      if (proc.HasSretParam && proc.ReturnType is UdtType)
-        ret = IrType.Void;                             // the binder supplied the trailing BYREF result buffer
-      else if (proc.ReturnType is StringType)
+    // The binder already appends the BYREF result buffer and aliases the function name to it.
+    // Only the internal BASIC hidden-buffer ABI is modelled here; it returns no scalar value.
+    if (proc.HasSretParam && (proc.IsExternal || proc.CallConv != CallConvention.Basic))
+      return false;
+    if (proc.IsFunction && !proc.HasSretParam) {
+      if (proc.ReturnType is StringType)
         ret = IrType.Ptr;                              // a string result IS its runtime handle
       // A DELEGATE result is eight bytes, which the type lattice has no shape for. What crosses the IR
       // is the ADDRESS of the closure the body built; where the bytes go is an ABI fact, recorded on

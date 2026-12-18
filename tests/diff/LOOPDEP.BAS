@@ -1,0 +1,18 @@
+10 DIM A%(63)
+20 FOR I% = 0 TO 63
+30 A%(I%) = I% + 1
+40 NEXT I%
+50 FOR I% = 0 TO 7
+60 A%(4 * I% + 4) = A%(6 * I% + 2) + 1
+70 NEXT I%
+80 FOR I% = 1 TO 5
+90 FOR J% = 5 TO 1 STEP -1
+100 A%(I% + J% + 32) = A%(I% + J% + 31) + 1
+110 NEXT J%
+120 NEXT I%
+130 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+140 FOR I% = 0 TO 63
+150 PRINT #1, A%(I%)
+160 NEXT I%
+170 CLOSE #1
+180 END

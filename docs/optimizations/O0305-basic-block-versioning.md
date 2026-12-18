@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — bounded multi-block regions, multi-context fallback, range/alignment guard specialization, and local SSA exit repair are implemented; general multi-exit SSA and memory-alignment metadata remain planned |
+| **Status** | ✅ Implemented (bounded acyclic regions, multi-exit SSA repair, guard facts, target-gated memory contracts and profile/target profitability) |
 | **Stage** | Mid-end |
-| **Source** | `Ir/Passes/BasicBlockVersioning.cs` |
+| **Source** | `Ir/Passes/BasicBlockVersioning.cs`, `Ir/IrSsaUpdater.cs`, `Ir/Analysis/IrAlignmentAnalysis.cs`, `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Passes/RedundantMemory.cs`, `Ir/LlvmEmitter.cs`, `Ir/Passes/IrMiddleEndPipeline.cs` |
 | **Gate** | `--optimize` |
-| **Verified by** | `BasicBlockVersioningTests` |
+| **Verified by** | `BasicBlockVersioningTests`, `BackendDialectDifferentialTests`, `IrPassObservableEquivalenceTests` |
 | **Related** | [O0304](O0304-guarded-specialization.md), [O0156](O0156-path-sensitive-propagation.md), [O0107](O0107-branch-folding-through-phi.md), [O0139](O0139-alignment-versioning.md), [O0225](O0225-ssa-construction.md) |
 
 ## The idea
@@ -32,36 +32,14 @@ reach that version.
 
 ### Bounded multi-block regions
 
-O0305 is no longer limited to a guard in the first reconverged block. Starting
-at the join, it considers increasingly long **single-entry forward chains**:
-
-- the shortest one-block region is tried first, preserving the original
-  transform and minimizing code growth;
-- an interior block may be added only when the previous block branches to it
-  unconditionally and it has exactly that one predecessor;
-- back edges and address-taken blocks terminate the region;
-- at most four blocks are considered;
-- the complete source region must still fit the 32-instruction per-copy budget.
-
-The shortest prefix with a concrete simplification wins. Thus a lowering shape
-such as
-
-```text
-join:
-  br check
-check:
-  %again = cmp x, 256
-  br %again, small, large
-```
-
-can be specialized even though `join` itself contains no useful guard. Both
-`join` and `check` are copied so the path fact remains materialized until the
-redundant comparison is reached.
-
-This is intentionally a bounded SESE-like forward slice rather than arbitrary
-region cloning. A block with another incoming edge is a new context boundary;
-including it without a second entry model would make the clone reachable under
-facts it did not establish.
+Starting at the join, the pass considers increasingly large single-entry acyclic
+regions, including forward chains and internal diamonds. Each interior block
+must have all of its predecessors inside the region. Back edges, address-taken
+blocks and additional external entries are excluded. Candidates are enumerated
+in increasing block count; the shortest profitable region wins, with at most
+four blocks and 32 source instructions per copy by default (see profitability policy).
+The original fallback retains
+all unversioned incoming contexts. Internal phis are mapped by `IrCloner`.
 
 ### Known-value facts
 
@@ -69,9 +47,40 @@ A direct reuse of the branch condition, or a structurally identical repeated
 integer comparison, is bound to the selected branch result. Ordinary
 `SimplifyCfg`/DCE then removes the redundant check and unreachable arm.
 
-Direct condition reuse is recognized anywhere in the accepted forward region,
+Direct condition reuse is recognized anywhere in the accepted acyclic region,
 including an `IrSelect`, so a value computed after one or more bridge blocks can
 still benefit from the version.
+
+### Nullness and compound guard facts
+
+Explicit pointer null comparisons use the existing nullness analysis's
+recognition of both operand orders and equality/inequality predicates. Neither
+dereferences nor integer address assumptions establish pointer nullness.
+
+For I1 conjunctions, the true outcome proves both operands; for I1 disjunctions,
+the false outcome proves both operands false. Nested conclusive expressions are
+traversed to find comparison facts. The opposite outcomes remain generic unless
+another independent fact establishes a specialization.
+
+### Alias and dependence contexts
+
+A pointer equality or inequality guard can be repeated in either operand order
+and with the complementary predicate. This is a fact about the compared SSA
+pointer values, not a blanket no-alias promise.
+
+For a target explicitly declaring linear byte addresses, a dominating equality
+guard on the exact pair establishes the same start address. A dominating
+inequality guard proves disjointness only for two single-byte accesses;
+larger accesses may overlap even at unequal starts. Unknown targets,
+non-default address spaces, hidden control flow and unrelated pointers
+do not acquire a contextual alias guarantee. The intra-block memory pass
+may preserve a cached byte load/store value across a store proven disjoint
+by this context. It still invalidates overlapping and unknown accesses.
+
+Given a versioned pointer-inequality guard and two byte accesses, when the
+linear-address contract is present, then the store to the other pointer does
+not invalidate the cached value on the distinct-pointer version. The equality
+version, wide accesses, and targets lacking the contract remain conservative.
 
 ### Integer range facts
 
@@ -92,10 +101,19 @@ known mathematical interval may be negative.
 
 ### Pointer-alignment facts
 
-The target-neutral IR does not attach target load/store alignment metadata here;
-the LLVM emitter intentionally emits `align 1` for every access. O0305 therefore
-does **not** claim a machine memory operation is aligned merely because one path
-checked it.
+The target-neutral IR does not attach an unconditional machine alignment
+promise. The memory-access contract queries the *current* CFG for an explicit
+dominating alignment guard on the exact access pointer. A target must opt in
+to linear integral pointer addresses; otherwise the result is one. LLVM
+emission with an explicit flat x86 target triple may use this result as its
+load/store alignment, while unspecified or other triples remain at `align 1`.
+Non-default address spaces and hidden or address-taken control flow are not eligible. Recompute the query after
+CFG or operand changes rather than retaining stale annotations.
+
+Given a guarded load or store on the aligned version, when emitting for a
+supported flat target, then its alignment reflects the guard; the undecided
+fallback and a target without the linear-address contract still use one.
+Neither a low-bit fact on a different pointer nor a failed guard suffices.
 
 The low-bit reasoning itself is now shared infrastructure rather than O0305-private
 folklore. `IrAlignmentAnalysis` records dominating alignment guards and explicit
@@ -122,8 +140,7 @@ Cloning a block that defines no externally used value is local. Once a version
 adds a new CFG predecessor or a second definition of a value, SSA has to be
 repaired explicitly.
 
-The current pass handles the two local cases for which the required SSA mapping
-is exact and cheap.
+The pass handles boundary phis and directly escaping definitions separately.
 
 ### Successor phis
 
@@ -146,23 +163,14 @@ A definition used directly after the versioned region gives the logical value
 multiple SSA definitions — one in the generic region and one in every retained
 specialization.
 
-O0305 repairs this when the accepted forward region has one exact continuation:
-
-1. the region tail is an unconditional branch to `exit`;
-2. `exit` had exactly that tail as its original predecessor;
-3. `exit` dominates every non-boundary use of the escaping definition.
-
-A phi is inserted in `exit` with one incoming for the generic definition when
-the fallback survives and one mapped incoming per specialized copy. Outside
-uses are redirected to that merged value. This also handles the important
-one-sided case where, for example, only the `x >= 256` context proves a later
-`x < 128` test false: the exit phi merges the original general result with the
-false-context result.
-
-The pass still declines a directly escaping value when the region has multiple
-exits. Correct repair there needs a general SSA updater / iterated dominance
-frontier placement rather than a local exit phi, and silently choosing one
-successor as the merge point would miscompile uses reached through the others.
+After retargeting the edges, the pass rebuilds dominance on the rewritten CFG.
+For each escaping definition, the original (when retained) and mapped clone
+definitions seed a live-in, iterated dominance-frontier update. Only blocks
+from which a use can be reached without crossing another definition are live.
+Merge phis are placed at their dominance frontiers. Existing phi operands are
+rewritten individually at their incoming predecessor, not at the phi's block.
+This supports distinct exits, later reconvergence, and loop paths outside the
+cloned acyclic region without fabricating a value on a path that lacks one.
 
 ## Applies to
 
@@ -196,7 +204,7 @@ IF x% < 128 THEN PRINT t%
 The `x >= 256` context knows the second test is false. The `x < 256` context does
 not know whether `x < 128`, so that edge keeps using the original general region.
 
-The guard may now live farther into a forward region, and a value produced there
+The guard may now live farther into a single-entry region, and a value produced there
 may flow to a common exit. In that case the specialized and general definitions
 are rejoined by an SSA phi before normal downstream optimization continues.
 
@@ -207,29 +215,84 @@ The pass still declines:
 - loop headers/back-edge reconvergences;
 - address-taken blocks and functions with hidden error/inline-asm control flow;
 - an interior region block with any external predecessor;
-- a directly escaping SSA definition when the versioned region has multiple
-  exits or no unique dominating merge continuation;
 - parallel boundary edges to one successor, because this IR's phis are indexed
   by predecessor block rather than individual CFG edge;
-- regions above four blocks or the hard 32-instruction code-growth budget.
+- regions above the applicable block/instruction budget.
 
 These are not semantic limitations of BBV; they are the boundary of the current
-local region and SSA rewrite.
+bounded region rewrite.
 
-## Still planned
+## Requirements and acceptance criteria
 
-- General multi-exit SSA repair, ideally as a reusable SSA updater driven by the
-  existing `IrDominators.FrontierOf` infrastructure.
-- Richer single-entry regions with internal branches/reconvergence instead of a
-  forward chain only.
-- Target-aware memory-operation alignment contracts, so downstream vector/wide-access
-  selection can distinguish an IR pointer low-bit fact from a machine access guarantee.
-- Non-null, alias/dependence and compound fact contexts where existing analyses
-  can prove them.
-- Profitability tied to target costs, profile information, vectorization and
-  operation/storage narrowing.
-- A larger context/version budget when target or profile evidence justifies the
-  code growth.
+- **Must:** preserve SSA when a copied definition reaches direct users through multiple exits,
+  including downstream reconvergence, loop-carried paths outside the region, and phi operands
+  whose use point is their incoming predecessor.
+- **Must:** admit bounded acyclic single-entry regions with internal branches and reconvergence;
+  no interior predecessor may come from outside the region. Try smaller regions first.
+- **Must:** preserve the generic context, existing code-growth limits, boundary-phi mappings,
+  and address-taken/back-edge exclusions. Every specialized copy must still prove a guard.
+- **Should:** share the SSA repair with future region-cloning passes using the existing dominance
+  frontier infrastructure, placing phis only where the logical value is live.
+- **Must:** use target/profile evidence for bounded growth and keep the default limits without it.
+- **Must:** only infer nullness from explicit pointer null tests, and decompose true conjunctions
+  and false disjunctions of I1 comparisons. Other outcomes do not establish both operands.
+- **Must:** expose machine alignment only for a compatible target and a currently dominating guard.
+- **Must:** preserve width-aware alias/dependence semantics; only prove disjointness from unequal
+  starts for single-byte accesses on an explicitly compatible target.
+- **Won't:** invent alias guarantees or treat profile evidence as semantic proof.
+
+### Profitability and profile policy
+
+The default limit remains four blocks and 32 instructions per copy. SIZE limits
+the search to two blocks and 16 instructions. A measured guard with at least
+1024 edge traversals and a dominant outcome (at least 90%) may search six blocks
+and 48 instructions. The upper tier of eight blocks and 64 instructions needs
+a branch misprediction penalty of at least four cycles, an exact access-pointer
+alignment guard meeting the target vector width, or a provable new word-operation
+or integer-phi storage narrowing opportunity on the selected context. A vector
+width alone is not evidence that an access benefits. Only the measured dominant
+outcome may justify exceeding the default budget, and it must independently
+prove a guard. A profile never supplies a
+semantic fact. The enlarged candidate retains the other outcome as fallback.
+
+Given a large join whose measured dominant outcome proves a later comparison,
+when versioning runs with a non-SIZE objective, then a bounded hot copy is
+allowed. Given no profile, insufficient samples, a cold profitable outcome, or
+SIZE, then the larger candidate is rejected. Given a candidate beyond the
+48-instruction/six-block tier, then target branch cost or an actual alignment
+or narrowing opportunity must justify the upper tier.
+
+### Observable acceptance criteria
+
+- Given a repeated guard and a definition used directly on both outgoing edges, when
+  versioning runs, then each exit receives the reaching definition from its actual predecessors.
+- Given exits that later reconverge, when the definition is used there, then the iterated
+  dominance frontier supplies a valid merge, without adding phis to paths where it is dead.
+- Given a bounded diamond inside the single-entry region, when a guard at its reconvergence
+  can be proved, then the copies retain the diamond's internal phi and specialize the guard.
+- Given an external entry into an interior block, when no smaller region is profitable, then
+  versioning leaves the original CFG unchanged.
+- Given one undecided outcome, when the other is specialized, then the generic definition
+  remains available on the fallback path and all phi operands are edge-correct.
+
+The SSA update is based on the public contract of
+[LLVM SSAUpdater](https://llvm.org/doxygen/classllvm_1_1SSAUpdater.html)
+(Apache-2.0 WITH LLVM-exception), and the repository's existing Cytron-style
+dominance frontiers. Implement independently against the IR API; no external code is needed.
+
+## Limits and further extensions
+
+The implemented contract is deliberately bounded. Nonconclusive Boolean outcomes,
+unknown pointer models, wide accesses with unequal starts, dynamic disjoint-range
+facts not proved by the existing analysis, cyclic regions and cold oversized
+contexts retain generic behavior. The upper-tier budget estimates profitability
+from concrete downstream opportunities rather than promising a measured machine-code
+speedup; exact post-selection profitability is a further refinement.
+
+The executed dialect regression compares unoptimized and optimized output bytes
+and independently calculated values. The full vintage-compiler oracle matrix
+remains the external acceptance gate; the presence of the regression tests does
+not assert that this matrix has been run.
 
 ## References
 
@@ -243,6 +306,9 @@ was copied or translated.
 - Melançon, Feeley & Serrano, *Static Basic Block Versioning*, ECOOP 2024 —
   ahead-of-time BBV, bounded versions, and retaining only specializations that
   improve generated code. The paper is published under CC BY 4.0.
+- [LLVM Language Reference](https://llvm.org/docs/LangRef.html) — load/store
+  alignment is a semantic contract, not a hint. The flat target opt-in and
+  current-CFG proof avoid inventing alignment for segmented or unknown targets.
 - LLVM `CloneBasicBlock` / `Cloning.h` — consulted for CFG/SSA cloning mechanics;
   its documentation explicitly requires callers to repair cloned phis and
   successor-phi incoming edges. LLVM is Apache-2.0 WITH LLVM-exception.
@@ -250,6 +316,5 @@ was copied or translated.
   cloning a path by redirecting an entering edge and remapping its copied
   blocks; no implementation code was copied.
 - PB-Compiler's own [O0225](O0225-ssa-construction.md) / `Mem2Reg` — the existing
-  Cytron-style dominance-frontier construction remains the intended basis for a
-  later general multi-exit SSA updater rather than duplicating a new analysis in
-  O0305.
+  Cytron-style dominance-frontier construction remains the intended basis for the
+  general multi-exit SSA updater rather than duplicating a new analysis in O0305.

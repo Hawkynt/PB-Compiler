@@ -12,6 +12,13 @@ public enum IrAliasResult {
   MustAlias,
 }
 
+/// <summary>Allocation domains whose runtime handles are not ordinary byte addresses.</summary>
+public enum IrAllocationHandleKind {
+  String,
+  Huge,
+  Ems,
+}
+
 /// <summary>
 /// Basic, target-independent alias analysis for ordinary IR loads and stores.
 ///
@@ -57,6 +64,7 @@ public static class IrAliasAnalysis {
     var second = Decompose(secondPointer, identities);
     if (!ReferenceEquals(first.Root, second.Root))
       return first.IsUniqueObject && second.IsUniqueObject
+             || IrAliasProvenance.ProvesDisjoint(firstPointer, firstAccessType, secondPointer, secondAccessType)
         ? IrAliasResult.NoAlias
         : IrAliasResult.MayAlias;
 
@@ -75,6 +83,62 @@ public static class IrAliasAnalysis {
     return firstEnd <= secondOffset || secondEnd <= firstOffset
       ? IrAliasResult.NoAlias
       : IrAliasResult.PartialAlias;
+  }
+
+  /// <summary>
+  /// Classifies allocation-handle identity in one explicit runtime domain. NoAlias proves distinct
+  /// live allocations, not disjoint byte ranges. MustAlias identifies the same SSA handle value;
+  /// neither it nor MayAlias implies that the handle is currently live.
+  /// </summary>
+  public static IrAliasResult AliasAllocationHandles(
+      IrValue firstHandle, IrValue secondHandle, IrAllocationHandleKind kind) {
+    ArgumentNullException.ThrowIfNull(firstHandle);
+    ArgumentNullException.ThrowIfNull(secondHandle);
+    var type = kind switch {
+      IrAllocationHandleKind.String => IrType.Ptr,
+      IrAllocationHandleKind.Huge or IrAllocationHandleKind.Ems => IrType.I16,
+      _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+    if (firstHandle.Type != type || secondHandle.Type != type)
+      return IrAliasResult.MayAlias;
+    if (ReferenceEquals(firstHandle, secondHandle))
+      return IrAliasResult.MustAlias;
+    return IrAliasProvenance.ProvesDistinctHandles(firstHandle, secondHandle, kind)
+      ? IrAliasResult.NoAlias : IrAliasResult.MayAlias;
+  }
+
+  /// <summary>
+  /// Adds explicit dominating pointer comparisons to the width-aware alias query on a target
+  /// whose default address space is a linear byte-address space. Unequal starts only prove
+  /// disjointness for two single-byte accesses.
+  /// </summary>
+  internal static IrAliasResult AliasAt(
+      IrValue firstPointer, IrType firstAccessType, IrValue secondPointer, IrType secondAccessType,
+      IrBasicBlock block, IrDominators dominators, IrPointerIdentityAnalysis identities) {
+    var ordinary = Alias(firstPointer, firstAccessType, secondPointer, secondAccessType, identities);
+    if (ordinary != IrAliasResult.MayAlias || !firstPointer.Type.IsPointer || !secondPointer.Type.IsPointer
+        || firstPointer.Type.AddressSpace != 0 || secondPointer.Type.AddressSpace != 0)
+      return ordinary;
+
+    for (var at = dominators.ImmediateDominatorOf(block); at is not null;
+        at = dominators.ImmediateDominatorOf(at)) {
+      if (at.Terminator is IrCondBr { Condition: IrCmp guard } branch
+          && guard.Pred is IrCmpPred.Eq or IrCmpPred.Ne
+          && ((ReferenceEquals(guard.Lhs, firstPointer) && ReferenceEquals(guard.Rhs, secondPointer))
+              || (ReferenceEquals(guard.Rhs, firstPointer) && ReferenceEquals(guard.Lhs, secondPointer)))) {
+        bool? outcome = dominators.EdgeDominates(at, branch.IfTrue, block) ? true
+          : dominators.EdgeDominates(at, branch.IfFalse, block) ? false : null;
+        if (outcome is { } selected) {
+          if (selected == (guard.Pred == IrCmpPred.Eq))
+            return IrAliasResult.MustAlias;
+          if (StorageBytes(firstAccessType) == 1 && StorageBytes(secondAccessType) == 1)
+            return IrAliasResult.NoAlias;
+        }
+      }
+      if (ReferenceEquals(at, dominators.ImmediateDominatorOf(at)))
+        break;
+    }
+    return ordinary;
   }
 
   /// <summary>True unless the two typed accesses are proven disjoint.</summary>

@@ -290,4 +290,19 @@ public sealed class InductionVariableSimplificationTests {
     Assert.That(loop.Fn.AllInstructions.OfType<IrBinary>().Any(binary => binary.Op == IrBinaryOp.Mul), Is.False,
       "the standard pipeline must reach O0062 and remove the per-iteration constant multiply");
   }
+
+  [Test]
+  public void Run_GivenConstantLoopWithRuntimeBase_ThenRemovesTheMultiply() {
+    var loop = CreateLoop();
+    var basis = loop.Entry.InsertBefore(new IrLoad(IrType.I16, loop.Sink), loop.Entry.Terminator!);
+    var scaled = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Mul, loop.Counter,
+      new IrConstantInt(IrType.I16, 6)), loop.Body.Terminator!);
+    var derived = loop.Body.InsertBefore(new IrBinary(IrBinaryOp.Add, basis, scaled), loop.Body.Terminator!);
+    var store = loop.Body.InsertBefore(new IrStore(derived, loop.Sink), loop.Body.Terminator!);
+
+    Assert.That(InductionVariableSimplification.Run(loop.Fn), Is.GreaterThan(0));
+    Assert.That(IrVerifier.Verify(loop.Fn), Is.Empty);
+    Assert.That(scaled.Parent, Is.Null);
+    Assert.That(loop.Fn.AllInstructions.OfType<IrBinary>().Any(binary => binary.Op == IrBinaryOp.Mul), Is.False);
+  }
 }

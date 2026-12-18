@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented (integer subset, v1) |
 | **Stage** | IR module pass (interprocedural phase of `IrMiddleEndPipeline.Standard`) |
-| **Source** | `Ir/Passes/PureCallEvaluation.cs` — `PureFunctions`, `Evaluate` |
+| **Source** | `Ir/Passes/PureCallEvaluation.cs`, `Ir/Passes/IrCompileTimeEvaluator.cs` — `IsPureGraph`, `TryEvaluate` |
 | **Gate** | `--optimize` |
 | **Sample** | [`docs/decompilation/optimizations/30-pure-function-folding.bas`](../decompilation/optimizations/30-pure-function-folding.bas) |
 | **Related** | [O0001](O0001-constant-folding.md), [O0018](O0018-interprocedural-constant-propagation.md), [O0022](O0022-dead-procedure-elimination.md) |
@@ -15,8 +15,8 @@ The compiler **infers** purity instead of requiring a `CONSTEXPR` keyword. A
 `FUNCTION` whose IR does nothing but integer arithmetic, compares, casts, selects,
 phis and branches — no memory, no runtime call, no error handler, no inline
 assembly, no float — and calls only other pure functions is pure. Purity is a
-greatest fixed point over the call graph, so recursive and mutually-recursive
-pure helpers all qualify. Overflow checking needs no separate rule: where the
+checked across the complete reachable direct call graph, so recursive and mutually-recursive
+pure helpers qualify if every reachable definition satisfies the purity contract. Overflow checking needs no separate rule: where the
 dialect checks, the lowering spells the check as a call to the runtime's error
 raise, which disqualifies the function.
 
@@ -73,11 +73,12 @@ PRINT 3628800
 
 ## Why it is safe
 
-- Every operation is evaluated by `IrConstFold`, the folder the rest of the
-  middle end uses, at the operation's own width — so the folded value is
+- Every operation is evaluated by the bounded `IrCompileTimeEvaluator` shared
+  with [O0332](O0332-lookup-table-generation.md), at the operation's own width — so the folded value is
   **bit-identical** to what the compiled instruction computes; a 16-bit
   `INTEGER` product wraps in the interpreter too.
-- Integer division or `MOD` by zero (which the folder refuses), an unmodelled
+- Integer division or `MOD` by zero, signed minimum divided by minus one at
+  the operand width, out-of-range shifts, an unmodelled
   instruction, or exhausting the step (200 000) / recursion (256) budget simply
   **abandons** the fold and keeps the genuine call.
 - Folding a call to its provably-equal value cannot alter observable behavior,

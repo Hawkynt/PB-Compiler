@@ -32,7 +32,7 @@ public static class LocalizeGlobals {
   public static int Run(IrModule module) {
     var moved = 0;
     foreach (var global in module.Globals.ToList()) {
-      if (global.Bytes is not null || global.Count != 1 || global.HasNoUsers)
+      if (global.HasConstantInitializer || global.Count != 1 || global.HasNoUsers)
         continue;                                  // a blob or an array is not one scalar
       if (global.Name.StartsWith("rt_", System.StringComparison.Ordinal))
         continue;                                  // a runtime cell is shared with code the IR cannot see

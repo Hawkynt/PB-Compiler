@@ -39,7 +39,7 @@ public static partial class LibraryCallRecognition {
         || !ReferenceEquals(next.Lhs, loop.Counter) || next.Rhs is not IrConstantInt { Value: 1 })
       return false;
 
-    if (!HasSingleIterationControlFlow(loop) || IrDominators.Build(function) is not { } dominators)
+    if (!loop.HasSingleIterationControlFlow() || IrDominators.Build(function) is not { } dominators)
       return false;
 
     var stores = loop.Region.SelectMany(block => block.Instructions).OfType<IrStore>().ToList();
@@ -232,54 +232,6 @@ public static partial class LibraryCallRecognition {
     return type.IsUnsigned
       ? value >= 0 && value <= (1L << type.Bits) - 1
       : value >= -(1L << (type.Bits - 1)) && value < (1L << (type.Bits - 1));
-  }
-
-  /// <summary>
-  /// Proves that removing the region removes exactly one acyclic body execution per counted iteration.
-  /// The header's false edge is the sole exit and the latch-to-header edge is the sole cycle.
-  /// </summary>
-  private static bool HasSingleIterationControlFlow(CountedLoop loop) {
-    var indegree = loop.Region.ToDictionary<IrBasicBlock, IrBasicBlock, int>(
-      block => block,
-      _ => 0,
-      ReferenceEqualityComparer.Instance);
-
-    foreach (var block in loop.Region) {
-      if (!ReferenceEquals(block, loop.Header)
-          && block.Predecessors.Any(predecessor => !loop.Region.Contains(predecessor)))
-        return false;                               // deleting the region would strand a side entrance
-      if (block.Terminator is not { } terminator || terminator is IrRet or IrUnreachable)
-        return false;                               // EXIT SUB/FUNCTION is observable control flow
-
-      foreach (var successor in terminator.Successors) {
-        if (!loop.Region.Contains(successor)) {
-          if (!ReferenceEquals(block, loop.Header) || !ReferenceEquals(successor, loop.Exit))
-            return false;                           // EXIT LOOP or another side exit
-          continue;
-        }
-        if (ReferenceEquals(block, loop.Latch) && ReferenceEquals(successor, loop.Header))
-          continue;                                // the one counted-loop backedge
-        ++indegree[successor];
-      }
-    }
-
-    // After removing the counted backedge, one iteration must be a DAG. Otherwise a store could run
-    // more than once before the induction variable advances (an inner/self loop), which no single
-    // memcpy/memset call can reproduce.
-    var ready = new Queue<IrBasicBlock>(indegree.Where(pair => pair.Value == 0).Select(pair => pair.Key));
-    var visited = 0;
-    while (ready.Count > 0) {
-      var block = ready.Dequeue();
-      ++visited;
-      foreach (var successor in block.Successors) {
-        if (!loop.Region.Contains(successor)
-            || ReferenceEquals(block, loop.Latch) && ReferenceEquals(successor, loop.Header))
-          continue;
-        if (--indegree[successor] == 0)
-          ready.Enqueue(successor);
-      }
-    }
-    return visited == loop.Region.Count;
   }
 
   private static IrValue Start(CountedLoop loop, IrValue basePointer, IrConstantInt initial) {

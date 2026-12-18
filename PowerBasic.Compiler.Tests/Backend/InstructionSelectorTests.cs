@@ -214,6 +214,21 @@ public sealed class InstructionSelectorTests {
     Assert.That(InstructionSelector.TrySelect(fn), Is.Not.Null);
   }
 
+  [TestCase(IrBinaryOp.SDiv)]
+  [TestCase(IrBinaryOp.SRem)]
+  public void TrySelect_GivenWordDivisionByMinusOne_WhenNotFolded_ThenRetainsHardwareDivide(IrBinaryOp op) {
+    var fn = new IrFunction("D", IrType.I16, [new IrArgument(IrType.I16, 0)]);
+    var entry = fn.CreateBlock("entry");
+    var div = entry.Append(new IrBinary(op, fn.Parameters[0], new IrConstantInt(IrType.I16, -1)));
+    entry.Append(new IrRet(div));
+
+    var machine = InstructionSelector.TrySelect(fn);
+
+    Assert.That(machine, Is.Not.Null, "a literal -1 must select just like a runtime divisor");
+    Assert.That(machine!.AllInstructions.Select(i => i.Opcode), Does.Contain(MOpcode.Idiv),
+      "the unfurled divide must preserve the signed-minimum hardware fault");
+  }
+
   private static IrFunction TimesConstant(short multiplier) {
     var fn = new IrFunction("M", IrType.I16, [new IrArgument(IrType.I16, 0)]);
     var entry = fn.CreateBlock("entry");

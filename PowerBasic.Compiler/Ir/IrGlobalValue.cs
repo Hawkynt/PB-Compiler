@@ -33,9 +33,72 @@ public sealed class IrGlobalVariable(string name, IrType valueType) : IrGlobalVa
   /// </summary>
   public double[]? FloatingValues { get; init; }
 
+  /// <summary>Exact architectural binary80 initializer values, one per element.</summary>
+  public IrFloat80[]? ExtendedValues { get; init; }
+
+  /// <summary>Whether the extended initializer has a valid, exclusive storage shape.</summary>
+  public bool HasValidExtendedInitializer => this.ExtendedValues is not { } values
+    || this.ValueType.Equals(IrType.F80) && this.Count > 0 && values.Length == this.Count
+       && this.Bytes is null && this.FloatingValues is null && this.IntegerValues is null
+       && !this.IsZeroInitialized && values.All(value => value.IsCanonical);
+
+  /// <summary>Target-independent integer initializer bit patterns, one per element.</summary>
+  public long[]? IntegerValues { get; init; }
+
+  /// <summary>Whether the integer initializer agrees with the global's storage shape.</summary>
+  public bool HasValidIntegerInitializer => this.IntegerValues is not { } values
+    || this.ValueType.IsInteger && this.ValueType.Bits is 8 or 16 or 32 or 64
+       && this.Count > 0 && values.Length == this.Count && this.Bytes is null && this.FloatingValues is null && this.ExtendedValues is null
+       && !this.IsZeroInitialized;
+
+  /// <summary>Serializes typed integer data for a little-endian machine backend, not for hosted IR.</summary>
+  public byte[] GetIntegerInitializerLittleEndian() {
+    if (this.IntegerValues is not { } values || !this.HasValidIntegerInitializer)
+      throw new InvalidOperationException($"global '{this.Name}' has no valid integer initializer");
+    var width = this.ValueType.Bits / 8;
+    var bytes = new byte[checked(values.Length * width)];
+    for (var i = 0; i < values.Length; ++i)
+      for (var j = 0; j < width; ++j)
+        bytes[i * width + j] = unchecked((byte)((ulong)values[i] >> (j * 8)));
+    return bytes;
+  }
+
+  /// <summary>Whether this compiler-owned lookup object has an addressable typed initializer.</summary>
+  public bool HasLookupTableInitializer => this.Name.StartsWith(".lut.", StringComparison.Ordinal)
+    && !this.IsZeroInitialized && this.Count > 0
+    && (this.ValueType.IsInteger && this.HasValidIntegerInitializer
+      && this.FloatingValues is null && this.ExtendedValues is null
+      && (this.IntegerValues is not null || this.ValueType.Bits == 8 && this.Bytes?.Length == this.Count)
+      || this.ValueType.IsIeeeFloat && this.Bytes is null && this.IntegerValues is null
+      && (this.ExtendedValues is not null && this.HasValidExtendedInitializer
+        || this.ExtendedValues is null && this.ValueType.Bits is 32 or 64 && this.FloatingValues?.Length == this.Count));
+
+  /// <summary>Materializes a typed lookup table at a little-endian machine storage boundary.</summary>
+  public byte[] GetLookupTableInitializerLittleEndian() {
+    if (!this.HasLookupTableInitializer)
+      throw new InvalidOperationException($"global '{this.Name}' has no valid lookup initializer");
+    if (this.IntegerValues is not null)
+      return this.GetIntegerInitializerLittleEndian();
+    if (this.Bytes is not null)
+      return this.Bytes;
+    var width = this.ValueType.Bits / 8;
+    var bytes = new byte[checked(this.Count * width)];
+    for (var i = 0; i < this.Count; ++i) {
+      var element = bytes.AsSpan(i * width, width);
+      if (this.ExtendedValues is { } extended) {
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(element, extended[i].Significand);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(element[8..], extended[i].SignExponent);
+      } else if (width == 4)
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(element, BitConverter.SingleToInt32Bits((float)this.FloatingValues![i]));
+      else
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(element, BitConverter.DoubleToInt64Bits(this.FloatingValues![i]));
+    }
+    return bytes;
+  }
+
   /// <summary>Element count: greater than one for an array global (a module-level <c>DIM</c>).</summary>
   public int Count { get; init; } = 1;
 
   /// <summary>Whether this global carries an explicit constant initializer rather than BSS storage.</summary>
-  public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null;
+  public bool HasConstantInitializer => this.Bytes is not null || this.FloatingValues is not null || this.IntegerValues is not null || this.ExtendedValues is not null;
 }

@@ -8,7 +8,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// M, and T and E are deleted. This removes two branches and a join - good for the
 /// pattern <c>IF c THEN x = a ELSE x = b</c>, which mem2reg leaves as exactly this diamond.
 /// </summary>
-public static class IfConversion {
+public static partial class IfConversion {
 
   public static int Run(IrFunction fn) {
     var converted = 0;

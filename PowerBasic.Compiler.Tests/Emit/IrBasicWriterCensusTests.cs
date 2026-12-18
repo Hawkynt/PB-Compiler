@@ -22,6 +22,7 @@ public sealed class IrBasicWriterCensusTests {
   private static readonly string _repoRoot =
     Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", ".."));
 
+  [Category("Slow")]
   [Test]
   public void Write_GivenTheCorpus_ThenReportsWhatItCannotRenderYet() {
     var declines = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -29,7 +30,11 @@ public sealed class IrBasicWriterCensusTests {
     var dir = Path.Combine(_repoRoot, "tests");
     Assume.That(Directory.Exists(dir), "no tests/*.BAS corpus present");
 
+    // the census names upper-case .BAS programs only: Windows matches "*.BAS" case-insensitively,
+    // so without the ordinal check a lower-case oracle such as tests/oracles/trace-formation.bas
+    // would join the census there and nowhere else
     foreach (var file in Directory.EnumerateFiles(dir, "*.BAS", SearchOption.AllDirectories)
+               .Where(f => Path.GetExtension(f).Equals(".BAS", StringComparison.Ordinal))
                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
       var name = Path.GetFileName(file);
       IrModule? module;
@@ -82,6 +87,7 @@ public sealed class IrBasicWriterCensusTests {
   /// known gap; one it renders into text pb35 rejects is a BUG, and pinning them at one number would
   /// let the second hide behind the first.
   /// </summary>
+  [Category("Slow")]
   [Test]
   public void Write_GivenTheCorpus_ThenWhatItRendersRebindsUnderPb35() {
     var dir = Path.Combine(_repoRoot, "tests");
@@ -93,7 +99,11 @@ public sealed class IrBasicWriterCensusTests {
     // every dialect, each program lowered in the one it was WRITTEN in - a GW-BASIC or QuickBASIC
     // program goes in and pb35 comes out, which is the point of rendering from the IR rather than
     // from the tree the front end happened to parse
+    // the census names upper-case .BAS programs only: Windows matches "*.BAS" case-insensitively,
+    // so without the ordinal check a lower-case oracle such as tests/oracles/trace-formation.bas
+    // would join the census there and nowhere else
     foreach (var file in Directory.EnumerateFiles(dir, "*.BAS", SearchOption.AllDirectories)
+               .Where(f => Path.GetExtension(f).Equals(".BAS", StringComparison.Ordinal))
                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
       var name = Path.GetFileName(file);
       var folder = Path.GetFileName(Path.GetDirectoryName(file)) ?? "";
@@ -156,6 +166,8 @@ public sealed class IrBasicWriterCensusTests {
   /// was written in, 95 with the TYPE-variable render fixed - and then back to 94 when an
   /// optimization-battery scenario using MIN%/MAX% was added, which is why this is a set now.
   /// O0303 adds PRTUSING once constant USING fields become ordinary literal prints.
+  /// O0037 adds 15 fractional FOR fixtures confirmed to render and re-bind.
+  /// O0111 adds 15 affine-loop oracle fixtures, all of which render and re-bind under pb35.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -172,24 +184,43 @@ public sealed class IrBasicWriterCensusTests {
     "basica/SLIDEWIN.BAS",
     "basica/O0135.BAS",
     "basica/WORDFILL.BAS",
+    "basica/O0126.BAS",
+    "basica/LOOPDIST.BAS",
+    "basica/O0111.BAS",
+    "basica/SKEW125.BAS",
     "gw/DIFF01.BAS",
+    "gw/LOOPDIST.BAS",
     "gw/MBFSGN.BAS",
     "gw/O0286.BAS",
     "gw/LOADHOIS.BAS",
     "gw/SLIDEWIN.BAS",
     "gw/O0135.BAS",
     "gw/WORDFILL.BAS",
+    "gw/O0126.BAS",
+    "gw/O0111.BAS",
+    "gw/SKEW125.BAS",
     "pb21/DIFF01.BAS",
     "pb21/DIFF02.BAS",
     "pb21/LOADHOIS.BAS",
     "pb21/SLIDEWIN.BAS",
     "pb21/O0135.BAS",
     "pb21/WORDFILL.BAS",
+    "pb21/O0126.BAS",
+    "pb21/LOOPDIST.BAS",
+    "pb30/LOOPDIST.BAS",
+    "pb21/O0111.BAS",
+    "pb21/O0037.BAS",
+    "pb21/SKEW125.BAS",
     "pb30/QUIRK30.BAS",
     "pb30/LOADHOIS.BAS",
     "pb30/SLIDEWIN.BAS",
     "pb30/O0135.BAS",
     "pb30/WORDFILL.BAS",
+    "pb30/O0126.BAS",
+    "pb36/AFFINE.BAS",  // O0110: runtime affine loops render and re-bind under pb35
+    "pb30/O0111.BAS",
+    "pb30/O0037.BAS",
+    "pb30/SKEW125.BAS",
     "pb36/ARITH.BAS",
     "pb36/COLDDED.BAS", // O0391 cleanup paths round-trip through the IR writer
     "pb36/CTRL.BAS",
@@ -279,11 +310,18 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF138.BAS",
     "pb36/DIFF139.BAS", // O0228 arithmetic-series differential fixture
     "pb36/FLOATDEM.BAS", // O0012 shared differential fixture renders and re-binds
+    "pb36/DIFF140.BAS", // O0080 shared division battery renders and rebinds under PB35
+    "pb36/FIXPOINT.BAS", // O0075 fixed-point oracle fixture renders and re-binds
     "pb36/HELLO.BAS",
     "pb36/INCRLV.BAS",
     "pb36/INSTRC.BAS",
     "pb36/LITPOOL.BAS", // O0011 literal overlap oracle fixture rebinds under pb35
     "pb36/MULCONST.BAS", // O0078 portable constant-multiply oracle fixture
+    "pb36/LOOPDIST.BAS",
+    "pb36/LOOPPEEL.BAS",
+    "pb36/MIXPREC.BAS",
+    "pb36/LOOPDEP.BAS", // O0172 affine-dependence oracle fixture renders and re-binds
+    "pb36/LOOPINT.BAS", // O0122 nested-loop fixture renders and re-binds under pb35
     "pb36/NARROW.BAS",
     "pb36/O0090.BAS",
     "pb36/PARTIAL.BAS",  // O0164 mixed static and dynamic argument differential fixture
@@ -294,12 +332,18 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/NEGIDIOM.BAS", // O0077 portable negation fixture rebinds under pb35
     "pb36/O0099.BAS",   // bit-test dispatch fixture renders and re-binds under pb35
     "pb36/O0105.BAS",   // cold-block splitting oracle fixture successfully renders and re-binds
+    "pb36/O0111.BAS",
+    "pb36/O0107.BAS",
+    "pb36/O0020.BAS",   // finite computation-loop oracle fixture also renders and re-binds
+    "pb36/O0073.BAS",   // shared idiom oracle fixture renders and re-binds under pb35
     "pb36/PRTUSING.BAS", // O0303 removes the otherwise unsupported constant rt_using_field call
     "pb36/RANGES.BAS",
     "pb36/REG386.BAS",   // O0058 fixture rebinds under pb35 (smoke run 4079)
+    "pb36/REASSOC.BAS",
     "pb36/SHAREDG.BAS",
     "pb36/SROA.BAS",    // O0059 snapshot and field-liveness differential fixture
     "pb36/SLIDEWIN.BAS",
+    "pb36/SPNARROW.BAS", // O0309 differential fixture renders and re-binds under pb35
     "pb36/STRHEAP.BAS",
     "pb36/VECSEL.BAS",  // O0256 conditional word selection fixture successfully rebinds
     "pb36/STRSELF.BAS", // O0179 shared portable fixture, lowered under the default census dialect
@@ -307,66 +351,120 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/LOADHOIS.BAS",
     "pb36/O0135.BAS",
     "pb36/WORDFILL.BAS",
+    "pb36/O0126.BAS",
+    "pb36/O0037.BAS",
+    "pb36/TILING.BAS",
+    "pb36/SKEW125.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",
     "pds70/LOADHOIS.BAS",
     "pds70/SLIDEWIN.BAS",
     "pds70/O0135.BAS",
     "pds70/WORDFILL.BAS",
+    "pds70/O0126.BAS",
+    "pds70/LOOPDIST.BAS",
+    "pds70/O0111.BAS",
+    "pds70/O0037.BAS",
+    "pds70/SKEW125.BAS",
     "pds71/DIFF02.BAS",
     "pds71/O0286.BAS",
     "pds71/LOADHOIS.BAS",
     "pds71/SLIDEWIN.BAS",
     "pds71/O0135.BAS",
     "pds71/WORDFILL.BAS",
+    "pds71/O0126.BAS",
+    "pds71/LOOPDIST.BAS",
+    "pds71/O0111.BAS",
+    "pds71/O0037.BAS",
+    "pds71/SKEW125.BAS",
     "qb10/DIFF02.BAS",
     "qb10/O0286.BAS",
     "qb10/LOADHOIS.BAS",
     "qb10/SLIDEWIN.BAS",
     "qb10/O0135.BAS",
     "qb10/WORDFILL.BAS",
+    "qb10/O0126.BAS",
+    "qb10/LOOPDIST.BAS",
+    "qb10/O0111.BAS",
+    "qb10/O0037.BAS",
+    "qb10/SKEW125.BAS",
     "qb20/DIFF02.BAS",
     "qb20/O0286.BAS",
     "qb20/LOADHOIS.BAS",
     "qb20/SLIDEWIN.BAS",
     "qb20/O0135.BAS",
     "qb20/WORDFILL.BAS",
+    "qb20/O0126.BAS",
+    "qb20/LOOPDIST.BAS",
+    "qb20/O0111.BAS",
+    "qb20/O0037.BAS",
+    "qb20/SKEW125.BAS",
     "qb30/DIFF02.BAS",
     "qb30/O0286.BAS",
     "qb30/LOADHOIS.BAS",
     "qb30/SLIDEWIN.BAS",
     "qb30/O0135.BAS",
     "qb30/WORDFILL.BAS",
+    "qb30/O0126.BAS",
+    "qb30/LOOPDIST.BAS",
+    "qb30/O0111.BAS",
+    "qb30/O0037.BAS",
+    "qb30/SKEW125.BAS",
     "qb40/DIFF02.BAS",
     "qb40/O0286.BAS",
     "qb40/LOADHOIS.BAS",
     "qb40/SLIDEWIN.BAS",
     "qb40/O0135.BAS",
     "qb40/WORDFILL.BAS",
+    "qb40/O0126.BAS",
+    "qb40/LOOPDIST.BAS",
+    "qb40/O0111.BAS",
+    "qb40/O0037.BAS",
+    "qb40/SKEW125.BAS",
     "qb45/DIFF02.BAS",
     "qb45/O0286.BAS",
     "qb45/LOADHOIS.BAS",
     "qb45/SLIDEWIN.BAS",
     "qb45/O0135.BAS",
     "qb45/WORDFILL.BAS",
+    "qb45/O0126.BAS",
+    "qb45/LOOPDIST.BAS",
+    "qb45/O0111.BAS",
+    "qb45/O0037.BAS",
+    "qb45/SKEW125.BAS",
     "qbasic/DIFF01.BAS",
     "qbasic/O0286.BAS",
     "qbasic/LOADHOIS.BAS",
     "qbasic/SLIDEWIN.BAS",
     "qbasic/O0135.BAS",
     "qbasic/WORDFILL.BAS",
+    "qbasic/O0126.BAS",
+    "qbasic/LOOPDIST.BAS",
+    "qbasic/O0111.BAS",
+    "qbasic/O0037.BAS",
+    "qbasic/SKEW125.BAS",
     "tb10/DIFF01.BAS",
     "tb10/O0286.BAS",
     "tb10/LOADHOIS.BAS",
     "tb10/SLIDEWIN.BAS",
     "tb10/O0135.BAS",
     "tb10/WORDFILL.BAS",
+    "tb10/O0126.BAS",
+    "tb10/LOOPDIST.BAS",
+    "tb10/O0111.BAS",
+    "tb10/O0037.BAS",
+    "tb10/SKEW125.BAS",
     "tb11/DIFF01.BAS",
     "tb11/O0286.BAS",
     "tb11/LOADHOIS.BAS",
     "tb11/SLIDEWIN.BAS",
     "tb11/O0135.BAS",
     "tb11/WORDFILL.BAS",
+    "tb11/O0126.BAS",
+    "tb11/LOOPDIST.BAS",
+    "tb11/O0111.BAS",
+    "tb11/O0037.BAS",
+    "tb11/SKEW125.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,

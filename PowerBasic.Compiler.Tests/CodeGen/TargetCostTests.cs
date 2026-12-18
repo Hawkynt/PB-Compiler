@@ -88,6 +88,18 @@ public sealed class TargetCostTests {
   }
 
   [Test]
+  public void DataPerfectHash_GivenExpensiveShift_ThenProfitabilityDependsOnTarget() {
+    Assert.Multiple(() => {
+      Assert.That(Cost(CpuTier.I8086, CostObjective.Speed).PreferDataPerfectHash(8, 8, 4), Is.True);
+      Assert.That(Cost(CpuTier.I8086, CostObjective.Speed).PreferDataPerfectHash(8, 8, 13), Is.False);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).PreferDataPerfectHash(8, 8, 13), Is.True);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Size).PreferDataPerfectHash(8, 8, 4), Is.False);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).PreferDataPerfectHash(8, 32, 4), Is.False);
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).PreferDataPerfectHash(8, 8, 0), Is.False);
+    });
+  }
+
+  [Test]
   public void PreferBranchless_GivenNoPredictorTiers_WhenAsked_ThenKeepsTheBranch() {
     // 8086/286/386 have no dynamic predictor: a not-taken branch is nearly free, so branchless mask
     // arithmetic is pure overhead regardless of arm size.
@@ -237,4 +249,16 @@ public sealed class TargetCostTests {
   public void PreferBitTestDispatch_GivenCompetingShapes_ThenHonorsObjectiveAndCpu(
       CpuTier tier, CostObjective objective, int span, bool expected)
     => Assert.That(Cost(tier, objective).PreferBitTestDispatch(span), Is.EqualTo(expected));
+  [Test]
+  public void LoopTileSize_GivenCacheBudgetAndElementWidths_ThenFitsTheTarget() {
+    Assert.Multiple(() => {
+      Assert.That(Cost(CpuTier.I80386, CostObjective.Speed).LoopTileSize(4), Is.Zero);
+      Assert.That(Cost(CpuTier.I80486, CostObjective.Speed).LoopTileSize(4), Is.EqualTo(16));
+      Assert.That(Cost(CpuTier.I80486, CostObjective.Speed).LoopTileSize(2), Is.EqualTo(32));
+      Assert.That(Cost(CpuTier.P6, CostObjective.Speed).LoopTileSize(4), Is.EqualTo(32));
+      Assert.That(Cost(CpuTier.P6, CostObjective.Size).LoopTileSize(4), Is.Zero);
+      Assert.That(Cost(CpuTier.P6, CostObjective.Speed).LoopTileSize(0), Is.Zero);
+      Assert.That(Cost(CpuTier.P6, CostObjective.Speed).LoopTileSize(int.MaxValue), Is.Zero);
+    });
+  }
 }

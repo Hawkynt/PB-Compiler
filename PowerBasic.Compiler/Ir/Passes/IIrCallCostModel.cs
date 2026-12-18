@@ -16,6 +16,11 @@ public interface IIrCallCostModel {
   /// Legality (profile validity, target membership and ABI compatibility) remains the transform's job.
   /// </summary>
   bool PreferIndirectCallPromotion(ulong targetCount, ulong totalCount);
+
+  /// <summary>True when replacing repeated pure calls with a finite initialized table is profitable.
+  /// The default retains the historical targetless policy for existing cost model implementations.</summary>
+  bool PreferLookupTable(int bodyCost, int dynamicCallCount, int tableBytes)
+    => bodyCost >= 6 && dynamicCallCount >= 2 && tableBytes > 0;
 }
 
 /// <summary>

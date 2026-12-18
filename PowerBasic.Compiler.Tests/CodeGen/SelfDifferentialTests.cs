@@ -48,6 +48,54 @@ public sealed class SelfDifferentialTests {
       yield return new TestCaseData(dialect, source) { TestName = $"SelfDiff_GeneralMultiply_{dialect}" };
     }
 
+    // All supported dialects, including those for which no vintage executable is staged.
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      yield return new TestCaseData(dialect, """
+        10 DIM A%(63)
+        20 FOR I% = 0 TO 63
+        30 A%(I%) = I% + 1
+        40 NEXT I%
+        50 FOR I% = 0 TO 7
+        60 A%(4 * I% + 4) = A%(6 * I% + 2) + 1
+        70 NEXT I%
+        80 FOR I% = 1 TO 5
+        90 FOR J% = 5 TO 1 STEP -1
+        100 A%(I% + J% + 32) = A%(I% + J% + 31) + 1
+        110 NEXT J%
+        120 NEXT I%
+        130 FOR I% = 0 TO 63
+        140 PRINT A%(I%)
+        150 NEXT I%
+        160 END
+        """) { TestName = $"SelfDiff_{dialect}_AffineLoopDependences" };
+
+    // The first two nests may interchange; the third carries a reversing dependence.
+    foreach (var dialect in Enum.GetValues<Dialect>())
+      yield return new TestCaseData(dialect, """
+        10 DIM A%(7,7)
+        20 FOR I%=1 TO 7
+        30 FOR J%=1 TO 7
+        40 A%(I%,J%)=I%*10+J%
+        50 NEXT J%
+        60 NEXT I%
+        70 FOR I%=1 TO 7
+        80 FOR J%=1 TO 7
+        90 A%(I%,J%)=A%(I%,J%)+1
+        100 NEXT J%
+        110 NEXT I%
+        120 FOR I%=1 TO 6
+        130 FOR J%=2 TO 7
+        140 A%(I%+1,J%-1)=A%(I%,J%)+1
+        150 NEXT J%
+        160 NEXT I%
+        170 FOR I%=1 TO 7
+        180 FOR J%=1 TO 7
+        190 PRINT A%(I%,J%)
+        200 NEXT J%
+        210 NEXT I%
+        220 END
+        """) { TestName = $"SelfDiff_LoopInterchange_{dialect}" };
+
     // A dialect of the Microsoft family wraps integer arithmetic IN PLACE, where PB 2.0+ promotes
     // it to floating point. So "(i% + i%) \ 6000" is 40000\6000 = 6 under PB's rules but
     // (-25536)\6000 = -4 here - and an interval that composed the mathematical value would fold

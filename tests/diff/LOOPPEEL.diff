@@ -1,0 +1,4 @@
+# O0115: loop peeling must match the genuine output with the optimizer off
+# and on, in every dialect battery.
+modes: off on
+batteries: all

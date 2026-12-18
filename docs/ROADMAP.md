@@ -676,9 +676,9 @@ programs that read them routed: `ERL` was never recorded at a numeric line label
 internal variable (`pbvFixDigits`, `pbvScrnCols`, …) was given a private frame slot instead of the
 runtime cell it names.
 
-### One alias analysis for every memory pass, and a dependence analysis nothing consults yet
+### Shared alias and loop dependence analyses
 
-**The alias analysis is done and shared; the dependence analysis is done and unused.**
+**Shared alias analysis and bounded affine loop dependence analysis.**
 
 `Ir/Analysis/IrAliasAnalysis.cs` answers over `(pointer, access type)` pairs rather than over
 pointers, which is the whole point: two two-byte accesses at offsets zero and one overlap although
@@ -691,21 +691,15 @@ itself guarantees. `RedundantMemory`, `DeadStoreElim` and the data-layout transf
 and `CompletelyOverwrites` is what lets dead-store elimination drop a store the next one fully covers
 rather than only one it starts at the same address as.
 
-`Ir/Analysis/IrLoopDependenceAnalysis.cs` (O0172) is the second half, and it has **no consumer in the
-compiler** - only `LoopDependenceAnalysisTests` calls it. It recognizes byte addresses affine in a
-counted loop's canonical counter, `base + stride*iteration + constant`, through constant
-add/subtract/multiply/shift and safe signed widening, and refuses any intermediate whose arithmetic is
-not provably wrap-free over the whole iteration domain. Equal-stride pairs are solved exactly,
-including access width, so overlapping byte ranges give exact distances; unequal strides get the
-classical GCD test plus a bounded interval test, either of which can DISPROVE a dependence, and if
-both admit a solution the bounded Diophantine problem is left unknown for a later SIV/MIV layer.
-`IrLoopDependenceInfo.IsComplete` is the safety boundary a consumer has to respect: the proven
-dependences may be used for costing or diagnostics at any time, but their ABSENCE may only be read as
-independence when the result is complete.
-
-The transform that would consume it, conservative loop interchange, is written and is **not merged** -
-it lives on `origin/feature/ir-loop-interchange`, not on `main`, and O0122 is therefore still open.
-This is analysis paid for ahead of its first customer.
+The [O0172](optimizations/O0172-loop-dependence-analysis.md) analysis recognizes wrap-free affine
+byte addresses, and solves bounded single-index equations for equal or unequal strides using exact
+integer arithmetic. It also reports feasible direction vectors for rectangular counted nests,
+using interval and GCD disproval and bounded exact search. Both APIs preserve the completeness
+boundary: the absence of an edge is evidence of independence only when the query is complete.
+Single-loop consumers include prefix-scan formation, hosted parallel loop versioning and data-layout
+transforms. The nested query provides the shared legality infrastructure for future loop
+restructuring; the individual transformations retain their own additional legality conditions.
+See O0172 for supported domains and the differential and exhaustive-enumeration verification.
 
 ### Pure forwarding blocks come out of the CFG
 
@@ -747,7 +741,8 @@ Three of them need facts target-neutral IR does not have - pointer storage width
 geometry - and take them from an `IrDataLayoutTarget`. **No production caller supplies one.**
 `CodeGenerator.Backend.cs` calls `IrPassManager.Standard(this.OptimizeSpeed)` and leaves the parameter
 null, so `ptrcompress`, `arraypad` and `cachepad` never register on the routed x86-16 path and are
-reached only by `DataLayoutTransformsTests`. Declining rather than guessing a target is the right
+reached only by explicit-target tests. O0324 also covers exact private packed pointer fields, with
+bounds and region-dominance proofs; it does not change the source-level far-pointer ABI. Declining rather than guessing a target is the right
 default - a layout pass that assumes the wrong pointer width miscompiles silently - but O0324/O0325/
 O0326 are implemented and unreached, not implemented and running.
 
@@ -998,18 +993,16 @@ Ported so far:
   values advancing in lockstep are one value written twice. It has to start OPTIMISTICALLY, because a
   loop phi's latch value is derived from the phi itself and a pessimistic proof of that cycle is
   circular - which is also why GVN skips phis entirely and leaves these untouched.
-- **O0161 function summaries (mod/ref)** — `Ir/Passes/FunctionSummaries.cs`. Two bits per procedure,
-  computed as a fixpoint over the call graph that starts from PURE and only ever adds impurity - which
-  is what makes a recursive pure function come out pure. Its first consumer, `RemoveDeadPureCalls`, now
-  runs in the standard pipeline's Interprocedural phase (`dead-pure-calls`, after `IpConstantProp`
-  and `PureCallEvaluation`). It was held back while the direct emitter's optimizer still compiled
-  code behind it: `DIFF113`'s empty `SUB Opaque(v&)`, dropped, handed that optimizer code it then
-  compiled differently from the original.
-  Its SECOND consumer is on: `IsPureExternal` / `IsSpeculatableExternal` name the externals `Gvn` may
-  number and `Licm` may hoist. Eight rows, all float math intrinsics, and the interesting part is what
-  is kept OFF - `rt_str_len` looks like a pure read and is not one, because the DOS entry frees the
-  handle it is given, which is why the lowering copies every read of a string variable in the first
-  place.
+- **O0161 function summaries** — `Ir/Passes/FunctionSummaries.cs`. Memory effects propagate
+  monotonically through the direct-call graph, including recursive cycles. A separate positive
+  normal-return proof requires an acyclic returning CFG and proven returning callees; purity alone
+  never justifies removing a call. `dead-pure-calls` uses that proof and preserves NOINLINE barriers,
+  including through wrappers. `RedundantMemory` uses the cached module summary to retain ordinary
+  memory facts across proven non-writing, discardable internal calls. Pointer-parameter effects and
+  escape use conservative local facts; matching literal integer returns are recorded. More precise
+  capture and termination proofs are tracked by O0260/O0261.
+  The checked external contracts in `IrEffects` still govern GVN and LICM: for example,
+  `rt_str_len` consumes its handle and must not be treated as an ordinary pure read.
 - **O0225 SSA construction** — `Ir/IrDominators.cs` + `Ir/Passes/Mem2Reg.cs`, the same Cytron
   construction the retired direct tier had.
 - **O0185 CSE past a merge**, **O0186 CSE into a loop preheader** and **O0188 CSE of an IF

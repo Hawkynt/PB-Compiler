@@ -1,0 +1,3 @@
+# O0073: the default lane plus both explicit optimizer modes, in every dialect battery.
+modes: default off speed
+batteries: all

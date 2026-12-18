@@ -2,67 +2,69 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — `SimplifyCfg` threads unconditional predecessors around PHI-only conditional blocks when the incoming `i1` is constant; general expression folding, critical edges and code duplication remain planned |
+| **Status** | ✅ Implemented — scalar expression folding, edge splitting and bounded join duplication; full oracle verification pending |
 | **Stage** | SSA mid-end |
+| **Source** | `PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs`, `SimplifyCfg.PhiThreading.cs` |
+| **Tests** | `SimplifyCfgPhiThreadingTests`, `PhiBranchFoldingTests`, `SimplifyCfgTests`, `BackendDialectDifferentialTests`, `tests/diff/O0107.BAS` |
 | **Related** | [O0017](O0017-sccp.md), [O0045](O0045-ir-correlated-value-propagation.md), [O0106](O0106-trace-formation.md) |
 
 ## The idea
 
-When a join block branches on a phi whose incoming values are known *per edge*,
-the branch's outcome is known per predecessor. Specializing the join for each
-incoming edge removes the test entirely on those paths.
+When a join branches on a phi or a scalar expression of its phis, the
+outcome can be known on an individual incoming edge even when SCCP cannot
+prove a single constant for the entire join. Thread only the proven edge;
+unknown predecessors retain the original branch.
 
-```
-      x = 1              x = 2
-         \                 /
-          v = phi(1, 2)
-          if v ...              <- decided on both edges
-```
+## Requirements
 
-## Implemented slice
+- **Must:** Substitute all leading phi operands simultaneously for the incoming
+  predecessor, then evaluate scalar arithmetic, comparisons, casts and selects
+  in execution order. Use the existing IR constant folder and preserve any
+  operation it cannot fold (including potentially trapping signed division or
+  remainder); never infer a branch outcome from an unknown value.
+- **Must:** Redirect unconditional, conditional and switch predecessor edges.
+  If a predecessor already reaches the chosen successor, use a distinct edge
+  block so the successor phi can distinguish the two incoming values. For
+  conditional/switch predecessors, execute copied work only on the chosen edge.
+- **Must:** Translate successor phi operands, preserve other incoming edges,
+  and remove the old predecessor from every join phi. Direct uses in a successor
+  with only the join as predecessor may be repaired by a new phi there.
+  Decline more general escaping SSA values, indirect jumps, addressed joins
+  and loop-header/back-edge shapes instead of guessing at their semantics.
+- **Should:** Thread without duplicating executable instructions whenever
+  possible. A proven edge may retain up to four scalar instructions, with a
+  total growth budget of sixteen copied instructions or edge blocks per
+  invocation. No instruction duplication or extra edge blocks in size mode.
+- **Could:** Consult trace frequency and target costs when O0106 exists.
+- **Won't:** Speculate memory operations, calls or allocation; introduce
+  a new value lattice or general SSA reconstruction.
 
-`SimplifyCfg` now handles the no-duplication form directly. For an unconditional
-predecessor `P` of a block `B`, it redirects `P` to the selected successor when:
+The independent implementation uses the existing IR semantics and follows the
+general jump-threading model described in the
+[LLVM pass documentation](https://llvm.org/docs/Passes.html#jump-threading-jump-threading).
+No external implementation code or dependencies are imported.
 
-- `B` consists only of leading phi nodes and an `IrCondBr`;
-- the branch condition is one of those phis;
-- the condition's incoming value from `P` is a constant `i1`;
-- the selected successor is neither `P` nor `B`; and
-- every successor phi can be translated without cloning a value defined in `B`.
+## Observable behavior
 
-Successor phis are updated edge-by-edge. If a successor receives one of `B`'s
-phis, the new `P` edge receives that phi's incoming value from `P`, preserving
-the exact SSA value that would have flowed through the original two-edge path.
-The removed `P -> B` incoming entries are then deleted from `B`'s phis and the
-existing CFG cleanup collects any newly unreachable/trivial blocks.
+- Given a phi of distinct constants and a comparison/arithmetic chain, when
+  CFG simplification runs, then proven predecessors bypass the test and
+  successor phi values agree with the original incoming edge.
+- Given a critical edge whose predecessor also reaches the selected successor,
+  when the edge is threaded, then the original alternative remains distinct.
+- Given a small join with nonconstant scalar work, when a branch is decided,
+  then that work still executes exactly on the threaded path.
+- Given an unknown condition, an unsupported instruction, an escaping value,
+  a loop, or a duplication exceeding the budget, when the pass runs, then the
+  unsupported path remains intact and SSA verifies.
+- Given a BASIC program compiled with either optimizer mode, when its output
+  is compared with the dialect oracle, then observable output is byte-identical.
 
-This is intentionally conservative. A block containing executable work is not
-bypassed, even when that work is pure, because doing so would require proving it
-unneeded or cloning/speculating it. Likewise the first slice does not split
-critical edges or rewrite predecessor terminators other than a single `IrBr`.
+## Validation
 
-## Applies to
-
-```basic
-DIM c%, mode%, r%
-IF c% > 0 THEN mode% = 1 ELSE mode% = 2
-' ... straight-line code ...
-IF mode% THEN r% = 10 ELSE r% = 20
-```
-
-When lowering exposes the second condition directly as a boolean phi, each
-incoming edge can now bypass its redundant test.
-
-## Still planned
-
-- Fold comparisons and other side-effect-free expressions whose operands become
-  constant after substituting predecessor-specific phi inputs.
-- Split/redirect critical predecessor edges safely.
-- Duplicate a small profitable join block under a code-size budget when the
-  deciding expression is not the only executable instruction.
-- Integrate profitability/frequency information with [O0106](O0106-trace-formation.md)
-  if/when trace formation exists.
-
-The broader forms are conventional jump threading. The implemented slice stays
-inside `SimplifyCfg` because it is purely a CFG/phi rewrite and requires no new
-path-sensitive value lattice.
+The structural tests verify SSA after threading and cover constant expressions,
+critical/parallel switch edges, unknown paths, direct uses, the duplication
+boundary, calls, and potential division traps. The existing loop regression
+continues to require intact loop-carried state. The all-dialect execution test
+compares the two optimizer modes, and the differential fixture exercises the
+historical PB35/PB36 oracle battery. Full external-oracle verification remains
+a CI gate; trace-frequency integration awaits O0106.

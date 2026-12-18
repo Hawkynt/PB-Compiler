@@ -32,6 +32,43 @@ public sealed class PureCallEvaluationTests {
     => module.Functions.Where(function => !function.IsDeclaration).SelectMany(function => function.AllInstructions)
       .OfType<IrCall>().Count(call => call.Callee is IrFunction callee && callee.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
+  [TestCase(IrBinaryOp.SDiv)]
+  [TestCase(IrBinaryOp.SRem)]
+  public void Run_GivenNarrowSignedMinimumAndMinusOne_ThenTheRuntimeFaultRemains(IrBinaryOp op) {
+    var module = new IrModule("test");
+    var input = new IrArgument(IrType.I8, 0);
+    var callee = module.AddFunction(new IrFunction("callee", IrType.I8, [input]));
+    var body = callee.CreateBlock("entry");
+    body.Append(new IrRet(body.Append(new IrBinary(op, input, new IrConstantInt(IrType.I8, -1)))));
+    var caller = module.AddFunction(new IrFunction("caller", IrType.I8));
+    var entry = caller.CreateBlock("entry");
+    entry.Append(new IrRet(entry.Append(new IrCall(IrType.I8, callee, [new IrConstantInt(IrType.I8, -128)]))));
+
+    Assert.That(PureCallEvaluation.Run(module), Is.Zero);
+    Assert.That(caller.AllInstructions.OfType<IrCall>().Count(), Is.EqualTo(1));
+  }
+
+  [Test]
+  public void Run_GivenASwitchWithConstantArgument_ThenItUsesTheMatchingPattern() {
+    var module = new IrModule("test");
+    var input = new IrArgument(IrType.U8, 0);
+    var callee = module.AddFunction(new IrFunction("callee", IrType.I16, [input]));
+    var body = callee.CreateBlock("entry");
+    var match = callee.CreateBlock("match");
+    var other = callee.CreateBlock("other");
+    var dispatch = body.Append(new IrSwitch(input, other));
+    dispatch.AddCase(-1, match);
+    match.Append(new IrRet(new IrConstantInt(IrType.I16, 1234)));
+    other.Append(new IrRet(new IrConstantInt(IrType.I16, 0)));
+    var caller = module.AddFunction(new IrFunction("caller", IrType.I16));
+    var entry = caller.CreateBlock("entry");
+    var ret = entry.Append(new IrRet(entry.Append(new IrCall(IrType.I16, callee, [new IrConstantInt(IrType.U8, 255)]))));
+
+    Assert.That(PureCallEvaluation.Run(module), Is.EqualTo(1));
+    Assert.That(ret.Value, Is.InstanceOf<IrConstantInt>());
+    Assert.That(((IrConstantInt)ret.Value!).Value, Is.EqualTo(1234));
+  }
+
   [Test]
   public void Run_GivenARecursivePureFunctionOfConstants_ThenTheCallIsItsAnswer() {
     var module = Lower("""

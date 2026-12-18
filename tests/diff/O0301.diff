@@ -1,0 +1,2 @@
+# O0301: both optimizer modes against the same oracle.
+modes: off on

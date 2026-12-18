@@ -31,11 +31,15 @@ public sealed class IrPassObservableEquivalenceTests {
     ("instcombine", InstCombine.Run),
     ("sccp", Sccp.Run),
     ("correlate", CorrelatedValueProp.Run),
+    ("bbversion", BasicBlockVersioning.Run),
     ("gvn", Gvn.Run),
     ("memopt", RedundantMemory.Run),
     ("dse", DeadStoreElim.Run),
     ("store-sink", StoreSinking.Run),
     ("interchange", LoopInterchange.Run),
+    ("unroll-and-jam", LoopUnrollAndJam.Run),
+    ("distribution", LoopDistribution.Run),
+    ("skew", LoopSkewing.Run),
     ("licm", Licm.Run),
     ("dce", Dce.Run),
     ("ifconv", IfConversion.Run),
@@ -46,6 +50,8 @@ public sealed class IrPassObservableEquivalenceTests {
     ("reassociate", Reassociate.Run),
     ("phicong", PhiCongruence.Run),
     ("demote", FloatDemotion.Run),
+    ("loop-peel", LoopPeeling.Run),
+    ("silent-fixed-point", SilentFixedPoint.Run),
     ("unswitch", LoopUnswitch.Run),
     ("loopversion", LoopVersioning.Run),
     ("closed-form", RecurrenceClosedForm.Run),
@@ -82,6 +88,31 @@ public sealed class IrPassObservableEquivalenceTests {
       NEXT i
       END
       """),
+    ("first iteration", """
+      DIM i AS INTEGER
+      DIM s AS INTEGER
+      s = 0
+      FOR i = 1 TO 40
+        IF i = 1 THEN
+          s = s + 2
+        ELSE
+          s = s + 3
+        END IF
+      NEXT i
+      PRINT s; i
+      END
+      """),
+    ("affine induction", """
+      j% = 7
+      k% = 17
+      FOR i% = 0 TO 5
+        PRINT j%; k%
+        j% = j% + 3
+        k% = k% - 1
+      NEXT i%
+      PRINT j%; k%
+      END
+      """),
     ("branches", """
       DIM i AS INTEGER
       FOR i = -2 TO 2
@@ -105,6 +136,23 @@ public sealed class IrPassObservableEquivalenceTests {
         PRINT a(i);
       NEXT i
       PRINT
+      END
+      """),
+    ("distributed arrays", """
+      DIM a(0 TO 31) AS INTEGER
+      DIM b(0 TO 31) AS INTEGER
+      DIM c(0 TO 31) AS INTEGER
+      DIM d(0 TO 31) AS INTEGER
+      DIM i AS INTEGER
+      FOR i = 0 TO 31
+        a(i) = i
+        b(i) = i * 2
+      NEXT i
+      FOR i = 0 TO 31
+        c(i) = a(i) + b(i)
+        d(i) = i * 4
+      NEXT i
+      PRINT i; c(31); d(31)
       END
       """),
     ("versioned bounds", """
@@ -132,6 +180,18 @@ public sealed class IrPassObservableEquivalenceTests {
       SUB Announce(BYVAL n%)
         PRINT "n="; n%
       END SUB
+      """),
+    ("fixed point", """
+      DIM i AS INTEGER
+      DIM x AS SINGLE
+      x = 0
+      FOR i = 1 TO 20
+        x = x + 0.25
+        PRINT x; STR$(x)
+        PRINT (i * 0.25 + 0.5) / 2
+      NEXT i
+      PRINT x
+      END
       """),
     ("nested loops", """
       DIM i AS INTEGER

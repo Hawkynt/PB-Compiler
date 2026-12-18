@@ -290,6 +290,8 @@ public sealed partial class DosRuntime {
     ("packed_minmax", this.EmitPackedMinMax),
     ("packed16_xmm", asm => this.EmitPacked16AtWidth(asm, "_xmm", 16)),
     ("packed16_ymm", asm => this.EmitPacked16AtWidth(asm, "_ymm", 32)),
+    ("packed16_w16", this.EmitPacked16Width16),
+    ("packed16_w32", this.EmitPacked16Width32),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strings_resident", this.EmitStringResidentProcedures),

@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -47,30 +49,40 @@ public static class ParallelReduction {
   /// <summary>Finds every worker-privatizable reduction in <paramref name="fn"/>.</summary>
   public static IReadOnlyList<IrParallelReduction> Analyze(IrFunction fn) {
     ArgumentNullException.ThrowIfNull(fn);
+    IReadOnlyList<IrParallelReduction> result = [];
+    IrFunctionPassPipeline.RunStandalone(fn, "parallel-reduction", (function, analyses) => {
+      result = Analyze(function, analyses);
+      return IrPassResult.Unchanged;
+    });
+    return result;
+  }
+
+  /// <summary>Finds worker-privatizable reductions using the caller's shared function analyses.</summary>
+  public static IReadOnlyList<IrParallelReduction> Analyze(IrFunction fn, IrAnalysisManager analyses) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
       return [];
 
+    var reductions = analyses.Get(IrAnalyses.Reductions);
     var result = new List<IrParallelReduction>();
     foreach (var header in fn.Blocks)
       if (CountedLoop.Match(fn, header) is { } loop)
         foreach (var phi in header.Instructions.OfType<IrPhi>())
-          if (TryMatch(loop, phi) is { } reduction)
+          if (TryMatch(loop, phi, reductions) is { } reduction)
             result.Add(reduction);
     return result;
   }
 
-  internal static IrParallelReduction? TryMatch(CountedLoop loop, IrPhi phi) {
-    if (ReferenceEquals(phi, loop.Counter) || !phi.Type.IsInteger || phi.IncomingBlocks.Count != 2)
-      return null;
-    if (phi.IncomingFrom(loop.Preheader) is not { } initial)
-      return null;
-    if (phi.IncomingFrom(loop.Latch) is not IrBinary update || !IsAssociativeInteger(update.Op))
-      return null;
-    if (update.Parent is not { } updateBlock || !loop.Region.Contains(updateBlock))
-      return null;
-
-    var input = OtherOperand(update, phi);
-    if (input is null || DependsOn(input, phi, loop.Region))
+  internal static IrParallelReduction? TryMatch(CountedLoop loop, IrPhi phi, IrReductionAnalysis reductions) {
+    if (ReferenceEquals(phi, loop.Counter)
+        || reductions.ReductionFor(phi) is not { Update: IrBinary update } reduction
+        || !ReferenceEquals(reduction.Loop.Header, loop.Header)
+        || !ReferenceEquals(phi.IncomingFrom(loop.Latch), update)
+        || !ReferenceEquals(phi.IncomingFrom(loop.Preheader), reduction.InitialValue)
+        || update.Parent is not { } updateBlock || !loop.Region.Contains(updateBlock))
       return null;
 
     // A worker may only own a private accumulator when the running value is invisible inside the
@@ -83,9 +95,9 @@ public static class ParallelReduction {
     return new(
       phi,
       update,
-      initial,
-      input,
-      Identity(phi.Type, update.Op),
+      reduction.InitialValue,
+      reduction.Input,
+      reduction.Identity,
       loop.Header,
       loop.Preheader,
       loop.Latch,
@@ -93,41 +105,6 @@ public static class ParallelReduction {
       loop.Trips);
   }
 
-  private static IrValue? OtherOperand(IrBinary update, IrPhi accumulator) =>
-    (ReferenceEquals(update.Lhs, accumulator), ReferenceEquals(update.Rhs, accumulator)) switch {
-      (true, false) => update.Rhs,
-      (false, true) => update.Lhs,
-      _ => null,
-    };
-
-  private static bool IsAssociativeInteger(IrBinaryOp op) => op is
-    IrBinaryOp.Add or IrBinaryOp.Mul or IrBinaryOp.And or IrBinaryOp.Or or IrBinaryOp.Xor;
-
-  private static IrConstantInt Identity(IrType type, IrBinaryOp op) => new(type, op switch {
-    IrBinaryOp.Mul => 1,
-    IrBinaryOp.And => -1,
-    _ => 0,
-  });
-
   private static bool IsInside(IrInstruction instruction, HashSet<IrBasicBlock> region) =>
     instruction.Parent is { } block && region.Contains(block);
-
-  /// <summary>
-  /// A syntactically separate operand is not necessarily independent: <c>acc + f(acc)</c> still has
-  /// a serial dependence. Follow only definitions inside the loop; an outside definition cannot
-  /// depend on this loop's header phi in valid SSA.
-  /// </summary>
-  private static bool DependsOn(IrValue value, IrValue target, HashSet<IrBasicBlock> region) {
-    var pending = new Stack<IrValue>([value]);
-    var seen = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
-    while (pending.TryPop(out var current)) {
-      if (ReferenceEquals(current, target))
-        return true;
-      if (!seen.Add(current) || current is not IrInstruction { Parent: { } block } instruction || !region.Contains(block))
-        continue;
-      foreach (var operand in instruction.Operands)
-        pending.Push(operand);
-    }
-    return false;
-  }
 }

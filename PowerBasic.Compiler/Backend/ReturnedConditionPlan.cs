@@ -20,7 +20,9 @@ public static class ReturnedConditionPlan {
       return result;
     var escaped = GlobalDce.FarEntryTargets(module);
     foreach (var function in module.Functions) {
+      // O0282 may already have given this function its private flag-returning convention.
       if (function.IsDeclaration || function.ReturnsClosure || function.IsVarArgs
+          || function.PrivateReturnCondition is not null
           || function.ReturnType is not { IsInteger: true, Bits: 16 }
           || !graph.IsFullyVisible(function) || escaped.Contains(function)
           || !PreservesCallFlags(function))

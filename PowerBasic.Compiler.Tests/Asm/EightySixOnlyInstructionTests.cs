@@ -23,16 +23,24 @@ namespace PowerBasic.Compiler.Tests.Asm;
 /// <c>7F 0F</c> (<c>jg +15</c>) followed by <c>89 F0</c> (<c>mov ax,si</c>) straddles a displacement
 /// and the next opcode, and <c>EB 0F</c> (<c>jmp +15</c>) followed by <c>80 3E ...</c>
 /// (<c>cmp byte ptr [...], 1</c>) in the planar PAINT fallback straddles a short jump displacement
-/// and the next opcode. Three is therefore the floor here, not a remainder.
+/// and the next opcode. Three is therefore the floor here, not a remainder. The displacement of a
+/// near CALL or JMP is not scanned at all (see <see cref="Near386JumpBytes"/>).
 /// </summary>
 [TestFixture]
 public sealed class EightySixOnlyInstructionTests {
 
-  /// <summary>Byte occurrences of the 80386 near conditional jump (0F 80..0F 8F) in an image.</summary>
+  /// <summary>
+  /// Byte occurrences of the 80386 near conditional jump (0F 80..0F 8F) in an image. The 16-bit
+  /// displacement of a near CALL (E8) or JMP (E9) is stepped over: its high byte is 0F whenever the
+  /// target is 3840 to 4095 bytes ahead, and the next opcode then decides whether the pair looks like
+  /// a 386 jump - so any change in runtime size could make one appear or vanish.
+  /// </summary>
   private static int Near386JumpBytes(byte[] image) {
     var count = 0;
     for (var i = 0; i < image.Length - 1; ++i)
-      if (image[i] == 0x0F && image[i + 1] is >= 0x80 and <= 0x8F)
+      if (image[i] is 0xE8 or 0xE9)
+        i += 2;
+      else if (image[i] == 0x0F && image[i + 1] is >= 0x80 and <= 0x8F)
         ++count;
     return count;
   }

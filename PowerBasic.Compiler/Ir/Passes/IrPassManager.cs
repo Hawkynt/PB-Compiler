@@ -150,7 +150,8 @@ public sealed class IrPassManager {
     return;
 
     void RunFunctions() {
-      foreach (var fn in module.Functions)
+      // Function transforms may add declarations for target runtime kernels.
+      foreach (var fn in module.Functions.ToArray())
         if (!fn.IsDeclaration)
           this._functionPasses.RunToFixpoint(fn, moduleAnalyses, this.FunctionFixpointIterationBudget);
     }

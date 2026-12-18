@@ -1,0 +1,3 @@
+# O0332: lookup-table generation must match the genuine output with the
+# optimizer off and optimizing for speed.
+modes: off speed

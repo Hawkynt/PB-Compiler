@@ -1,0 +1,4 @@
+# O0172: the default lane plus both explicit optimizer modes, byte for byte, in every dialect battery.
+modes: default on off
+compare: bytes
+batteries: all

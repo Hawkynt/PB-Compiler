@@ -4,9 +4,9 @@
 |---|---|
 | **Status** | ✅ Implemented (owned word comparisons on pb36 native SPEED) |
 | **Stage** | Whole-program + x86 instruction selection |
-| **Source** | `Backend/ReturnedConditionPlan.cs`, `Backend/InstructionSelector.cs`, `CodeGen/CodeGenerator.Backend.cs` |
+| **Source** | `Backend/ReturnedConditionPlan.cs`, `Backend/InstructionSelector.cs`, `CodeGen/CodeGenerator.Backend.cs`, `Ir/Passes/PrivateCallingConvention.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED`, `pb36` only |
-| **Verified by** | `ReturnedConditionTests` (selection and optimized/unoptimized execution; CI pending) |
+| **Verified by** | `ReturnedConditionTests`, `PrivateResultConventionTests` (selection and optimized/unoptimized execution; CI pending) |
 | **Related** | [O0031](O0031-branch-fusion.md), [O0088](O0088-boolean-materialization-sbb.md), [O0021](O0021-register-parameters.md) |
 
 ## The idea
@@ -69,6 +69,10 @@ IsReady:
   epilogue code, which rules out frames with string cleanup.
 - A fallback materialization ([O0088](O0088-boolean-materialization-sbb.md)) for
   callers that need the value rather than the branch.
+- [O0282](O0282-internal-calling-convention.md) also gives a private function this flag result at the IR level
+  when every caller immediately branches on the sole result (see
+  `PrivateResultConventionTests`). `ReturnedConditionPlan` leaves such a function to that
+  convention rather than planning it a second time.
 
 ## Acceptance specification
 

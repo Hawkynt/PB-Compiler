@@ -1956,11 +1956,32 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.DX);
     asm.Pop(Reg.CX);
     asm.Ret();
+
+    // The same formatter as STR$, but copy its bounded result to the supplied frame object.
+    // DX:AX = number, BX:DI = destination, AX = length (at most eleven bytes).
+    asm.MarkLabel("rt_str_i32_frame");
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
+    asm.Call(this.PrintInt32);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)0);
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_caplen")));
+    asm.Dec(Reg.CX);
+    asm.Mov(Reg.AX, Reg.CX);
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_capbuf")));
+    asm.Push(Reg.ES);
+    asm.Push(Reg.BX);
+    asm.Pop(Reg.ES);
+    asm.Cld();
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.ES);
+    asm.Ret();
   }
 
   private void EmitStrPrint(Assembler asm) {
     this.StrPrint = asm.MarkLabel("rt_str_print");
     var ret = asm.DefineLabel();
+    var bytes = asm.DefineLabel();
     var capture = asm.DefineLabel();
     var copy = asm.DefineLabel();
     var done = asm.DefineLabel();
@@ -1978,6 +1999,29 @@ public sealed partial class DosRuntime {
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
     asm.Mov(Reg.SI, this.Descriptor(Reg.BX));
+    asm.Call(bytes);
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(ret);
+    asm.Ret();
+
+    // O0287's raw consumer supplies the segment explicitly; share the dynamic-string output path
+    // (not the literal printer, which has different graphics handling). There is no handle to free.
+    asm.MarkLabel("rt_str_print_frame");
+    asm.Push(Reg.ES);
+    asm.Push(Reg.DX);
+    asm.Pop(Reg.ES);
+    asm.Call(bytes);
+    asm.Pop(Reg.ES);
+    asm.Ret();
+
+    asm.MarkLabel(bytes);
     asm.Jcxz(done);
     asm.Cmp(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)0);
     asm.Jne(capture);
@@ -2003,15 +2047,6 @@ public sealed partial class DosRuntime {
     asm.Inc(Reg.DI);
     asm.Loop(copy);
     asm.MarkLabel(done);
-    asm.Pop(Reg.ES);
-    asm.Pop(Reg.DI);
-    asm.Pop(Reg.SI);
-    asm.Pop(Reg.DX);
-    asm.Pop(Reg.CX);
-    asm.Pop(Reg.BX);
-    asm.Pop(Reg.AX);
-    asm.Call(this.StrFree);
-    asm.MarkLabel(ret);
     asm.Ret();
   }
 
