@@ -1003,6 +1003,9 @@ public sealed class PowerBasic35Emitter {
   // ---- expressions ------------------------------------------------------------------------------
 
   private string Expr(Expression e, int parentPrec = 0) {
+    // a parenthesized variable argument keeps its parentheses: they are what makes it a copy
+    if (e is ParenArgExpr paren)
+      return $"({this.Expr(paren.Value)})";
     // binder lowerings: emit the desugared / rewritten / constant-folded core form pb35 understands
     if (this._model.Desugared.TryGetValue(e, out var desugared))
       return this.Expr(desugared, parentPrec);

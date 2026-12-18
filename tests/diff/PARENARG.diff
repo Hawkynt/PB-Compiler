@@ -1,0 +1,3 @@
+# both optimizer modes; every compiled and interpreted battery with SUB procedures
+modes: off on
+batteries: all !gw !basica

@@ -4298,6 +4298,12 @@ public sealed partial class Binder {
       case ByValArgExpr byVal:
         return this.BindExpression(byVal.Value, scope);
 
+      // a parenthesized variable argument is its value: lowered as the inner expression, it reaches a
+      // BYREF parameter through the temporary-copy path instead of as the variable's own address
+      case ParenArgExpr paren:
+        this._model.Desugared[paren] = paren.Value;
+        return this.BindExpression(paren.Value, scope);
+
       case UnaryExpr u: {
         var operand = NumericValueType(this.BindExpression(u.Operand, scope));
         // a wide integer negates and inverts at its own width

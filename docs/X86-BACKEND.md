@@ -1201,8 +1201,21 @@ not proof that the separate IR-to-BASIC writer reproduces every MBF storage layo
 checks remain separate. Alternate QB87/IEEE configurations are not implied by selecting default QB30.
 The existing typed MBF conversions cover scalars, near static arrays, raw `MKS$`/`MKD$` and
 `CVS`/`CVD`, BYREF procedure arguments, INPUT/READ, local function return cells, conditions and
-floating FOR counters. Local function ABI results travel as F80 and are re-encoded by their caller;
-this does not model an external software-MBF return ABI or MBF BYVAL arguments.
+floating FOR counters. Local function ABI results travel as F80 and are re-encoded by their caller.
+
+What a procedure receives is a near address of an MBF cell - the variable's own for a variable or a
+near array element, a temporary for anything else. QB 1–3 have no `BYVAL` (BASCOM 1.00 answers
+`CALL S(BYVAL X!)` with a syntax error, QB 3.00 with "Missing right parenthesis"); a caller passes a
+copy by parenthesizing the variable, `CALL S((X!))`. The parser dropped those parentheses, so the
+callee wrote through to the variable - in every dialect, PB 3.5 included. A parenthesized variable is
+now its own `ParenArgExpr` and reaches the parameter through the temporary-copy path, and the pb35
+writer keeps the parentheses. `MBFABI` in `BackendEarlyQuickBasicMbfTests` (identical complete files
+from BASCOM 1.00, QB 2.00 and QB 3.00) reads the bytes a callee sees through `VARPTR` for variables,
+expressions, parenthesized variables, constants and array elements; `tests/diff/PARENARG.BAS` holds the
+copy semantics to every compiled and interpreted battery with SUBs. Not covered: a genuine non-BASIC
+object linked into the oracle (its template links only the runtime library), so the claim that an
+assembly routine sees the same bytes rests on the shared near-address convention. QB 1–3 cannot
+declare an external FUNCTION, so no software-MBF return ABI arises in these dialects.
 
 Genuine BASCOM 1.00, QB 2.00/BCOM20 and QB 3.00/BCOM30 produce identical complete files for the
 205-byte numeric battery, BYREF scalar/array battery, input/DATA/function battery, and FOR/control
