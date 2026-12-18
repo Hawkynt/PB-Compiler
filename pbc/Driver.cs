@@ -1052,7 +1052,14 @@ public static class Driver {
     w.WriteLine("Options:");
     w.WriteLine("  -O <file>      output file name (default: <source>.EXE / .PBU)");
     w.WriteLine("  -I <dir>       additional $INCLUDE search directory");
-    w.WriteLine("  --dialect <d>  language level: tb1x|pb2x..pb35 (default)|pb36 (optimizer)|qb1x..qb45|pds7x");
+    w.WriteLine("  -L <dir>       additional $LINK search directory");
+    w.WriteLine("  --dialect <d>  language level: tb1x|pb2x..pb35 (default)|pb36 (optimizer)|qb1x..qb45|pds7x|");
+    w.WriteLine("                 basica|gw (gwbasic)|qbasic");
+    w.WriteLine("  -EB            preset $ERROR BOUNDS ON (Error 9 on a bad subscript)");
+    w.WriteLine("  -EN            preset $ERROR NUMERIC ON (Error 6 when a FOR counter wraps)");
+    w.WriteLine("  -EO            preset $ERROR OVERFLOW ON (Error 6 when INTEGER/LONG arithmetic wraps)");
+    w.WriteLine("  -ES            preset $ERROR STACK ON (Error 201 when a procedure runs out of stack);");
+    w.WriteLine("                 a $ERROR metastatement in the source overrides each preset");
     w.WriteLine("  -G386          allow 80386 instructions (PBC.EXE compatibility)");
     w.WriteLine("  -OZF           prefer SPEED; enables size-for-speed and relaxed-FP transforms when optimizing");
     w.WriteLine("  --optimize     enable the optimizer for any dialect");
@@ -1076,7 +1083,8 @@ public static class Driver {
     w.WriteLine("                 freebsd-x86-32 | freebsd-x64: static FreeBSD ELF (limited runtime)");
     w.WriteLine("                 netbsd-x86-32 | netbsd-x64: static NetBSD ELF (limited runtime)");
     w.WriteLine("  --emit-lib     x86-32|x64: an ELF archive of the program and its runtime; 6502: an IR library");
-    w.WriteLine("  --emit-basic   render optimized IR back to readable PowerBASIC");
+    w.WriteLine("  --emit-basic   un-parse the bound program as PB 3.5 source (pb36 sugar lowered;");
+    w.WriteLine("                 dead code pruned and pure calls folded when optimizing)");
     w.WriteLine("  --emit-llvm    optimize through the IR middle end and emit textual LLVM");
     w.WriteLine("  --emit-c       optimize through the IR middle end and emit portable C99");
     w.WriteLine("  --list         write a human-readable .LST map of the compiled image");
