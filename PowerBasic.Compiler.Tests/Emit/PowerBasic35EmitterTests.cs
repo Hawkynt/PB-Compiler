@@ -149,6 +149,26 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36CapturingLambda_MovesTheCaptureIntoASharedCell() {
+    var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = x => x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("DIM Scap_Demo_offset AS LONG"), "the captured local becomes a module-level cell");
+      Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, "SHARED Scap_Demo_offset").Count, Is.EqualTo(2), "named SHARED by the enclosing SUB and the lambda");
+      Assert.That(basic, Does.Contain("FUNCTION = x + Scap_Demo_offset"), "the lambda reads the variable itself, by reference");
+      Assert.That(basic, Does.Not.Contain("DIM offset"), "the local's DIM became the cell's reset");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36NamedDelegateParameter_IsACodePointer() {
+    var basic = RenderAndRebind("DECLARE FUNCTION Cmp(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("BYVAL f AS DWORD"));
+      Assert.That(basic, Does.Not.Contain("DIM S_lambda"), "a lambda's result is its FUNCTION name, not a local of the same name");
+    });
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");

@@ -76,7 +76,56 @@ public sealed class PowerBasic35Emitter {
     return writer._sb.ToString();
   }
 
+  // Capturing lambdas. pb35's delegate is a bare code pointer, so the environment cannot travel with
+  // it, and the routed pb35 path keeps a data pointer out of shared storage, so the cell cannot hold
+  // an address either. A STACK closure (captures by reference, cannot outlive its frame) therefore
+  // moves each captured variable into a module-level cell that the enclosing procedure and the lambda
+  // both name through SHARED - the variable itself, reset where its DIM stood (a BYVAL parameter is
+  // copied in on entry). An ESCAPING closure snapshots by value, into a per-lambda cell written where
+  // the closure is created. Faithful except under re-entry: a recursive activation of the enclosing
+  // procedure shares the cell, where the native closure would see its own frame.
+  private readonly Dictionary<VariableSymbol, string> _stackCells = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<ProcedureSymbol, List<string>> _snapshotCells = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<ProcedureSymbol, List<string>> _sharedCells = new(ReferenceEqualityComparer.Instance);
+  private readonly List<(string Cell, PbType Type)> _cellDecls = [];
+  private ProcedureSymbol? _currentProc;
+
+  private void PlanCaptureCells() {
+    var lambdas = this._model.LambdaProcs.Values.Distinct(ReferenceEqualityComparer.Instance).Cast<ProcedureSymbol>()
+      .Where(l => l.Captures.Count > 0).ToList();
+    void Share(ProcedureSymbol? proc, string cell) {
+      if (proc is not null && !(this._sharedCells.TryGetValue(proc, out var list) ? list : this._sharedCells[proc] = []).Contains(cell))
+        this._sharedCells[proc].Add(cell);
+    }
+    for (var n = 0; n < lambdas.Count; n++) {
+      var lambda = lambdas[n];
+      var enclosing = this._model.LambdaEnclosing.GetValueOrDefault(lambda);
+      if (lambda.IsEscapingClosure) {
+        var cells = lambda.Captures.Select(c => $"Scap{n + 1}_{Id(c.Name)}").ToList();
+        this._snapshotCells[lambda] = cells;
+        for (var i = 0; i < cells.Count; i++) {
+          this._cellDecls.Add((cells[i], lambda.Captures[i].Type));
+          Share(enclosing, cells[i]);
+          Share(lambda, cells[i]);
+        }
+        continue;
+      }
+      foreach (var outer in lambda.Captures) {
+        if (!this._stackCells.TryGetValue(outer, out var cell)) {
+          // a module-level variable already is one: the lambda only has to name it SHARED
+          cell = enclosing is null ? Id(outer.Name) : $"Scap_{Id(enclosing.Name)}_{Id(outer.Name)}";
+          this._stackCells[outer] = cell;
+          if (enclosing is not null)
+            this._cellDecls.Add((cell, outer.Type));
+        }
+        Share(enclosing, cell);
+        Share(lambda, cell);
+      }
+    }
+  }
+
   private void EmitProgram(CompilationUnit unit) {
+    this.PlanCaptureCells();
     // Emit a $COMPAT directive for every dialect whose runtime differs from pb35 (everything but the
     // pb35 family itself), so the pb35 recompile replicates that dialect's PRINT float formatting,
     // float-to-integer rounding, ^Z-on-close, 16-bit integer arithmetic and VAL radix wrapping - and
@@ -120,6 +169,8 @@ public sealed class PowerBasic35Emitter {
     // Synthesized UDT-typed locals (a FOR EACH enumerator $foreach1 : Squares) are created implicitly
     // by the binder with no surface DIM; declare them so member accesses bind to a real instance.
     this.EmitSynthesizedDims(this._model.ModuleVariables);
+    foreach (var (cell, type) in this._cellDecls)
+      this.Line($"DIM {cell} AS {TypeText(type)}");
 
     foreach (var statement in this._model.MainBody)
       this.WriteStatement(statement);
@@ -186,10 +237,12 @@ public sealed class PowerBasic35Emitter {
   /// keeps the type the binder gave it instead of falling back to pb35's default SINGLE - which would
   /// silently round a LONG through 24 bits of mantissa.
   /// </summary>
-  private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars) {
+  private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars, ProcedureSymbol? proc = null) {
+    var result = proc is { IsFunction: true } ? proc.Variables.GetValueOrDefault(proc.Name) : null;
     foreach (var (name, sym) in vars) {
-      if (sym.Storage is VariableStorage.Parameter or VariableStorage.Captured || sym.Type is ArrayType)
-        continue;
+      if (sym.Storage is VariableStorage.Parameter or VariableStorage.Captured || sym.Type is ArrayType
+          || ReferenceEquals(sym, result) || ReferenceEquals(sym, proc?.ClosureEnvPtr))
+        continue;   // the function's own result, and a closure's env pointer (replaced by the capture cells)
       if (sym.Type is UdtType ? name.IndexOfAny(['$', '@', '.']) < 0 : !IsSynthesizedName(name))
         continue;
       var keyword = sym.Storage == VariableStorage.Static ? "STATIC" : "DIM";
@@ -385,7 +438,14 @@ public sealed class PowerBasic35Emitter {
     var savedScope = this._scopeVars;
     var savedRemap = this._nameRemap;
     this._scopeVars = proc.Variables;
-    this.EmitSynthesizedDims(proc.Variables);   // synthesized UDT-typed locals need an explicit pb35 DIM
+    var savedProc = this._currentProc;
+    this._currentProc = proc;
+    if (this._sharedCells.TryGetValue(proc, out var cellsUsed))
+      this.Line($"SHARED {string.Join(", ", cellsUsed)}");
+    foreach (var parameter in proc.Parameters)   // a captured BYVAL parameter lives in its cell from entry on
+      if (this._stackCells.TryGetValue(parameter, out var parameterCell))
+        this.Line($"{parameterCell} = {Id(parameter.Name)}");
+    this.EmitSynthesizedDims(proc.Variables, proc);   // synthesized locals need an explicit pb35 DIM
     // The function result is assigned in the body through the function name (or, for a lifted TYPE
     // member, through its ResultName - e.g. a PROPERTY GET assigns "Size"; or, for an sret function,
     // through the result buffer). When the emitted name differs (sanitized "." names, renamed
@@ -404,6 +464,7 @@ public sealed class PowerBasic35Emitter {
     this._currentOnError = savedOnError;
     this._nameRemap = savedRemap;
     this._scopeVars = savedScope;
+    this._currentProc = savedProc;
     --this._indent;
     this.Line($"END {kind}");
   }
@@ -485,6 +546,15 @@ public sealed class PowerBasic35Emitter {
   private void HoistNode(Expression node, List<Expression> hoisted) {
     hoisted.Add(node);
     {
+      if (node is LambdaExpr lambda) {
+        // escaping closure creation: snapshot each captured value into the lambda's cells
+        var lifted = this._model.LambdaProcs[lambda];
+        var cells = this._snapshotCells[lifted];
+        for (var i = 0; i < cells.Count; i++)
+          this.Line($"{cells[i]} = {this.Expr(new NameExpr(lambda.Position, lifted.Captures[i].Name, TypeSuffix.None))}");
+        this._exprSubst[node] = $"CODEPTR32({this.GetThunk(lifted)})";
+        return;
+      }
       if (node is BinaryExpr shift && IsShiftOrRotate(shift.Op)) {
         // operands are evaluated before the shift, so their own hoistables go first (nested shifts)
         List<Expression>? inner = null;
@@ -543,6 +613,19 @@ public sealed class PowerBasic35Emitter {
       return false;
     this.WriteShiftStatement(target, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
     return true;
+  }
+
+  /// <summary>The capture cell a name stands for: a captured variable inside its lambda, or the captured local itself in the enclosing procedure.</summary>
+  private string? CaptureCellOf(NameExpr x) {
+    if (this._stackCells.Count == 0 && this._snapshotCells.Count == 0)
+      return null;
+    var symbol = this.ScopeSymbol(x.Name + Suffix(x.Suffix)) ?? this.ScopeSymbol(x.Name);
+    if (symbol is null)
+      return null;
+    if (symbol.Storage == VariableStorage.Captured && this._currentProc is { } lambda && symbol.Offset < lambda.Captures.Count)
+      return this._snapshotCells.TryGetValue(lambda, out var snapshot) ? snapshot[symbol.Offset]
+        : this._stackCells.GetValueOrDefault(lambda.Captures[symbol.Offset]);
+    return this._stackCells.TryGetValue(symbol, out var cell) && this._currentProc is not null ? cell : null;
   }
 
   private static bool IsShiftOrRotate(BinaryOp op)
@@ -612,6 +695,7 @@ public sealed class PowerBasic35Emitter {
     var r = this._model.Desugared.TryGetValue(e, out var d) ? d
       : this._model.RewrittenIndex.TryGetValue(e, out var w) ? w : e;
     if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
+        || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
         || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
       (acc ??= []).Add(r);
       return;   // a leaf to hoist; its branches/args are emitted at hoist time
@@ -789,6 +873,19 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteDim(DimStmt s) {
+    // a local captured by a stack closure lives in its module-level cell: its DIM becomes the reset
+    // a fresh local would have had
+    if (this._stackCells.Count > 0 && this._currentProc is not null) {
+      var moved = s.Variables.Where(v => (this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name)) is { } sym && this._stackCells.ContainsKey(sym)).ToList();
+      foreach (var v in moved) {
+        var sym = this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name)!;
+        this.Line($"{this._stackCells[sym]} = {(sym.Type is StringType or FixedStringType or FlexType ? "\"\"" : "0")}");
+      }
+      if (moved.Count == s.Variables.Count)
+        return;
+      if (moved.Count > 0)
+        s = s with { Variables = [.. s.Variables.Except(moved)] };
+    }
     var keyword = s.Storage switch {
       StorageClass.Local => "LOCAL", StorageClass.Static => "STATIC", StorageClass.Public => "PUBLIC",
       StorageClass.Common => s.CommonBlock is { } b ? $"COMMON /{b}/" : "COMMON", StorageClass.Shared => "SHARED", _ => "DIM",
@@ -1147,6 +1244,7 @@ public sealed class PowerBasic35Emitter {
       FloatLiteralExpr x => this.FormatFloatLiteral(x),
       StringLiteralExpr x => "\"" + x.Value.Replace("\"", "\"\"") + "\"",
       NamedConstantExpr x => "%" + x.Name,
+      NameExpr x when this.CaptureCellOf(x) is { } cell => cell,
       NameExpr x => (this._nameRemap is { } m && m.TryGetValue(x.Name, out var rn) ? rn : Id(x.Name)) + Suffix(x.Suffix),   // remap a renamed overload's result; Id() maps synthesized locals
       // O25 pure-function folding: a foldable constant-argument call becomes its computed literal
       CallOrIndexExpr x when this._folds is { } folds && folds.TryGetValue(x, out var folded) => FormatConstant(folded),
@@ -1399,6 +1497,8 @@ public sealed class PowerBasic35Emitter {
     if (t.UserTypeName is { } udt) {
       if (this._model.TypeAliases.TryGetValue(udt, out var aliased))
         return this.TypeNameText(aliased);   // pb36 type alias: substitute the underlying type (chains resolve recursively)
+      if (!this._model.Udts.ContainsKey(udt) && this._model.Procedures.ContainsKey(udt))
+        return "DWORD";   // a named delegate type (a DECLAREd prototype's name) is a code pointer in pb35
       return this._model.EnumTypes.ContainsKey(udt) ? "INTEGER" : udt;   // ENUM names alias an integer in pb35
     }
     if (t.Builtin == BuiltinType.FixedString && t.FixedLength is { } len)
