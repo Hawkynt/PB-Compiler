@@ -301,6 +301,7 @@ public sealed partial class DosRuntime {
     ("packed16_ymm", asm => this.EmitPacked16AtWidth(asm, "_ymm", 32)),
     ("packed16_w16", this.EmitPacked16Width16),
     ("packed16_w32", this.EmitPacked16Width32),
+    ("packed16_madd", this.EmitPackedMultiplyAdd),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
     ("strreuse", this.EmitStringReuseProcedures),
@@ -348,13 +349,28 @@ public sealed partial class DosRuntime {
     ("chain", this.EmitChainProcedures),
   ];
 
-  public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null) {
+  public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,
+      bool isolateShutdown = false)
+    => this.EmitProcedureSections(asm, this.ProcedureSections().Where(section => filter == null || filter(section.Name)),
+      onSection, isolateShutdown);
+
+  /// <summary>Emits pre-bound runtime sections in the layout chosen after trimming.</summary>
+  internal void EmitOrderedProcedures(Assembler asm, IReadOnlyList<string> order, bool isolateShutdown = false) {
+    var sections = this.ProcedureSections().ToDictionary(section => section.Name, StringComparer.OrdinalIgnoreCase);
+    this.EmitProcedureSections(asm, order.Select(name => sections[name]), null, isolateShutdown);
+  }
+
+  private void EmitProcedureSections(Assembler asm, IEnumerable<(string Name, Action<Assembler> Emit)> sections,
+      Action<string, int, int>? onSection, bool isolateShutdown) {
     this._numBuffer = asm.Lbl("rt_numbuf");
     this._scratch = asm.Lbl("rt_scratch");
     this._asmStrTab = asm.Lbl("rt_strtab");
-    foreach (var (name, emit) in this.ProcedureSections()) {
-      if (filter != null && !filter(name))
-        continue;
+    if (isolateShutdown) {
+      // The exit label can be referenced by earlier sections, before its body is emitted.
+      this.Exit = asm.Lbl("rt_exit");
+      sections = [.. sections.Where(section => section.Name != "exit"), .. sections.Where(section => section.Name == "exit")];
+    }
+    foreach (var (name, emit) in sections) {
       var start = asm.Position;
       emit(asm);
       onSection?.Invoke(name, start, asm.Position);

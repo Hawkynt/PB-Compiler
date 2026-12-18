@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Ir.Analysis;
+
 namespace PowerBasic.Compiler.Ir.Passes;
 
 /// <summary>
@@ -10,8 +11,9 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// O0007 fully unrolls the narrow counted-loop shape emitted for <c>FOR i = a TO b [STEP c]</c>
 /// when its trip count is a small compile-time constant. O0063 handles the complementary unit-stride
 /// case whose trip count is only known at run time: it keeps the original loop as a prologue bounded
-/// by <c>trips MOD 4</c> and follows it with a loop whose body is four copies, so the loop condition
-/// is tested once per four iterations.
+/// by <c>trips MOD factor</c> and follows it with a loop whose body has that many copies, so the loop
+/// condition is tested once per group. A trip-count profile chooses the factor (O0272); otherwise
+/// O0129 chooses it from the target cost model.
 /// </para>
 /// <para>
 /// Both transforms are deliberately narrow. They accept a header holding only phis, one compare and
@@ -46,33 +48,60 @@ public static class LoopUnroll {
   /// <summary>O0130's unroll factor for packed candidates versioned after the late SIMD pass.</summary>
   private const int _DEFERRED_RUNTIME_FACTOR = 4;
 
+  /// <summary>O0063's historical factor for callers without a target cost model.</summary>
+  private const int _RUNTIME_FACTOR = 4;
+
   /// <summary>Unrolls what it can in <paramref name="fn"/>; returns how many loops it took.</summary>
   /// <param name="runtimeUnrolling">
-  /// Whether O0063 may run. It always grows the code - a prologue loop plus four copies of the body -
+  /// Whether O0063 may run. It always grows the code - a prologue loop plus the factor's copies of the body -
   /// and buys only cycles, so the pipeline allows it under <c>$OPTIMIZE SPEED</c> alone, like every
   /// other size-growing rewrite; before, the default objective unrolled every runtime-count loop.
   /// </param>
   /// <param name="packedVectorBytes">Native packed width; eligible runtime loops are reserved for O0146 and O0152.</param>
   /// <param name="fpReductionFlags">Relaxed floating-point permissions, supplied only on targets
   /// where breaking the recurrence is profitable. None keeps the original serial recurrence.</param>
+  /// <param name="targetCost">O0129's factor model; null keeps the historical factor of four.</param>
+  /// <param name="interleaveLoads">O0127: pair adjacent copies' loads when the target hides load latency.</param>
   public static int Run(IrFunction fn, bool runtimeUnrolling = true, int packedVectorBytes = 0,
       TargetCost? moduloCost = null, bool deferPackedRuntime = false,
-      IrFastMathFlags fpReductionFlags = IrFastMathFlags.None) {
+      IrFastMathFlags fpReductionFlags = IrFastMathFlags.None, TargetCost? targetCost = null,
+      bool interleaveLoads = false) {
+    ArgumentNullException.ThrowIfNull(fn);
+    return IrFunctionPassPipeline.RunStandalone(fn, "unroll",
+      (function, analyses) => Run(function, analyses, runtimeUnrolling, targetCost, interleaveLoads,
+        packedVectorBytes, moduloCost, deferPackedRuntime, fpReductionFlags));
+  }
+
+  /// <summary>Runs unrolling with the pipeline-owned analysis cache.</summary>
+  internal static IrPassResult Run(
+      IrFunction fn, IrAnalysisManager analyses, bool runtimeUnrolling, TargetCost? targetCost,
+      bool interleaveLoads = false, int packedVectorBytes = 0, TargetCost? moduloCost = null,
+      bool deferPackedRuntime = false, IrFastMathFlags fpReductionFlags = IrFastMathFlags.None) {
+    ArgumentNullException.ThrowIfNull(fn);
+    ArgumentNullException.ThrowIfNull(analyses);
+    if (!ReferenceEquals(fn, analyses.Function))
+      throw new ArgumentException("Analysis manager belongs to a different function.", nameof(analyses));
     if (fn.HasErrorHandler || fn.HasInlineAsm)
-      return 0;                                  // a fault can enter this function anywhere - see IrFunction
+      return IrPassResult.Unchanged;            // a fault can enter this function anywhere - see IrFunction
 
     // O0272 consumes runtime trip distributions before the compile-time-only full unroller. The two
     // transforms share this early loop slot because both want the pristine SSA loop shape and both
     // expose straight-line copies for the simplification passes that follow.
     var unrolled = ProfileGuidedLoopOptimization.Run(fn);
+    if (unrolled > 0)
+      analyses.Clear();
     foreach (var header in fn.Blocks.ToList()) {
-      if (header.IsSourceEmptyLoopHeader)
+      if (!ReferenceEquals(header.Parent, fn) || header.IsSourceEmptyLoopHeader)
         continue;
-      if (Match(fn, header) is { } loop && TryUnroll(fn, loop)) {
+      // Keep O0007's established full-unroll policy: downstream constant folding and instruction
+      // selection rely on these small loops being copied in full, not split into remainder/main.
+      if (Match(fn, header) is { } loop && TryUnroll(fn, loop, interleaveLoads)) {
         ++unrolled;
+        analyses.Clear();
         continue;
       }
-      if (!runtimeUnrolling || IrProfileMetadata.IsLoopTripProfileConsumed(header)
+      if (!runtimeUnrolling || targetCost is { Objective: not CostObjective.Speed }
+          || IrProfileMetadata.IsLoopTripProfileConsumed(header)
           || MatchRuntime(fn, header, fpReductionFlags) is not { } runtime
           || deferPackedRuntime && MayBePacked(runtime)
           || PackedLoopVectorization.ShouldDeferRuntimeUnroll(runtime.Counter, runtime.Init, runtime.Limit,
@@ -82,16 +111,28 @@ public static class LoopUnroll {
       // O0130 always keeps a scalar version beside the prologue and the grouped copies, so every
       // factor is budgeted for the body plus its scalar clone.
       var size = runtime.Body.Sum(block => block.Instructions.Count);
-      var factor = ProfileGuidedLoopOptimization.ChooseRuntimeUnrollFactor(header, _MAX_INSTRUCTIONS / size - 2);
-      if (factor == 0)
-        factor = ProfileGuidedLoopOptimization.ChooseRuntimeVersionFactor(header,
-          (_MAX_INSTRUCTIONS - header.Instructions.Count - 3) / size - 2);
-      if (factor > 0 && TryRuntimeUnroll(fn, runtime, factor, fpReductionFlags, moduloCost: moduloCost)) {
+      var budget = _MAX_INSTRUCTIONS / size - 2;
+      int factor;
+      if (ProfileGuidedLoopOptimization.HasTripProfile(header)) {
+        factor = ProfileGuidedLoopOptimization.ChooseRuntimeUnrollFactor(header, budget);
+        if (factor == 0)
+          factor = ProfileGuidedLoopOptimization.ChooseRuntimeVersionFactor(header,
+            (_MAX_INSTRUCTIONS - header.Instructions.Count - 3) / size - 2);
+      } else if (IsConstantFpReduction(runtime)) {
+        factor = budget >= _RUNTIME_FACTOR ? _RUNTIME_FACTOR : 0;   // O0344's proved constant reduction
+      } else {
+        factor = SelectFactor(runtime, targetCost, analyses);
+        while (factor > 1 && factor > budget)
+          factor /= 2;
+      }
+      if (factor > 1 && TryRuntimeUnroll(fn, runtime, factor, fpReductionFlags, moduloCost: moduloCost,
+            interleaveLoads: interleaveLoads)) {
         IrProfileMetadata.RemoveLoopTripCounts(header);
         ++unrolled;
+        analyses.Clear();
       }
     }
-    return unrolled;
+    return unrolled == 0 ? IrPassResult.Unchanged : IrPassResult.Changed(unrolled);
   }
 
   private const int _PREFIX_TRIPS = 4;
@@ -110,6 +151,7 @@ public static class LoopUnroll {
     var count = 0;
     foreach (var header in fn.Blocks.ToList()) {
       if (header.IsSourceEmptyLoopHeader || MatchRuntime(fn, header, IrFastMathFlags.None) is not { } loop
+          || IsCompileTimeConstant(loop.Init) && IsCompileTimeConstant(loop.Limit)
           || loop.Phis.Count is < 2 or > _PREFIX_MAX_PHIS
           || loop.Body.Sum(b => b.Instructions.Count) > _PREFIX_MAX_BODY)
         continue;
@@ -271,6 +313,7 @@ public static class LoopUnroll {
       // must not receive a second packed version.
       if (!header.IsSourceEmptyLoopHeader && !IrProfileMetadata.IsLoopTripProfileConsumed(header)
           && MatchRuntime(fn, header, IrFastMathFlags.None) is { } loop && MayBePacked(loop)
+          && !IsCompileTimeConstant(loop.Limit)
           && (_DEFERRED_RUNTIME_FACTOR + 2) * loop.Body.Sum(block => block.Instructions.Count) <= _MAX_INSTRUCTIONS
           && TryRuntimeUnroll(fn, loop, _DEFERRED_RUNTIME_FACTOR, IrFastMathFlags.None, PackedLoopVectorization.PlanRuntime(loop.Counter,
             loop.Init, loop.Body, vectorBytes)))
@@ -294,7 +337,12 @@ public static class LoopUnroll {
   private sealed record RuntimeLoop(
     IrBasicBlock Header, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Latch,
     IrBasicBlock Preheader, IrBasicBlock Exit, IReadOnlyList<IrPhi> Phis,
-    IrPhi Counter, IrCmp Test, IrValue Init, IrValue Limit, bool Ascending);
+    IrPhi Counter, IrCmp Test, IrValue Init, IrValue Limit, bool Ascending) {
+    /// <summary>O0344 proved a long constant floating-point reduction that it may reassociate.</summary>
+    public bool IsConstantFpReduction { get; init; }
+  }
+
+  private static bool IsConstantFpReduction(RuntimeLoop loop) => loop.IsConstantFpReduction;
 
   private static Loop? Match(IrFunction fn, IrBasicBlock header) {
     if (header.Terminator is not IrCondBr branch || branch.Condition is not IrCmp test)
@@ -450,11 +498,9 @@ public static class LoopUnroll {
     if (!ascending && !descending)
       return null;
 
-    // O0007 normally owns constant-trip loops. O0344 may use the bounded four-copy form for a long
-    // constant loop, but only after proving both the reduction and the complete trip count below.
+    // O0007 normally owns constant-trip loops. O0129 prices the remaining ones (SelectFactor), and
+    // O0344 may reassociate a long constant reduction only after proving its complete trip count below.
     var constantBound = IsCompileTimeConstant(init) && IsCompileTimeConstant(limit);
-    if (constantBound && fpReductionFlags == IrFastMathFlags.None)
-      return null;
 
     foreach (var phi in phis)
       if (phi.IncomingFrom(preheader) is null || phi.IncomingFrom(latch) is null)
@@ -472,14 +518,84 @@ public static class LoopUnroll {
       return null;
 
     var match = new RuntimeLoop(header, bodyBlocks, latch, preheader, exit, phis, counter, test, init, limit, ascending);
-    if (constantBound) {
+    if (constantBound && fpReductionFlags != IrFastMathFlags.None) {
       var inside = new HashSet<IrBasicBlock>(bodyBlocks, ReferenceEqualityComparer.Instance) { header };
-      if (FindFpReduction(fn, match, inside, fpReductionFlags) is null
-          || CountedLoop.Match(fn, header) is not { Trips: > _MAX_TRIPS } counted
-          || !counted.RunsItsFullCount(fn))
-        return null;
+      if (FindFpReduction(fn, match, inside, fpReductionFlags) is not null) {
+        if (CountedLoop.Match(fn, header) is not { Trips: > _MAX_TRIPS } counted || !counted.RunsItsFullCount(fn))
+          return null;
+        return match with { IsConstantFpReduction = true };
+      }
     }
     return match;
+  }
+
+  // MatchRuntime proves legality only. O0129 prices that shape before any CFG mutation.
+  private static int SelectFactor(RuntimeLoop loop, TargetCost? cost, IrAnalysisManager analyses) {
+    var size = loop.Body.Sum(b => b.Instructions.Count);
+    if (size >= _MAX_INSTRUCTIONS)
+      return 1;
+    var constantBounds = IsCompileTimeConstant(loop.Init) && IsCompileTimeConstant(loop.Limit);
+    if (cost is null)
+      return !constantBounds && (_RUNTIME_FACTOR + 1L) * size <= _MAX_INSTRUCTIONS
+        ? _RUNTIME_FACTOR : 1;
+
+    int factor;
+    if (constantBounds) {
+      // O0026 and O0030 consume the original counter-indexed address form after Standard.
+      // Newly eligible constant-trip array loops must reach those transforms before any scalar
+      // duplication; the historical runtime-unroll path is unaffected by this reservation.
+      if (loop.Body.SelectMany(block => block.Instructions).Any(instruction => instruction is IrGep or IrFarPtr))
+        return 1;
+      var natural = analyses.Get(IrAnalyses.Loops).LoopFor(loop.Header);
+      if (natural is null || analyses.Get(IrAnalyses.ScalarEvolution).ExactTripCount(natural) is not { } trips
+          || trips <= 0)
+        return 1; // casts may fold on a later sweep; do not treat an unproved constant as unknown
+      factor = PriceLoop(loop, cost, trips);
+    } else
+      factor = PriceLoop(loop, cost, 0);
+
+    // Keep the original prologue plus all main copies within the independent IR growth limit.
+    while (factor > 1 && (factor + 1L) * size > _MAX_INSTRUCTIONS)
+      factor /= 2;
+    return factor;
+  }
+
+  private static int PriceLoop(RuntimeLoop loop, TargetCost cost, long trips) {
+    var instructions = loop.Body.SelectMany(block => block.Instructions).ToArray();
+    var bodyBytes = 4 * instructions.Count(instruction => !instruction.IsTerminator);
+    var latency = 1;
+    foreach (var instruction in instructions)
+      latency = Math.Max(latency, instruction switch {
+        IrBinary { Op: IrBinaryOp.Mul } => cost.Mul16Cycles,
+        IrBinary { Op: IrBinaryOp.SDiv or IrBinaryOp.UDiv or IrBinaryOp.SRem or IrBinaryOp.URem }
+          => cost.Div16Cycles,
+        IrBinary { Op: IrBinaryOp.FMul } => cost.X87MultiplyCycles,
+        IrBinary { Op: IrBinaryOp.FDiv } => cost.X87DivideCycles,
+        IrCall => int.MaxValue, // opaque call: no bounded latency or register-clobber estimate
+        _ => 1,
+      });
+    return cost.PartialUnrollFactor(trips, bodyBytes, PeakLiveValues(loop, instructions), latency);
+  }
+
+  private static int PeakLiveValues(RuntimeLoop loop, IReadOnlyList<IrInstruction> instructions) {
+    // All latch values and the loop invariant bound must survive to the next test. Walking the
+    // straight-line body backwards gives a target-neutral estimate of simultaneous SSA values.
+    var live = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    foreach (var phi in loop.Phis)
+      if (phi.IncomingFrom(loop.Latch) is IrInstruction or IrArgument)
+        live.Add(phi.IncomingFrom(loop.Latch)!);
+    if (loop.Limit is IrInstruction or IrArgument)
+      live.Add(loop.Limit);
+    var peak = live.Count;
+    for (var index = instructions.Count - 1; index >= 0; --index) {
+      var instruction = instructions[index];
+      live.Remove(instruction);
+      foreach (var operand in instruction.Operands)
+        if (operand is IrInstruction or IrArgument)
+          live.Add(operand);
+      peak = Math.Max(peak, live.Count);
+    }
+    return Math.Max(peak, loop.Phis.Count);
   }
 
   /// <summary>Whether the value is a literal, including one the lowering wrapped in width casts.</summary>
@@ -515,7 +631,7 @@ public static class LoopUnroll {
     block.Append(new IrBr(target));
   }
 
-  private static bool TryUnroll(IrFunction fn, Loop loop) {
+  private static bool TryUnroll(IrFunction fn, Loop loop, bool interleaveLoads) {
     var phis = loop.Header.Instructions.OfType<IrPhi>().ToList();
 
     // each phi's value at the start of the iteration about to be cloned
@@ -533,6 +649,8 @@ public static class LoopUnroll {
     var counterValue = loop.CounterInit.Value;
 
     IrBasicBlock? first = null, previousLatch = null;
+    var interleave = interleaveLoads && LoopInterleaving.CanInterleave(loop.Body);
+    IReadOnlyList<IrBasicBlock>? previousCopy = null;
     for (var trip = 0; trip < loop.Trips; ++trip) {
       current[loop.Counter] = new IrConstantInt(loop.Counter.Type, counterValue);
 
@@ -540,6 +658,14 @@ public static class LoopUnroll {
       foreach (var phi in phis)
         seed[phi] = current[phi];
       var clones = IrCloner.Clone(fn, loop.Body, seed, $"unroll{trip}.");
+      if (interleave) {
+        var copy = loop.Body.Select(b => clones[b]).ToArray();
+        if (previousCopy is not null) {
+          LoopInterleaving.TryInterleave(previousCopy, copy);
+          previousCopy = null;
+        } else
+          previousCopy = copy;
+      }
 
       // the copies run one after another: the previous iteration's latch falls into this one's entry
       first ??= clones[loop.Body[0]];
@@ -579,13 +705,13 @@ public static class LoopUnroll {
   }
 
   /// <summary>
-  /// O0063/O0272: unroll a variable-trip loop by a bounded power-of-two factor.
+  /// O0063/O0129/O0272: unroll a unit-stride loop by the selected bounded power-of-two factor.
   ///
   /// <para>
   /// The shape is the conventional one for a count that is only known at run time. A zero-trip guard
   /// runs the original entry test; the ORIGINAL loop is then kept as a prologue bounded by
-  /// <c>trips MOD 4</c>, and a second loop follows whose body is four copies of the original, so its
-  /// test runs once per four iterations. Nothing here is shared between the two, which is the point:
+  /// <c>trips MOD factor</c>, and a second loop follows whose body has that many copies, so its
+  /// test runs once per group. Nothing here is shared between the two, which is the point:
   /// both loops keep one header and one entry, and that is the only shape the dominator-based loop
   /// machinery downstream - LICM, GVN, the counted-loop recognisers - is able to reason about.
   /// Duff's own computed entry would instead give one cycle four entry points; the IR stays valid,
@@ -595,7 +721,7 @@ public static class LoopUnroll {
   /// </summary>
   private static bool TryRuntimeUnroll(IrFunction fn, RuntimeLoop loop, int factor,
       IrFastMathFlags fpReductionFlags, PackedLoopVectorization.RuntimeVersion? packed = null,
-      TargetCost? moduloCost = null) {
+      TargetCost? moduloCost = null, bool interleaveLoads = false) {
     if (loop.Header.Terminator is not IrCondBr headerBranch)
       return false;
 
@@ -721,6 +847,11 @@ public static class LoopUnroll {
       current[phi] = mainPhis[phi];
 
     var copies = new List<IReadOnlyList<IrBasicBlock>>();
+    // O0127 pairs adjacent copies' loads. It only reorders within the new copies, so it and the
+    // O0267 expansion below are exclusive: an interleaved kernel keeps its paired order.
+    var interleave = interleaveLoads && reduction is null && LoopInterleaving.CanInterleave(loop.Body);
+    var interleaved = false;
+    IReadOnlyList<IrBasicBlock>? previousCopy = null;
     IrBasicBlock? firstCopy = null, previousLatch = null;
     for (var copy = 0; copy < factor; ++copy) {
       var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
@@ -733,6 +864,13 @@ public static class LoopUnroll {
         seed[reduction!] = alternate!;
       var clones = IrCloner.Clone(fn, loop.Body, seed, $"{stem}.c{copy}.", out var values);
       copies.Add(loop.Body.Select(block => clones[block]).ToArray());
+      if (interleave) {
+        if (previousCopy is not null) {
+          interleaved |= LoopInterleaving.TryInterleave(previousCopy, copies[^1]);
+          previousCopy = null;
+        } else
+          previousCopy = copies[^1];
+      }
       firstCopy ??= clones[loop.Body[0]];
       if (previousLatch is not null)
         Retarget(previousLatch, clones[loop.Body[0]]);
@@ -785,7 +923,7 @@ public static class LoopUnroll {
     foreach (var phi in loop.Exit.Phis.ToList())
       phi.RenameIncomingBlock(loop.Header, merge);
 
-    if (!fn.HasInlineAsm)
+    if (!fn.HasInlineAsm && !interleaved)
       ModuloUnroll.TryApply(loop.Body, loop.Latch, loop.Phis, copies, moduloCost);
     return true;
   }

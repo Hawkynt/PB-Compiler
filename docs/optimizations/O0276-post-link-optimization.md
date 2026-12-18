@@ -32,8 +32,9 @@ The linker now performs the following when a `PostLinkProfile` is supplied:
 4. Build a hot-edge chain order per fragment-aware function, keeping block #0 as
    the entry and accepting a candidate only when sampled weighted fall-through
    strictly improves.
-5. Rewrite only those functions. Opaque runtime/direct-emitter/foreign regions
-   remain byte-for-byte ordered.
+5. Rewrite those functions, then apply [O0363](O0363-interprocedural-block-placement.md)
+   to group sampled hot blocks across adjacent procedures within each unit.
+   Opaque runtime/direct-emitter/foreign regions remain byte-for-byte ordered.
 6. Regenerate layout-dependent terminal `JMP`/`Jcc` control from semantic PBU2
    metadata, including condition inversion for a newly selected fall-through.
 7. Run O0382 short/near relaxation to a monotone fixpoint.
@@ -41,7 +42,8 @@ The linker now performs the following when a `PostLinkProfile` is supplied:
    internal PC-relative transfers through the new offsets.
 9. Assign final unit/data bases and apply the ordinary linker fixups.
 10. Publish the final `LinkedFragment` address map on `LinkedImage` so samples
-    from this linked image can be attributed back to stable block IDs.
+    from this linked image can be attributed back to stable block IDs. The listing
+    reports each physical block range rather than assuming contiguous procedures.
 
 That is real final-binary rewriting: the bytes consumed by the MZ writer change,
 not the SSA block list.

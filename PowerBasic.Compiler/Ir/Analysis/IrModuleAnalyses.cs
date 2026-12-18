@@ -25,6 +25,13 @@ public static class IrModuleAnalyses {
   /// <summary>O0260 — per-parameter and procedure-local reference capture facts.</summary>
   public static readonly IrModuleAnalysisKey<IrEscapeAnalysis> Escape = new(
     "escape", static (module, _) => IrEscapeAnalysis.Compute(module));
+  internal static readonly IrModuleAnalysisKey<IReadOnlyDictionary<IrArgument, ValueRange>> ArgumentRanges = new(
+    "argument-ranges",
+    static (module, analyses) => IrInterproceduralRangeAnalysis.Build(module, analyses.Get(CallGraph)));
+
+  public static readonly IrModuleAnalysisKey<IrRecursiveArgumentEvolution> RecursiveArgumentEvolution = new(
+    "recursive-argument-evolution",
+    static (module, analyses) => IrRecursiveArgumentEvolution.Build(module, analyses.Get(CallGraph)));
 
   public static readonly IrModuleAnalysisKey<IrWholeProgramReachability> Reachability = new(
     "whole-program-reachability",

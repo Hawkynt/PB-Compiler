@@ -148,7 +148,14 @@ the lowering's subset is reported and skipped, never quietly passed.
 ```bash
 pbc --platform x64 PROG.BAS           # -> PROG, a static Linux executable
 pbc --platform x86-32 --emit-obj P.BAS  # -> P.o, exporting pb_main and pb_start
+pbc --platform freebsd-x64 PROG.BAS  # -> FreeBSD ELF
+pbc --platform netbsd-x86-32 PROG.BAS # -> NetBSD ELF
 ```
+
+The unqualified x86 platforms remain Linux targets. The FreeBSD and NetBSD variants use native
+BSD system calls for console read/write and exit, their respective ELF branding, and separate RX/RW
+segments. Other OS-specific services are declined by name until ported. See the
+[native OS specification](NATIVE-X86-OS.md) for supported operations and ABI details.
 
 Nothing but `pbc` is involved: no C compiler, assembler or linker. The IR goes through the hosted
 middle end (`RunHostedModule`, the one `--emit-c` uses), `Runtime/Portable/PortableRuntime` defines
@@ -200,7 +207,7 @@ runtime-aware passes rewrite (see `docs/PIPELINE.md`) - and `Backend/X86Native` 
 
 | Option | x86-16 (DOS, default) | x86-32 / x64 | 6502 |
 |---|---|---|---|
-| *(none)* | MZ `.EXE` | static ELF executable | C64 `.PRG` |
+| *(none)* | MZ `.EXE` | static ELF executable | C64/VIC-20 `.PRG`, Apple II `.BIN`, Atari `.XEX` |
 | `--emit-com` / `$COMPILE COM` | `.COM` | refused: a COM image is DOS's own container (a PSP, an entry at `0100h`) | refused, likewise |
 | `$COMPILE UNIT` | `.PBU` of 8086 code | `.PBU` of IR | `.PBU` of IR |
 | `pbc lib build` | `.PBL` / OMF `.LIB` | `.PBL` of IR units | `.PBL` of IR units |
@@ -243,9 +250,79 @@ nearest meaning it can keep:
 | Paths | `\` separators | `\` taken as `/` | no directories: one that is named is not there (76) |
 | A line written to a file | `CR LF` | `LF` | `LF` |
 
+#### Native DOS idioms (issue #603)
+
+Must: a lifted segment register is a virtual 16-bit paragraph number, not a host CPU register.
+Explicit segment overrides on numeric 16-bit effective addresses use the same address space as
+`DEF SEG`, `PEEK`, `POKE` and `DIM AT`. The offset is computed modulo 65536 before the segment
+is added; the hosted and C64 address wrapping rules above still apply. Register values survive
+between lifted blocks, independently of BASIC's default segment. A BASIC variable named directly
+in assembly retains its existing bound storage address. MOV/PUSH/POP operate on segment words;
+writing CS and addressing through the compiled code's frame pointer are not supported.
+
+Given a byte written with POKE, when assembly loads the same segment and offset, then it reads
+that byte. Given assembly writes through that segment override, when BASIC reads the corresponding
+address (including an equivalent segment:offset pair), then it observes the write.
+
+Must: FILES accepts a filespec, or `*.*` when omitted or empty. It uses the same case-insensitive
+wildcard matching and directory enumeration as DIR$, including subdirectories where available.
+On native flat targets it prints each matching native filename on a separate line; it does not
+invent DOS drives, 8.3 aliases, or free-space geometry. No match raises BASIC error 53.
+Given a file created by the program, when FILES names it, then the listing contains that name;
+given a nonexistent mask, when FILES runs, then the error handler receives 53.
+
+Must: SHELL on the Linux targets runs the command through `/bin/sh -c`, waits for the child,
+and continues in the original program. EXECUTE uses the same operation, then terminates the
+program as on DOS. The child inherits the original environment; its exit status is not a BASIC
+error. Failure to fork or wait for the child is a BASIC error; failure to execute the shell
+exits the child with status 127. On the C64, which has no returning process shell, SHELL raises
+error 5 instead of silently ignoring the command. Given a command printing one line, when SHELL
+runs it, then that line precedes the caller's next print.
+
+Must: CHAIN on Linux transfers execution to the named native executable (exact pathname,
+no DOS extension substitution), with no return on success. COMMON uses the existing
+`PBCHAIN.$$$` protocol: consecutive scalar bytes, strings prefixed by their unsigned 16-bit
+length, no alignment padding. The receiving program reads and removes the handoff; RUN does
+not write it. Failed execution raises a BASIC file error and removes an outgoing handoff.
+On the C64, CHAIN/RUN name a compiler-generated PRG on device 8, using the exact filename
+(up to sixteen characters; no wildcards). The loader validates the load address and BASIC SYS
+stub and checks the length before replacing the current image. A missing file raises error 53,
+a malformed header raises 5, and an oversized image raises 7 while the caller remains intact.
+The final transfer runs from the cassette buffer ($033C–$03FB), outside the image being replaced;
+it closes the disk channel and starts the new program at $080D with the original BASIC stack
+and page-zero context. A disk fault after replacement has started returns to BASIC, not to
+partially overwritten machine code. A COMMON handoff may remain after such a destructive I/O
+failure. COMMON uses the same handoff protocol on the 1541; a missing handoff on startup leaves
+the COMMON cells alone. No cassette I/O is supported during transfer. Given a program that
+chains to itself with initialized COMMON variables, when the second instance runs, then it
+sees those values and the original instance does not resume.
+
+Must: native flat targets expose the DOS string-manager word ABI to lifted assembly.
+A dynamic BASIC string operand reads or writes a virtual 16-bit handle rather than truncating
+the native pointer. GetStrLoc/GET$LOC and GetStrLen/GET$LEN pop one word and return the
+length in CX (also AX for GetStrLen). GetStrLoc returns DX:AX, with AX zero, naming the
+live character buffer; a write through this address changes the BASIC string. GetStrAlloc/
+GET$ALLOC pops the requested length, returns a handle in AX and leaves CX unchanged;
+RlsStrAlloc/RLS$ALLOC pops and releases the handle. Handle zero represents the empty string.
+Up to 255 live exported handles are supported; slots are reused when strings are freed.
+Segments F001h–F0FFh are reserved for these handles in lifted assembly in ABI programs; offsets
+are byte indices, not host addresses. Invalid handles and out-of-bounds character accesses
+raise error 5. Raw writes of a handle to a BASIC string variable transfer the handle, as
+on DOS; the caller must manage ownership. Other segment values still address conventional
+memory. Given a dynamic string, when assembly calls GetStrLoc and accesses the returned
+far pointer, then its characters and length match BASIC, and writes are visible to BASIC.
+
+Won't: expose actual host segment registers or pretend that the C64 has a DOS process environment.
+
+References: Intel 8086 Family User's Manual (1979), effective address and physical address
+generation; Linux system(3), fork(2), execve(2), wait(2); Commodore 64 Programmer's Reference
+Guide, KERNAL entry points and memory map (https://www.devili.iki.fi/Computers/Commodore/C64/Programmers_Reference/Chapter_5/page_272.html);
+the repository's DOS runtime and DIFF20; PowerBASIC.GER FAQ
+(https://www.pbhq.de/pbfaq/english/pbfaq02b.html), behavioral references only.
+
 File errors are numbered as genuine PBC 3.50 numbers them (`docs/QUIRKS.md`): `errno` and the
 1541's status are mapped onto 53, 76, 75, 67, 61, 62, 55 and 52. What does not carry over is the
-DOS machine itself - segment registers in inline assembly, calls into the DOS runtime from it, a
+DOS machine itself - arbitrary register-based memory addressing outside the cases above, a
 service no table above names - and each declines with its name or, for a service, sets the carry. A C64 also has 46 KB in all, so a program the hosted
 targets run can be too large for it; the decline says by how much.
 
@@ -299,11 +376,17 @@ chip with three 8-bit registers has nothing to gain from a register allocator bu
   `name,S,A` in PETSCII capitals and reads the drive's status back off channel 15, since a 1541
   reports a missing file there rather than failing the `OPEN`; `KILL` sends `S0:name`. APPEND to a
   missing file creates it, as DOS does, and the return to BASIC closes what the program left open,
-  because a 1541 file never closed is a splat file. Sequential files cannot seek, so a RANDOM or
-  BINARY file lives in a 4 KB RAM cache while it is open (`Mos6502Runtime.FileCache.cs`): read whole
-  at `OPEN`, written back whole with `@0:` at `CLOSE` if it changed - one such file at a time, and
-  the cache reserved only in a program that opens one. `Cpu6502` models the KERNAL calls and the
-  drive, and the VICE test runs the file programs against a host directory as drive 8.
+  because a 1541 file never closed is a splat file. RANDOM and BINARY preserve the raw sequential
+  file format: the first 4 KB stay in RAM and overflow uses a private 1541 REL scratch file
+  (`Mos6502Runtime.FileCache.cs`, `Mos6502Runtime.FileSpill.cs`). A 128-byte window maps logical
+  offsets onto 254-byte records with the binary `P` position command. Files can span the 4 KB
+  boundary up to the existing signed 16-bit position limit (32767 bytes), with one seekable file
+  open at a time. On close the exact logical bytes are written back if modified, and the private
+  REL file is scratched. Large files require a free secondary channel and temporary disk space;
+  `PBC-REL-SCRATCH` is reserved while overflowing and an existing file of that name is not
+  reused. See [the seekable-file specification](6502-relative-file-cache.md).
+  `Cpu6502` models KERNAL calls including REL positioning; the existing VICE tests exercise
+  sequential and small seekable files against a host directory as drive 8.
 - **`PEEK` and `POKE` reach the machine's own memory** at the real-mode address `DEF SEG * 16 +
   offset`, wrapped to 64 KB - the default segment is 0, so `POKE 53280, 0` sets the border colour as
   it does in C64 BASIC, and `DIM scr?(999) AT &H40` lays an array over the screen at `$0400`.
@@ -332,6 +415,26 @@ chip with three 8-bit registers has nothing to gain from a register allocator bu
   the assembler drops an `LDA` of what A already holds ([O0409](optimizations/O0409-6502-accumulator-load-elimination.md));
   and a branch whose true side comes next falls through to it, while a comparison kept as a value
   steps over its `LDA #1` with a one-byte `BIT` ([O0410](optimizations/O0410-6502-branch-shaping.md)).
+  Issue [#605](https://github.com/Hawkynt/PB-Compiler/issues/605) extends these size rules:
+  - **Must:** a phi may share an equally sized incoming SSA cell when the incoming value dies
+    on that edge and its conservative live interval meets the phi's only at that edge. Preserve
+    parallel-copy semantics, including cycles; never merge interfering cells, folded addresses,
+    cast aliases or cells in a function with a resumable error handler.
+  - **Must:** a one-byte integer ALU result with a single use in the immediately following
+    instruction of the same block may remain in A for a left-operand ALU consumer or in X
+    for a variable shift count. Omit its frame store and reload; preserve carry, N/Z,
+    and the shift's zero-count case. Otherwise use the ordinary frame representation.
+  - **Should:** reduce emitted bytes and frame space without changing observable output.
+  - **Won't:** global register allocation, cross-block residency, multi-byte register values
+    or changes to the hosted back ends.
+
+  Given a dying incoming cell and its non-interfering phi, when the edge is lowered, then the
+  copy is unnecessary; given a still-live incoming value or a phi swap, the old values must
+  survive. Given an adjacent eligible byte producer and consumer, the generated instructions
+  must not spill and reload the byte; given multiple uses or a clobber, the frame is retained.
+  Instruction semantics follow the [NMOS 6502 instruction reference](https://www.masswerk.at/6502/6502_instruction_set.html):
+  TAX/TXA set N and Z without changing carry. No external implementation code is reused.
+
 - **Start-up returns to BASIC cleanly.** The program's page-zero cells (`$02`-`$8F`, BASIC's own),
   the processor port that maps the BASIC ROM and the stack pointer are saved on entry and restored
   on exit, so the final `RTS` - or `END`, or a
@@ -2101,3 +2204,47 @@ Beyond widening that subset, the two items that would most change the picture:
   operands. `InstructionSelector.WordSizedRange`, which decides when a 32-bit operand
   may be taken as a word, still computes its own weaker interval and cannot see a loop
   guard or an `IF` refinement; moving it onto the analysis is the remaining step.
+
+### Other 6502 machines (#608)
+
+**Must:** share the 6502 IR, instruction selection, arithmetic, frames and portable runtime;
+select the machine's memory layout, startup/exit and output ABI at the final compilation stage.
+The existing `6502`, `mos6502` and `c64` selections retain their C64 behavior.
+
+| Platform | Required environment | Load / entry | Program and data end (exclusive) | Container |
+|---|---|---|---|---|
+| `vic20` (`vic-20`) | VIC-20, 24 KiB expansion (blocks 1–3) | $1201 / $120D | $7000 | .PRG, BASIC line 10 SYS 4621 |
+| `apple2` (`apple-ii`) | 48 KiB Apple II, DOS 3.3, 40-column monitor | $2000 / $2000 | $7000 | .BIN, DOS 3.3 binary file contents (address and length, little-endian), BRUN |
+| `atari8` (`atari-8bit`, `atari800`) | 48 KiB or more Atari 8-bit, BASIC disabled, DOS with MEMLO below $3000 and screen above $9000 | $3000 / $3000 | $8000 | .XEX, DOS binary load, inclusive segment end and RUNAD at $02E0 |
+
+The 4 KiB recursion stack occupies the following RAM on each machine. VIC-20 uses the
+Commodore KERNAL and must not write the C64 banking port. Apple II uses monitor COUT1 ($FDF0)
+with bit 7 set, CR for newline; Atari uses CIOV ($E456), channel zero (E:), PUT CHARACTER
+($0B) with zero buffer length, and ATASCII $9B for newline. Apple II and Atari use user
+page zero $80–$FF, not the low page zero used by the firmware; they save and restore the
+used range just as Commodore targets do. All targets return with RTS and restore the
+hardware stack. The Apple II monitor and Atari screen editor determine glyph availability. Import the Apple II
+`.BIN` as the contents of a DOS 3.3 B-type file (do not prepend another header); use `BRUN`.
+On the VIC-20 use `LOAD "PROG",8` then `RUN`; on Atari use the DOS binary-load command.
+IR units and libraries remain machine-independent within the 6502 family.
+
+**Should:** retain the existing KERNAL services on VIC-20 where the ROM ABI is shared.
+**Could:** native Apple II and Atari keyboard, clock, cursor and disk APIs.
+**Won't in this change:** unexpanded VIC-20, other RAM configurations or arbitrary DOS
+memory maps. Apple II and Atari must decline unsupported machine services rather than call
+Commodore ROM entry points.
+
+Given a program that prints text and computes a number, when compiled for each machine,
+then its container carries the prescribed load and entry addresses, the code uses that
+machine's character output, and it returns without disturbing the caller's zero page or stack.
+Given a program exceeding the available memory, when compiled, then the compiler diagnoses
+the limit rather than emitting an overlapping image. Given an unsupported machine service,
+when compiled for Apple II or Atari, then a diagnostic identifies the service.
+
+References (format and ABI facts, independently implemented; no external source code copied):
+[VIC-20 memory map](https://www.retroisle.com/commodore/vic20/Technical/Firmware/VIC_MemoryMap.php),
+[Apple II binary format](https://stason.org/TULARC/pc/apple2/faq/06-021-What-are-the-formats-of-DOS-3-3-s-main-file-types.html),
+[Apple II monitor entry points](https://fileformats.org/code/program/apple2/machine-code/),
+[Mapping the Atari](https://www.atarimagazines.com/v8n5/MappingAtari.php),
+[Atari 400 Technical Reference Manual, PUT CHARACTERS](https://www.manualslib.com/manual/911301/Atari-400.html?page=28),
+[Atari binary load format](https://slackware.uk/~urchlay/repos/bw-atari8-tools/tree/xex.rst?id=3f7e4450e61fb9d62b3c12baa5ffb9b7c1e1604d).

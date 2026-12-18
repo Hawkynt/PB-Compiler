@@ -21,6 +21,9 @@ public interface IIrCallCostModel {
   /// The default retains the historical targetless policy for existing cost model implementations.</summary>
   bool PreferLookupTable(int bodyCost, int dynamicCallCount, int tableBytes)
     => bodyCost >= 6 && dynamicCallCount >= 2 && tableBytes > 0;
+
+  /// <summary>Whether replacing an aggregate pointer by the selected scalar pieces is profitable.</summary>
+  bool PreferArgumentStructureReduction(IReadOnlyList<IrType> pieces) => pieces.Count is > 0 and <= 3;
 }
 
 /// <summary>

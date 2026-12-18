@@ -403,8 +403,8 @@ public sealed partial class CodeGenerator {
 
   private void EmitFarThunks() {
     var asm = this._asm;
-    foreach (var (procedure, label) in this._farThunks) {
-      asm.MarkLabel(label);
+    foreach (var procedure in this.OrderIndirectTargets(this._farThunks.Keys)) {
+      asm.MarkLabel(this._farThunks[procedure]);
       asm.Pop(Reg.AX);
       asm.Pop(Reg.DX);
       asm.Push(Reg.AX);

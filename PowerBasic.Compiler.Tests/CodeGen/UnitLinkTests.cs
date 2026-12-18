@@ -229,6 +229,40 @@ public sealed class UnitLinkTests {
     Assert.That(output, Is.EqualTo(_EXPECTED_DEMO_OUTPUT));
   }
 
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Link_GivenProfiledImportPlacement_WhenRunUnderDosBox_ThenSameGoldenOutput(Dialect dialect, bool optimize) {
+    var unit = CompileUnit(_MATH_UNIT_SOURCE, "MATHUNIT");
+    // A mandatory unreferenced region keeps the real imports far away in the baseline.
+    var cold = new PbuFile { Name = "COLD", Code = new byte[512] };
+    Array.Fill(cold.Code, (byte)0x90);
+    cold.Code[0] = 0xC3;
+
+    byte[] Compile(bool profiled) {
+      var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(_LINK_DEMO_SOURCE, "MAIN.BAS", dialect),
+        "MAIN.BAS", dialect), dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      if (profiled)
+        generator.PostLinkProfile = new();
+      var exe = generator.EmitExecutable([cold, unit], []);
+      Assert.That(generator.Errors, Is.Empty, "link: " + string.Join("; ", generator.Errors));
+      return exe;
+    }
+
+    var baseline = Compile(false);
+    var profiled = Compile(true);
+    Assert.That(profiled.SequenceEqual(baseline), Is.False, "the provider code must actually move");
+    var baselineOutput = DosBoxRunner.Run(baseline);
+    var profiledOutput = DosBoxRunner.Run(profiled);
+    Assert.Multiple(() => {
+      Assert.That(profiledOutput, Is.EqualTo(baselineOutput));
+      Assert.That(DosBoxRunner.Normalize(profiledOutput), Is.EqualTo(_EXPECTED_DEMO_OUTPUT));
+    });
+  }
+
   [Test]
   public void Link_GivenSameUnitInsideLibrary_WhenRunUnderDosBox_ThenSameGoldenOutput() {
     var library = new PblFile();

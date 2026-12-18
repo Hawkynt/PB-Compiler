@@ -87,6 +87,14 @@ public sealed partial class X86Assembler(X86Machine machine) {
     this._data.AddRange(bytes.ToArray());
   }
 
+  /// <summary>Read-only literal bytes after a non-fallthrough text block.</summary>
+  internal void TextBytes(X86Label label, ReadOnlySpan<byte> bytes) {
+    while (this._text.Count % 16 != 0)
+      this._text.Add(0);
+    this.Bind(label);
+    this._text.AddRange(bytes.ToArray());
+  }
+
   /// <summary>An address-sized word of data holding <paramref name="target"/>'s address.</summary>
   public void DataAddress(X86Label label, X86Label target) {
     var bytes = this.Machine.Word().Bytes();
@@ -393,6 +401,17 @@ public sealed partial class X86Assembler(X86Machine machine) {
       this.Byte(0x80);
     }
     this.End();
+  }
+
+  /// <summary>Linux x64 places the fourth system-call argument in R10, not RCX.</summary>
+  public void SystemCallWithNullFourthArgument() {
+    if (this.Machine != X86Machine.Amd64)
+      throw new InvalidOperationException("R10 is only available on x64");
+    this.Byte(0x45); // xor r10d, r10d (REX.RB, XOR r/m32,r32, ModRM)
+    this.Byte(0x31);
+    this.Byte(0xD2);
+    this.End();
+    this.SystemCall();
   }
 
   public void Jump(X86Label target) => this.Branch(null, target);

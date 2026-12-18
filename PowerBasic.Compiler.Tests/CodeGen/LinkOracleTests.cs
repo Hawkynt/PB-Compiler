@@ -141,8 +141,12 @@ public sealed class LinkOracleTests {
     return unit;
   }
 
-  [Test]
-  public void Link_GivenSameObjectLinkedByGenuineLinkExe_ThenOursMatchesTheGenuineResult() {
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Link_GivenSameObjectLinkedByGenuineLinkExe_ThenOursMatchesTheGenuineResult(
+    Dialect dialect, bool optimize) {
     // --- given: a genuine LINK.EXE and DOSBox are available -------------------
     var link = GenuineLinkExe();
     Assume.That(link, Is.Not.Null, "genuine LINK.EXE unavailable (no toolchain key/openssl) - oracle skipped");
@@ -159,10 +163,10 @@ public sealed class LinkOracleTests {
       CLOSE #1
       END
       """;
-    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35);
-    var model = Binder.Bind(unit, Dialect.Pb35);
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
-    var generator = new CodeGenerator(model);
+    var generator = new CodeGenerator(model) { Optimize = optimize };
     var exe = generator.EmitExecutable([AddOneUnit()], []);
     Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
     var (_, files) = DosBoxRunner.RunWithFiles(exe, ["RESULT.TXT"]);

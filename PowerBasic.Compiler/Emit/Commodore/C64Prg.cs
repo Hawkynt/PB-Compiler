@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text;
 using PowerBasic.Compiler.Backend.Mos6502;
 
 namespace PowerBasic.Compiler.Emit.Commodore;
@@ -27,20 +30,30 @@ public static class C64Prg {
   /// <c>10 SYS 2061</c>: the link to the next line, the line number, the SYS token, the address in
   /// PETSCII digits, the line's terminator, and a null link that ends the program.
   /// </summary>
-  private static ReadOnlySpan<byte> BasicStub => [
+  internal static ReadOnlySpan<byte> BasicStub => [
     0x0B, 0x08, 0x0A, 0x00, 0x9E, (byte)'2', (byte)'0', (byte)'6', (byte)'1', 0x00, 0x00, 0x00,
   ];
 
-  /// <summary>The file for <paramref name="image"/>, which must have been assembled at <see cref="CodeOrigin"/>.</summary>
+  /// <summary>The file for <paramref name="image"/>, assembled at <see cref="CodeOrigin"/>.</summary>
   public static byte[] Write(Mos6502Assembler.Image image) {
     ArgumentNullException.ThrowIfNull(image);
     if (image.Origin != CodeOrigin)
       throw new ArgumentException($"a C64 program starts at ${CodeOrigin:X4}, not ${image.Origin:X4}", nameof(image));
-    var file = new byte[2 + BasicStub.Length + image.Bytes.Length];
-    file[0] = LoadAddress & 0xFF;
-    file[1] = LoadAddress >> 8;
-    BasicStub.CopyTo(file.AsSpan(2));
-    image.Bytes.CopyTo(file, 2 + BasicStub.Length);
+    return WriteSys(image, LoadAddress);
+  }
+
+  /// <summary>A Commodore PRG with a one-line BASIC loader, for a four-digit SYS address.</summary>
+  internal static byte[] WriteSys(Mos6502Assembler.Image image, int loadAddress) {
+    var digits = image.Origin.ToString(CultureInfo.InvariantCulture);
+    if (digits.Length != 4 || image.Origin != loadAddress + 12)
+      throw new ArgumentException("the image must start immediately after a four-digit SYS line", nameof(image));
+    var file = new byte[14 + image.Bytes.Length];
+    BinaryPrimitives.WriteUInt16LittleEndian(file, (ushort)loadAddress);
+    BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(2), (ushort)(loadAddress + 10));
+    file[4] = 10;
+    file[6] = 0x9E;
+    Encoding.ASCII.GetBytes(digits.AsSpan(), file.AsSpan(7, 4));
+    image.Bytes.CopyTo(file, 14);
     return file;
   }
 }

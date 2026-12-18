@@ -116,6 +116,12 @@ public sealed class IrScalarEvolution {
     return value is not IrInstruction { Parent: { } block } || !loop.Contains(block);
   }
 
+  /// <summary>
+  /// Tests a short-trip profitability cutoff. A false answer includes unknown counts.
+  /// </summary>
+  internal static bool HasTripCountAtMost(IrLoopAnalysis.Loop loop, int maximumTrips)
+    => ExactTripCount(loop, FindRecurrences(loop)) is { } trips && trips <= maximumTrips;
+
   // Discover fresh recurrence facts without running trip-count simulation, for transforms that only need the shape.
   internal static List<AddRecurrence> FindRecurrences(IrLoopAnalysis.Loop loop) {
     var result = new List<AddRecurrence>();

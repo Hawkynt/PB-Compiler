@@ -44,6 +44,15 @@ public sealed class IrValueFacts {
     return this._congruences.FactsAt(value, block).Congruence;
   }
 
+  /// <summary>
+  /// Congruence of the value as its type interprets it, valid everywhere the SSA value is defined.
+  /// Unlike <see cref="CongruenceAt"/> it keeps odd factors of signed values that cross zero.
+  /// </summary>
+  public ValueCongruence MathematicalCongruence(IrValue value) {
+    ArgumentNullException.ThrowIfNull(value);
+    return this._congruences.MathematicalFor(value);
+  }
+
   /// <summary>Pointer nullness at a program point.</summary>
   public IrNullness NullnessAt(IrValue value, IrBasicBlock block) => this._nullness.At(value, block);
 
@@ -88,6 +97,11 @@ public sealed class IrValueFacts {
   internal bool? DecideInteger(IrCmp comparison, IrBasicBlock block) {
     if (!ReducedIntegerFacts.Supports(comparison.Lhs.Type) || !comparison.Lhs.Type.SameStorage(comparison.Rhs.Type))
       return null;
+    // Value facts first; order relations between the operands (O0157) decide what no interval can.
+    return this.DecideReduced(comparison, block) ?? this._congruences.Ranges?.DecideRelation(comparison, block);
+  }
+
+  private bool? DecideReduced(IrCmp comparison, IrBasicBlock block) {
     var left = this._congruences.FactsAt(comparison.Lhs, block);
     var right = this._congruences.FactsAt(comparison.Rhs, block);
 

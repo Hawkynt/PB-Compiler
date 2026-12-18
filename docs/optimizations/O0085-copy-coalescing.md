@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | ✅ Done — `CopyCoalescer` merges register-to-register copies before linear-scan allocation under any optimizing objective; the assembler peephole still coalesces a local staging copy. No cost model yet weighs coalescing out of AX |
+| **Status** | ✅ Done — `CopyCoalescer` merges register-to-register copies before linear-scan allocation under any optimizing objective; the assembler peephole still coalesces a local staging copy. O0246 weighs coalescing out of AX |
 | **Stage** | Register allocation / assembler peephole |
 | **Source** | `Backend/CopyCoalescer.cs`; `Backend/LinearScanAllocator.cs` — `Allocate`, `TryCoalesced`; `Asm/Assembler.Peephole.cs` — `RunPeephole` |
 | **Related** | [O0027](O0027-copy-propagation.md), [O0038](O0038-instruction-scheduling.md), [O0058](O0058-386-register-allocation.md), [O0072](O0072-register-reassignment.md) |
@@ -76,7 +76,7 @@ instruction stream.
 
 Under `--optimize`, `LinearScanAllocator.Allocate` first tries `TryCoalesced`: it
 runs `CopyCoalescer` on a copy of the machine function and keeps the result only
-if that copy allocates. `CopyCoalescer` merges the two virtual registers of a
+if that copy allocates and O0246 does not prefer the original spill-free assignment. `CopyCoalescer` merges the two virtual registers of a
 plain register-to-register `MOV` when, for every instruction that defines one,
 the other is dead immediately after it (copies between them are exempt), using
 `LivenessAnalysis`; it repeats until no copy merges. This removes the back-edge
@@ -85,9 +85,8 @@ and two-address copies out-of-SSA creates (`MOV t,i / ADD t,1 / MOV i,t` becomes
 prologue from argument cells, copies with clobbers and byte/word mismatches are
 not merged.
 
-## Remaining
+## Target-aware profitability
 
-- The x86-16 wrinkle from [O0072](O0072-register-reassignment.md): the
-  accumulator forms are shorter encodings, so coalescing a value *out of* AX can
-  grow the code even as it removes an instruction. The cost model
-  ([O0174](O0174-target-cost-models.md)) has to decide.
+[O0246](O0246-move-elimination-aware.md) compares valid spill-free assignments
+using the copy cost and accumulator encoding savings. The original assignment
+can win even when merging is legal; ties retain the coalesced form.

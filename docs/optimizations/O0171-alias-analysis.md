@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Width-aware, typed-storage, array and owned-handle provenance plus the [O0263](O0263-allocation-site-alias.md) allocation-site layer implemented; full dialect-oracle validation outstanding |
+| **Status** | 🟡 Width-aware, typed-storage, checked numeric element type-based, array and owned-handle provenance plus the [O0263](O0263-allocation-site-alias.md) allocation-site layer implemented; full dialect-oracle validation outstanding |
 | **Stage** | Analysis infrastructure |
 | **Source** | `Ir/Analysis/IrAliasAnalysis.cs`, `Ir/Analysis/IrPointerIdentityAnalysis.cs`, `Ir/Analysis/IrAliasProvenance.cs`, `Ir/Analysis/IrAliasProvenance.Handles.cs` |
 | **Verified by** | `AliasAnalysisTests`, `AliasProvenanceTests`, `MemorySsaTests`, `GvnTests`, `BackendDialectDifferentialTests` |
@@ -59,6 +59,12 @@ address no longer kills a wider earlier store unless it covers the whole range.
 runtime array allocations and nonempty string handles, including non-escaping
 descriptor copies. The typed alias query and array-fact analysis use these facts
 when both memory ranges are provably within their objects.
+
+## Implemented type-based layer
+
+[O0262](O0262-type-based-alias.md) refines otherwise ambiguous different roots
+using explicit source-proven checked numeric array element types. Untyped
+pointers, unchecked elements and deliberate overlays remain conservative.
 
 ## Why it matters for the loop family
 

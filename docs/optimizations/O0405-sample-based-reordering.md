@@ -72,9 +72,10 @@ Reference: LLVM's documented sample profile flow inference (behavioral
 reference only, https://llvm.org/docs/doxygen/SampleProfileInference_8cpp_source.html).
 The residual network here is an independent implementation.
 
-`PostLinkLayoutPlanner` validates every sampled edge against the PBU2 CFG and
-fails closed on stale/nonexistent block edges before those counts can change
-layout.
+`PostLinkLayoutPlanner` validates every supplied edge against the PBU2 CFG.
+For captured profiles, [O0404](O0404-stale-profile-matching.md) now filters stale
+observations before planning and reports the losses. Raw same-build profiles
+still fail closed on invalid edges.
 
 ## Sample capture ingestion contract
 
@@ -143,6 +144,4 @@ and implementation; no external source code is reused.
 
 ## Separately tracked and validation limits
 
-- stale-profile structural matching across changed binaries
-  ([O0404](O0404-stale-profile-matching.md)).
 - real DOS timer capture and full dialect/optimizer oracle validation remain to be run.

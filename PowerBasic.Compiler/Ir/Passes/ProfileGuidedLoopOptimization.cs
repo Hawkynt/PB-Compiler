@@ -52,6 +52,10 @@ public static class ProfileGuidedLoopOptimization {
     };
   }
 
+  /// <summary>Whether the header carries a trip-count profile with enough samples to choose a factor.</summary>
+  internal static bool HasTripProfile(IrBasicBlock header)
+    => IrProfileMetadata.TryGetLoopTripCounts(header, out var profile) && profile.TotalSamples >= _MIN_SAMPLES;
+
   /// <summary>
   /// Selects the widest power-of-two runtime unroll factor reached by at least 90% of invocations.
   /// A missing or sparse profile preserves the original factor-four policy.

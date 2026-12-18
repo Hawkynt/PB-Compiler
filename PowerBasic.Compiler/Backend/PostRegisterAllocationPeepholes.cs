@@ -289,7 +289,7 @@ public static class PostRegisterAllocationPeepholes {
   /// byte. Comparing the container here would miss self-copies such as <c>v:byte(AX) &lt;- AL</c> and,
   /// worse, could let the overwritten-copy rule delete the definition feeding that apparent copy.
   /// </summary>
-  private static Reg? Resolve(MReg register, IReadOnlyDictionary<int, Reg> allocation) {
+  internal static Reg? Resolve(MReg register, IReadOnlyDictionary<int, Reg> allocation) {
     Reg? physical = register.IsVirtual
       ? allocation.TryGetValue(register.VirtualId, out var allocated) ? allocated : null
       : register.Physical;

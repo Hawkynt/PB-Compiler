@@ -289,28 +289,47 @@ public sealed class LlvmEmitter {
   }
 
   /// <summary>
-  /// Requests LLVM's target-selected reciprocal estimate only where the IR has already granted both
-  /// reciprocal substitution and non-infinite operands. LLVM's SelectionDAG uses this function
-  /// attribute to override target defaults; the per-instruction fast-math flags remain the legality gate.
+  /// Requests target-selected estimates for the precisions with the corresponding IR permissions.
+  /// LLVM uses the function attribute to override target defaults, but instruction flags still
+  /// determine whether a particular estimate is legal.
   /// </summary>
   private static string? ReciprocalEstimates(IrFunction function) {
-    var f32 = false;
-    var f64 = false;
+    var div32 = false;
+    var div64 = false;
+    var sqrt32 = false;
+    var sqrt64 = false;
     const IrFastMathFlags required = IrFastMathFlags.AllowReciprocal | IrFastMathFlags.NoInfs;
     foreach (var division in function.AllInstructions.OfType<IrBinary>()) {
       if (division.Op != IrBinaryOp.FDiv || (division.FastMathFlags & required) != required)
         continue;
       switch (division.Type.Bits) {
-        case 32: f32 = true; break;
-        case 64: f64 = true; break;
+        case 32:
+          div32 = true;
+          sqrt32 |= HasRsqrtEstimateContract(division, "llvm.sqrt.f32");
+          break;
+        case 64:
+          div64 = true;
+          sqrt64 |= HasRsqrtEstimateContract(division, "llvm.sqrt.f64");
+          break;
       }
     }
-    return (f32, f64) switch {
-      (true, true) => "divf,divd",
-      (true, false) => "divf",
-      (false, true) => "divd",
-      _ => null,
-    };
+
+    var kinds = new List<string>(4);
+    if (div32) kinds.Add("divf");
+    if (div64) kinds.Add("divd");
+    if (sqrt32) kinds.Add("sqrtf");
+    if (sqrt64) kinds.Add("sqrtd");
+    return kinds.Count == 0 ? null : string.Join(",", kinds);
+  }
+
+  private static bool HasRsqrtEstimateContract(IrBinary division, string intrinsicName) {
+    const IrFastMathFlags rootRequired = IrFastMathFlags.AllowContract | IrFastMathFlags.ApproxFunc
+      | IrFastMathFlags.NoInfs;
+    const IrFastMathFlags divisionRequired = rootRequired | IrFastMathFlags.AllowReciprocal;
+    return (division.FastMathFlags & divisionRequired) == divisionRequired
+      && division.Lhs is IrConstantFloat numerator && numerator.IsExactly(1.0)
+      && division.Rhs is IrCall root && root.Callee is IrFunction intrinsic && intrinsic.Name == intrinsicName
+      && (root.FastMathFlags & rootRequired) == rootRequired;
   }
 
   private string PhiInputs(IrPhi phi) =>

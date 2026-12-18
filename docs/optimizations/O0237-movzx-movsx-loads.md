@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented on the IR path |
 | **Stage** | x86 back end (instruction selection) |
-| **Source** | `Backend/InstructionSelector.cs` (`SelectExtendingByteLoad`; O0091 also selects direct extensions for Pentium/P6 SPEED), `Backend/MachineIr.cs`, `Backend/MachineEmitter.cs` |
+| **Source** | `Backend/InstructionSelector.cs` (`SelectExtendingByteLoad`, `TryEmitByteExtension`; O0091 also selects direct extensions for Pentium/P6 SPEED), `Backend/MachineIr.cs`, `Backend/MachineEmitter.cs` |
 | **Gate** | `--optimize` + `$CPU 80386` |
 | **Tests** | `Backend/O0237ByteLoadTests.cs` |
 | **Split from** | [C0001](C0001-386-codegen.md) |
@@ -19,6 +19,10 @@ the original load position. A word result uses a single extending memory read;
 a LONG result uses the same extending read for its low word, retaining the
 word-pair ABI. Immediate values, shared byte loads and earlier CPU targets
 retain the existing selection.
+
+Byte widening whose source is a register or a spill cell (O0089) uses
+MOVZX/MOVSX only where O0091's cost decision prefers it, on Pentium-or-later
+SPEED targets. Other targets keep the AL staging sequence.
 
 ## Sample
 

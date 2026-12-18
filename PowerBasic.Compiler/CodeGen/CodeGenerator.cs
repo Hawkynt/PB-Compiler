@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Emit;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Runtime;
@@ -27,6 +28,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   private readonly List<(Label Slot, double Value)> _floatConstants = [];
   private readonly List<(Label Slot, IrFloat80 Value)> _float80Constants = [];
   private Label _scratch = null!;
+  private List<Action>? _shutdownFragments;
+  private HashSet<string>? _shutdownFunctions;
+  private Action<Action>? ShutdownFragmentSink => this._shutdownFragments is { } fragments ? fragments.Add : null;
 
   // current frame (main or procedure)
   // pb36 O14 general tail calls: a tail-position CALL to ANOTHER in-module proc B
@@ -129,6 +133,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     ArgumentNullException.ThrowIfNull(units);
     ArgumentNullException.ThrowIfNull(libraries);
     omfLibraries ??= [];
+    this.LastScenarioLayout = null;
     this._allowExternalCalls = units.Count > 0 || libraries.Count > 0 || omfLibraries.Count > 0;
     if (emitCom && this._allowExternalCalls) {
       this.Errors.Add(new(default, "COM output cannot contain linked units/libraries or unresolved externals; use EXE"));
@@ -226,6 +231,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // optimizer is dialect-agnostic; SPEED merely defaults on for pb36) - resolved above, before the
     // back end could be asked anything.
     var standalone = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
+    // DOS supplies only paragraph alignment, including when a COM starts at offset 100h.
+    asm.CacheLineBoundary = standalone ? Math.Min(16, this.Cost.CacheLineEntryBytes) : 0;
+    this._shutdownFragments = standalone && this._softwareX87Engine is null ? [] : null;
+    this._shutdownFunctions = this._shutdownFragments is null ? null : this.PlanShutdownFunctions();
     asm.EnableSchedule = standalone && this.OptimizeSpeed;
     asm.EncodingCost = standalone && (this.OptimizeSpeed || this.OptimizeSize) ? this.Cost : null;
     asm.ScheduleCost = asm.EnableSchedule ? this.Cost : null;
@@ -279,6 +288,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this._rt.EnableTargetOptimizations = this.Optimize;
     this._rt.NonTemporalStoreThresholdBytes = TargetCost.For(this._rt.Target.CpuLevel,
       this.OptimizeSpeed, this.OptimizeSize).NonTemporalStoreThresholdBytes;
+    this._rt.MicroOpSelectionCost = this.Optimize ? this.Cost : null;
+    asm.PreferLeaveInstruction = this._rt.MicroOpSelectionCost?.PreferLeaveInstruction == true;
     this._rt.EnableAdaptivePaintPrefetch = this.EnableAdaptivePaintPrefetch;
     // The immediate-count shift and rotate (C0/C1 ib) is 80186, and the runtime is where it leaked:
     // an array index scaled by SHL BX,2 is a C1 in an image whose declared target is an 8086. This
@@ -354,13 +365,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       asm.Call(asm.Lbl("rt_profile_install"));
     this.EmitBackendMain();
 
-    // Emit exactly the source definitions that survived the IR module pipeline, preserving source
-    // order for deterministic layout. A live definition that failed machine lowering was already
-    // diagnosed by mandatory routing before image emission; a missing one here is an invariant breach.
-    var backendProcedures = this.BackendProcs();
-    foreach (var proc in model.ProcedureList)
-      if (!proc.IsExternal && backendProcedures.ContainsKey(proc))
-        this.EmitBackendFunction(proc);
+    // Emit only the routed source definitions. O0385 may order their already-proved tail
+    // transfers into chains; the assembler still owns the final decision to delete a jump.
+    this.EmitBackendProcedures(standalone);
 
     this.EmitFarThunks();
     if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
@@ -375,8 +382,39 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         .Where(t => t is { Name: not null, IsBound: false })
         .Select(t => t.Name!)
         .Distinct(StringComparer.OrdinalIgnoreCase);
-      trimmedSections = RuntimeTrimmer.Instance.CloseOver(seed);
-      this._rt.EmitProcedures(asm, trimmedSections.Contains);
+      var analysis = RuntimeTrimmer.Instance;
+      trimmedSections = analysis.CloseOver(seed);
+      // O0395 clusters the optimized runtime by call affinity; O0372 may still keep the exit section last.
+      void EmitRuntime(Func<string, bool> include, bool isolateShutdown) {
+        if (this.Optimize) {
+          var procedures = this._rt.ProcedureSections().Where(section => include(section.Name))
+            .Select(section => section.Name);
+          this._rt.EmitOrderedProcedures(asm, analysis.OrderProcedures(procedures), isolateShutdown);
+        } else
+          this._rt.EmitProcedures(asm, include, isolateShutdown: isolateShutdown);
+      }
+
+      if (this._shutdownFragments is { Count: > 0 } fragments) {
+        // Emit only the runtime reachable before entering shutdown. The exit itself remains cold.
+        var emitted = trimmedSections.Where(name => name != "exit").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        EmitRuntime(emitted.Contains, false);
+        // A whole shutdown helper uses ordinary function emission inside the shutdown region.
+        // Do not recursively enqueue its blocks or its own definition while draining this list.
+        this._shutdownFragments = null;
+        this._shutdownFunctions = null;
+        foreach (var emit in fragments)
+          emit();
+        fragments.Clear();
+
+        // The second closure is seeded by the real assembler references produced by the deferred
+        // code, not by a second, inevitably incomplete catalogue of machine instruction effects.
+        trimmedSections.UnionWith(analysis.CloseOver(asm.LabelReferences()
+          .Select(reference => reference.Target)
+          .Where(target => target is { Name: not null, IsBound: false })
+          .Select(target => target.Name!)));
+        EmitRuntime(name => trimmedSections.Contains(name) && !emitted.Contains(name), true);
+      } else
+        EmitRuntime(trimmedSections.Contains, this.Optimize);
     }
 
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here
@@ -583,9 +621,11 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// </summary>
   private void EmitStringLiterals(Assembler asm) {
     var hosts = new List<(string Text, Label Label, List<(int Offset, Label Label)> Contained)>();
+    // Hot labels already bound in code are deliberately not hosts for cold literals.
+    var pending = this._stringLiterals.Where(literal => !literal.Value.IsBound);
     var ordered = this.Optimize
-      ? this._stringLiterals.OrderByDescending(literal => literal.Key.Length).ToList()
-      : this._stringLiterals.ToList();
+      ? pending.OrderByDescending(literal => literal.Key.Length).ToList()
+      : pending.ToList();
     foreach (var (text, label) in ordered) {
       var host = this.Optimize && text.Length > 0
         ? hosts.FindIndex(candidate => candidate.Text.Contains(text, StringComparison.Ordinal))

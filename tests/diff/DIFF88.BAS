@@ -13,6 +13,8 @@ OPEN "RESULT.TXT" FOR OUTPUT AS #1
 
 ' forwarding tail call where B has MORE args than A (na < nb)
 Forward 7
+' B keeps an ordinary callable entry even if A falls through into it.
+Land 2, 4, 6
 
 ' mutual tail recursion: Ping <-> Pong counts down; the two-proc chain must not
 ' grow the stack (proven separately by the deep DOSBox test)
@@ -25,13 +27,15 @@ AfterWork 3
 CLOSE #1
 END
 
+' Deliberately define the callee first: O0385 must place Forward before Land
+' if its selected terminal transfer survives the earlier optimization passes.
+SUB Land(BYVAL a%, BYVAL b%, BYVAL c%)
+  PRINT #1, "land"; a%; b%; c%
+END SUB
+
 SUB Forward(BYVAL n%)
   ' tail call to a proc with three parameters (na = 2 bytes, nb = 6 bytes)
   Land n%, n% * 2, n% + 100
-END SUB
-
-SUB Land(BYVAL a%, BYVAL b%, BYVAL c%)
-  PRINT #1, "land"; a%; b%; c%
 END SUB
 
 SUB Ping(BYVAL n%)

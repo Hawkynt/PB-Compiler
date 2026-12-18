@@ -60,10 +60,12 @@ public sealed class BackendByteWideningTests {
     PRINT WidenLong&(255)
     """;
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Run_GivenAByteWidened_ThenTheValueIsUnsigned(bool optimize) {
-    var (output, _) = Run(_widen, optimize);
+  [TestCase(false, "8086")]
+  [TestCase(true, "8086")]
+  [TestCase(false, "80386")]
+  [TestCase(true, "80386")]
+  public void Run_GivenAByteWidened_ThenTheValueIsUnsigned(bool optimize, string cpu) {
+    var (output, _) = Run($"$CPU {cpu}\n" + _widen, optimize);
 
     Assert.That(output, Is.EqualTo("200 | 200 | 255 | 255"),
       "a BYTE is unsigned: 200 widens to 200, not -56, and the high half must be zero");
@@ -92,10 +94,12 @@ public sealed class BackendByteWideningTests {
     PRINT WidenLong&(lo)
     """;
 
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Run_GivenASignedByteWidened_ThenTheSignIsCarried(bool optimize) {
-    var (output, routed) = Run(_signed, optimize);
+  [TestCase(false, "8086")]
+  [TestCase(true, "8086")]
+  [TestCase(false, "80386")]
+  [TestCase(true, "80386")]
+  public void Run_GivenASignedByteWidened_ThenTheSignIsCarried(bool optimize, string cpu) {
+    var (output, routed) = Run($"$CPU {cpu}\n" + _signed, optimize);
 
     Assert.Multiple(() => {
       Assert.That(routed, Does.Contain("Widen"), "i8 -> i16 must route, or the values below say nothing about the selection");

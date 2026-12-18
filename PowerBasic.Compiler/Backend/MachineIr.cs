@@ -232,14 +232,14 @@ public readonly record struct MInstrEffect(
 /// <summary>The x86-16 opcodes the selector targets; each maps to an <see cref="Assembler"/> method at emission.</summary>
 public enum MOpcode {
   Mov, Xchg, Lea,
+  /// <summary>386 extending moves: register destination, narrower register or memory source.</summary>
+  Movzx, Movsx,
   /// <summary>686+ conditional two-address move, reading the flags and the old destination.</summary>
   Cmovcc,
   /// <summary>P6 x87 conditional move into ST(0) from ST(1).</summary>
   Fcmovcc,
   /// <summary>386+ SETcc AL / NEG AL / CBW, producing the full-word mask in AX.</summary>
   SetccMask,
-  /// <summary>386+ byte-to-word extending moves (O0091, O0237); the destination must be a register.</summary>
-  Movzx, Movsx,
   /// <summary>386 byte result (0/1) from the current flags, without changing them.</summary>
   Setcc,
   Add, Sub, And, Or, Xor, Cmp, Test,
@@ -404,6 +404,19 @@ public sealed class MBlock(string label) {
   /// <summary>Profile evidence that padding this loop top is unlikely to pay off.</summary>
   public bool SuppressLoopAlignment { get; set; }
 
+  /// <summary>Whether this block belongs to a statically identified exception-only region (O0367).</summary>
+  public bool IsExceptionCold { get; set; }
+
+  /// <summary>O0368: belongs to a cold switch arm; keep jump-target placement within its partition.</summary>
+  internal bool IsColdCaseArm { get; set; }
+
+  /// <summary>O0379: false for a known short loop, true for other natural loops, null when unclassified.</summary>
+  public bool? LoopAlignmentPreference { get; set; }
+
+  /// <summary>When loop entries coalesce, keep alignment if either loop may amortize the padding.</summary>
+  internal void MergeLoopAlignmentPreference(bool preferAlignment)
+    => this.LoopAlignmentPreference = this.LoopAlignmentPreference == true || preferAlignment;
+
   /// <summary>
   /// Every label control can leave this block for: its CFG successors PLUS the BASIC labels an
   /// inline-assembly block jumps to.
@@ -436,6 +449,9 @@ public sealed class X86MachineFunction(string name) {
 
   /// <summary>Static SSA edge estimates projected onto selected machine exits; empty means no usable evidence.</summary>
   internal IReadOnlyDictionary<(string Source, string Target), double>? LayoutEdgeProbabilities { get; set; }
+
+  /// <summary>Selected for a SPEED (not SIZE) objective; decides unprofiled early-return placement.</summary>
+  internal bool PrefersSpeedLayout { get; set; }
 
   /// <summary>The frame stack slots (allocas + register spills), as byte sizes; frame offsets are assigned at emission.</summary>
   public List<int> StackSlots { get; } = [];
@@ -508,6 +524,7 @@ public sealed class X86MachineFunction(string name) {
       HasOpaqueControlFlow = this.HasOpaqueControlFlow,
       TargetFamily = this.TargetFamily,
       LayoutEdgeProbabilities = this.LayoutEdgeProbabilities,
+      PrefersSpeedLayout = this.PrefersSpeedLayout,
       ZeroStartSlots = this.ZeroStartSlots is null ? null : [.. this.ZeroStartSlots],
     };
     copy.StackSlots.AddRange(this.StackSlots);
@@ -520,6 +537,8 @@ public sealed class X86MachineFunction(string name) {
         ExecutionCount = block.ExecutionCount,
         IsCold = block.IsCold,
         SuppressLoopAlignment = block.SuppressLoopAlignment,
+        IsExceptionCold = block.IsExceptionCold,
+        LoopAlignmentPreference = block.LoopAlignmentPreference,
       };
       cloned.Instructions.AddRange(block.Instructions);
       cloned.Successors.AddRange(block.Successors);
@@ -536,6 +555,7 @@ public sealed class X86MachineFunction(string name) {
     this.HasOpaqueControlFlow = other.HasOpaqueControlFlow;
     this.TargetFamily = other.TargetFamily;
     this.LayoutEdgeProbabilities = other.LayoutEdgeProbabilities;
+    this.PrefersSpeedLayout = other.PrefersSpeedLayout;
     this.ZeroStartSlots = other.ZeroStartSlots is null ? null : [.. other.ZeroStartSlots];
     this.StackSlots.Clear();
     this.StackSlots.AddRange(other.StackSlots);

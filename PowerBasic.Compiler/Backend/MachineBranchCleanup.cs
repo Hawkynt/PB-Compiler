@@ -15,10 +15,93 @@ public static class MachineBranchCleanup {
     var made = SplitColdBlocksCore(function, function.LayoutEdgeProbabilities);
     made += ThreadJumpOnlyBlocks(function);
     made += InvertConditionalArms(function);
+    made += OutlineColdReturns(function);
     made += PlaceJumpTargets(function);
     made += SplitColdBlocksCore(function, function.LayoutEdgeProbabilities);
+    made += ExceptionHandlerOutlining.Place(function);
     made += StraightenBranches(function);
     return made;
+  }
+
+  /// <summary>
+  /// O0369 — move an interleaved early return to the function's cold suffix. The continuation
+  /// becomes the fall-through without changing the guard's successor set or the return's body.
+  /// </summary>
+  public static int OutlineColdReturns(X86MachineFunction function) {
+    ArgumentNullException.ThrowIfNull(function);
+    if (function.Blocks.Count < 3 || FallsThrough(function.Blocks[^1])
+        || function.AllInstructions.Any(instruction => instruction.Opcode is
+          MOpcode.InlineAsm or MOpcode.JmpIndirect or MOpcode.JmpIndexed))
+      return 0;
+
+    var moved = 0;
+    for (var index = 0; index + 2 < function.Blocks.Count; ++index) {
+      var guard = function.Blocks[index];
+      var cold = function.Blocks[index + 1];
+      var hot = function.Blocks[index + 2];
+      if (guard.Successors.Count != 2 || !guard.Successors.Contains(cold.Label)
+          || !guard.Successors.Contains(hot.Label) || !IsReturnBlock(cold)
+          || !IsColderReturn(function, cold, hot)
+          || function.Blocks.Count(block => block.Successors.Contains(cold.Label)) != 1
+          || NamedOutsideBranches(function, cold.Label))
+        continue;
+
+      if (!TryMakeColdBranch(guard, cold.Label, hot.Label))
+        continue;
+
+      function.Blocks.RemoveAt(index + 1);
+      function.Blocks.Add(cold);
+      ++moved;
+    }
+    return moved;
+  }
+
+  private static bool IsReturnBlock(MBlock block)
+    => block.Successors.Count == 0 && block.Instructions.LastOrDefault()?.Opcode == MOpcode.Ret
+       && !block.Instructions.Take(block.Instructions.Count - 1).Any(instruction => instruction.IsTerminator);
+
+  private static bool IsColderReturn(X86MachineFunction function, MBlock cold, MBlock hot) {
+    if (cold.ExecutionCount is { } coldCount && hot.ExecutionCount is { } hotCount)
+      return coldCount < hotCount;
+    if (cold.ExecutionCount.HasValue || hot.ExecutionCount.HasValue)
+      return false;
+    return OutlinesUnprofiledReturns(function)
+      && (!IsReturnBlock(hot) || cold.Instructions.Count < hot.Instructions.Count);
+  }
+
+  /// <summary>
+  /// O0094 and O0369 disagree only about an unprofiled short returning arm. SIZE keeps O0094's
+  /// static placement beside its branch, which drops the closing jump; SPEED lets O0369 treat the
+  /// early return as cold and move it to the function's end. Measured counts decide both the same way.
+  /// </summary>
+  private static bool OutlinesUnprofiledReturns(X86MachineFunction function) => function.PrefersSpeedLayout;
+
+  private static bool TryMakeColdBranch(MBlock guard, string cold, string hot) {
+    var body = guard.Instructions;
+    if (body.Count == 0)
+      return false;
+    var branchIndex = body.Count - 1;
+    var fallthrough = cold;
+    if (body[^1] is { Opcode: MOpcode.Jmp, Condition: null, Operands: [MOperand.LabelRef jump] }) {
+      fallthrough = jump.Name;
+      --branchIndex;
+    }
+    if (branchIndex < 0
+        || body[branchIndex] is not { Opcode: MOpcode.Jcc, Condition: { } condition,
+          Operands: [MOperand.LabelRef target] } branch
+        || body.Take(branchIndex).Any(instruction => instruction.IsTerminator))
+      return false;
+    if (target.Name == hot && fallthrough == cold)
+      body[branchIndex] = new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(cold)],
+        branch.Effect, Inverted(condition), branch.Clobbers);
+    else if (target.Name != cold || fallthrough != hot)
+      return false;
+
+    // The branch now names the cold exit explicitly. Its other arm reaches the next block,
+    // so an explicit closing jump is redundant even before generic branch straightening.
+    if (branchIndex + 1 < body.Count)
+      body.RemoveAt(branchIndex + 1);
+    return true;
   }
 
   /// <summary>
@@ -36,7 +119,11 @@ public static class MachineBranchCleanup {
   public static int StraightenBranches(X86MachineFunction function) {
     var made = 0;
     for (var b = 0; b + 1 < function.Blocks.Count; ++b) {
-      var body = function.Blocks[b].Instructions;
+      var block = function.Blocks[b];
+      // Do not turn a hot/cold boundary into an implicit edge that pins the next placement.
+      if (block.IsExceptionCold != function.Blocks[b + 1].IsExceptionCold)
+        continue;
+      var body = block.Instructions;
       var next = function.Blocks[b + 1].Label;
 
       if (body.Count >= 2
@@ -101,7 +188,7 @@ public static class MachineBranchCleanup {
       return false;
     var secondSize = second.Instructions.Count - (secondJumps ? 1 : 0);
     if (second.Instructions.Take(secondSize - (secondReturns ? 1 : 0)).Any(i => i.IsTerminator)
-        || !PreferSecondArm(first, second, secondSize, secondReturns))
+        || !PreferSecondArm(function, first, second, secondSize, secondReturns))
       return false;
 
     // The local counts describe the two edges only when the arms are private to this condition.
@@ -131,10 +218,13 @@ public static class MachineBranchCleanup {
     => block.Successors.Contains(label) || block.Instructions.Any(i => (i.Opcode is MOpcode.Jmp or MOpcode.Jcc)
        && i.Operands is [MOperand.LabelRef reference] && reference.Name == label);
 
-  private static bool PreferSecondArm(MBlock first, MBlock second, int secondSize, bool secondReturns) {
+  private static bool PreferSecondArm(X86MachineFunction function, MBlock first, MBlock second,
+      int secondSize, bool secondReturns) {
     if (first.ExecutionCount is { } firstCount && second.ExecutionCount is { } secondCount
         && firstCount != secondCount)
       return secondCount > firstCount;
+    if (secondReturns && OutlinesUnprofiledReturns(function))
+      return false;
     var firstSize = first.Instructions.Count - 1;
     return secondSize < firstSize || (secondReturns && secondSize == firstSize);
   }
@@ -171,6 +261,10 @@ public static class MachineBranchCleanup {
             block.Successors[s] = target;
       }
 
+      // A threaded loop entry still carries the original alignment profitability decision.
+      if (detour.LoopAlignmentPreference is { } preferAlignment
+          && function.Blocks.Find(block => block.Label == target) is { } destination)
+        destination.MergeLoopAlignmentPreference(preferAlignment);
       var previous = function.Blocks[b - 1];
       if (FallsThrough(previous))
         previous.Instructions.Add(jump);
@@ -210,6 +304,12 @@ public static class MachineBranchCleanup {
           || function.Blocks.Skip(at).Take(end - at + 1).Any(block => block.IsCold != from.IsCold))
         continue;                                // the run ends by falling off the function, or holds the jump itself
       var run = function.Blocks.GetRange(at, end - at + 1);
+      if (run.Any(block => block.IsExceptionCold != from.IsExceptionCold))
+        continue;
+      // A rare dispatch target is deliberately distant. Do not trade that placement away for
+      // a fallthrough, or move a shared hot continuation into the cold partition.
+      if (run.Any(block => block.IsColdCaseArm != from.IsColdCaseArm))
+        continue;
       function.Blocks.RemoveRange(at, run.Count);
       var insertAt = function.Blocks.IndexOf(from) + 1;
       function.Blocks.InsertRange(insertAt, run);
@@ -399,7 +499,7 @@ public static class MachineBranchCleanup {
   }
 
   /// <summary>Whether control reaches the next block in layout order by running off the end of this one.</summary>
-  private static bool FallsThrough(MBlock block)
+  internal static bool FallsThrough(MBlock block)
     => block.Instructions.Count == 0
        || block.Instructions[^1] is not ({ Opcode: MOpcode.Jmp, Condition: null }
          or { Opcode: MOpcode.Ret or MOpcode.JmpIndirect or MOpcode.JmpIndexed });

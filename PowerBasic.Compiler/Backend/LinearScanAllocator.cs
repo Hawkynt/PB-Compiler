@@ -154,22 +154,27 @@ public sealed partial class LinearScanAllocator {
   private static IReadOnlyDictionary<int, Reg>? TryCoalesced(X86MachineFunction function, SelectionTarget target,
       bool preferLoopResidents, int? moveBudget, ref int rounds) {
     var candidate = function.Clone();
-    CopyCoalescer.Run(candidate);
+    var removed = CopyCoalescer.Run(candidate);
+    var cost = target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize);
     var progress = Spiller.Progress.Of(candidate);
-    var cost = target.Cost ?? TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize);
+    var compareOriginal = removed > 0;
     for (var budget = moveBudget ?? BudgetFor(candidate); budget > 0; --budget) {
       // recomputed each round: coalescing and spilling both move instructions, and an asm block's
       // hold is an instruction range
       var asmHeld = AsmHeldByIndex(candidate, out var asmConflict);
       if (asmConflict is not null)
         return null;                             // the plain policy reports it; this one just stands aside
-      if (preferLoopResidents
-          && LivenessAnalysis.LoopCarried(candidate) is { Count: > 0 } carried
-          && TryAllocate(candidate, asmHeld, target, carried) is { } assignment) {
-        return AdoptWithRegisterCache(function, candidate, target, assignment);
+      var assignment = TryPreferredAllocation(candidate, asmHeld, target, preferLoopResidents);
+      if (compareOriginal) {
+        compareOriginal = false;
+        // Only compare two spill-free sweeps. Never introduce spills just to remove a cheap copy.
+        if ((assignment is null || cost.HasRegisterMoveElimination || HasAccumulatorOpportunity(function))
+            && TryUncoalescedAllocation(function, target, preferLoopResidents) is { } original
+            && (assignment is null || MoveCost(function, original, cost) < MoveCost(candidate, assignment, cost)))
+          return AdoptWithRegisterCache(function, function.Clone(), target, original);
       }
-      if (TryAllocate(candidate, asmHeld, target) is { } plain)
-        return AdoptWithRegisterCache(function, candidate, target, plain);
+      if (assignment is not null)
+        return AdoptWithRegisterCache(function, candidate, target, assignment);
       if (!AdvanceSpiller(candidate, ref progress, target, cost))
         return null;
       ++rounds;

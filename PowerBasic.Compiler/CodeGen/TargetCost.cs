@@ -55,13 +55,20 @@ internal readonly record struct InstructionScheduleCost(int Latency, int Ports, 
 /// <c>Optimize</c>-gated. Cycle figures are representative period numbers for the named core (Intel timing
 /// tables): exactness is not the point, the ordering of the trade-offs across tiers is.
 /// </remarks>
-public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLoopCostModel {
+public sealed partial class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLoopCostModel {
+  // Fog's P6 tables: MOV r,m = one micro-op; MOV m,r = two.
+  private const int _P6_SCALAR_COPY_WORK = 3;
+  private const int _P6_INLINE_COPY_BUDGET = 24;
   /// <summary>Maximum simple instructions decoded or paired per cycle on the represented core.</summary>
   public int DecodeWidth => this.Tier switch {
     CpuTier.Pentium => 2,
     CpuTier.P6 => 3,
     _ => 1,
   };
+  /// <summary>O0380: hot procedure entries may use fetch alignment on 486+ unless optimizing for size.</summary>
+  public bool AlignHotFunctions => this.Tier >= CpuTier.I80486 && this.Objective != CostObjective.Size;
+  /// <summary>Representative hosted x86 instruction TLB; real-mode targets do not use this model.</summary>
+  public static (int PageSize, int Entries) HostedInstructionTlb => (4096, 32);
 
   public CpuTier Tier { get; }
   public CostObjective Objective { get; }
@@ -143,6 +150,23 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
       : score;
   }
 
+  /// <summary>Representative L1 instruction (unified on 486) cache geometry for SPEED layout.</summary>
+  public (int Size, int Associativity, int LineSize)? InstructionCache => this.Objective != CostObjective.Speed
+    ? null
+    : this.Tier switch {
+      CpuTier.I80486 => (8192, 4, 16),
+      CpuTier.Pentium => (8192, 2, 32),
+      CpuTier.P6 => (8192, 4, 32),
+      _ => null,
+    };
+
+  /// <summary>Instruction-cache line bytes for the modeled on-chip caches; zero if not modeled.</summary>
+  public int InstructionCacheLineBytes => this.Tier switch {
+    CpuTier.I80486 => 16,
+    >= CpuTier.Pentium => 32,
+    _ => 0,
+  };
+
   /// <summary>True while the machine has no dynamic branch predictor - every conditional branch resolves the
   /// same whether taken or not, so a not-taken branch is nearly free and branchless mask arithmetic buys
   /// nothing but extra bytes. The 8086/286/386 are all statically, cheaply mispredicted; the 486 gains a
@@ -195,7 +219,8 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
         CpuTier.I80286 => 4,
         CpuTier.I80386 => 4,
         CpuTier.I80486 => 6,
-        _ => 8,
+        CpuTier.Pentium => 8,
+        _ => _P6_INLINE_COPY_BUDGET / _P6_SCALAR_COPY_WORK,
       };
       return this.Objective == CostObjective.Size ? Math.Min(byTier, 4) : byTier;
     }
@@ -428,6 +453,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
   public bool PreferIndirectCallPromotion(ulong targetCount, ulong totalCount)
     => IrDefaultCallCostModel.Instance.PreferIndirectCallPromotion(targetCount, totalCount);
 
+  /// <summary>Price O0280 scalar arguments in native integer-width slots rather than raw field count.</summary>
+  public bool PreferArgumentStructureReduction(IReadOnlyList<IrType> pieces) {
+    ArgumentNullException.ThrowIfNull(pieces);
+    var budget = this.Objective switch {
+      CostObjective.Size => 2,
+      CostObjective.Speed when this.Tier >= CpuTier.I80386 => 4,
+      _ => 3,
+    };
+    return pieces.Count > 0 && pieces.Sum(piece =>
+      Math.Max(1L, ((long)piece.Bits + this.MemoryScalarBits - 1) / this.MemoryScalarBits)) <= budget;
+  }
+
   /// <summary>
   /// O0332: trade estimated removed body operations at the static call sites against table storage.
   /// Prefetch-bound targets price storage more heavily; these are heuristic units, not cycle timings.
@@ -460,8 +497,54 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
     => this.Objective == CostObjective.Speed && divisionCount >= 1 && IsX87ArithmeticType(type)
        && this.X87MultiplyCycles < this.X87DivideCycles;
 
+  /// <summary>O0333: compare static data savings and the target's estimated indexed-load latency.</summary>
+  public bool PreferLookupTableFormula(int tableBytes, int loads, int operations, int multiplies, int casts) {
+    // Conservatively charge six bytes per IR operation/cast, without crediting the deleted load.
+    if (this.Objective == CostObjective.Size)
+      return 6L * ((long)loads * operations + casts) < tableBytes;
+    if (operations <= 1 && multiplies == 0)
+      return casts <= loads;
+    var aluCycles = this.Tier <= CpuTier.I80286 ? 4 : 1;
+    var loadCycles = this.Tier switch {
+      <= CpuTier.I80286 => 16,
+      <= CpuTier.Pentium => 5,
+      _ => 8,
+    };
+    var cycles = (long)(operations - multiplies) * aluCycles + (long)multiplies * this.Mul16Cycles;
+    return cycles * loads + (long)casts * aluCycles <= (long)loadCycles * loads
+      && 6L * ((long)loads * operations + casts) < tableBytes;
+  }
+
   private static bool IsX87ArithmeticType(IrType type)
     => type is { Kind: IrTypeKind.Float, Format: IrFloatFormat.Ieee, Bits: 32 or 64 or 80 };
+
+  /// <summary>
+  /// Explicit microarchitecture tuning for rename-stage elimination of plain GPR copies (O0246).
+  /// The ISA floor alone never establishes this capability, including the original P6.
+  /// </summary>
+  public bool HasRegisterMoveElimination { get; init; }
+
+  /// <summary>
+  /// Whether a distinct, same-width GPR MOV can avoid execution on this tuned target.
+  /// Of the widths used by the x86-16 allocator, only dword copies qualify (Intel 248966-050,
+  /// section 3.5.1.12). Elimination is opportunistic; the instruction still consumes front-end bytes.
+  /// </summary>
+  public bool CanEliminateRegisterMove(int bits) => this.HasRegisterMoveElimination && bits == 32;
+
+  /// <summary>
+  /// Relative allocation cost of a surviving plain GPR copy in 16-bit code: encoded bytes plus
+  /// an objective-dependent execution premium. The weights are heuristic, not cycle counts.
+  /// </summary>
+  internal int RegisterMoveCost(int bits) {
+    var bytes = bits == 32 ? 3 : 2;
+    if (this.CanEliminateRegisterMove(bits))
+      return bytes;
+    return bytes + (this.Objective switch {
+      CostObjective.Speed => 2,
+      CostObjective.Balanced => 1,
+      _ => 0,
+    });
+  }
 
   /// <summary>True when writing an 8-bit sub-register (packing two BYTE locals into <c>AL</c>/<c>AH</c>,
   /// O0058) is a net win: on the byte-starved early parts it saves real bytes and a full-width move, but on a
@@ -497,6 +580,18 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
   /// block placement / C2): a speed objective on a core with a cache line to align to. The early parts fetch
   /// too little ahead to benefit, and a size objective never pays bytes for it.</summary>
   public bool AlignHotLoops => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
+
+  /// <summary>O0127: only pipeline-capable SPEED targets benefit from overlapping scalar loads.</summary>
+  public bool InterleaveLoopLoads => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.I80486;
+
+  /// <summary>Whether a two-stage software pipeline is worth extra live values and code.</summary>
+  public bool PreferSoftwarePipelining => this.Objective == CostObjective.Speed && this.Tier >= CpuTier.Pentium;
+
+  /// <summary>O0378: physical instruction-cache line size when speed can trade bytes for fetches.</summary>
+  public int CacheLineEntryBytes => !this.AlignHotLoops ? 0 : this.Tier == CpuTier.I80486 ? 16 : 32;
+
+  /// <summary>Fetch granularity for profiled jump-only targets (O0398); one disables padding.</summary>
+  public int BranchTargetAlignment => this.AlignHotLoops ? 16 : 1;
 
   /// <summary>
   /// Compare only legal, equivalent forms. Fetch-bound targets and SIZE price bytes first;
@@ -547,6 +642,29 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
   public bool PreferLoopInstruction => this.Tier < CpuTier.I80486 || this.Objective == CostObjective.Size
     || (this.Objective == CostObjective.Speed && !this.PreferEncoding(
       new(3, 2, 2), new(2, 1, 5, ComplexInstructions: 1, SerialCycles: 2)));
+
+  /// <summary>O0244 cost of XLAT plus zeroing AH versus zeroing AH, copying AX to a dead DI,
+  /// and loading AL from DS:BX+DI. The expansion includes an address-generation stall on the
+  /// in-order cores; on P6 the costs tie and the compact lookup wins.</summary>
+  private (int Compact, int Expanded) XlatWork => this.Tier switch {
+    <= CpuTier.I80386 => (1, 2),
+    CpuTier.I80486 or CpuTier.Pentium => (5, 4),
+    _ => (3, 3),
+  };
+
+  /// <summary>Whether to keep XLAT when its result must be zero-extended and DI is dead.</summary>
+  public bool PreferXlatInstruction => this.PreferCompactEncoding(this.XlatWork);
+
+  /// <summary>LEAVE is one byte instead of three, but does not reduce execution work on later cores.
+  /// Only SIZE chooses it; the model conservatively treats the unmodelled 186 as the 8086 tier.</summary>
+  public bool PreferLeaveInstruction => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  /// <summary>Choose PUSHA/POPA for a balanced save region when the caller has certified that the
+  /// additional stack slots are unobservable. SPEED retains the explicit live-register set.</summary>
+  public bool PreferAllRegisterSave => this.Tier >= CpuTier.I80286 && this.Objective == CostObjective.Size;
+
+  private bool PreferCompactEncoding((int Compact, int Expanded) work)
+    => this.Objective != CostObjective.Speed || work.Compact <= work.Expanded;
 
   /// <summary>
   /// The central profitability question for O0094/O0108/O0248: should a short data-dependent branch whose
@@ -725,6 +843,38 @@ public sealed class TargetCost : IIrArithmeticCostModel, IIrCallCostModel, IIrLo
     var addressCycles = accesses != 0 ? accesses * (early ? memoryLatency : 1)
       : operation == ScheduleOperation.Address ? 1 : 0;
     return new(latency, ports, occupancy, addressCycles);
+  }
+
+  /// <summary>
+  /// O0129 scalar partial-unroll policy. Only powers of two are legal for the fixed-width remainder
+  /// mask. The live-value budget approximates the pressure of overlapping copies; expensive serial
+  /// operations reduce the payoff of removing loop control. These are conservative estimates, not
+  /// measured register allocation or cycle counts.
+  /// </summary>
+  public int PartialUnrollFactor(long tripCount, int bodyInstrBytes, int liveValues, int latencyCycles) {
+    if (this.Objective != CostObjective.Speed || tripCount < 0 || liveValues < 0 || latencyCycles < 0
+        || tripCount is > 0 and < 4 || latencyCycles > 128)
+      return 1; // loop-control savings cannot justify copying an opaque call or very costly operation
+
+    var factor = this.UnrollFactor(0, bodyInstrBytes);
+    var pressureBudget = this.Tier switch {
+      <= CpuTier.I80286 => 16,
+      <= CpuTier.I80486 => 32,
+      _ => 48,
+    };
+    while (factor > 1 && ((long)factor * liveValues > pressureBudget
+                         || tripCount > 0 && factor > tripCount
+                         || factor > 2 && latencyCycles > 32
+                         || factor > 4 && latencyCycles > 8))
+      factor /= 2;
+
+    // Prefer a whole number of groups if a useful divisor exists; otherwise the prologue handles
+    // the remainder. Odd trip counts need not lose partial unrolling altogether.
+    if (tripCount > 0)
+      for (var divisor = factor; divisor > 1; divisor /= 2)
+        if (tripCount % divisor == 0)
+          return divisor;
+    return factor;
   }
 
   /// <summary>The cost model implied by a <c>$CPU</c> floor and an <c>$OPTIMIZE</c> objective. The four

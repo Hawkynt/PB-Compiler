@@ -18,7 +18,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <list type="bullet">
 /// <item>the header holds only the counter's phi and its compare against a constant limit, entered from
 /// a single preheader with a constant start, and the body is one block that branches back;</item>
-/// <item>the body stores exactly once, loads at most twice, calls nothing, and computes nothing else
+/// <item>the body stores exactly once, loads at most twice (three for a coalesced multiply-add), calls nothing, and computes nothing else
 /// but the element offsets - so an overflow or bounds check, which is a branch, keeps the loop;</item>
 /// <item>every element address is a near byte-offset GEP off a loop-invariant base that steps by
 /// exactly two bytes per iteration.</item>
@@ -291,7 +291,11 @@ public static partial class PackedLoopVectorization {
     var kernel = isInterleaved
       ? module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
           [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.I16, 1, "n")]))
-      : GetOrCreateKernel(module, loop.Kernel);
+      : loop.D is not null
+        ? module.FindFunction(loop.Kernel) ?? module.AddFunction(new IrFunction(loop.Kernel, IrType.Void,
+            [new IrArgument(IrType.Ptr, 0, "c"), new IrArgument(IrType.Ptr, 1, "a"),
+             new IrArgument(IrType.Ptr, 2, "b"), new IrArgument(IrType.I16, 3, "n"), new IrArgument(IrType.Ptr, 4, "d")]))
+        : GetOrCreateKernel(module, loop.Kernel);
     var preheader = loop.Preheader;
     var jump = preheader.Terminator!;
     IrValue Start(IrValue basePtr, long offset) {
@@ -303,7 +307,10 @@ public static partial class PackedLoopVectorization {
     var count = new IrConstantInt(IrType.I16, loop.Trip);
     IrValue[] args = isInterleaved
       ? [destination, count]
-      : [destination, Start(loop.A!.Base, loop.A.Offset), Start(loop.B!.Base, loop.B.Offset), count];
+      : loop.D is { } addend
+        ? [destination, Start(loop.A!.Base, loop.A.Offset), Start(loop.B!.Base, loop.B.Offset), count,
+            Start(addend.Base, addend.Offset)]
+        : [destination, Start(loop.A!.Base, loop.A.Offset), Start(loop.B!.Base, loop.B.Offset), count];
     preheader.InsertBefore(new IrCall(IrType.Void, kernel, args), jump);
 
     // leave by the exit, carrying the counter's final value to anyone who reads it after the loop
@@ -635,7 +642,7 @@ public static partial class PackedLoopVectorization {
 
   private sealed record Loop(IrBasicBlock Preheader, IReadOnlyList<IrBasicBlock> Body, IrBasicBlock Exit, IrPhi Counter,
     long Trip, long ExitValue, string Kernel, Element C, Element? A, Element? B,
-    IrValue? RuntimeLimit, long Initial, bool Inclusive, RuntimeTail? Tail = null);
+    IrValue? RuntimeLimit, long Initial, bool Inclusive, RuntimeTail? Tail = null, Element? D = null);
 
   private sealed record RuntimeTail(IrValue Limit, long Start, long MinimumLimit, long MaximumLimit, bool Inclusive);
 
@@ -705,13 +712,22 @@ public static partial class PackedLoopVectorization {
         null, start, inclusive);
 
 
-    // the body: one store of OP applied to at most two loads, nothing else but address arithmetic
+    // the body: one store of OP applied to at most two loads, or O0265's single-use product feeding
+    // an add with the same lanes; nothing else but address arithmetic
     var instructions = body.SelectMany(block => block.Instructions).ToList();
     var stores = instructions.OfType<IrStore>().ToList();
     if (stores is not [{ Value: IrBinary { Type: { IsInteger: true, Bits: 16 } } operation } store]
-        || KernelFor(operation.Op) is not { } kernel
-        || operation.Lhs is not IrLoad left || operation.Rhs is not IrLoad right
         || instructions.Any(i => i is IrCall or IrPhi || i.IsTerminator && i is not IrBr))
+      return null;
+    var kernel = KernelFor(operation.Op);
+    IrLoad? addend = null;
+    IrLoad left, right;
+    if (kernel is not null && operation.Lhs is IrLoad l && operation.Rhs is IrLoad r)
+      (left, right) = (l, r);
+    else if (runtimeLimit is null && MatchMultiplyAdd(operation, store) is { } chain) {
+      (left, right, addend) = chain;
+      kernel = "rt_packed16_madd";
+    } else
       return null;
     foreach (var instruction in instructions) {
       if (ReferenceEquals(instruction, store) || instruction is IrBr)
@@ -725,10 +741,23 @@ public static partial class PackedLoopVectorization {
       if (instruction.Users.Any(user => !body.Contains(user.Parent!) && !ReferenceEquals(user, counter)))
         return null;
     }
-    if (instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right))
+    if (instructions.OfType<IrLoad>().Any(load => !ReferenceEquals(load, left) && !ReferenceEquals(load, right)
+          && !ReferenceEquals(load, addend))
         || left.Type is not { Bits: 16 } || right.Type is not { Bits: 16 }
-        || left.IsDeviceRead || right.IsDeviceRead || store.IsPackedMode13Write)
+        || left.IsDeviceRead || right.IsDeviceRead || addend is { IsDeviceRead: true } || store.IsPackedMode13Write)
       return null;
+    if (addend is not null) {
+      // O0265 has no runtime version: every stream must be provably safe over the constant trip.
+      if (ElementAt(store.Pointer, counter, start) is not { } destination || !Available(destination.Base)
+          || ElementAt(left.Pointer, counter, start) is not { } first || !Available(first.Base)
+          || ElementAt(right.Pointer, counter, start) is not { } second || !Available(second.Base)
+          || ElementAt(addend.Pointer, counter, start) is not { } third || !Available(third.Base)
+          || !StaticallySafe(destination, first, trip) || !StaticallySafe(destination, second, trip)
+          || !StaticallySafe(destination, third, trip))
+        return null;
+      return new(preheader, body, exit, counter, trip, last + 1, kernel, destination, first, second,
+        null, start, inclusive, D: third);
+    }
     // O0146: when every stream is a known array, its bounded runtime-count plan decides alone;
     // other runtime counts fall through to O0152's dependence-checked versioning.
     if (runtimeLimit is not null && RuntimeElementAt(store.Pointer, counter, start) is { } knownC
@@ -753,6 +782,18 @@ public static partial class PackedLoopVectorization {
       return null;
 
     return new(preheader, body, exit, counter, trip, last + 1, kernel, c, a, b, runtimeLimit, start, inclusive);
+  }
+
+  private static (IrLoad Left, IrLoad Right, IrLoad Addend)? MatchMultiplyAdd(IrBinary operation, IrStore store) {
+    if (operation.Op != IrBinaryOp.Add || operation.Users.Any(user => !ReferenceEquals(user, store)))
+      return null;
+    var (product, addend) = operation.Lhs is IrLoad ? (operation.Rhs, operation.Lhs) : (operation.Lhs, operation.Rhs);
+    if (product is not IrBinary { Op: IrBinaryOp.Mul, Type: { IsInteger: true, Bits: 16 },
+          Lhs: IrLoad left, Rhs: IrLoad right } multiply
+        || addend is not IrLoad { Type: { IsInteger: true, Bits: 16 } } load
+        || multiply.Users.Any(user => !ReferenceEquals(user, operation)))
+      return null;
+    return (left, right, load);
   }
 
   /// <summary>O0146: bound the entire access range and count before making a packed call.</summary>

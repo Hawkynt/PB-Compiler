@@ -51,6 +51,14 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// exactly like a missing profile and fall back to their static heuristics rather than inventing heat.
   /// </summary>
   public IrProfile? Profile { get; set; }
+
+  /// <summary>Matches a captured profile before optimization and attaches only verified observations.</summary>
+  public ProfileMatchReport UseProfile(IrProfile profile) {
+    ArgumentNullException.ThrowIfNull(profile);
+    this.Profile = profile.MatchTo(this, out var report);
+    return report;
+  }
+
   /// The optimization objective most recently applied to this module. Late passes outside
   /// <see cref="Passes.IrPassManager.Standard"/> use it to keep size-growing rewrites SPEED-only.
   /// </summary>

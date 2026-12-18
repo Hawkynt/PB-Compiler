@@ -227,5 +227,6 @@ public sealed partial class Assembler {
         if (peep[i].Start >= end)
           peep[i] = peep[i] with { Start = peep[i].Start - length, ModrmPos = peep[i].ModrmPos - length };
     }
+    this.SlideCodeAlignments(start, length);
   }
 }

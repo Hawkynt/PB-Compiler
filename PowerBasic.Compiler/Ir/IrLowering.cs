@@ -870,7 +870,8 @@ public sealed partial class IrLowering {
       // a VARIABLE first, exactly as the direct emitter's resolver orders it: a label sharing a
       // variable's spelling is the variable, on both paths
       if (this.AsmVariable(name) is { } symbol)
-        node.Bind(name, this.SlotFor(symbol), symbol.Type is ScalarType scalar ? scalar.ByteSize : 0);
+        node.Bind(name, this.SlotFor(symbol), symbol.Type is ScalarType scalar ? scalar.ByteSize
+          : this.FlatDescriptors && symbol.Type is StringType ? IrInlineAsm.VirtualStringHandle : 0);
       else if (this._labels.TryGetValue(name, out var target))
         node.Bind(name, new IrBlockAddress(target));
       else if (Runtime.InlineAsmExports.Canonical(name) is null)
@@ -1346,11 +1347,43 @@ public sealed partial class IrLowering {
     if (arr.Element is StringType)
       return (this._b.Gep(basePtr, flat, IrType.Ptr), arr.Element);   // ptr-element stride is target-dependent: typed GEP
     var byteOffset = this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size));
-    var address = this._b.Gep(basePtr, byteOffset);
+    var address = this.CheckedArrayGep(access, basePtr, byteOffset);
     if (access.CheckBounds && this._module is { } module
         && module.RecordStorage.ContainsKey(basePtr))
       module.CheckedRecordElements.Add(address);
     return (address, arr.Element);
+  }
+
+  private HashSet<VariableSymbol>? _arraysWithWholeValueUses;
+
+  /// <summary>
+  /// Preserve the source element type only for ordinary, checked storage. Whole-array uses can
+  /// expose a dynamic descriptor to a callee that may resize or remap it; element-only uses cannot.
+  /// Explicit overlays and byte-backed aggregate elements never receive a type proof.
+  /// </summary>
+  private IrGep CheckedArrayGep(HirArrayElementAccess access, IrValue basis, IrValue byteOffset) {
+    var address = this._b.Gep(basis, byteOffset);
+    var symbol = access.Target;
+    if (!access.CheckBounds
+        || access.ArrayClass is not (ArrayClass.Default or ArrayClass.Static or ArrayClass.Dynamic or ArrayClass.Stack)
+        || symbol.Storage is not (VariableStorage.Local or VariableStorage.Global)
+        || symbol.IsShared || symbol.IsCaptured || this.NeedsSharedStorage(symbol)
+        || access.ElementType is not (ScalarType or MbfType)
+        || !IrTypeMapper.TryMap(access.ElementType, out var element))
+      return address;
+
+    if (access.BoundsSource == HirArrayBoundsSource.Descriptor) {
+      this._arraysWithWholeValueUses ??= new HashSet<VariableSymbol>(
+        this._model.VariableBindings
+          .Where(binding => binding.Value.Type is ArrayType
+            && binding.Key is not CallOrIndexExpr { Arguments.Count: > 0 })
+          .Select(binding => binding.Value), ReferenceEqualityComparer.Instance);
+      if (this._arraysWithWholeValueUses.Contains(symbol))
+        return address;
+    }
+
+    address.CheckedArrayElementType = element;
+    return address;
   }
 
   // A dynamic array is a runtime-allocated buffer plus a bound descriptor: the data
@@ -1668,7 +1701,8 @@ public sealed partial class IrLowering {
     }
     if (arr.Element is StringType)
       return (this._b.Gep(data!, flat, IrType.Ptr), arr.Element);
-    return (this._b.Gep(data!, this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size))), arr.Element);
+    return (this.CheckedArrayGep(access, data!,
+      this._b.Mul(flat, new IrConstantInt(IrType.I32, arr.Element.Size))), arr.Element);
   }
 
   /// <summary>Flatten descriptor-backed subscripts in first-subscript-fastest order.</summary>

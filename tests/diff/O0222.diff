@@ -1,0 +1,4 @@
+# O0222: fact-proven identity removal must match the genuine output in the
+# default and both explicit optimizer modes, in every dialect battery.
+modes: default off on
+batteries: all

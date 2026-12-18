@@ -617,6 +617,9 @@ internal static class RuntimeAbi {
     ["rt_packed16_or_overlap"] = PackedKernel("rt_packed16_or_overlap"),
     ["rt_packed16_xor_overlap"] = PackedKernel("rt_packed16_xor_overlap"),
     ["rt_packed16_mul_overlap"] = PackedKernel("rt_packed16_mul_overlap"),
+    ["rt_packed16_madd"] = new("rt_packed16_madd",
+      [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX),
+       new(ArgKind.NearPointer, Reg.SI), new(ArgKind.Word, Reg.CX), new(ArgKind.NearPointer, Reg.AX)], _callerSaved),
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
     ["rt_packed16_add_segment"] = PackedSegmentKernel("rt_packed16_add_segment"),
     ["rt_packed16_sub_segment"] = PackedSegmentKernel("rt_packed16_sub_segment"),

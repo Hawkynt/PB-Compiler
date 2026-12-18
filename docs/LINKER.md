@@ -225,6 +225,13 @@ link-time transform on foreign code is **dead-module stripping** via the `.LIB`
 dictionary (don't emit modules nothing references), mirroring the P1 runtime trimmer
 we already apply to our own sections.
 
+With an explicitly supplied `PostLinkProfile`, [O0396](optimizations/O0396-import-thunk-placement.md)
+additionally orders whole participating code regions by weighted distances from
+relative import sites to resolved entries. MAIN remains first; the data order,
+unit extraction and symbol binding are unchanged. PBU and OMF use the same
+relocation path, so no additional import thunk instructions are needed.
+Without a profile, the historical unit order is retained.
+
 ## Milestones
 
 - **M1 — OMF object reader + tiny/small cdecl. ✅ Implemented.** `Emit/Omf/OmfReader`

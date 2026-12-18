@@ -17,6 +17,7 @@ namespace PowerBasic.Compiler.Backend;
 /// </summary>
 public sealed partial class InstructionSelector {
 
+  private readonly IrKnownBitsAnalysis _knownBits = new();
   private readonly Dictionary<IrValue, MReg> _vregs = new(ReferenceEqualityComparer.Instance);
 
   /// <summary>
@@ -281,13 +282,21 @@ public sealed partial class InstructionSelector {
 
     var mblocks = new Dictionary<string, MBlock>();
     var canTailTransfer = this._target.Optimize && CanTailTransferFrom(fn);
-    var selectionOrder = SelectionOrder(fn);
+    var coldBlocks = this._target.Optimize ? ExceptionHandlerOutlining.Classify(fn) : [];
+    var cold = this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false }
+      ? UnlikelyCaseArmOutlining.FindColdBlocks(fn, this._target.CaseArmProfile)
+      : null;
+    var alignment = this._target is { Optimize: true, OptimizeSpeed: true, Cpu486OrLater: true }
+      ? GetLoopAlignmentPreferences(fn) : null;
+    var selectionOrder = this.SelectionOrder(fn, cold);
     var layout = this._target.Optimize ? ProfileGuidedCodeLayout.PlanForNative(fn, selectionOrder) : null;
     var groups = layout is null ? null : new Dictionary<IrBasicBlock, (int Start, int Count)>();
     foreach (var block in selectionOrder) {
       var start = this._function.Blocks.Count;
       var mblock = new MBlock(block.Label) {
         SuppressLoopAlignment = Ir.Passes.ProfileGuidedLoopOptimization.SuppressLoopAlignment(block),
+        LoopAlignmentPreference = alignment is not null && alignment.TryGetValue(block, out var prefer)
+          ? prefer : null,
       };
       this._function.Blocks.Add(mblock);
       this._current = mblock;
@@ -341,6 +350,12 @@ public sealed partial class InstructionSelector {
       // inserted there, since that is the block control actually leaves from
       mblocks[block.Label] = this._current;
       groups?.Add(block, (start, this._function.Blocks.Count - start));
+      if (coldBlocks.Contains(block))
+        for (var index = start; index < this._function.Blocks.Count; ++index)
+          this._function.Blocks[index].IsExceptionCold = true;
+      if (cold?.Contains(block) == true)
+        for (var i = start; i < this._function.Blocks.Count; ++i)
+          this._function.Blocks[i].IsColdCaseArm = true;
     }
 
     if (!this.InsertPhiCopies(fn, mblocks)) {
@@ -359,6 +374,7 @@ public sealed partial class InstructionSelector {
       MachineBlockPlacement.Run(fn, this._function, mblocks);
     if (this._target.Optimize)
       this._function.LayoutEdgeProbabilities = ProjectLayoutProbabilities(fn, mblocks);
+    this._function.PrefersSpeedLayout = this._target is { Optimize: true, OptimizeSpeed: true, OptimizeSize: false };
     if (this._target is { Optimize: true, OptimizeSpeed: true })
       MachineLoopRotation.Run(this._function);
     // the encoding-level idioms, which only exist once every IR instruction has been given its own
@@ -424,13 +440,30 @@ public sealed partial class InstructionSelector {
   /// than a linear scan of the list, so the order is a layout choice and not a correctness one.
   /// </para>
   /// </summary>
-  private static IReadOnlyList<IrBasicBlock> SelectionOrder(IrFunction fn) {
+  private IReadOnlyList<IrBasicBlock> SelectionOrder(IrFunction fn, IReadOnlySet<IrBasicBlock>? cold) {
     if (IrDominators.Build(fn) is not { } dominators)
       return fn.Blocks;
     var reachable = new HashSet<IrBasicBlock>(dominators.ReversePostorder, ReferenceEqualityComparer.Instance);
+    // O0372 first sinks structural shutdown blocks; O0368 then stably partitions cold CASE arms.
+    // O0368 owns the entire dominated arm, so this stable partition cannot put a definition
+    // after a non-phi use. The dispatch still selects against the original labelled destinations.
+    IEnumerable<IrBasicBlock> order = this._target.Optimize && this._target.TargetFamily == MachineTargetFamily.X86_16
+      ? ShutdownCodeIsolation.Order(fn, dominators.ReversePostorder)
+      : dominators.ReversePostorder;
+    if (cold is { Count: > 0 })
+      order = order.OrderBy(cold.Contains);
     return reachable.Count == fn.Blocks.Count
-      ? dominators.ReversePostorder
-      : [.. dominators.ReversePostorder, .. fn.Blocks.Where(b => !reachable.Contains(b))];
+      ? [.. order]
+      : [.. order, .. fn.Blocks.Where(b => !reachable.Contains(b))];
+  }
+
+  // A missing count is not evidence that a dynamic loop is cold. Only a proved short
+  // canonical header test overrides the existing O0231 layout policy.
+  private static Dictionary<IrBasicBlock, bool> GetLoopAlignmentPreferences(IrFunction function) {
+    const int minimumTrips = 8;
+    var loops = new IrAnalysisManager(function).Get(IrAnalyses.Loops);
+    return loops.Loops.ToDictionary(loop => loop.Header,
+      loop => !IrScalarEvolution.HasTripCountAtMost(loop, minimumTrips - 1));
   }
 
   /// <summary>
@@ -3370,6 +3403,35 @@ public sealed partial class InstructionSelector {
   /// from zero; narrowing a pair to a word is just its low half, which is already a register of its
   /// own - so a truncation costs no instruction at all.
   /// </summary>
+  /// <summary>Returns the constant high word of an extension when the source sign is known.</summary>
+  private MOperand.Immediate? KnownExtensionWord(IrCast cast) {
+    if (cast.Op == IrCastOp.ZExt)
+      return new MOperand.Immediate(0);
+    if (!this._target.Optimize)
+      return null;
+    var bits = this._knownBits.For(cast.Value);
+    if (bits.Width is <= 0 or > 64)
+      return null;
+    var sign = 1UL << (bits.Width - 1);
+    if (bits.AreZero(sign))
+      return new MOperand.Immediate(0);
+    return bits.AreOne(sign) ? new MOperand.Immediate(ushort.MaxValue) : null;
+  }
+
+  /// <summary>
+  /// Use the 386 extending move only for a genuine narrow register or memory operand, and only where
+  /// O0091's cost decision prefers it (Pentium-or-later SPEED) over the byte move and clear.
+  /// </summary>
+  private bool TryEmitByteExtension(IrCast cast, MOperand source, MOperand.Register ax) {
+    if (!this.PrefersIndependentByteExtension
+        || source is not (MOperand.Register or MOperand.Memory or MOperand.StackSlot
+          or MOperand.DataCell or MOperand.ParamCell))
+      return false;
+    var opcode = this.KnownExtensionWord(cast) is { Value: 0 } ? MOpcode.Movzx : MOpcode.Movsx;
+    this._current.Instructions.Add(new MInstr(opcode, [ax, source], MovEffect(ax, source)));
+    return true;
+  }
+
   private bool SelectCast(IrCast cast, MBlock block) {
     var from = cast.Value.Type;
     var to = cast.Type;
@@ -3387,6 +3449,17 @@ public sealed partial class InstructionSelector {
       }
     }
     switch (cast.Op) {
+      // A same-width integer bit cast changes only signedness (KnownBitsSimplify keeps a result's
+      // type this way); the bits are a plain copy.
+      case IrCastOp.BitCast when from.IsInteger && to.IsInteger && from.Bits == to.Bits && from.Bits is 8 or 16: {
+        if (!this.TryOperand(cast.Value, out var same))
+          return false;
+        var copy = this.FreshVreg(to);
+        var copyDest = new MOperand.Register(copy);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [copyDest, same], MovEffect(copyDest, same)));
+        this._vregs[cast] = copy;
+        return true;
+      }
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {
         this._vregs[cast] = truth;
@@ -3456,8 +3529,9 @@ public sealed partial class InstructionSelector {
       // Staged through the physical AX rather than through a byte VIEW of the destination vreg.
       // The view is what ScratchU8ToWord does; it depends on every consumer handing a mention back
       // its own size, and staging avoids the question. The earlier CPU tiers retain this sequence;
-      // O0091 selects direct extensions above for later SPEED targets, and eligible 386+ memory
-      // loads are widened directly by SelectExtendingByteLoad (O0237).
+      // O0091 selects direct extensions above for later SPEED targets, eligible 386+ memory loads
+      // are widened directly by SelectExtendingByteLoad (O0237), and an optimized 386 widens a
+      // register or spill-cell byte with MOVZX/MOVSX directly into AX (O0089).
       //
       // The 32-bit half arrived second, and its first diagnosis is kept here because it was WRONG. A
       // version of this case that also built the dword pair made five DRAW_* corpus suites fail with
@@ -3481,10 +3555,12 @@ public sealed partial class InstructionSelector {
         var al = new MOperand.Register(MReg.Physical_(Reg.AL, MRegSize.Byte));
         // Load first: the spiller may rematerialize a far-memory segment through AX.
         // Clearing AH before that load would retain the segment's high byte in the widened value.
-        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
-        this._current.Instructions.Add(new MInstr(MOpcode.Xor, [ah, ah],
-          new MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: true,
-            ReadsMemory: false, WritesMemory: false)));
+        if (!this.TryEmitByteExtension(cast, source, ax)) {
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
+          this._current.Instructions.Add(new MInstr(MOpcode.Xor, [ah, ah],
+            new MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: true,
+              ReadsMemory: false, WritesMemory: false)));
+        }
         if (IsWide(to)) {
           var (low, high) = this.FreshPair(cast);
           var zero = new MOperand.Immediate(0);
@@ -3508,20 +3584,26 @@ public sealed partial class InstructionSelector {
 
         var ax = new MOperand.Register(MReg.Physical_(Reg.AX, MRegSize.Word));
         var al = new MOperand.Register(MReg.Physical_(Reg.AL, MRegSize.Byte));
-        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
-        this._current.Instructions.Add(new MInstr(MOpcode.Cbw, [],
-          new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
-            ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.AX]));
+        if (!this.TryEmitByteExtension(cast, source, ax)) {
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
+          this._current.Instructions.Add(new MInstr(MOpcode.Cbw, [],
+            new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+              ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.AX]));
+        }
         if (IsWide(to)) {
           // ...and CWD carries the sign on into the high word, which is what makes this a 32-bit
           // signed widening rather than a 16-bit one with rubbish above it.
           var (low, high) = this.FreshPair(cast);
           var dx = new MOperand.Register(MReg.Physical_(Reg.DX, MRegSize.Word));
-          this._current.Instructions.Add(new MInstr(MOpcode.Cwd, [],
-            new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
-              ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.DX]));
+          MOperand upper = dx;
+          if (this.KnownExtensionWord(cast) is { } known)
+            upper = known;
+          else
+            this._current.Instructions.Add(new MInstr(MOpcode.Cwd, [],
+              new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+                ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.DX]));
           this._current.Instructions.Add(new MInstr(MOpcode.Mov, [low, ax], MovEffect(low, ax)));
-          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, dx], MovEffect(high, dx)));
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, upper], MovEffect(high, upper)));
           return true;
         }
         var widened = this.FreshVreg(cast.Type);
@@ -3535,9 +3617,8 @@ public sealed partial class InstructionSelector {
           return false;
         var (lo, hi) = this.FreshPair(cast);
         this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lo, source], MovEffect(lo, source)));
-        if (cast.Op == IrCastOp.ZExt) {
-          var zero = new MOperand.Immediate(0);
-          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [hi, zero], MovEffect(hi, zero)));
+        if (this.KnownExtensionWord(cast) is { } known) {
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [hi, known], MovEffect(hi, known)));
           return true;
         }
         // sign-extend: copy the value and smear its sign bit over the whole high word
@@ -5717,8 +5798,10 @@ public sealed partial class InstructionSelector {
     var cell = new MOperand.StackSlot(slot, MRegSize.Word);
     this.StoreWord(cell, source);
 
-    MOperand extension = new MOperand.Immediate(0);
-    if (cast.Op == IrCastOp.SExt) {
+    MOperand extension;
+    if (this.KnownExtensionWord(cast) is { } known)
+      extension = known;
+    else {
       var sign = new MOperand.Register(this.FreshVreg(IrType.I16));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [sign, source], MovEffect(sign, source)));
       this._current.Instructions.Add(new MInstr(MOpcode.Sar, [sign, new MOperand.Immediate(15)],
@@ -5742,8 +5825,10 @@ public sealed partial class InstructionSelector {
     this.StoreWord(cell, low);
     this.StoreWord(Shifted(cell, 2), high);
 
-    MOperand extension = new MOperand.Immediate(0);
-    if (cast.Op == IrCastOp.SExt) {
+    MOperand extension;
+    if (this.KnownExtensionWord(cast) is { } known)
+      extension = known;
+    else {
       var sign = new MOperand.Register(this.FreshVreg(IrType.I16));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [sign, high], MovEffect(sign, high)));
       this._current.Instructions.Add(new MInstr(MOpcode.Sar, [sign, new MOperand.Immediate(15)],

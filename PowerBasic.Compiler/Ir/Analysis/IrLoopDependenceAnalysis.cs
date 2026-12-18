@@ -270,6 +270,24 @@ public static class IrLoopDependenceAnalysis {
     return (global, bytes);
   }
 
+  /// <summary>
+  /// Proves the first byte offset of every ordinary word access in a packed loop.
+  /// Unlike sampling the first few iterations, the affine proof covers the complete
+  /// counted domain, every intermediate's integer width and the underlying storage.
+  /// </summary>
+  internal static bool TryPackedWordStarts(IrFunction fn, IrBasicBlock header,
+      out Dictionary<IrInstruction, (IrValue Root, long Offset)> starts) {
+    starts = new(ReferenceEqualityComparer.Instance);
+    if (CountedLoop.Match(fn, header) is not { } loop || !TryFusionAddresses(fn, loop, out var addresses))
+      return false;
+    foreach (var (access, address) in addresses) {
+      if (address.Stride != 2 || address.Bytes != 2 || address.Root.Type.IsFarPointer)
+        return false;
+      starts.Add(access.Instruction, (address.Root, address.Constant));
+    }
+    return true;
+  }
+
   private static bool TryFusionAddresses(IrFunction fn, CountedLoop loop,
       out List<(IrLoopMemoryAccess Access, AffineAddress Address)> addresses) {
     addresses = [];
@@ -523,6 +541,45 @@ public static class IrLoopDependenceAnalysis {
     }
     return visited == region.Count;
   }
+
+  /// <summary>
+  /// A software pipeline may move a read ahead of an earlier iteration's write only for
+  /// independent, in-bounds ordinary near storage. The affine proof also prevents wrapped
+  /// offsets from treating a distinct source object as disjoint when its access escapes it.
+  /// </summary>
+  internal static bool HasIndependentInBoundsWordAccesses(IrFunction fn, CountedLoop loop) {
+    if (Analyze(fn, loop.Header) is not { IsComplete: true, HasLoopCarriedDependence: false } info
+        || !TryInduction(loop, out var start, out var step))
+      return false;
+    IrValue? destination = null;
+    var sources = new HashSet<IrValue>(ReferenceEqualityComparer.Instance);
+    foreach (var access in info.Accesses) {
+      if (!TryAddress(loop, access, start, step, out var address)
+          || WordCapacity(address.Root, fn) is not > 0
+          || address.Root.Type.IsFarPointer
+          || address.Stride != address.Bytes
+          || !TryRange(new Affine([address.Stride], address.Constant),
+            [new Induction(loop.Counter, start, step, loop.Trips)], out var lo, out var hi)
+          || lo < 0 || hi > long.MaxValue - address.Bytes
+          || hi + address.Bytes is var end && (end > 2L * WordCapacity(address.Root, fn) || end > ushort.MaxValue + 1L))
+        return false;
+      if (access.Writes) {
+        if (destination is not null)
+          return false;
+        destination = address.Root;
+      } else
+        sources.Add(address.Root);
+    }
+    return destination is not null && sources.Count > 0 && !sources.Contains(destination);
+  }
+
+  private static int WordCapacity(IrValue root, IrFunction fn) => root switch {
+    IrGlobalVariable { HasConstantInitializer: false, ValueType: { IsInteger: true, Bits: 16 } } global
+      => global.Count,
+    IrAlloca { Allocated: { IsInteger: true, Bits: 16 } } local
+      when ReferenceEquals(local.Parent, fn.Entry) => local.Count,
+    _ => 0,
+  };
 
   private static List<IrLoopMemoryAccess> CollectAccesses(IrFunction fn, CountedLoop loop) {
     var result = new List<IrLoopMemoryAccess>();

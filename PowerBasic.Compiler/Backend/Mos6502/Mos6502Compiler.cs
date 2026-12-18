@@ -34,14 +34,20 @@ namespace PowerBasic.Compiler.Backend.Mos6502;
 public static partial class Mos6502Compiler {
 
   /// <summary>Compiles <paramref name="module"/> for code starting at <paramref name="origin"/>.</summary>
-  public static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop, out string? declined) {
+  public static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop, out string? declined)
+    => TryCompile(module, origin, memoryTop, Mos6502Machine.C64, out declined);
+
+  /// <summary>Compiles for the selected machine's RAM and firmware contract.</summary>
+  public static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop,
+      Mos6502Machine machine, out string? declined) {
     ArgumentNullException.ThrowIfNull(module);
+    ArgumentNullException.ThrowIfNull(machine);
     if (IrExtendedTypes.Find(module) is { } extended) {
       declined = $"6502: no lowering for extended IR type {extended}";
       return null;
     }
 
-    return TryCompile(module, origin, memoryTop, null, null, out declined);
+    return TryCompile(module, origin, memoryTop, machine, null, null, out declined);
   }
 
   /// <summary>Emit a C64 training image collecting its original IR sites on device 8.</summary>
@@ -53,16 +59,17 @@ public static partial class Mos6502Compiler {
       throw new ArgumentException("expected a 1–16 character C64 profile file name", nameof(profileName));
     if (compilation.ProfileSites is not { } sites)
       throw new ArgumentException("compilation did not capture profile sites", nameof(compilation));
-    return TryCompile(compilation.Module, origin, memoryTop, sites, profileName, out declined);
+    // The training snapshot is written through the C64 KERNAL to the 1541.
+    return TryCompile(compilation.Module, origin, memoryTop, Mos6502Machine.C64, sites, profileName, out declined);
   }
 
   public static bool IsProfileFileName(string name)
     => name is { Length: >= 1 and <= 16 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
 
   private static Mos6502Assembler.Image? TryCompile(IrModule module, int origin, int memoryTop,
-      IrProfileSites? sites, string? profileName, out string? declined) {
+      Mos6502Machine machine, IrProfileSites? sites, string? profileName, out string? declined) {
     try {
-      var generator = new ModuleGenerator(module);
+      var generator = new ModuleGenerator(module, machine);
       if (sites is not null)
         generator.ConfigureProfile(sites, profileName!);
       var image = generator.Generate(origin);

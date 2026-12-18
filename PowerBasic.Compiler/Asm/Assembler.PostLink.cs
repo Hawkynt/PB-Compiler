@@ -20,6 +20,7 @@ public sealed partial class Assembler {
     this.RunJumpThreading();
     this.RunTailMerge();
     this.RunJumpRelaxation();
+    this.RestoreCodeAlignment();
 
     var result = this._buffer.ToArray();
     var relocations = new List<AsmRelocation>();

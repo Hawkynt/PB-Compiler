@@ -78,4 +78,101 @@ public sealed class FpRsqrtOptimizationTests {
 
     Assert.That(root.FastMathFlags, Is.EqualTo(IrFastMathFlags.None));
   }
+
+  private static IrBinary AppendRsqrt(IrFunction function, IrArgument argument, string name, double numerator = 1) {
+    var sqrt = new IrFunction(name, argument.Type, [new IrArgument(argument.Type, 0)]);
+    var root = function.Entry!.Append(new IrCall(argument.Type, sqrt, [argument]));
+    return function.Entry!.Append(new IrBinary(IrBinaryOp.FDiv,
+      new IrConstantFloat(argument.Type, numerator), root));
+  }
+
+  [TestCase(32, "divf,sqrtf")]
+  [TestCase(64, "divd,sqrtd")]
+  public void GivenSpeedRsqrt_ThenEmitterRequestsTargetEstimate(int bits, string expected) {
+    var type = bits == 32 ? IrType.F32 : IrType.F64;
+    var x = new IrArgument(type, 0, "x");
+    var function = new IrFunction("f", type, [x]);
+    function.CreateBlock("entry");
+    var reciprocal = AppendRsqrt(function, x, $"llvm.sqrt.f{bits}");
+    function.Entry!.Append(new IrRet(reciprocal));
+
+    FpFastMath.Run(function, IrFastMathFlags.Fast);
+
+    Assert.That(LlvmEmitter.Emit(function), Does.Contain($"\"reciprocal-estimates\"=\"{expected}\""));
+  }
+
+  [Test]
+  public void GivenBothPrecisionsAndRepeatedRsqrt_ThenEstimateKindsAreCombinedOnce() {
+    var x = new IrArgument(IrType.F32, 0, "x");
+    var y = new IrArgument(IrType.F64, 1, "y");
+    var function = new IrFunction("f", IrType.F64, [x, y]);
+    function.CreateBlock("entry");
+    AppendRsqrt(function, x, "llvm.sqrt.f32");
+    AppendRsqrt(function, x, "llvm.sqrt.f32");
+    var reciprocal = AppendRsqrt(function, y, "llvm.sqrt.f64");
+    function.Entry!.Append(new IrRet(reciprocal));
+
+    FpFastMath.Run(function, IrFastMathFlags.Fast);
+
+    Assert.That(LlvmEmitter.Emit(function), Does.Contain(
+      "\"reciprocal-estimates\"=\"divf,divd,sqrtf,sqrtd\""));
+  }
+
+  [TestCase(IrFastMathFlags.None)]
+  [TestCase(IrFastMathFlags.Fast & ~IrFastMathFlags.AllowReciprocal)]
+  [TestCase(IrFastMathFlags.Fast & ~IrFastMathFlags.NoInfs)]
+  [TestCase(IrFastMathFlags.Fast & ~IrFastMathFlags.AllowContract)]
+  [TestCase(IrFastMathFlags.Fast & ~IrFastMathFlags.ApproxFunc)]
+  public void GivenIncompletePermissions_ThenNoSquareRootEstimateIsRequested(IrFastMathFlags flags) {
+    var x = new IrArgument(IrType.F64, 0, "x");
+    var function = new IrFunction("f", IrType.F64, [x]);
+    function.CreateBlock("entry");
+    var reciprocal = AppendRsqrt(function, x, "llvm.sqrt.f64");
+    function.Entry!.Append(new IrRet(reciprocal));
+
+    FpFastMath.Run(function, flags);
+
+    Assert.That(LlvmEmitter.Emit(function), Does.Not.Contain("sqrtd"));
+  }
+
+  [TestCase("llvm.sqrt.f64", 2)]
+  [TestCase("rt_sqr", 1)]
+  [TestCase("llvm.sin.f64", 1)]
+  public void GivenNonCanonicalDivision_ThenOnlyDivisionEstimateIsRequested(string name, double numerator) {
+    var x = new IrArgument(IrType.F64, 0, "x");
+    var function = new IrFunction("f", IrType.F64, [x]);
+    function.CreateBlock("entry");
+    var reciprocal = AppendRsqrt(function, x, name, numerator);
+    function.Entry!.Append(new IrRet(reciprocal));
+
+    FpFastMath.Run(function, IrFastMathFlags.Fast);
+
+    Assert.That(LlvmEmitter.Emit(function), Does.Contain("\"reciprocal-estimates\"=\"divd\""));
+  }
+
+  [Test]
+  public void GivenExtendedPrecisionRsqrt_ThenNoEstimateIsRequested() {
+    var x = new IrArgument(IrType.F80, 0, "x");
+    var function = new IrFunction("f", IrType.F80, [x]);
+    function.CreateBlock("entry");
+    var reciprocal = AppendRsqrt(function, x, "llvm.sqrt.f80");
+    function.Entry!.Append(new IrRet(reciprocal));
+
+    FpFastMath.Run(function, IrFastMathFlags.Fast);
+
+    Assert.That(LlvmEmitter.Emit(function), Does.Not.Contain("reciprocal-estimates"));
+  }
+
+  [Test]
+  public void GivenRootWithoutItsOwnContract_ThenNoSquareRootEstimateIsRequested() {
+    var x = new IrArgument(IrType.F64, 0, "x");
+    var function = new IrFunction("f", IrType.F64, [x]);
+    function.CreateBlock("entry");
+    var reciprocal = AppendRsqrt(function, x, "llvm.sqrt.f64");
+    function.Entry!.Append(new IrRet(reciprocal));
+    FpFastMath.Run(function, IrFastMathFlags.Fast);
+    ((IrCall)reciprocal.Rhs).FastMathFlags &= ~IrFastMathFlags.AllowContract;
+
+    Assert.That(LlvmEmitter.Emit(function), Does.Contain("\"reciprocal-estimates\"=\"divd\""));
+  }
 }

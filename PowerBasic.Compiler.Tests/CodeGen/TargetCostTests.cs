@@ -210,6 +210,33 @@ public sealed class TargetCostTests {
     });
   }
 
+
+  [TestCase(CpuTier.I8086, 2)]
+  [TestCase(CpuTier.I80386, 4)]
+  [TestCase(CpuTier.I80486, 4)]
+  [TestCase(CpuTier.Pentium, 8)]
+  [TestCase(CpuTier.P6, 8)]
+  public void PartialUnrollFactor_GivenTinyRuntimeLoop_ThenUsesTargetTier(CpuTier tier, int expected) {
+    Assert.That(Cost(tier, CostObjective.Speed).PartialUnrollFactor(0, 8, 3, 1), Is.EqualTo(expected));
+  }
+
+  [Test]
+  public void PartialUnrollFactor_GivenCostsAndTripCounts_ThenClampsOrDeclines() {
+    var cost = Cost(CpuTier.P6, CostObjective.Speed);
+    Assert.Multiple(() => {
+      Assert.That(cost.PartialUnrollFactor(0, 32, 3, 1), Is.EqualTo(4));
+      Assert.That(cost.PartialUnrollFactor(0, 129, 3, 1), Is.EqualTo(1));
+      Assert.That(cost.PartialUnrollFactor(0, 8, 20, 1), Is.EqualTo(2));
+      Assert.That(cost.PartialUnrollFactor(0, 8, 3, 40), Is.EqualTo(2));
+      Assert.That(cost.PartialUnrollFactor(0, 8, 3, int.MaxValue), Is.EqualTo(1));
+      Assert.That(cost.PartialUnrollFactor(3, 8, 3, 1), Is.EqualTo(1));
+      Assert.That(cost.PartialUnrollFactor(12, 8, 3, 1), Is.EqualTo(4));
+      Assert.That(cost.PartialUnrollFactor(17, 8, 3, 1), Is.EqualTo(8));
+      Assert.That(Cost(CpuTier.P6, CostObjective.Size).PartialUnrollFactor(0, 8, 3, 1), Is.EqualTo(1));
+      Assert.That(Cost(CpuTier.P6).PartialUnrollFactor(0, 8, 3, 1), Is.EqualTo(1));
+    });
+  }
+
   [Test]
   public void MaxFullUnrollTrips_GivenTier_WhenAsked_ThenWidensOn486Plus() {
     Assert.That(Cost(CpuTier.I8086).MaxFullUnrollTrips, Is.EqualTo(4), "fetch-bound: conservative");
