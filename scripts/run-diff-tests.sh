@@ -348,7 +348,7 @@ run_battery() { # $1 = oracle dir, $2 = dialect flag ("" = default pb35), $3.. =
       [ -n "$DOSBOX_WATCHDOG" ] && why="watchdog killed DOSBox after $(( ${DOSBOX_TICKS:-600} / 5 )) s"
       [ -f "build/diff/$label/real/T.EXE" ] && why="$why; T.EXE was built"
       mkdir -p "$evidence"
-      [ -f "build/diff/$label/real.conf.log" ] && cp "build/diff/$label/real.conf.log" "$evidence/DOSBOX.attempt$attempt.LOG"
+      [ -f "build/diff/$label/real.conf.log" ] && diff_capture_log "build/diff/$label/real.conf.log" "$evidence/DOSBOX.attempt$attempt.LOG"
       [ "$attempt" -lt "$attempts" ] || break
       echo "RETRY $label/$name (real PBC produced no RESULT.TXT, attempt $attempt: $why)"
       rm -f "build/diff/$label/real/RESULT.TXT" "build/diff/$label/real/T.EXE" "build/diff/$label/real/PBCOUT.TXT"

@@ -38,6 +38,14 @@ if grep -R -q 'NEVER_UPLOAD' "$capture"; then
   exit 1
 fi
 
+# A runaway emulator log is kept as its head and tail within the budget, not whole.
+{ echo 'FIRST LOG LINE'; head -c 20000 /dev/zero | tr '\000' x; echo; echo 'LAST LOG LINE'; } > "$testRoot/big.log"
+DIFF_LOG_LIMIT=4000 diff_capture_log "$testRoot/big.log" "$testRoot/big.capture"
+[ "$(wc -c < "$testRoot/big.capture")" -le 4100 ] || { echo 'FAIL: a long log was not bounded' >&2; exit 1; }
+head -1 "$testRoot/big.capture" | grep -q 'FIRST LOG LINE'
+tail -1 "$testRoot/big.capture" | grep -q 'LAST LOG LINE'
+grep -q 'bytes of this log cut' "$testRoot/big.capture"
+
 # Exercise the real harness in an isolated repository. The first oracle exits
 # without a sentinel; a later successful case overwrites the working directory.
 cat > "$testRoot/bin/dotnet" <<'STUB'

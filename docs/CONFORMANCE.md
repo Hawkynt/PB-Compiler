@@ -69,7 +69,9 @@ runtime harness's `core=auto` profile. Output comparisons are not relaxed to hid
 
 Missing-output failures preserve the source, available text outputs, emulator log, configuration and
 guest-file names/sizes under a fresh `build/diff-failures/run.*/<dialect>/<case>/<lane>/` directory.
-The next case cannot overwrite this evidence. CI uploads these captures beside its test results;
+The next case cannot overwrite this evidence. An emulator log longer than `DIFF_LOG_LIMIT` (1 MiB)
+keeps its head and tail around a line naming the cut: a genuine program stuck in an illegal-opcode
+loop makes DOSBox-X log gigabytes. CI uploads these captures beside its test results;
 oracle executables, libraries, objects and arbitrary guest files are excluded. Logging stays outside
 the mounted guest directory so it cannot change file-enumeration results. Run
 `bash scripts/tests/diff-diagnostics-test.sh` to check failure retention and capture isolation.
