@@ -96,8 +96,51 @@ constrains what foreign code can be linked and is the crux of the whole feature.
   reference's segment is simply that load segment, so `OmfToPbu` lowers a `Base16`
   (segment word) to an MZ relocation and a `Pointer32` (seg:off) to an offset half
   plus that relocation — fixup sites in a data segment included (`PbuFixup.InData`).
-  An image that genuinely needs **more than 64 KiB / multiple paragraphs** is still
-  rejected by the linker's size check (real per-segment layout is future work).
+  Objects whose far segments do **not** fit next to the program get real per-segment
+  layout — see [Multi-segment images](#multi-segment-images-beyond-64-kib) below.
+
+### Multi-segment images (beyond 64 KiB)
+
+The BASIC program, the runtime and every near foreign segment (`_TEXT`, DGROUP's
+`_DATA`/`CONST`/`_BSS`) still share the one 64 KiB main segment. A foreign segment that its
+compiler addresses through **its own frame** is kept apart instead: `OmfReader` now parses
+`GRPDEF` and each FIXUPP's frame method/datum, and `OmfSegment.IsFar` marks an ungrouped
+`FAR_DATA`/`FAR_BSS` segment or a medium/large-model code segment (`MODULE_TEXT`, as opposed to
+`_TEXT`). `OmfToPbu` lowers such a segment to `PbuFile.FarSegments` and every fixup touching
+one - its site, target or frame, or an external's segment word - to a frame-aware
+`FarOffset`/`FarSegment` fixup (`PbuFarRef`: site section, target section or import, frame
+section; in-memory only, never written to a PBU).
+
+The `Linker` then decides once per link:
+
+- **Everything fits 64 KiB** → the far segments are folded behind the data area. Every frame
+  is the load segment, exactly the single-segment model above, and no image grows.
+- **It does not** → the main segment is padded to its full 64 KiB in the file and each far
+  segment gets its **own paragraph** from 1000h on (`LinkedImage.Far`/`FarSegments`). An
+  offset is the target's linear address minus its FIXUPP frame's base (F0 SEGDEF, F4 location,
+  F5 target, F2 the external's provider; F1 groups are the main segment); a segment word gets
+  that frame's paragraph plus an MZ relocation, which `MzExeWriter` records in the relocation
+  table relative to the 64 KiB window holding it (`seg = 1000h·n`). A far export resolves to
+  its own frame, so another module's `CALL FAR`/`SEG` of it works across modules too.
+- The startup's string and array heaps normally sit at CS+1000h/CS+2000h - where the far
+  segments now are - so the code generator raises the startup's `ADD AX,1000h`
+  (`rt_heapbase`) by the far area's paragraphs, and the EXE header reserves just the heaps
+  behind the image.
+
+Rejected with a `link:` diagnostic rather than miscompiled: a near reference (a BASIC
+`DECLARE`d call, a self-relative jump, an offset measured against the main frame) to
+something that landed beyond 64 KiB, a far segment over 64 KiB, and a far area past
+conventional memory. `MultiSegmentLinkTests` covers both layouts on a hand-built
+large-model object (near entry → `CALL FAR` into far code that reads two 60 KiB far-data
+segments, one through a far pointer stored in the other), the MZ relocation entries, the
+rejections, and runs the 184 KiB program under DOSBox after churning the string heap.
+
+**Not covered:** the BASIC program's own code is still one segment - PowerBASIC 3.5 splits it
+with `$SEGMENT` (each segment up to 64 KiB, "Fixup overflow" past that, QUIRKS 2.8), which
+does not parse here yet, and BASIC cannot call a far (`RETF`) procedure directly (reach it
+through a near entry, as above). F3 absolute frames are treated as the main segment, as
+before. Real compact/large-model compiler output is exercised only by the CI-gated
+`CInteropTests` far-data case, which still fits and therefore folds.
 
 - **cdecl (C).** Caller pushes args right-to-left and cleans the stack; result in
   `AX`/`DX:AX`; publics are decorated with a leading underscore (`_Foo`). We already
@@ -241,9 +284,9 @@ Without a profile, the historical unit order is retained.
   the driver; `DECLARE ... CDECL ALIAS "_sym"` names the external public (the codegen
   external label now uses the alias). End-to-end tests call leaf CDECL objects from both emission
   paths, including a routed two-argument subtraction that makes order observable. Far (`Base16`/
-  `Pointer32`) and data-segment fixups are now lowered into the single 64 KiB segment
-  (a far reference's segment becomes the load segment); only genuinely >64 KiB
-  multi-segment objects remain unsupported.
+  `Pointer32`) and data-segment fixups are lowered into the single 64 KiB segment
+  (a far reference's segment becomes the load segment); far segments that do not fit
+  get their own paragraphs (see "Multi-segment images").
 - **M2 — `.LIB` archives.** Dictionary parse + selective extraction + dead-module
   stripping; multi-module resolution.
 - **M3 — C runtime (startup/DGROUP). ✅ Implemented for the no-crt0 subset.** A genuine
@@ -298,8 +341,8 @@ Without a profile, the historical unit order is retained.
 - `LIDATA` (iterated/repeated data) must be expanded correctly.
 - Tiny-model assumption: far data/pointers in a foreign object are hosted in the single
   combined segment **while it fits 64 KiB** (a far reference's segment is the load
-  segment); a larger image still needs real multi-segment output and hits the size
-  diagnostic instead.
+  segment); beyond that only `IsFar` segments move out, so a program whose *near* part
+  (BASIC code, runtime, DGROUP) exceeds 64 KiB still hits the size diagnostic.
 - CRT and BASIC-runtime dependencies are transitive; a single `printf` can pull in a
   large dependency graph.
 - Name decoration differs by convention (cdecl `_name`, pascal/stdcall uppercase) —

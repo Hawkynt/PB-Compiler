@@ -1,0 +1,3 @@
+# O0110: stepped affine values must match the genuine output with the
+# optimizer off and on.
+modes: off on
