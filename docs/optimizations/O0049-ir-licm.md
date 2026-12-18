@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (non-trapping instructions, innermost loops first) |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/Licm.cs` |
+| **Verified by** | `LicmTests` |
 | **Related** | [O0028](O0028-loop-invariant-code-motion.md) (the AST tier), [O0060](O0060-memory-ssa.md) |
 
 ## What it is

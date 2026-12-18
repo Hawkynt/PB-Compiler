@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Stage** | After register allocation |
+| **Source** | `Backend/PostRegisterAllocationPeepholes.cs` |
+| **Verified by** | `O0357PostRegisterAllocationPeepholeTests`, `O0355O0358MachineOptimizationTests` (`PostRa_*`) |
 | **Related** | [O0085](O0085-copy-coalescing.md), [O0034](O0034-redundant-load-elimination.md), [O0356](O0356-machine-combiner.md) |
 
 ## The idea

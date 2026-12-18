@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for private scalar IR arrays when target layout facts are supplied |
 | **Stage** | Data layout |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` + `Ir/Passes/ArrayBaseAlignment.cs` — rounds the physical tail to a whole vector, over-allocates one additional vector, and rewrites uses through a vector-aligned interior pointer |
+| **Verified by** | `O0325ArrayPaddingAlignmentTests`, `DataLayoutTransformsTests` (`O0325_*`) |
 | **Related** | [O0139](O0139-alignment-versioning.md), [O0026](O0026-auto-vectorization.md), [O0252](O0252-safe-overread-versioning.md) |
 
 ## The idea

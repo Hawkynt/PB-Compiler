@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/InstCombine.cs` |
+| **Verified by** | `IrPassesTests` (`InstCombine_*`), `PeepholeTests` |
 | **Related** | [O0001](O0001-constant-folding.md), [O0031](O0031-branch-fusion.md), [O0050](O0050-ir-dce.md), [O0061](O0061-reassociation.md) |
 
 ## What it is

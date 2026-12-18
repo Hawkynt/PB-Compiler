@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Stage** | After register allocation/spilling |
+| **Source** | `Backend/LateLoadStoreOptimization.cs` |
+| **Verified by** | `O0358SpillProvenanceTests`, `O0358RegisterAliasTests`, `O0355O0358MachineOptimizationTests` (`LateLoadStore_*`) |
 | **Related** | [O0065](O0065-dead-frame-store-elimination.md), [O0086](O0086-spill-slot-reuse.md), [O0034](O0034-redundant-load-elimination.md) |
 
 ## The idea

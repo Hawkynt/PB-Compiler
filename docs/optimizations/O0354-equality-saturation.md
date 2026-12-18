@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (bounded local saturation) |
 | **Stage** | Mid-end |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/EqualitySaturation.cs` |
+| **Verified by** | `O0354O0359MiddleEndTests` (`EqualitySaturation_*`) |
 | **Related** | [O0043](O0043-ir-instcombine.md), [O0061](O0061-reassociation.md), [O0355](O0355-superoptimized-peepholes.md), [O0174](O0174-target-cost-models.md) |
 
 ## The idea
