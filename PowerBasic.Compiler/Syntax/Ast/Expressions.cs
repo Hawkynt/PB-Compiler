@@ -6,6 +6,10 @@ public abstract record Expression(SourcePosition Position);
 /// <summary>Integer literal, e.g. <c>42</c>, <c>&amp;H4F05</c>; suffix may force LONG.</summary>
 public sealed record IntegerLiteralExpr(SourcePosition Position, long Value, TypeSuffix Suffix) : Expression(Position);
 
+/// <summary>Exact pb36 integer literal wider than the native QUAD representation.</summary>
+public sealed record WideIntegerLiteralExpr(SourcePosition Position, System.Numerics.BigInteger Value,
+  int Bits, bool Signed) : Expression(Position);
+
 /// <summary>Floating-point literal; suffix may force SINGLE/DOUBLE/EXT.</summary>
 public sealed record FloatLiteralExpr(
   SourcePosition Position, double Value, TypeSuffix Suffix, string? SourceText = null) : Expression(Position);
@@ -29,7 +33,10 @@ public sealed record TupleExpr(SourcePosition Position, IReadOnlyList<Expression
 public sealed record CallOrIndexExpr(SourcePosition Position, string Name, TypeSuffix Suffix, IReadOnlyList<Expression> Arguments, IReadOnlyList<TypeName>? TypeArguments = null) : Expression(Position);
 
 /// <summary>UDT member access, e.g. <c>ctx.CurrentMode</c>; <see cref="Target"/> is a name, index or another member access.</summary>
-public sealed record MemberExpr(SourcePosition Position, Expression Target, string Member, TypeSuffix Suffix) : Expression(Position);
+public sealed record MemberExpr(SourcePosition Position, Expression Target, string Member, TypeSuffix Suffix) : Expression(Position) {
+  /// <summary>Expected carrier type of a tag access lowered from a union-pattern SELECT.</summary>
+  public string? PatternUnionName { get; init; }
+}
 
 /// <summary>
 /// Indexing of a non-name target, e.g. the array-field access <c>ctx.NamedTimers(i)</c>
@@ -58,6 +65,9 @@ public sealed record CoalesceExpr(SourcePosition Position, Expression Value, Exp
 /// when it has one, else short-circuits to a fallback (the <c>??</c> default, or zero standalone).
 /// </summary>
 public sealed record NullConditionalExpr(SourcePosition Position, Expression Target, string? Member, Expression? Index) : Expression(Position);
+
+/// <summary>PB 3.6 postfix result propagation: unwrap success or return the error from the function.</summary>
+public sealed record OutcomePropagationExpr(SourcePosition Position, Expression Operand) : Expression(Position);
 
 public enum BinaryOp {
   Add, Subtract, Multiply, Divide, IntegerDivide, Modulo, Power,

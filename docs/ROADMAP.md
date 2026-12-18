@@ -214,7 +214,7 @@ Straight from the `Unsupported(...)` survey.
   the cloned nodes. A per-iteration constant-override consulted by the folder and
   `IndexRangeOf`/`TryFoldSubscripts` is the smaller path.
 - `REDIM PRESERVE` of multidimensional memory-class arrays.
-- Non-literal / multi-value `PRINT USING` formats.
+- Remaining `PRINT USING` mask tokens and numeric range (S2); see [runtime masks](PRINT-USING.md).
 - ~~UDT compare/copy edge cases; `ABSOLUTE` arrays without an `AT` segment~~ — implemented for
   nested records, indexed record fields and supported typed dereferences; missing `AT` is
   diagnosed during binding. See [the specification and probe inventory](DIALECTS.md#whole-record-values-and-absolute-array-edge-cases-598)
@@ -1086,8 +1086,7 @@ a procedure that arms a handler preserves its caller's through
    digit count, and the `$COMPILE` / `$IF` / `$LINK` / `$STRING`
 2. A tail of statements: `ArraySortStmt`, `PUT$`, `IrFarPtr` (a `DIM … AT` element), `ERASE` of a static array, `HEX$` with a
    digit count, `CODEPTR32`, and the `$COMPILE` / `$IF` / `$LINK` / `$STRING`
-   metastatements. `PRINT USING` and `LPRINT` lower; a NON-LITERAL USING format still declines,
-   since the format is read at compile time on both paths. `VARPTR` and `CODEPTR32` came off this
+   metastatements. `PRINT USING` and `LPRINT` now lower runtime masks as well as literals. `VARPTR` and `CODEPTR32` came off this
    list: an address is `ptrtoint` of the address `VARPTR32` already forms, and a LABEL's address is
    the `IrBlockAddress` an `ON ERROR` handler is already named by, jumped through by a new
    `IrIndirectBr` whose target list keeps the CFG honest about where a computed jump can land

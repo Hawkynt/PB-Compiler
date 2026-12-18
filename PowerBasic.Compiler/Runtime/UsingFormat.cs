@@ -78,7 +78,7 @@ internal static class UsingFormat {
         break;
       }
       var decimals = 0;
-      if (i < format.Length && format[i] == '.') {
+      if (i + 1 < format.Length && format[i] == '.' && format[i + 1] == '#') {
         ++i;
         while (i < format.Length && format[i] == '#') {
           ++decimals;

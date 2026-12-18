@@ -8,9 +8,12 @@ namespace PowerBasic.Compiler.Runtime;
 /// an index into the descriptor table <c>rt_strtab</c> in DS (512 entries of
 /// [offset word][length word]); the character data lives in the far string
 /// heap segment (CS+0x1000). Handle 0 is the empty string; a descriptor with
-/// length 0 is free. Heap blocks carry a 4-byte header [handle][length] so the
+/// length 0 is free. Heap blocks carry a 4-byte header [handle][capacity] while descriptors keep the logical length, so the
 /// compacting collector (bump allocator + compaction on exhaustion) can walk
-/// and relocate live blocks.
+/// and relocate live blocks. O0252: the reserved 64 KiB segment and the
+/// allocator's FFF0h ceiling leave readable slack after rt_strtop, not after
+/// every block. A scan may use that slack only after proving its logical end
+/// equals rt_strtop; the extra lane must never participate in its result.
 ///
 /// Ownership: every string value in generated code is an owned temporary;
 /// routines marked "consumes" free their handle inputs. Register conventions
@@ -105,6 +108,8 @@ public sealed partial class DosRuntime {
     this.EmitStrCatLit(asm);
     this.EmitStrCatVar(asm);
     this.EmitStrCatN(asm);
+    this.EmitStrAppendRoom(asm);
+    this.EmitStrReserve(asm);
     this.EmitStrCmp(asm);
     this.EmitStrMid(asm);
     this.EmitStrLeftRight(asm);
@@ -326,8 +331,15 @@ public sealed partial class DosRuntime {
     asm.Add(Reg.CX, 4);
     asm.Test(Reg.AX, Reg.AX);
     asm.Jz(dead);
+    // Remember the physical block end, but move only logical bytes and reclaim spare capacity.
+    asm.Mov(Reg.DX, Reg.SI);
+    asm.Add(Reg.DX, Reg.CX);
+    asm.Push(Reg.DX);
     asm.Mov(Reg.BX, Reg.AX);
     asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Mov(Mem.Word(Reg.SI, 2).Es(), Reg.CX);
+    asm.Add(Reg.CX, 4);
     asm.Mov(Reg.DX, Reg.DI);
     asm.Add(Reg.DX, 4);
     asm.Mov(this.Descriptor(Reg.BX), Reg.DX);
@@ -338,10 +350,11 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DS, Reg.AX);
     this.EmitRepMovsbWidened(asm);
     asm.Pop(Reg.DS);
+    asm.Pop(Reg.SI);
     asm.Jmp(loop);
     asm.MarkLabel(same);
-    asm.Add(Reg.SI, Reg.CX);
-    asm.Mov(Reg.DI, Reg.SI);
+    asm.Add(Reg.DI, Reg.CX);
+    asm.Pop(Reg.SI);
     asm.Jmp(loop);
     asm.MarkLabel(dead);
     asm.Add(Reg.SI, Reg.CX);
@@ -529,7 +542,7 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// O9 in-place self-append of a string LITERAL. AX = target handle, DS:SI = literal bytes,
-  /// CX = literal length -> AX = result handle. When the target is the topmost heap block and
+  /// CX = literal length -> AX = result handle. When the target has spare capacity or is topmost and
   /// there is room (and the $STRING length cap is not exceeded) the literal bytes are appended
   /// straight after the target's data: the block grows in place keeping the SAME handle, so an
   /// O(n) `s$ = s$ + "..."` build loop stays O(n) instead of recopying the whole string each
@@ -560,51 +573,24 @@ public sealed partial class DosRuntime {
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.DI, this.Descriptor(Reg.BX));         // di = target data ptr
     asm.Mov(Reg.DX, this.Descriptor(Reg.BX, 2));      // dx = target length
-    asm.Mov(Reg.AX, Reg.DI);                          // topmost? di + len == rt_strtop
-    asm.Add(Reg.AX, Reg.DX);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));
-    asm.Jne(fallback);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));  // room? rt_strtop + litlen <= 0xFFF0
-    asm.Add(Reg.AX, Reg.CX);
+    asm.Call(asm.Lbl("rt_strappend_room"));
     asm.Jc(fallback);
-    asm.Cmp(Reg.AX, (Imm)0xFFF0);
-    asm.Ja(fallback);
-    asm.Mov(Reg.AX, Reg.DX);                          // length cap? targetlen + litlen <= maxlen
-    asm.Add(Reg.AX, Reg.CX);
-    asm.Jc(fallback);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
-    asm.Ja(fallback);
 
-    // O0071: save ES below the temporary words, so restoring those words does not
-    // require giving up the heap segment before the block-header write.
-    if (!resident && this.EnableTargetOptimizations)
-      asm.Push(Reg.ES);
-    asm.Push(Reg.AX);                                 // newlen (= targetlen + litlen)
-    asm.Push(Reg.DI);                                 // target data ptr
-    if (!resident && !this.EnableTargetOptimizations)
-      asm.Push(Reg.ES);
-    if (!resident)
-      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-    asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dest = old top = end of target data
-    asm.Rep();
-    asm.Movsb();                                      // DS:SI -> ES:DI (CX bytes); DI -> new top
-    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
-    if (!resident && !this.EnableTargetOptimizations)
-      asm.Pop(Reg.ES);
-    asm.Pop(Reg.DI);                                  // di = target data ptr
-    asm.Pop(Reg.AX);                                  // ax = newlen
-    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
-    asm.Shl(Reg.BX, 2);
-    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
-    if (!resident && !this.EnableTargetOptimizations) {
+    asm.Push(Reg.AX);
+    if (!resident) {
       asm.Push(Reg.ES);
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     }
-    asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.AX);       // block header length word = newlen
+    asm.Rep();
+    asm.Movsb();                                      // append at logical end, not physical heap top
     if (!resident)
       asm.Pop(Reg.ES);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
-    asm.Ret();
+    asm.Pop(Reg.AX);
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(fallback);
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));     // literal offset
@@ -615,18 +601,18 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DX, Reg.AX);                          // right operand = the literal temp
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // left operand = target (read before StrCat)
     asm.Call(resident ? asm.Lbl("rt_strcat_resident") : this.StrCat);                            // frees both, ax = result
-    asm.Ret();
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(fromEmpty);
     asm.Push(Reg.DS);
     asm.Pop(Reg.DX);                                  // dx = ds
     asm.Call(resident ? asm.Lbl("rt_strmem_resident") : this.StrMem);                            // materialize the literal as the result
-    asm.Ret();
+    asm.Jmp(asm.Lbl("rt_strreserve"));
   }
 
   /// <summary>
   /// O9 in-place self-append of a string VARIABLE. AX = target handle, DX = source handle ->
-  /// AX = result handle. When the target is the topmost heap block (with room, under the
+  /// AX = result handle. When the target has spare capacity or is topmost (with room, under the
   /// $STRING cap) the source's bytes are copied straight after the target's data (a heap->heap
   /// move) and the block grows in place, keeping the SAME handle - the source is NOT freed (a
   /// variable owns it). This also covers the self-double `s$ = s$ + s$` (source == target): the
@@ -665,55 +651,30 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Reg.AX);                          // target descriptor
     asm.Shl(Reg.BX, 2);
     asm.Mov(Reg.DI, this.Descriptor(Reg.BX));         // di = target data ptr
-    asm.Mov(Reg.BX, this.Descriptor(Reg.BX, 2));      // bx = target length
-    asm.Mov(Reg.AX, Reg.DI);                          // topmost? di + targetlen == rt_strtop
-    asm.Add(Reg.AX, Reg.BX);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));
-    asm.Jne(fallback);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));  // room? rt_strtop + srclen <= 0xFFF0
-    asm.Add(Reg.AX, Reg.CX);
+    asm.Mov(Reg.DX, this.Descriptor(Reg.BX, 2));
+    asm.Call(asm.Lbl("rt_strappend_room"));
     asm.Jc(fallback);
-    asm.Cmp(Reg.AX, (Imm)0xFFF0);
-    asm.Ja(fallback);
-    asm.Mov(Reg.AX, Reg.BX);                          // cap? targetlen + srclen <= maxlen
-    asm.Add(Reg.AX, Reg.CX);
-    asm.Jc(fallback);
-    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
-    asm.Ja(fallback);
 
-    // The heap-to-heap copy borrows DS as well; restore DS while ES remains pinned.
-    if (!resident && this.EnableTargetOptimizations)
-      asm.Push(Reg.ES);
-    asm.Push(Reg.AX);                                 // newlen
+    asm.Push(Reg.AX);
     asm.Push(Reg.DS);
-    if (!resident && !this.EnableTargetOptimizations)
-      asm.Push(Reg.ES);
-    if (!resident)
-      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-    asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_strtop")));  // dst (read while DS = program seg)
-    asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));     // src = source data ptr
-    asm.Mov(Reg.AX, Reg.ES);
-    asm.Mov(Reg.DS, Reg.AX);                          // DS = ES = strseg for the heap->heap copy
-    asm.Rep();
-    asm.Movsb();                                      // ES:DI <- DS:SI (CX bytes); DI -> new end
-    if (!resident && !this.EnableTargetOptimizations)
-      asm.Pop(Reg.ES);
-    asm.Pop(Reg.DS);                                  // DS = program seg again
-    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DI);  // bump top
-    asm.Pop(Reg.AX);                                  // newlen
-    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
-    asm.Shl(Reg.BX, 2);
-    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);      // descriptor length = newlen
-    asm.Mov(Reg.SI, this.Descriptor(Reg.BX));         // target data ptr
-    if (!resident && !this.EnableTargetOptimizations) {
+    if (!resident) {
       asm.Push(Reg.ES);
       asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
     }
-    asm.Mov(Mem.Word(Reg.SI, -2).Es(), Reg.AX);       // block header length word = newlen
+    asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
+    asm.Mov(Reg.AX, Reg.ES);
+    asm.Mov(Reg.DS, Reg.AX);
+    asm.Rep();
+    asm.Movsb();                                      // source and destination may share a handle
     if (!resident)
       asm.Pop(Reg.ES);
-    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // return the (unchanged) target handle
-    asm.Ret();
+    asm.Pop(Reg.DS);
+    asm.Pop(Reg.AX);
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_st0")));
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.AX);
+    asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(retAx);
     asm.Ret();                                        // empty source: AX = target unchanged
@@ -724,11 +685,101 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DX, Reg.AX);                          // right = the dup
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));     // left = target
     asm.Call(resident ? asm.Lbl("rt_strcat_resident") : this.StrCat);                            // frees target and dup, ax = result
-    asm.Ret();
+    asm.Jmp(asm.Lbl("rt_strreserve"));
 
     asm.MarkLabel(fromEmpty);
     asm.Mov(Reg.AX, Reg.DX);                          // empty target: result = a copy of source
-    asm.Jmp(resident ? asm.Lbl("rt_strdup_resident") : this.StrDup);                             // tail-call StrDup (AX = source) -> AX
+    asm.Call(resident ? asm.Lbl("rt_strdup_resident") : this.StrDup);
+    asm.Jmp(asm.Lbl("rt_strreserve"));
+  }
+
+  /// <summary>
+  /// DI = target data, DX = logical length, CX = suffix length. Returns CF clear with AX = new
+  /// length and DI = append destination, or CF set for the existing allocating fallback.
+  /// Only the physical topmost block can grow; any block can use its existing capacity.
+  /// </summary>
+  private void EmitStrAppendRoom(Assembler asm) {
+    asm.MarkLabel("rt_strappend_room");
+    var ready = asm.DefineLabel();
+    var fallback = asm.DefineLabel();
+
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.AX, Reg.DX);
+    asm.Add(Reg.AX, Reg.CX);
+    asm.Jc(fallback);
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.Ja(fallback);
+    asm.Cmp(Reg.AX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jbe(ready);
+
+    asm.Mov(Reg.BX, Mem.Word(Reg.DI, -2).Es());
+    asm.Add(Reg.BX, Reg.DI);
+    asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_strtop")));
+    asm.Jne(fallback);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Add(Reg.BX, Reg.DI);
+    asm.Jc(fallback);
+    asm.Cmp(Reg.BX, 0xFFF0);
+    asm.Ja(fallback);
+    asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.AX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.BX);
+
+    asm.MarkLabel(ready);
+    asm.Add(Reg.DI, Reg.DX);
+    asm.Pop(Reg.ES);
+    asm.Clc();
+    asm.Ret();
+
+    asm.MarkLabel(fallback);
+    asm.Pop(Reg.ES);
+    asm.Stc();
+    asm.Ret();
+  }
+
+  /// <summary>
+  /// AX = result handle. Opportunistically doubles an exact-size topmost block without allocating
+  /// another descriptor or moving data. Failure to reserve is never an error.
+  /// </summary>
+  private void EmitStrReserve(Assembler asm) {
+    asm.MarkLabel("rt_strreserve");
+    var done = asm.DefineLabel();
+    var restore = asm.DefineLabel();
+    var capped = asm.DefineLabel();
+
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(done);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Cmp(Reg.CX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jne(restore);
+    asm.Mov(Reg.DX, Reg.DI);
+    asm.Add(Reg.DX, Reg.CX);
+    asm.Cmp(Reg.DX, Mem.Word(asm.Lbl("rt_strtop")));
+    asm.Jne(restore);
+    asm.Mov(Reg.BX, Reg.CX);
+    asm.Add(Reg.BX, Reg.CX);
+    asm.Jc(restore);
+    asm.Cmp(Reg.BX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.Jbe(capped);
+    asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.MarkLabel(capped);
+    asm.Mov(Reg.DX, Reg.DI);
+    asm.Add(Reg.DX, Reg.BX);
+    asm.Jc(restore);
+    asm.Cmp(Reg.DX, 0xFFF0);
+    asm.Ja(restore);
+    asm.Mov(Mem.Word(Reg.DI, -2).Es(), Reg.BX);
+    asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DX);
+
+    asm.MarkLabel(restore);
+    asm.Pop(Reg.ES);
+    asm.MarkLabel(done);
+    asm.Ret();
   }
 
   /// <summary>
@@ -835,6 +886,18 @@ public sealed partial class DosRuntime {
 
   private void EmitStrCmp(Assembler asm) {
     this.StrCmp = asm.MarkLabel("rt_strcmp");
+    this.EmitStrCmpBody(asm, wide: false);
+  }
+
+  private void EmitStrCmpWide(Assembler asm) {
+    // Do not add even dead bytes to the faithful runtime's fixed layout.
+    if (!this.EnableTargetOptimizations)
+      return;
+    asm.MarkLabel("rt_strcmpwide");
+    this.EmitStrCmpBody(asm, wide: true);
+  }
+
+  private void EmitStrCmpBody(Assembler asm, bool wide) {
     var minOk = asm.DefineLabel();
     var prefix = asm.DefineLabel();
     var diff = asm.DefineLabel();
@@ -869,10 +932,14 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DS);
     asm.Mov(Reg.BX, Reg.ES);
     asm.Mov(Reg.DS, Reg.BX);
-    asm.Repe();
-    asm.Cmpsb();
-    asm.Pop(Reg.DS);
-    asm.Jne(diff);
+    if (wide)
+      EmitWideOrderingScan(asm, prefix, diff);
+    else {
+      asm.Repe();
+      asm.Cmpsb();
+      asm.Pop(Reg.DS);
+      asm.Jne(diff);
+    }
     asm.MarkLabel(prefix);
     asm.Cmp(Reg.AX, Reg.DX);
     asm.Je(equal);
@@ -902,6 +969,40 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.CX);
     asm.Pop(Reg.BX);
     asm.Ret();
+  }
+
+  /// <summary>Compare the common prefix in words, but derive ordering from unsigned bytes.</summary>
+  private static void EmitWideOrderingScan(Assembler asm, Label prefix, Label diff) {
+    var tail = asm.DefineLabel();
+    var mismatch = asm.DefineLabel();
+    var prefixPop = asm.DefineLabel();
+    var diffPop = asm.DefineLabel();
+
+    asm.Mov(Reg.BX, Reg.CX);                        // preserve the common length's parity
+    asm.Shr(Reg.CX, 1);
+    asm.Jz(tail);
+    asm.Repe();
+    asm.Cmpsw();
+    asm.Jne(mismatch);
+    asm.MarkLabel(tail);
+    asm.Test(Reg.BL, (Imm)1);
+    asm.Jz(prefixPop);
+    asm.Cmpsb();
+    asm.Jne(diffPop);
+    asm.MarkLabel(prefixPop);
+    asm.Pop(Reg.DS);
+    asm.Jmp(prefix);
+
+    asm.MarkLabel(mismatch);
+    // CMPSW orders little-endian words, not strings. Rewind to the first differing word.
+    asm.Sub(Reg.SI, 2);
+    asm.Sub(Reg.DI, 2);
+    asm.Cmpsb();
+    asm.Jne(diffPop);
+    asm.Cmpsb();
+    asm.MarkLabel(diffPop);
+    asm.Pop(Reg.DS);                                // preserve the byte comparison's flags
+    asm.Jmp(diff);
   }
 
   /// <summary>
@@ -941,24 +1042,33 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DS);
     asm.Mov(Reg.BX, Reg.ES);
     asm.Mov(Reg.DS, Reg.BX);
-    // O0298: the lengths are known equal here, so the content compare runs a WORD at a time and
-    // finishes an odd length with the one trailing byte - half the REPE iterations of a CMPSB scan.
-    // Only equality may be widened: CMPSW compares little-endian 16-bit values, so on a mismatch its
-    // sign says which WORD is larger numerically, which is not which string sorts first. The
-    // ordering forms therefore keep the byte compare (see the page's "Still planned").
-    // Exactly `length` bytes are touched - (length >> 1) words plus the odd byte - so a string
-    // ending at the last byte of the heap is never read past.
+    // With equal lengths a differing word/dword decides inequality regardless of byte order.
+    // The operand-size override leaves SI, DI and CX at 16 bits; only the comparison widens.
     var tail = asm.DefineLabel();
     var finish = asm.DefineLabel();
-    asm.Shr(Reg.CX, 1);
-    asm.Jz(tail);                                   // length 1: no whole word to compare
-    asm.Repe();
-    asm.Cmpsw();
-    asm.Jne(finish);                                // mismatching word -> unequal, ZF already clear
-    asm.MarkLabel(tail);
-    asm.Test(Reg.AL, (Imm)1);                       // odd length? (AX still holds it)
-    asm.Jz(finish);                                 // even -> ZF set -> equal
-    asm.Cmpsb();                                    // the trailing byte decides
+    if (this.Use32BitFastPath) {
+      asm.Shr(Reg.CX, 2);
+      asm.Jz(tail);
+      asm.Repe();
+      asm.Cmpsd();
+      asm.Jne(finish);
+      asm.MarkLabel(tail);
+      asm.Mov(Reg.CX, Reg.AX);
+      asm.And(Reg.CX, (Imm)3);
+      asm.Jz(finish);
+      asm.Repe();
+      asm.Cmpsb();
+    } else {
+      asm.Shr(Reg.CX, 1);
+      asm.Jz(tail);                                 // length 1: no whole word to compare
+      asm.Repe();
+      asm.Cmpsw();
+      asm.Jne(finish);                              // mismatching word -> unequal, ZF already clear
+      asm.MarkLabel(tail);
+      asm.Test(Reg.AL, (Imm)1);                     // odd length? (AX still holds it)
+      asm.Jz(finish);                               // even -> ZF set -> equal
+      asm.Cmpsb();                                  // the trailing byte decides
+    }
     asm.MarkLabel(finish);
     asm.Pop(Reg.DS);                                // POP does not disturb ZF
     asm.Jne(unequal);
@@ -1110,14 +1220,18 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DI, Reg.SI);
     asm.Add(Reg.DI, Reg.CX);                        // DI = base + (start - 1)
     asm.Mov(Reg.CX, Reg.AX);                        // CX = scan count
-    asm.Mov(Reg.AX, Reg.DX);                        // AL = byte to find
-    asm.Cld();
-    asm.Repne();
-    asm.Scasb();                                    // ES:DI scan for AL, CX times; ZF set on a match
-    asm.Jne(zero);                                  // not found -> 0
-    asm.Mov(Reg.AX, Reg.DI);
-    asm.Sub(Reg.AX, Reg.SI);                        // DI is one past the match, so DI - base = 1-based pos
-    asm.Jmp(output);
+    if (this.EnableTargetOptimizations)
+      this.EmitVersionedCharScan(asm, zero, output);
+    else {
+      asm.Mov(Reg.AX, Reg.DX);                      // AL = byte to find
+      asm.Cld();
+      asm.Repne();
+      asm.Scasb();
+      asm.Jne(zero);
+      asm.Mov(Reg.AX, Reg.DI);
+      asm.Sub(Reg.AX, Reg.SI);
+      asm.Jmp(output);
+    }
     asm.MarkLabel(zero);
     asm.Xor(Reg.AX, Reg.AX);
     asm.MarkLabel(output);
@@ -1131,6 +1245,70 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.SI);
     asm.Pop(Reg.BX);
     asm.Ret();
+  }
+
+  /// <summary>
+  /// O0252: ES:DI = first byte, SI = original base, CX = positive logical count, DL = needle.
+  /// Compare pairs in order; round up only for a proven topmost allocation. AX holds the exclusive
+  /// logical end, so the high lane of a padded word can never be reported as a match.
+  /// </summary>
+  private void EmitVersionedCharScan(Assembler asm, Label none, Label output) {
+    var scalar = asm.DefineLabel();
+    var words = asm.DefineLabel();
+    var loop = asm.DefineLabel();
+    var tail = asm.DefineLabel();
+    var low = asm.DefineLabel();
+    var high = asm.DefineLabel();
+    var found = asm.DefineLabel();
+
+    asm.Cld();
+    asm.Cmp(Reg.DI, Reg.SI);
+    asm.Jb(scalar);                                 // start address wrapped before reaching this scan
+    asm.Mov(Reg.AX, Reg.DI);
+    asm.Add(Reg.AX, Reg.CX);
+    asm.Jc(scalar);                                 // unproven or wrapping range: no wide load
+    asm.Cmp(Reg.AX, 0xFFF0);
+    asm.Ja(scalar);                                 // outside the allocator's reserved-slack contract
+    asm.Shr(Reg.CX, 1);                             // complete words; CF = odd logical count
+    asm.Jnc(words);
+    asm.Cmp(Reg.AX, Mem.Word(asm.Lbl("rt_strtop")));
+    asm.Jne(words);                                 // interior block has no guaranteed padding
+    asm.Inc(Reg.CX);                                // one extra lane in the unused heap suffix
+
+    asm.MarkLabel(words);
+    asm.Jcxz(tail);
+    asm.MarkLabel(loop);
+    asm.Mov(Reg.BX, Mem.Word(Reg.DI).Es());
+    asm.Cmp(Reg.BL, Reg.DL);
+    asm.Je(low);
+    asm.Cmp(Reg.BH, Reg.DL);
+    asm.Je(high);
+    asm.Add(Reg.DI, 2);
+    asm.Loop(loop);
+
+    asm.MarkLabel(tail);
+    asm.Cmp(Reg.DI, Reg.AX);
+    asm.Jae(none);                                  // no scalar remainder (including a padded word)
+    asm.Cmp(Reg.DL, Mem.Byte(Reg.DI).Es());
+    asm.Jne(none);
+    asm.MarkLabel(low);
+    asm.Inc(Reg.DI);
+    asm.Jmp(found);
+    asm.MarkLabel(high);
+    asm.Add(Reg.DI, 2);
+    asm.Cmp(Reg.DI, Reg.AX);
+    asm.Ja(none);                                   // a match in the padding is not a logical match
+    asm.Jmp(found);
+
+    asm.MarkLabel(scalar);
+    asm.Mov(Reg.AX, Reg.DX);
+    asm.Repne();
+    asm.Scasb();
+    asm.Jne(none);
+    asm.MarkLabel(found);
+    asm.Mov(Reg.AX, Reg.DI);
+    asm.Sub(Reg.AX, Reg.SI);                        // 1-based position
+    asm.Jmp(output);
   }
 
   private void EmitStrMid(Assembler asm) {
@@ -1256,6 +1434,21 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_st3")), Reg.SI);
     asm.Test(Reg.DX, Reg.DX);
     asm.Jz(none);
+    if (this.EnableTargetOptimizations) {
+      var generic = asm.DefineLabel();
+      asm.Cmp(Reg.DX, 1);
+      asm.Jne(generic);
+      asm.Dec(Reg.CX);
+      asm.Sub(Reg.AX, Reg.CX);                      // remaining haystack bytes from the clamped start
+      asm.Jle(none);
+      asm.Mov(Reg.DL, Mem.Byte(Reg.SI).Es());        // read needle only when haystack is nonempty
+      asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
+      asm.Mov(Reg.DI, Reg.SI);
+      asm.Add(Reg.DI, Reg.CX);
+      asm.Mov(Reg.CX, Reg.AX);
+      this.EmitVersionedCharScan(asm, none, output);
+      asm.MarkLabel(generic);
+    }
     asm.Sub(Reg.AX, Reg.DX);                        // last valid 0-based start
     asm.Js(none);
     asm.Dec(Reg.CX);                                // 0-based probe position
@@ -1265,6 +1458,24 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
     asm.Add(Reg.SI, Reg.CX);
     asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_st3")));
+    if (this.EnableTargetOptimizations) {
+      var verify = asm.DefineLabel();
+      asm.Cmp(Reg.CX, Reg.AX);
+      asm.Jge(verify);                              // only one legal candidate remains
+      asm.Cmp(Reg.SI, (Imm)0xFFFF);
+      asm.Je(verify);                               // don't cross a segment boundary
+      asm.Mov(Reg.BL, Mem.Byte(Reg.DI).Es());
+      asm.Mov(Reg.BH, Reg.BL);
+      asm.Xor(Reg.BX, Mem.Word(Reg.SI).Es());
+      EmitSwarWordHasZero(asm, Reg.BX, Reg.DI);
+      var candidate = asm.DefineLabel();
+      asm.Jnz(candidate);
+      asm.Add(Reg.CX, 2);                           // neither first byte can match
+      asm.Jmp(probe);
+      asm.MarkLabel(candidate);
+      asm.Mov(Reg.DI, Mem.Word(asm.Lbl("rt_st3")));
+      asm.MarkLabel(verify);
+    }
     asm.Push(Reg.CX);
     asm.Mov(Reg.CX, Reg.DX);
     asm.Push(Reg.DS);
@@ -1371,6 +1582,20 @@ public sealed partial class DosRuntime {
       var loop = asm.DefineLabel();
       asm.MarkLabel(loop);
       asm.Jcxz(done);
+      if (this.EnableTargetOptimizations) {
+        var scalar = asm.DefineLabel();
+        asm.Cmp(Reg.CX, 2);
+        asm.Jb(scalar);
+        asm.Cmp(Reg.SI, (Imm)0xFFFF);
+        asm.Je(scalar);
+        asm.Cmp(Mem.Word(Reg.SI).Es(), (Imm)0x2020);
+        asm.Jne(scalar);
+        asm.Add(Reg.SI, 2);
+        asm.Add(Reg.DX, 2);
+        asm.Sub(Reg.CX, 2);
+        asm.Jmp(loop);
+        asm.MarkLabel(scalar);
+      }
       asm.Cmp(Mem.Byte(Reg.SI).Es(), (byte)' ');
       asm.Jne(done);
       asm.Inc(Reg.SI);
@@ -1455,6 +1680,79 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.CX, 1);
     asm.Call(this.StrFill);
     asm.Pop(Reg.CX);
+    asm.Ret();
+  }
+
+  private void EmitStringReuseProcedures(Assembler asm) {
+    this.EmitReuseFill(asm);
+    this.EmitReuseIntegerString(asm);
+  }
+
+  private void EmitReuseFill(Assembler asm) {
+    asm.MarkLabel("rt_str_refill");
+    var refillDone = asm.DefineLabel();
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(refillDone);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Rep();
+    asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.MarkLabel(refillDone);
+    asm.Ret();
+
+    // The descriptor records capacity; only the private prefix view sees logical length.
+    asm.MarkLabel("rt_str_reuse_fill");
+    var reuseDone = asm.DefineLabel();
+    var grow = asm.DefineLabel();
+    var reuse = asm.DefineLabel();
+    asm.Test(Reg.CX, Reg.CX);
+    asm.Jle(reuseDone);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(grow);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Cmp(Reg.CX, this.Descriptor(Reg.BX, 2));
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.BX);
+    asm.Jbe(reuse);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(grow);
+    asm.Call(this.StrFill);
+    asm.Ret();
+    asm.MarkLabel(reuse);
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Mov(Reg.AL, Reg.DL);
+    asm.Rep();
+    asm.Stosb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Pop(Reg.AX);
+    asm.MarkLabel(reuseDone);
     asm.Ret();
   }
 
@@ -1978,6 +2276,74 @@ public sealed partial class DosRuntime {
     asm.Ret();
   }
 
+  /// <summary>Formats into private storage whose block header retains physical capacity.</summary>
+  private void EmitReuseIntegerString(Assembler asm) {
+    var format = asm.DefineLabel();
+    var grow = asm.DefineLabel();
+    var copy = asm.DefineLabel();
+    asm.MarkLabel("rt_str_reuse_i32");
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
+    asm.Jmp(format);
+    // SI=literal bytes, DI=bounded literal length. Seed capture before formatting the number.
+    asm.MarkLabel("rt_str_reuse_prefix_i32");
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), Reg.DI);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Push(Reg.DS);
+    asm.Pop(Reg.ES);
+    asm.Mov(Reg.CX, Reg.DI);
+    asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("rt_capbuf")));
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.CX);
+    asm.MarkLabel(format);
+    asm.Push(Reg.AX);
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Mov(Reg.DX, Reg.CX);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
+    asm.Call(this.PrintInt32);
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)0);
+    asm.Pop(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.DI);
+    asm.Push(Reg.ES);
+    asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
+    asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_caplen")));
+    asm.Dec(Reg.CX);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(grow);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.Cmp(Reg.CX, Mem.Word(Reg.DI, -2).Es());
+    asm.Jbe(copy);
+    asm.Call(this.StrFree);
+    asm.MarkLabel(grow);
+    asm.Call(this.StrAlloc);
+    asm.Mov(Reg.BX, Reg.AX);
+    asm.Shl(Reg.BX, 2);
+    asm.Mov(Reg.DI, this.Descriptor(Reg.BX));
+    asm.MarkLabel(copy);
+    // Compaction walks the block header; ordinary readers see only the descriptor length.
+    asm.Mov(this.Descriptor(Reg.BX, 2), Reg.CX);
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_capbuf")));
+    asm.Rep();
+    asm.Movsb();
+    asm.Pop(Reg.ES);
+    asm.Pop(Reg.DI);
+    asm.Pop(Reg.SI);
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.BX);
+    asm.Ret();
+  }
+
   private void EmitStrPrint(Assembler asm) {
     this.StrPrint = asm.MarkLabel("rt_str_print");
     var ret = asm.DefineLabel();
@@ -2098,8 +2464,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_strseg")));
     asm.Push(Reg.DS);
     asm.Mov(Reg.DS, Reg.BX);
-    asm.Rep();
-    asm.Movsb();
+    this.EmitRepMovsbWidened(asm);
     asm.Pop(Reg.DS);
     asm.MarkLabel(copyDone);
     asm.Pop(Reg.CX);

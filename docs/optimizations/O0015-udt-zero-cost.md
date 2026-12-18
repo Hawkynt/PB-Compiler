@@ -24,6 +24,9 @@ target (after any legal vector prefix).
 `AggregateBlockScalarization` goes further where the record's field accesses
 prove a complete byte partition, splitting the copy into those fields.
 
+The listing below illustrates the effect of widening; actual small constant
+copies may be specialized into scalar moves instead.
+
 Field access was already zero-cost: a direct constant-offset memory access.
 
 The compare widening, the self-copy elision, the self-compare fold and the

@@ -53,6 +53,7 @@ public sealed partial class IrLowering {
   private IrFunction _fn = null!;
   private IrBasicBlock _entry = null!;
   private int _entryAllocaCount;
+  private (IrAlloca Handler, IrAlloca Bp, IrAlloca Sp)? _generatorHandlerSlots;
   private IrBuilder _b = null!;
   private int _seq;
   private VariableSymbol? _resultVar;
@@ -412,8 +413,10 @@ public sealed partial class IrLowering {
       // receives it like any other argument.
       if (p.Seg || (p.Optional && p.DefaultValue is null))
         return false;
-      if (p.Type is UdtType) {
-        args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name));   // a record is passed as a pointer (BYVAL = callee copies on entry)
+      if (p.Type is WideIntType && (proc.IsExternal || proc.CallConv is not (CallConvention.Basic or CallConvention.Pascal)))
+        return false;
+      if (p.Type is UdtType or WideIntType) {
+        args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name));   // aggregate or wide value: BYVAL copies on entry
         continue;
       }
       if (p.Type is ArrayType) {
@@ -453,7 +456,7 @@ public sealed partial class IrLowering {
 
   private void LowerProcedure(HirFunction hirFunction, IrFunction fn) {
     var proc = hirFunction.Procedure!;
-    this._resultVar = proc.IsFunction ? proc.Variables.GetValueOrDefault(proc.Name) : null;
+    this._resultVar = proc.IsFunction && !proc.HasSretParam ? proc.Variables.GetValueOrDefault(proc.Name) : null;
     // The module body's $ERROR directives reach here and nowhere else - a procedure gets its own
     // IrLowering, so without this seeding every trap the program armed was silently absent from every
     // procedure. A directive INSIDE the body still toggles it from here as the statements go by.
@@ -479,7 +482,12 @@ public sealed partial class IrLowering {
     if (proc is not null)
       for (int i = 0, argument = 0; i < proc.Parameters.Count; ++i, ++argument) {
         var p = proc.Parameters[i];
-        if (p.Type is UdtType pudt) {
+        if (p.Type is WideIntType wide) {
+          if (p.ByVal)
+            this.CopyWide(this.SlotFor(p), fn.Parameters[argument], wide, wide);
+          else
+            this._addr[p] = fn.Parameters[argument];
+        } else if (p.Type is UdtType pudt) {
           if (p.ByVal) {                               // BYVAL record: copy the caller's record into a private local
             var local = this.SlotFor(p);
             this.CopyBlock(local, fn.Parameters[argument], pudt);
@@ -686,7 +694,7 @@ public sealed partial class IrLowering {
   private static bool ContainsErrorHandling(IReadOnlyList<Statement> statements) {
     foreach (var s in statements)
       switch (s) {
-        case OnErrorStmt or ResumeStmt: return true;
+        case OnErrorStmt or ResumeStmt or HandlerArmStmt: return true;
         case IfStmt i when ContainsErrorHandling(i.Then) || i.ElseIfs.Any(e => ContainsErrorHandling(e.Body)) || (i.Else is { } el && ContainsErrorHandling(el)):
           return true;
         case ForStmt f when ContainsErrorHandling(f.Body): return true;
@@ -1001,6 +1009,8 @@ public sealed partial class IrLowering {
         elem = IrType.Ptr; count = arr.ElementCount;   // an array of string handles
       } else if (arr.Element is UdtType ue) {
         elem = IrType.I8; count = arr.ElementCount * ue.Size;   // a packed buffer of records
+      } else if (arr.Element is WideIntType wideElement) {
+        elem = IrType.I16; count = arr.ElementCount * wideElement.Words;
       } else if (IrTypeMapper.TryMap(arr.Element, out elem)) {
         // An MBF element is still scalar STORAGE. Its typed alloca fixes the 4/8-byte stride while
         // each load/store keeps the computed element address for the MBF conversion routines; unlike
@@ -1158,6 +1168,7 @@ public sealed partial class IrLowering {
       ArrayType { IsDynamic: false } arr => arr.Element switch {
         StringType => (IrType.Ptr, arr.ElementCount),
         UdtType ue => (IrType.I8, arr.ElementCount * ue.Size),
+        WideIntType we => (IrType.I16, arr.ElementCount * we.Words),
         _ => (MapType(arr.Element), arr.ElementCount),
       },
       ArrayType => throw new IrLoweringException("dynamic array with shared storage"),
@@ -1673,7 +1684,7 @@ public sealed partial class IrLowering {
       var lo = this._b.Load(IrType.I32, descriptor.Lo[k]);
       // $ERROR BOUNDS ON over a descriptor-backed array: reconstruct the upper bound from the
       // descriptor the DIM/REDIM/caller filled in - lo + size - 1.
-      if (access.CheckBounds) {
+      if (access.CheckBounds || access.Target.ArrayClass == ArrayClass.Arena) {
         var size = this._b.Load(IrType.I32, descriptor.Size[k]);
         this.EmitBoundsCheck(idx, lo, this._b.Sub(this._b.Add(lo, size), new IrConstantInt(IrType.I32, 1)));
       }
@@ -1876,7 +1887,14 @@ public sealed partial class IrLowering {
       case RestoreStmt rs: this.LowerRestore(rs); break;
       case EndStmt end: this.LowerEnd(end.ExitCode); break;
       case OnErrorStmt oe: this.LowerOnError(oe); break;
+      case ArenaStmt arena: this.LowerArena(arena); break;
       case TryStmt tryStmt: this.LowerTry(tryStmt); break;
+      case HandlerSaveStmt: this.LowerGeneratorHandlerSave(); break;
+      case HandlerRestoreStmt: this.LowerGeneratorHandlerRestore(); break;
+      case HandlerArmStmt arm: this.LowerGeneratorHandlerArm(arm); break;
+      case HandlerReraiseStmt:
+        this.Raise(this._b.ZExt(this._b.Load(IrType.I16, this.RuntimeCell("rt_err", IrType.I16)), IrType.I32));
+        break;
       case ResumeStmt rs2: this.LowerResume(rs2); break;
       case ErrorStmt err: this.LowerErrorStatement(err); break;
       case MetaStmt meta: this.LowerMeta(meta); break;
@@ -2424,6 +2442,14 @@ public sealed partial class IrLowering {
   private void LowerAssign(AssignStmt a) {
     if (this.TryLowerMbfStorageCopy(a))
       return;
+    if (this.IsWideAssignment(a, out var wideTarget)) {
+      this.LowerWideAssign(a, wideTarget);
+      return;
+    }
+    if (this._model.TypeOf(a.Value) is WideIntType && this.TargetTypeOf(a.Target) is ScalarType { IsFloat: false } narrowed) {
+      this._b.Store(this.LowerWideTruncation(a.Value, narrowed), this.LValue(a.Target).Address);
+      return;
+    }
     // p = VARPTR32(x) / p = q: a pointer variable takes a pointer, never a number. The value is
     // lowered as an ADDRESS rather than coerced, because there is no conversion between the two.
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var ptrSym) && ptrSym.Type is PointerType) {
@@ -2551,16 +2577,6 @@ public sealed partial class IrLowering {
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var closureSym)
         && closureSym.Type is ProcPtrType) {
       this.StoreClosure(a.Value, this.SlotFor(closureSym));
-      return;
-    }
-    // ...and a wide integer is a run of words rather than a value, in both directions - see
-    // IrLowering.WideIntegers
-    if (this.IsWideAssignment(a, out var wideTarget)) {
-      this.LowerWideAssign(a, wideTarget);
-      return;
-    }
-    if (this._model.TypeOf(a.Value) is WideIntType && this.TargetTypeOf(a.Target) is ScalarType { IsFloat: false } narrowed) {
-      this._b.Store(this.LowerWideTruncation(a.Value, narrowed), this.SlotFor(this.SymbolOf(a.Target)));
       return;
     }
     var symbol = this.SymbolOf(a.Target);
@@ -2744,6 +2760,12 @@ public sealed partial class IrLowering {
       destination, source, new IrConstantInt(IrType.I32, record.Size), IrBuilder.ConstBool(false))
       .PreserveSelfCopy = HasStringOwnership(record);
 
+  /// <summary>A fixed-size block copy of plain words, which owns no string handle.</summary>
+  private void CopyBlock(IrValue destination, IrValue source, int bytes)
+    => this._b.Call(IrType.Void,
+      this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
+      destination, source, new IrConstantInt(IrType.I32, bytes), IrBuilder.ConstBool(false));
+
   private static bool HasStringOwnership(PbType type) => type switch {
     StringType or FlexType => true,
     UdtType udt => udt.Fields.Any(field => HasStringOwnership(field.Type)),
@@ -2855,6 +2877,9 @@ public sealed partial class IrLowering {
     } else if (m.Target is PtrDerefExpr deref && this._model.TypeOf(deref) is UdtType derefUdt) {   // @q.Field - the record the pointer names
       basePtr = this.DerefAddress(deref);
       udt = derefUdt;
+    } else if (m.Target is OutcomePropagationExpr propagated && this._model.TypeOf(propagated) is UdtType propagatedUdt) {
+      basePtr = this.UdtAddress(propagated);
+      udt = propagatedUdt;
     } else if (m.Target is MemberExpr nested && this._model.TypeOf(nested) is UdtType nestedUdt) {
       // a.b.c - a record inside a record. The inner member's ADDRESS is the outer one's base, which
       // is the same recursion the field offsets already describe; declining it cost 14 module bodies
@@ -2956,6 +2981,10 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private IrValue PointerValue(Expression e) {
+    if (e is OutcomePropagationExpr propagation) {
+      var (address, _) = this.MemberLValue((MemberExpr)this.LowerOutcomePropagation(propagation));
+      return this._b.Load(IrType.Ptr, address);
+    }
     if (e is ByValArgExpr byVal)
       return this.PointerValue(byVal.Value);
     if (e is CallOrIndexExpr call && this._model.IntrinsicBindings.TryGetValue(call, out var intrinsic)
@@ -3207,11 +3236,8 @@ public sealed partial class IrLowering {
   /// </para>
   ///
   /// <para>
-  /// What DOES not lower: a format that is not a literal (there is nothing to read at compile time,
-  /// and the direct emitter refuses it too), and more values than the format has fields. A value
-  /// left without a field would have to print somewhere, and dropping it silently is the one answer
-  /// worse than declining. Trailing FIELDS with no value are not an error on either path - the
-  /// literal text after the last filled field prints, and the format is not recycled.
+  /// Literal masks with sufficient fields retain the specialized path; runtime masks and literal
+  /// masks that need cycling use the cursor-based scanner. Unused fields are not printed.
   /// </para>
   ///
   /// <para>
@@ -3230,9 +3256,12 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void LowerPrintUsing(PrintStmt p, IrValue? file) {
-    if (p.UsingFormat is not StringLiteralExpr literal)
-      throw new IrLoweringException("non-literal PRINT USING format");
-    this.EmitUsingBody(file, literal.Value, p.Items.Where(i => i.Value is not null).Select(i => i.Value!));
+    var values = p.Items.Where(i => i.Value is not null).Select(i => i.Value!).ToArray();
+    if (p.UsingFormat is StringLiteralExpr literal
+        && Runtime.UsingFormat.Parse(literal.Value).Count(s => s.Field is not null) >= values.Length)
+      this.EmitUsingBody(file, literal.Value, values);
+    else
+      this.LowerRuntimePrintUsing(p.UsingFormat!, file, values);
 
     if (p.Items.Count == 0 || p.Items[^1].Separator == PrintSeparator.Newline)
       this.EmitIo(file, "print", "nl", IrType.Void, []);
@@ -3714,6 +3743,8 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-typed expression to a runtime string handle (an opaque pointer).</summary>
   private IrValue LowerStringExpr(Expression expr) {
+    if (expr is OutcomePropagationExpr propagation)
+      return this.LowerStringExpr(this.LowerOutcomePropagation(propagation));
     if (this._module is null)
       throw new IrLoweringException("strings require whole-module lowering");
     // A bind-time rewrite is lowered through its DESUGARED form, which is where the meaning is. An
@@ -3874,6 +3905,47 @@ public sealed partial class IrLowering {
   // HasErrorHandler, which takes it out of the optimizer entirely: no CFG-based pass can be trusted
   // on a graph that is missing its most important edge.
 
+  // A generator snapshots the caller on EACH MoveNext entry and restores it before suspension.
+  // The snapshot is never needed across invocations, so pointer-sized frame slots avoid truncating
+  // a caller's addresses on flat targets and reuse the normal TRY frame model.
+  private void LowerGeneratorHandlerSave() {
+    this._fn.HasErrorHandler = true;
+    IrAlloca Slot(string name) =>
+      this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.Ptr) { Name = name });
+    var slots = (Handler: Slot("gen.onerr"), Bp: Slot("gen.bp"), Sp: Slot("gen.sp"));
+    this._generatorHandlerSlots = slots;
+    this._b.Store(this._b.Load(IrType.Ptr, this.RuntimeCell("rt_onerr", IrType.Ptr)), slots.Handler);
+    this._b.Store(this._b.Load(IrType.Ptr, this.RuntimeCell("rt_onerr_bp", IrType.Ptr)), slots.Bp);
+    this._b.Store(this._b.Load(IrType.Ptr, this.RuntimeCell("rt_onerr_sp", IrType.Ptr)), slots.Sp);
+  }
+
+  private void LowerGeneratorHandlerRestore() {
+    var slots = this._generatorHandlerSlots
+      ?? throw new IrLoweringException("generator handler restored without a caller snapshot");
+    this._b.Store(this._b.Load(IrType.Ptr, slots.Handler), this.RuntimeCell("rt_onerr", IrType.Ptr));
+    this._b.Store(this._b.Load(IrType.Ptr, slots.Bp), this.RuntimeCell("rt_onerr_bp", IrType.Ptr));
+    this._b.Store(this._b.Load(IrType.Ptr, slots.Sp), this.RuntimeCell("rt_onerr_sp", IrType.Ptr));
+  }
+
+  private void LowerGeneratorHandlerArm(HandlerArmStmt arm) {
+    this._fn.HasErrorHandler = true;
+    if (!this._labels.TryGetValue(arm.CatchLabel, out var handler))
+      throw new IrLoweringException($"generator handler to unknown label {arm.CatchLabel}");
+    // rt_onerr_arm clears ERR on normal entry. Re-arming an enclosing dispatcher after a fault
+    // must not erase the error before the CATCH can inspect it.
+    var errorCell = this.RuntimeCell("rt_err", IrType.I16);
+    var error = arm.PreserveError ? this._b.Load(IrType.I16, errorCell) : null;
+    this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr),
+      new IrBlockAddress(handler));
+    if (error is not null)
+      this._b.Store(error, errorCell);
+
+    // As with ordinary TRY, retain the otherwise implicit exceptional CFG edge.
+    var next = this.NewBlock("gen.handler.next");
+    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._b.Position(next);
+  }
+
   private void LowerOnError(OnErrorStmt oe) {
     this._fn.HasErrorHandler = true;
     if (oe.ResumeNext) {
@@ -3927,7 +3999,16 @@ public sealed partial class IrLowering {
   /// cells onto its own handler state.
   /// </para>
   /// </summary>
-  private void LowerTry(TryStmt stmt) {
+  private void LowerArena(ArenaStmt arena) {
+    var mark = this._entry.InsertAt(this._entryAllocaCount++,
+      new IrAlloca(IrType.I16) { Name = "arena.mark" });
+    this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn("rt_arena_mark", IrType.I16)), mark);
+    this.LowerTry(new TryStmt(arena.Position, arena.Body, null, null), () =>
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arena_reset", IrType.Void, IrType.I16),
+        this._b.Load(IrType.I16, mark)));
+  }
+
+  private void LowerTry(TryStmt stmt, Action? regionCleanup = null) {
     this._fn.HasErrorHandler = true;
     var onerr = this.RuntimeCell("rt_onerr", IrType.Ptr);
     var onerrBp = this.RuntimeCell("rt_onerr_bp", IrType.Ptr);
@@ -3964,7 +4045,15 @@ public sealed partial class IrLowering {
     this._b.CondBr(new IrConstantInt(IrType.I1, 0), dispatch, body);
     this._b.Position(body);
 
-    this.LowerStatements(stmt.Body);
+    void CleanupOnOutcomeReturn() {
+      if (stmt.Finally is { } finallyBody)
+        this.LowerStatements(finallyBody);
+    }
+
+    this.LowerOutcomeProtectedBody(stmt.Body, () => {
+      Restore();
+      CleanupOnOutcomeReturn();
+    });
     if (!this.Terminated) {
       Restore();
       if (pending is not null)
@@ -3976,7 +4065,7 @@ public sealed partial class IrLowering {
     this._b.Position(dispatch);
     Restore();
     if (stmt.Catch is { } caught) {
-      this.LowerStatements(caught);
+      this.LowerOutcomeProtectedBody(caught, CleanupOnOutcomeReturn);
       if (!this.Terminated)
         this._b.Br(cleanup);
     } else {
@@ -3985,6 +4074,7 @@ public sealed partial class IrLowering {
     }
 
     this._b.Position(cleanup);
+    regionCleanup?.Invoke();
     if (stmt.Finally is { } cleanupBody)
       this.LowerStatements(cleanupBody);
     if (this.Terminated) {
@@ -4458,6 +4548,13 @@ public sealed partial class IrLowering {
       this._b.Store(lo, descriptor.Lo[k]);
 
       var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+      if (symbol.ArrayClass == ArrayClass.Arena) {
+        var min = new IrConstantInt(IrType.I32, short.MinValue);
+        var max = new IrConstantInt(IrType.I32, short.MaxValue);
+        this.RaiseWhen(this._b.Or(this._b.Cmp(IrCmpPred.Slt, lo, min),
+          this._b.Or(this._b.Cmp(IrCmpPred.Sgt, hi, max), this._b.Cmp(IrCmpPred.Slt, hi, lo))),
+          9, "arena.bounds");
+      }
       var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
       if (preserve && k < dims.Count - 1) {
         // With the lower bound already proven identical, an identical extent is exactly an identical
@@ -4470,7 +4567,12 @@ public sealed partial class IrLowering {
     }
 
     IrValue data;
-    if (preserve) {                                  // realloc keeps the existing prefix; oldCount controls how much is copied
+    if (symbol.ArrayClass == ArrayClass.Arena) {
+      this.RaiseWhen(this._b.Cmp(IrCmpPred.Sgt, count!,
+        new IrConstantInt(IrType.I32, 32752 / Math.Max(arr.Element.Size, 1))), 7, "arena.size");
+      data = this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arena_alloc", IrType.FarPtr, IrType.I32),
+        this.ArrayBytes(count!, arr));
+    } else if (preserve) {                                  // realloc keeps the existing prefix; oldCount controls how much is copied
       data = isString
         ? this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arr_realloc_ptr", IrType.FarPtr, IrType.FarPtr, IrType.I32, IrType.I32),
             old!, oldCount!, count!)
@@ -4967,7 +5069,7 @@ public sealed partial class IrLowering {
     // them: it marks the symbol's ArrayType IsDynamic or not, and every path below asks the SYMBOL.
     // So the class needs permission to reach that path rather than a path of its own - written out,
     // the two spellings of `DIM a%(7)` and `DIM DYNAMIC a%(7)` differ in nothing this lowering does.
-    if (d.Class is not (ArrayClass.Default or ArrayClass.Dynamic or ArrayClass.Static) && !(this.FlatDescriptors && d.Class is ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Ems or ArrayClass.Xms))
+    if (d.Class is not (ArrayClass.Default or ArrayClass.Dynamic or ArrayClass.Static or ArrayClass.Arena) && !(this.FlatDescriptors && d.Class is ArrayClass.Huge or ArrayClass.Virtual or ArrayClass.Ems or ArrayClass.Xms))
       throw new IrLoweringException($"DIM {d.Class} array class");
 
     // A STATIC array is laid out at compile time and the declaration emits nothing. A DYNAMIC one -
@@ -5674,7 +5776,49 @@ public sealed partial class IrLowering {
     return comparison;
   }
 
+  // Keep the materialization and early-return branch at the expression's evaluation site,
+  // rather than hoisting them before a possibly untaken IF arm or loop condition.
+  private Expression LowerOutcomePropagation(OutcomePropagationExpr propagation) {
+    var (materialize, error, setError, value) = this._model.OutcomePropagations[propagation];
+    this.LowerStatement(materialize);
+    var failed = this.NewBlock("outcome.failed");
+    var succeeded = this.NewBlock("outcome.succeeded");
+    this._b.CondBr(this.LowerCondition(error), failed, succeeded);
+    this._b.Position(failed);
+    this.LowerStatement(setError);
+    this.ReturnFromOutcome();
+    this._b.Position(succeeded);
+    return value;
+  }
+
+  private readonly Stack<Action> _outcomeExitCleanups = new();
+
+  private void ReturnFromOutcome() {
+    if (!this._outcomeExitCleanups.TryPop(out var cleanup)) {
+      this.ReturnFromFunction();
+      return;
+    }
+    try {
+      cleanup();
+      if (!this.Terminated)
+        this.ReturnFromOutcome();
+    } finally {
+      this._outcomeExitCleanups.Push(cleanup);
+    }
+  }
+
+  private void LowerOutcomeProtectedBody(IReadOnlyList<Statement> body, Action cleanup) {
+    this._outcomeExitCleanups.Push(cleanup);
+    try {
+      this.LowerStatements(body);
+    } finally {
+      this._outcomeExitCleanups.Pop();
+    }
+  }
+
   private IrValue LowerExpr(Expression expr) {
+    if (expr is OutcomePropagationExpr propagation)
+      return this.LowerExpr(this.LowerOutcomePropagation(propagation));
     // A bind-time rewrite or a compile-time resolution is answered first, exactly as the direct
     // emitter's expression entry answers them: an interpolated string is the concatenation it was
     // bound as, and an ENUM member is the integer the binder worked out. Neither has a NameExpr the
@@ -6929,6 +7073,8 @@ public sealed partial class IrLowering {
   /// assignment, comparison, passing it by reference - is an operation on its address.
   /// </summary>
   private IrValue UdtAddress(Expression e) {
+    if (e is OutcomePropagationExpr propagation)
+      return this.UdtAddress(this.LowerOutcomePropagation(propagation));
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var sym) && sym.Type is UdtType)
       return this.SlotFor(sym);
     // an ARRAY ELEMENT of record type is storage in exactly the same way, one stride along
@@ -7162,6 +7308,10 @@ public sealed partial class IrLowering {
         this.AddClosureArgument(value, args);   // a delegate crosses as its four words
         continue;
       }
+      if (parameterType is WideIntType wide) {
+        args.Add(this.WideArgument(value, wide, argument.ByValue));
+        continue;
+      }
       args.Add(parameterType is UdtType
         ? this.UdtAddress(value)                 // a record argument passes its address (BYVAL callee copies, BYREF uses it)
         : parameterType is ArrayType
@@ -7216,7 +7366,7 @@ public sealed partial class IrLowering {
       List<(IrValue Block, VariableSymbol Symbol, ArrayType Array)>? record = null) {
     if (!this._model.VariableBindings.TryGetValue(argument, out var symbol) || symbol.Type is not ArrayType arr)
       throw new IrLoweringException("array argument that is not an array");
-    if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute)
+    if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute or ArrayClass.Arena)
       throw new IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}");
 
     if (this.FlatDescriptors)

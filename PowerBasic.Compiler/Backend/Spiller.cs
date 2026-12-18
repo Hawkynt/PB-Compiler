@@ -60,6 +60,7 @@ internal static partial class Spiller {
 
     public static Progress Of(X86MachineFunction function) {
       var census = ValueCensus.Of(function);
+      var writtenArguments = WrittenArguments(function);
       var present = new HashSet<int>();
       var mentioned = new List<int>();
       var unsettled = 0;
@@ -68,7 +69,7 @@ internal static partial class Spiller {
           ValueCensus.Mentioned(instruction, mentioned);
           present.UnionWith(mentioned);
           if (instruction.Operands is [MOperand.Register { Reg: { IsVirtual: true } target }, { } source]
-              && IsRecomputable(instruction, source)
+              && IsRecomputable(instruction, source, writtenArguments)
               && census.DefinitionsOf(target.VirtualId) == 1
               && ReadsTheSameOperandsAtEveryUse(census, instruction, target.VirtualId))
             unsettled += UnsettledUses(census, instruction, target.VirtualId);
@@ -117,10 +118,11 @@ internal static partial class Spiller {
 
     var census = ValueCensus.Of(function);
     LivenessAnalysis.Liveness? liveness = null;
+    var writtenArguments = WrittenArguments(function);
     foreach (var block in function.Blocks)
       foreach (var instr in block.Instructions.ToList()) {
         if (instr.Operands is not [MOperand.Register { Reg: { IsVirtual: true } target }, { } source]
-            || !IsRecomputable(instr, source))
+            || !IsRecomputable(instr, source, writtenArguments))
           continue;
         if (census.DefinitionsOf(target.VirtualId) != 1 || census.UsesOf(target.VirtualId).Count == 0)
           continue;
@@ -144,8 +146,56 @@ internal static partial class Spiller {
 
   /// <summary>
   /// Whether a two-operand definition can simply be written again wherever its value is wanted: an
-  /// address form, which recomputes from the frame, or a constant, which depends on nothing at all.
+  /// address form, which recomputes from the frame, a constant, which depends on nothing at all, or a
+  /// reload of a parameter cell nothing in the body writes.
+  ///
+  /// <para>
+  /// The last is what <see cref="TryReloadAddressArgument"/> leaves behind: one <c>MOV v, [BP+n]</c>
+  /// in front of each dereference of a pointer parameter. Each is settled where it stands, but a frame
+  /// address formed FROM it is recomputable too, and recomputing that address in front of a later use
+  /// copies the read of <c>v</c> along with it - stretching the reload's range from its own use to the
+  /// new one. The reload is a value used as a memory base, so the spiller cannot move it to memory; if
+  /// it could not be recomputed either, it was stuck. Under <c>$OPTIMIZE OFF</c> that is exactly what
+  /// a generator's <c>MoveNext</c> produced: the scheduler lifted the field-address chain of an
+  /// inlined adapter's state above its stores, rematerializing put each address back beside its store,
+  /// and five pointer reloads were left live at once on a machine with three base registers. A cell
+  /// the body never writes reads the same at every point of the call, so the copy is as good as the
+  /// original - the same reason the reload itself was sound.
+  /// </para>
   /// </summary>
+  private static bool IsRecomputable(MInstr definition, MOperand source, IReadOnlySet<int> writtenArguments) {
+    if (definition.Opcode == MOpcode.Mov && source is MOperand.ParamCell cell)
+      return definition.Condition is null
+        && definition.Effect is { ReadsFlags: false, WritesFlags: false, WritesMemory: false }
+        && definition.Effect.WrittenRegs is [0]
+        && !writtenArguments.Contains(cell.ArgumentIndex) && !writtenArguments.Contains(_anyArgument);
+    return IsRecomputable(definition, source);
+  }
+
+  /// <summary>Stands for every parameter in <see cref="WrittenArguments"/>.</summary>
+  private const int _anyArgument = -1;
+
+  /// <summary>
+  /// The parameters whose cell some instruction of the body may write: any instruction that writes
+  /// memory and names one. A reload of such a cell depends on where it stands, so it is not
+  /// recomputable. Inline assembly can address the frame without naming a cell, so its presence
+  /// counts as writing all of them.
+  /// </summary>
+  private static HashSet<int> WrittenArguments(X86MachineFunction function) {
+    var written = new HashSet<int>();
+    foreach (var instruction in function.AllInstructions) {
+      if (instruction.Opcode == MOpcode.InlineAsm)
+        written.Add(_anyArgument);
+      else if (instruction.Effect.WritesMemory)
+        foreach (var operand in instruction.Operands)
+          if (operand is MOperand.ParamCell cell)
+            written.Add(cell.ArgumentIndex);
+    }
+    return written;
+  }
+
+
+  /// <summary>An address form recomputed from the frame, or a constant that depends on nothing.</summary>
   private static bool IsRecomputable(MInstr definition, MOperand source) {
     if (definition.Condition is not null || definition.Effect is {
         ReadsFlags: true } or { WritesFlags: true } or { ReadsMemory: true } or { WritesMemory: true }

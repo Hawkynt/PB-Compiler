@@ -245,6 +245,10 @@ public sealed class BackendCoverageTests {
       }
 
       try {
+        // Production legalizes operations wider than the scalar machine (pb36 WIDE integers, #879)
+        // before any scalar pass; the selector probe has to see the same IR it does.
+        if (!IrExtendedLegalization.TryRun(module, out _))
+          continue;
         IrMiddleEndPipeline.Standard().RunOnModule(module);
         foreach (var f in module.Functions)
           if (!f.IsDeclaration)

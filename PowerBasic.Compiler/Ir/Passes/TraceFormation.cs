@@ -32,7 +32,7 @@ public static class TraceFormation {
     foreach (var join in fn.Blocks) {
       if (!dominators.IsReachable(join) || join.IsSourceEmptyLoopHeader || addressed.Contains(join))
         continue;
-      if (keepSelectedStoreLatches && IsSelectedStoreLatch(join, dominators)
+      if (keepSelectedStoreLatches && (IsSelectedStoreLatch(join, dominators) || IsConditionalCountLatch(join, dominators))
           || Match(join, dominators, addressed, duplicationBudget) is not { } candidate)
         continue;
       var observed = profile is null ? 0d : candidate.Predecessors.Sum(p => (double)profile.GetEdgeCount(p, join));
@@ -64,6 +64,16 @@ public static class TraceFormation {
       if (dominators.Dominates(next, join))
         return true;
     return false;
+  }
+
+  // The latch that merges a conditionally incremented counter (O0150's equality count): duplicating it
+  // gives the loop two latches, and the packed count recognizer needs the single-latch counted loop.
+  private static bool IsConditionalCountLatch(IrBasicBlock join, IrDominators dominators) {
+    if (join.Terminator is not IrBr { Target: var header } || !dominators.Dominates(header, join))
+      return false;
+    return join.Phis.Any(phi => phi.Users.Any(user => user is IrPhi carried && ReferenceEquals(carried.Parent, header))
+      && phi.Operands.Any(value => value is IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt { Value: 1 } } step
+        && step.Lhs is IrPhi counter && ReferenceEquals(counter.Parent, header)));
   }
 
   private static double EdgeLikelihood(IrBasicBlock source, IrBasicBlock target) {

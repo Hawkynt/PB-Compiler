@@ -224,6 +224,11 @@ internal static class RuntimeAbi {
     [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.DI), new(ArgKind.Word, Reg.CX)],
     _callerSaved, Result: Reg.AX);
 
+  private static Routine PackedBlendKernel(string label) => new(label,
+    [new(ArgKind.NearPointer, Reg.DI), new(ArgKind.NearPointer, Reg.BX), new(ArgKind.NearPointer, Reg.SI),
+     new(ArgKind.NearPointer, Reg.AX), new(ArgKind.NearPointer, Reg.DX), new(ArgKind.Word, Reg.CX)],
+    _callerSaved);
+
   // These three numeric-print entries have balanced SI/DI saves in their runtime bodies. Keeping the
   // arithmetic registers conservative while exposing that verified index-register preservation is
   // what lets an optimized 386 loop retain an ESI counter and EDI accumulator across PRINT.
@@ -361,7 +366,7 @@ internal static class RuntimeAbi {
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX)], _callerSaved, Result: Reg.AX),
 
     // "StrCatVar: AX=target handle, DX=source handle -> AX". It grows the TARGET in place when the
-    // target is the topmost heap block and copies the source's bytes into it - so it consumes the
+    // target has spare capacity or is the topmost heap block and copies the source's bytes into it - so it consumes the
     // target and BORROWS the source, which is what makes Ir.Passes.StringAppendInPlace drop the copy
     // the lowering made of the source.
     ["rt_str_append_var"] = new("rt_strcatvar",
@@ -505,7 +510,7 @@ internal static class RuntimeAbi {
        new(ArgKind.Word, Reg.CX)],
       _callerSaved, Result: Reg.AX, Answer: ResultKind.WidenedWord),
     // R4 packed kernels (PackedLoopVectorization): DI=c, BX=a, SI=b, CX=element count, all near.
-    // c(i) = a(i) OP b(i) with the selected legal SIMD width, then a scalar tail; the vector registers
+    // c(i) = a(i) OP b(i) with the selected legal SIMD width, then a masked or scalar tail; the vector registers
     // they use hold nothing of the caller's.
     // O0149: DI=byte destination, BX=source, SI=constant bias, CX=element count.
     ["rt_packed16_pack_unsigned"] = SaturatingKernel("rt_packed16_pack_unsigned"),
@@ -536,6 +541,9 @@ internal static class RuntimeAbi {
     ["rt_packed8_or"] = PackedKernel("rt_packed8_or"),
     ["rt_packed8_xor"] = PackedKernel("rt_packed8_xor"),
     ["rt_packed8_not"] = PackedKernel("rt_packed8_not"),
+    ["rt_packed8_half_add"] = PackedKernel("rt_packed8_half_add"),
+    ["rt_packed8_add_wide"] = PackedKernel("rt_packed8_add_wide"),
+    ["rt_packed8_sub_wide"] = PackedKernel("rt_packed8_sub_wide"),
     ["rt_packed16_add"] = PackedKernel("rt_packed16_add"),
     ["rt_packed16_sub"] = PackedKernel("rt_packed16_sub"),
     ["rt_packed16_and"] = PackedKernel("rt_packed16_and"),
@@ -573,6 +581,42 @@ internal static class RuntimeAbi {
     ["rt_packed16_or_aligned"] = PackedKernel("rt_packed16_or_aligned"),
     ["rt_packed16_xor_aligned"] = PackedKernel("rt_packed16_xor_aligned"),
     ["rt_packed16_mul_aligned"] = PackedKernel("rt_packed16_mul_aligned"),
+    ["rt_packed16_eq"] = PackedKernel("rt_packed16_eq"),
+    ["rt_packed16_gt"] = PackedKernel("rt_packed16_gt"),
+    ["rt_packed16_blend_eq"] = PackedBlendKernel("rt_packed16_blend_eq"),
+    ["rt_packed16_blend_ne"] = PackedBlendKernel("rt_packed16_blend_ne"),
+    ["rt_packed16_blend_gt"] = PackedBlendKernel("rt_packed16_blend_gt"),
+    ["rt_packed16_blend_ge"] = PackedBlendKernel("rt_packed16_blend_ge"),
+    ["rt_packed16_blend_lt"] = PackedBlendKernel("rt_packed16_blend_lt"),
+    ["rt_packed16_blend_le"] = PackedBlendKernel("rt_packed16_blend_le"),
+    ["rt_packed16_blend_ugt"] = PackedBlendKernel("rt_packed16_blend_ugt"),
+    ["rt_packed16_blend_uge"] = PackedBlendKernel("rt_packed16_blend_uge"),
+    ["rt_packed16_blend_ult"] = PackedBlendKernel("rt_packed16_blend_ult"),
+    ["rt_packed16_blend_ule"] = PackedBlendKernel("rt_packed16_blend_ule"),
+    ["rt_packed16_ne"] = PackedKernel("rt_packed16_ne"),
+    ["rt_packed16_le"] = PackedKernel("rt_packed16_le"),
+    ["rt_packed16_ge"] = PackedKernel("rt_packed16_ge"),
+    ["rt_packed16_ugt"] = PackedKernel("rt_packed16_ugt"),
+    ["rt_packed16_uge"] = PackedKernel("rt_packed16_uge"),
+    ["rt_packed16_ult"] = PackedKernel("rt_packed16_ult"),
+    ["rt_packed16_ule"] = PackedKernel("rt_packed16_ule"),
+    ["rt_packed16_umin"] = PackedKernel("rt_packed16_umin"),
+    ["rt_packed16_umax"] = PackedKernel("rt_packed16_umax"),
+    ["rt_packed16_select0_eq"] = PackedKernel("rt_packed16_select0_eq"),
+    ["rt_packed16_select0_ne"] = PackedKernel("rt_packed16_select0_ne"),
+    ["rt_packed16_select0_gt"] = PackedKernel("rt_packed16_select0_gt"),
+    ["rt_packed16_select0_ge"] = PackedKernel("rt_packed16_select0_ge"),
+    ["rt_packed16_select0_lt"] = PackedKernel("rt_packed16_select0_lt"),
+    ["rt_packed16_select0_le"] = PackedKernel("rt_packed16_select0_le"),
+    ["rt_packed16_count_eq"] = new("rt_packed16_count_eq",
+      [new(ArgKind.NearPointer, Reg.BX), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX),
+    ["rt_packed16_add_overlap"] = PackedKernel("rt_packed16_add_overlap"),
+    ["rt_packed16_sub_overlap"] = PackedKernel("rt_packed16_sub_overlap"),
+    ["rt_packed16_and_overlap"] = PackedKernel("rt_packed16_and_overlap"),
+    ["rt_packed16_or_overlap"] = PackedKernel("rt_packed16_or_overlap"),
+    ["rt_packed16_xor_overlap"] = PackedKernel("rt_packed16_xor_overlap"),
+    ["rt_packed16_mul_overlap"] = PackedKernel("rt_packed16_mul_overlap"),
     // O0308: the same, after a read-only overflow scan -> AX = 0 done packed, 1 = run the checked loop
     ["rt_packed16_add_segment"] = PackedSegmentKernel("rt_packed16_add_segment"),
     ["rt_packed16_sub_segment"] = PackedSegmentKernel("rt_packed16_sub_segment"),
@@ -621,6 +665,16 @@ internal static class RuntimeAbi {
     ["rt_packed16_add_checked_w32"] = PackedKernel("rt_packed16_add_checked_w32") with { Result = Reg.AX },
     ["rt_packed16_sub_checked_w16"] = PackedKernel("rt_packed16_sub_checked_w16") with { Result = Reg.AX },
     ["rt_packed16_sub_checked_w32"] = PackedKernel("rt_packed16_sub_checked_w32") with { Result = Reg.AX },
+    // O0330 emits this helper only when a forward traversal is snapshot-equivalent.
+    ["rt_mem_scan"] = new("rt_mem_scan",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)],
+      _callerSaved, Result: Reg.AX, Answer: ResultKind.WidenedWord),
+    ["rt_memmove_forward"] = new("rt_memcpy",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
+       new(ArgKind.Word, Reg.CX)], _callerSaved),
+    ["rt_memmove_backward"] = new("rt_memmove_backward",
+      [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
+       new(ArgKind.Word, Reg.CX)], _callerSaved),
     ["llvm.memcpy.p0.p0.i32"] = new("rt_memcpy",
       [new(ArgKind.Pointer, Reg.DI, Reg.BX), new(ArgKind.Pointer, Reg.SI, Reg.DX),
        new(ArgKind.Word, Reg.CX), new(ArgKind.VolatileFlag, default)],
@@ -751,6 +805,18 @@ internal static class RuntimeAbi {
     // runtime wants the char in DL, which is the low byte of the word this puts in DX
     ["rt_str_string"] = new("rt_strfill",
       [new(ArgKind.Word, Reg.CX), new(ArgKind.Word, Reg.DX)], _callerSaved, Result: Reg.AX),
+
+    // Refill a private string without changing its descriptor or its allocation.
+    ["rt_str_refill"] = new("rt_str_refill",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.LowWord, Reg.DX)], _callerSaved),
+    ["rt_str_reuse_prefix_i32"] = new("rt_str_reuse_prefix_i32",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.BX, Reg.CX),
+       new(ArgKind.Word, Reg.SI), new(ArgKind.LowWord, Reg.DI)], _callerSaved, Result: Reg.AX),
+    ["rt_str_reuse_i32"] = new("rt_str_reuse_i32",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.BX, Reg.CX)], _callerSaved, Result: Reg.AX),
+    ["rt_str_reuse_fill"] = new("rt_str_reuse_fill",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.LowWord, Reg.CX), new(ArgKind.LowWord, Reg.DX)],
+      _callerSaved, Result: Reg.AX),
 
     // "Chr: DL=char -> AX". The IR types the code point i32; only the low byte is read, so the word
     // narrowing that puts it in DX puts it in DL
@@ -1104,6 +1170,9 @@ internal static class RuntimeAbi {
     //   "rt_arr_alloc:     DX:AX = byte count  -> AX = offset within rt_arrseg (zero-filled)"
     //   "rt_arr_alloc_nz:  DX:AX = byte count  -> AX = offset within rt_arrseg (not initialized)"
     //   "rt_arr_alloc_ptr: DX:AX = element count -> the same, for a block of target pointers"
+    ["rt_arena_mark"] = new("rt_arena_mark", [], _callerSaved, Result: Reg.AX),
+    ["rt_arena_reset"] = new("rt_arena_reset", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_arena_alloc"] = new("rt_arena_alloc", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
     ["rt_arr_alloc"] = new("rt_arr_alloc", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
     ["rt_arr_alloc_nz"] = new("rt_arr_alloc_nz", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
     ["rt_arr_alloc_ptr"] = new("rt_arr_alloc_ptr", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
@@ -1285,11 +1354,12 @@ internal static class RuntimeAbi {
     // hands the whole packed word rather than two numbers (Runtime.UsingFormat.Field.Spec). The
     // value arrives ALREADY SCALED by ten to the decimal count and already rounded to a 32-bit
     // integer, exactly as the direct emitter's FMUL/FISTP pair leaves it: rt_usefmt renders digits
-    // and places a point, it does no arithmetic of its own.
+    // and places a point, it does no arithmetic of its own. The packed spec is an i32 in IR,
+    // but its validated width, decimals and grouping flag occupy only the low 16 bits.
     ["rt_using_field"] = new("rt_usefmt",
-      [new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved),
+      [new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.LowWord, Reg.CX)], _callerSaved),
     ["rt_fusing_field"] = new("rt_usefmt",
-      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.Word, Reg.CX)],
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.LowWord, Reg.CX)],
       _callerSaved, FileSelect: true),
 
     // USING$: the SAME field emission as PRINT USING, run with the print routines pointed at

@@ -11,7 +11,7 @@
 
 ## What it is
 
-`s$ = s$ + "literal"` calls `rt_strcatlit`, which — when `s$` is the **topmost**
+`s$ = s$ + "literal"` calls `rt_strcatlit`, which — when `s$` has spare capacity or is the **topmost**
 heap block and there is room under the `$STRING` cap — appends the literal's
 bytes straight after `s$`'s data and grows the block in place, keeping the
 **same handle**.
@@ -38,7 +38,8 @@ NEXT
 
 ## Why it is safe
 
-When `s$` is **not** topmost the routine falls back to the exact `StrMem` +
+When `s$` is **not** topmost and lacks spare capacity the routine falls back to the exact `StrMem` +
 `StrCat` path, so the resulting string and the heap state are identical either
-way — only the allocation count differs. The `$STRING` cap is checked before any
+way — only the allocation count differs. [O0294](O0294-string-builder-recognition.md) adds
+opportunistic geometric growth and capacity reclamation on compaction. The `$STRING` cap is checked before any
 in-place growth.

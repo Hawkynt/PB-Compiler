@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using PowerBasic.Compiler.Syntax;
 
 namespace PowerBasic.Compiler.Tests.Syntax;
@@ -91,6 +93,43 @@ public sealed class LexerTests {
   #endregion
 
   #region numeric literals
+
+  [TestCase(63, 128, true)]
+  [TestCase(127, 256, true)]
+  [TestCase(255, 512, true)]
+  [TestCase(511, 512, false)]
+  public void Tokenize_GivenWideDecimal_WhenLexed_ThenExactValueAndWidth(int bit, int bits, bool signed) {
+    var value = (BigInteger.One << bit) + 1;
+    var token = Lexer.Tokenize(value.ToString(CultureInfo.InvariantCulture), "TEST.BAS", Dialect.Pb36).First();
+    Assert.Multiple(() => {
+      Assert.That(token.Kind, Is.EqualTo(TokenKind.WideIntegerLiteral));
+      Assert.That(token.WideIntegerValue, Is.EqualTo(value));
+      Assert.That(token.WideIntegerBits, Is.EqualTo(bits));
+      Assert.That(token.WideIntegerSigned, Is.EqualTo(signed));
+    });
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Tokenize_GivenWideRadixTopBit_WhenLexed_ThenLeadingZeroControlsSign(bool leadingZero) {
+    var src = "&H" + (leadingZero ? "0" : "") + new string('F', 32);
+    var token = Lexer.Tokenize(src, "TEST.BAS", Dialect.Pb36).First();
+    Assert.Multiple(() => {
+      Assert.That(token.Kind, Is.EqualTo(TokenKind.WideIntegerLiteral));
+      Assert.That(token.WideIntegerValue, Is.EqualTo(leadingZero ? (BigInteger.One << 128) - 1 : -BigInteger.One));
+      Assert.That(token.WideIntegerBits, Is.EqualTo(128));
+      Assert.That(token.WideIntegerSigned, Is.EqualTo(!leadingZero));
+    });
+  }
+
+  [Test]
+  public void Tokenize_GivenMagnitudeBeyond512Bits_WhenLexed_ThenDiagnostic() {
+    var source = (BigInteger.One << 512).ToString(CultureInfo.InvariantCulture);
+    Assert.Throws<LexerException>(() => Lexer.Tokenize(source, "TEST.BAS", Dialect.Pb36).ToArray());
+    Assert.Throws<LexerException>(() =>
+      Lexer.Tokenize("&H1" + new string('0', 128), "TEST.BAS", Dialect.Pb36).ToArray());
+  }
+
 
   [TestCase("0", 0L)]
   [TestCase("42", 42L)]

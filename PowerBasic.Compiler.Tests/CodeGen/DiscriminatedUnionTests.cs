@@ -178,9 +178,101 @@ public sealed class DiscriminatedUnionTests {
       Parse(_SHAPE + "DIM s AS Shape\nSELECT CASE s\n  CASE Circle\n    PRINT 1\n  CASE 5\n    PRINT 2\nEND SELECT\n"));
   }
 
+  [TestCase("CASE Circle c\nPRINT c.Radius", "Rect", "Dot")]
+  [TestCase("CASE Circle, Rect\nPRINT 1", "Dot", "Dot")]
+  public void Parse_GivenMissingTags_WhenMatchingWithoutElse_ThenReportsMissingCases(
+    string arms, string first, string last) {
+    var error = Assert.Throws<ParserException>(() =>
+      Parse(_SHAPE + "DIM s AS Shape\nSELECT CASE s\n" + arms + "\nEND SELECT\n"));
+    Assert.That(error!.Message, Does.Contain("non-exhaustive").And.Contain(first).And.Contain(last));
+  }
+
+  [TestCase("CASE Circle, circle\nPRINT 1\nCASE ELSE\nPRINT 2", "duplicate")]
+  [TestCase("CASE Circle\nPRINT 1\nCASE Circle\nPRINT 2\nCASE ELSE\nPRINT 3", "duplicate")]
+  [TestCase("CASE ELSE\nPRINT 1\nCASE Circle\nPRINT 2", "CASE ELSE")]
+  [TestCase("CASE Circle\nPRINT 1\nCASE ELSE\nPRINT 2\nCASE ELSE\nPRINT 3", "CASE ELSE")]
+  public void Parse_GivenInvalidPatternCoverage_WhenParsed_ThenRejected(string arms, string diagnostic) {
+    var error = Assert.Throws<ParserException>(() =>
+      Parse(_SHAPE + "DIM s AS Shape\nSELECT CASE s\n" + arms + "\nEND SELECT\n"));
+    Assert.That(error!.Message, Does.Contain(diagnostic));
+  }
+
+  private const string _OTHER = "UNION Other\nCASE Empty\nEND UNION\n";
+
+  [Test]
+  public void Parse_GivenForeignTagWithSameIndex_WhenMatching_ThenRejected() {
+    var error = Assert.Throws<ParserException>(() => Parse(_SHAPE + _OTHER +
+      "DIM s AS Shape\nSELECT CASE s\nCASE Circle, Empty\nPRINT 1\nCASE ELSE\nPRINT 2\nEND SELECT\n"));
+    Assert.That(error!.Message, Does.Contain("union"));
+  }
+
+  [Test]
+  public void Bind_GivenAllTagsOfDifferentUnion_WhenMatching_ThenRejected() {
+    var unit = Parse(_SHAPE + _OTHER +
+      "DIM s AS Shape\nSELECT CASE s\nCASE Empty\nPRINT 1\nEND SELECT\n");
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Not.Empty);
+    Assert.That(string.Join("; ", model.Errors), Does.Contain("Other"));
+  }
+
+  [Test]
+  public void Bind_GivenScalarSubject_WhenMatchingUnionTags_ThenRejected() {
+    var unit = Parse(_SHAPE + "DIM s AS INTEGER\nSELECT CASE s\nCASE Dot\nPRINT 1\nCASE ELSE\nPRINT 2\nEND SELECT\n");
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(string.Join("; ", model.Errors), Does.Contain("subject of type Shape"));
+  }
+
+  [Test]
+  public void Bind_GivenNestedModulePatternBinding_WhenBound_ThenPayloadHasDeclaredRecordType() {
+    var unit = Parse(_SHAPE + """
+      DIM s AS Shape
+      SELECT CASE s
+        CASE Circle
+          SELECT CASE s
+            CASE Circle c
+              PRINT c.Radius
+            CASE ELSE
+              PRINT 0
+          END SELECT
+        CASE ELSE
+          PRINT 0
+      END SELECT
+      """);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    Assert.That(model.ModuleVariables["c"].Type, Is.EqualTo(model.Udts["Shape_Circle"]));
+  }
+
+  [Test]
+  public void Execute_GivenAllTagsAndNestedMatches_WhenRun_ThenEachSelectDispatchesIndependently() {
+    const string source = _SHAPE + """
+      DIM s AS Shape
+      s = Circle(2.5)
+      SELECT CASE s
+        CASE circle, Rect
+          SELECT CASE s
+            CASE Circle c
+              PRINT "circle"; c.Radius
+            CASE Rect, Dot
+              PRINT "other"
+          END SELECT
+        CASE Dot
+          PRINT "dot"
+      END SELECT
+      s = Dot
+      SELECT CASE s
+        CASE Circle, Rect
+          PRINT "other"
+        CASE Dot
+          PRINT "dot"
+      END SELECT
+      """;
+    Assert.That(Run(source), Is.EqualTo("circle 2.5\ndot\n"));
+  }
+
   [Test]
   public void Render_GivenSelectCasePatterns_WhenDecompiled_ThenTagSelectRecompilesUnderPb35() {
-    var source = _SHAPE + "DIM s AS Shape\ns = Rect(3, 4)\nSELECT CASE s\n  CASE Circle c\n    PRINT c.Radius\n  CASE Rect r\n    PRINT r.W\nEND SELECT\n";
+    var source = _SHAPE + "DIM s AS Shape\ns = Rect(3, 4)\nSELECT CASE s\n  CASE Circle c\n    PRINT c.Radius\n  CASE Rect r\n    PRINT r.W\n  CASE Dot\n    PRINT 0\nEND SELECT\n";
     var unit = Parse(source);
     var model = Binder.Bind(unit, Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));

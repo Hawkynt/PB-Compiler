@@ -243,6 +243,67 @@ public sealed class BackendFieldTests {
     }));
   }
 
+  [TestCase("8086")]
+  [TestCase("80386")]
+  public void Run_GivenOddLengthLset_WhenOptimized_ThenFileBytesMatchFaithfulOutput(string cpu) {
+    var source = "$CPU " + cpu + "\n" + """
+      DIM fs AS STRING * 7
+      s$ = SPACE$(7)
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      FOR n% = 0 TO 8
+        v$ = LEFT$("AbCdEfGh", n%)
+        LSET fs = v$
+        LSET s$ = v$
+        PRINT #1, "["; fs; "]["; s$; "]"
+      NEXT
+      CLOSE #1
+      END
+      """;
+    var (faithful, _) = Compile(source, optimize: false);
+    var (optimized, routed) = Compile(source, optimize: true);
+    var expected = Enumerable.Range(0, 9).Select(n => {
+      var field = "AbCdEfGh"[..Math.Min(n, 7)].PadRight(7);
+      return $"[{field}][{field}]";
+    });
+    var actual = Cpu8086.Run(optimized).FileContent("RESULT.TXT");
+    Assert.Multiple(() => {
+      Assert.That(routed, Does.Contain("main"));
+      Assert.That(actual, Is.EqualTo(Cpu8086.Run(faithful).FileContent("RESULT.TXT")));
+      Assert.That(Lines(actual!), Is.EqualTo(expected));
+    });
+  }
+
+  private static IEnumerable<Dialect> Dialects() => Enum.GetValues<Dialect>();
+
+  [TestCaseSource(nameof(Dialects))]
+  [Category("Slow")]
+  public void Run_GivenFieldLsetInAnyDialect_ThenTheRecordBytesMatchBothOptimizerModes(Dialect dialect) {
+    // Numbered lines and FIELD are common to the interpreter and compiler dialects alike.
+    const string source = """
+      10 OPEN "F.DAT" FOR RANDOM AS #1 LEN = 7
+      20 FIELD #1, 7 AS S$
+      30 LSET S$ = "abcde"
+      40 PUT #1, 1
+      50 LSET S$ = "ABCDEFGH"
+      60 PUT #1, 2
+      70 CLOSE #1
+      80 END
+      """;
+    string? Run(bool optimize) {
+      var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+      var model = Binder.Bind(unit, dialect);
+      Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+      var generator = new CodeGenerator(model) { Optimize = optimize };
+      var image = generator.EmitExecutable();
+      Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+      return Cpu8086.Run(image).FileContent("F.DAT");
+    }
+
+    var faithful = Run(false);
+    Assert.That(faithful, Is.EqualTo("abcde  ABCDEFG"));
+    Assert.That(Run(true), Is.EqualTo(faithful));
+  }
+
   private static string[] Lines(string text)
     => text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
 }

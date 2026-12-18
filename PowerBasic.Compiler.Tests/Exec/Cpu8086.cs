@@ -171,6 +171,9 @@ public sealed partial class Cpu8086 {
   /// </summary>
   public int OperandSizePrefixes { get; private set; }
 
+  /// <summary>Executed 386-only near conditional jumps (0F 80..8F), counted at opcode dispatch.</summary>
+  public int Near386ConditionalJumps { get; private set; }
+
   /// <summary>
   /// Number of instruction-dispatch iterations executed by this emulator, not
   /// hardware cycles (REP counts as one dispatch regardless of its byte count).
@@ -1011,6 +1014,22 @@ public sealed partial class Cpu8086 {
       }
       return;
     }
+    if (opcode == 0xA7) {                              // CMPSD, 16-bit addresses and repeat count
+      var step = (ushort)(this._df ? -4 : 4);
+      var count = repeat == 0 ? 1 : this._r[_CX];
+      while (count-- > 0) {
+        this.Sub32(this.ReadDword(Linear(this.DataSegment, this._r[_SI])),
+          this.ReadDword(Linear(this._es, this._r[_DI])), false);
+        this._r[_SI] += step;
+        this._r[_DI] += step;
+        if (repeat != 0) {
+          --this._r[_CX];
+          if (this._zf != (repeat == 2))
+            break;
+        }
+      }
+      return;
+    }
     if (opcode == 0xAB && repeat == 2) {                 // REP STOSD stores EAX into ES:EDI
       var value = this.Reg32(_AX);
       while (this._r[_CX] != 0) {
@@ -1688,6 +1707,7 @@ public sealed partial class Cpu8086 {
         return;
       }
       case >= 0x80 and <= 0x8F: {                       // Jcc rel16
+        ++this.Near386ConditionalJumps;
         var delta = (short)this.FetchWord();
         if (this.Condition(opcode - 0x80))
           this._ip = (ushort)(this._ip + delta);

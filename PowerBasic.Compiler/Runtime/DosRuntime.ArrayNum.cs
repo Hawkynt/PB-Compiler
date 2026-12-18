@@ -389,6 +389,25 @@ public sealed partial class DosRuntime {
     asm.Push(Reg.DI);
     asm.Push(Reg.ES);
     asm.Call(asm.Lbl("rt_num_setup"));
+    if (this.EnableTargetOptimizations) {
+      var scalar = asm.DefineLabel();
+      var hit = asm.DefineLabel();
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_num_size")), (Imm)1);
+      asm.Jne(scalar);
+      asm.Cmp(Mem.Byte(asm.Lbl("rt_num_relop")), (Imm)0);
+      asm.Jne(scalar);
+      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_arpb"), 18));
+      asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_arpb"), 16));
+      asm.Mov(Reg.DI, Reg.SI);
+      asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_arpb"), 4));
+      asm.Mov(Reg.DL, Mem.Byte(asm.Lbl("rt_num_match")));
+      EmitSwarByteScan(asm, hit, none);
+      asm.MarkLabel(hit);
+      asm.Mov(Reg.AX, Reg.DI);
+      asm.Sub(Reg.AX, Reg.SI);                      // 1-based relative position
+      asm.Jmp(outl);
+      asm.MarkLabel(scalar);
+    }
     asm.Mov(Reg.SI, (Imm)0);                               // 0-based index
 
     asm.MarkLabel(loop);

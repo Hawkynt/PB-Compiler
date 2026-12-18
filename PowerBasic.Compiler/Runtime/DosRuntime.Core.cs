@@ -71,28 +71,28 @@ public sealed partial class DosRuntime {
 
   /// <summary>
   /// Target-aware forward byte copy of CX bytes (DS:SI -> ES:DI, DF clear). Long runs first consume
-  /// the widest legal vector width, a 386+ target then consumes DWORDs, and the final <=3 bytes use
-  /// MOVSB. Non-overlapping block copies may also use WORDs on pre-386 targets when optimizing.
-  /// Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
+  /// the widest legal vector width, then DWORDs on 386+ or words on earlier CPUs when optimizing
+  /// (O0015, O0242); every forward block-copy caller shares this path. The remaining
+  /// bytes use MOVSB. Borrowed vector state is preserved by <see cref="EmitVectorCopyPrefix"/>.
   /// </summary>
-  private void EmitRepMovsbWidened(Assembler asm, bool allowWordCopy = false) {
-    this.EmitVectorCopyPrefix(asm);
-    var useDwords = this.Use32BitFastPath;
-    if (!useDwords && !(allowWordCopy && this.EnableTargetOptimizations)) {
+  private void EmitRepMovsbWidened(Assembler asm) {
+    if (!this.EnableTargetOptimizations) {
       asm.Rep();
       asm.Movsb();
       return;
     }
 
+    this.EmitVectorCopyPrefix(asm);
+    var dword = this.Use32BitFastPath;
     asm.Push(Reg.CX);
-    asm.Shr(Reg.CX, useDwords ? 2 : 1);
+    asm.Shr(Reg.CX, dword ? 2 : 1);
     asm.Rep();
-    if (useDwords)
+    if (dword)
       asm.Movsd();
     else
       asm.Movsw();
     asm.Pop(Reg.CX);
-    asm.And(Reg.CX, (Imm)(useDwords ? 3 : 1));
+    asm.And(Reg.CX, (Imm)(dword ? 3 : 1));
     asm.Rep();
     asm.Movsb();
   }
@@ -286,7 +286,16 @@ public sealed partial class DosRuntime {
     ("subsat_signed", asm => this.EmitSaturatingPack(asm, "rt_packed8_subsat_signed", true, 1, 0xE8, true)),
     ("interleaved8", this.EmitInterleaved8),
     ("packed8", this.EmitPacked8),
+    ("packed8_widened", this.EmitPacked8Widened),
+    ("packed16_compare", this.EmitPacked16Compare),
+    ("packed16_minmax", this.EmitPacked16MinMax),
     ("packed16_abs", this.EmitPackedAbs16),
+    ("packed16_count", this.EmitPacked16Count),
+    ("packed16_predicates", this.EmitPacked16Predicates),
+    ("packed16_zero_select", this.EmitPacked16ZeroSelect),
+    ("packed16_unsigned_minmax", this.EmitPacked16UnsignedMinMax),
+    ("packed16_blend", this.EmitPacked16Blend),
+    ("packed16_overlap", this.EmitPacked16Overlap),
     ("packed_minmax", this.EmitPackedMinMax),
     ("packed16_xmm", asm => this.EmitPacked16AtWidth(asm, "_xmm", 16)),
     ("packed16_ymm", asm => this.EmitPacked16AtWidth(asm, "_ymm", 32)),
@@ -294,6 +303,7 @@ public sealed partial class DosRuntime {
     ("packed16_w32", this.EmitPacked16Width32),
     ("instr_const", this.EmitConstantInstr),
     ("strings", this.EmitStringProcedures),
+    ("strreuse", this.EmitStringReuseProcedures),
     ("strings_resident", this.EmitStringResidentProcedures),
     ("video_resident", this.EmitPackedVideoResidentProcedures),
     ("strviews", this.EmitStringViewProcedures),
@@ -301,6 +311,7 @@ public sealed partial class DosRuntime {
     ("strings2", this.EmitString2Procedures),
     ("trig", this.EmitTrig),
     ("strcmpeq", this.EmitStrCmpEq),
+    ("strcmpwide", this.EmitStrCmpWide),
     ("charat", this.EmitCharAt),
     ("lastchar", this.EmitLastChar),
     ("scanchar", this.EmitScanChar),

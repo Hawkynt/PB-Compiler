@@ -95,6 +95,10 @@ public sealed class RuntimeTargetFeatureTests {
   public void PackedWordWidth_RequiresTheActualIntegerInstructionSet(string feature, int width) {
     Assert.That(RuntimeTarget.For("80586", [feature]).PackedIntegerWidthBytes, Is.EqualTo(width));
   }
+  [TestCase("AVX512", 32)]
+  [TestCase("AVX512BW", 64)]
+  public void PackedWordWidth_GivenAvx512Feature_ThenRequiresBwForZmm(string feature, int expected)
+    => Assert.That(RuntimeTarget.For(feature).PackedIntegerWidthBytes, Is.EqualTo(expected));
 
   [Test]
   public void SegmentSafeSse1Store_EmitsEsBeforeOpcodeEscape() {

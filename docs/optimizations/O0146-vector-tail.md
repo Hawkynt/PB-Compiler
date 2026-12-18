@@ -21,8 +21,8 @@ sophistication:
    the vector unit with the out-of-range lanes suppressed. Needs AVX-512-style
    masking (or a manual mask plus blend on SSE).
 3. **Overlapping final vector** — process the last full vector's worth of
-   elements *including some already-processed ones*, suppressing the duplicate
-   stores. One extra vector iteration replaces the whole tail.
+   elements *including some already-processed ones*, with identical duplicate
+   stores permitted only when they are unobservable. One extra vector iteration replaces the whole tail.
 
 Strategy 3 is only safe where re-processing is idempotent and the overlap does
 not re-read data a store has changed.

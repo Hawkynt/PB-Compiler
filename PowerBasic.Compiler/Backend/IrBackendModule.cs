@@ -90,8 +90,13 @@ public sealed class IrBackendModule {
     // a flat machine's code address does not fit the offset half of a PB code pointer
     if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502)
       ComputedJumpOrdinals.Run(module);
-    if (options.PortableRuntimeHeapBytes is { } heap)
+    if (options.PortableRuntimeHeapBytes is { } heap) {
+      // Only O0290's private producer candidates need to be seen before the runtime is defined.
+      // Keep ordinary console/file/string routines on their established early-definition path.
+      if (options.Optimize)
+        LoopTemporaryReuse.RunBeforePortableRuntime(module);
       PortableRuntime.Define(module, heap, cleanUp: false, options.PortableRuntimeIndexBits, options.PortableRuntimeSoftMath);
+    }
     FlattenFarPointers(module, options.Target);
     if (options.Target is IrBackendTarget.C or IrBackendTarget.Llvm or IrBackendTarget.PowerBasic35
         or IrBackendTarget.X86_32 or IrBackendTarget.X64)
