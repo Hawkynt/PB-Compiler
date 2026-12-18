@@ -394,8 +394,9 @@ optimization disagreements**; the nine rendering disagreements are the writer's 
 listed by name with a diagnosis, so the list cannot grow unnoticed.
 
 This found a real miscompile the first time it ran — not in a pass, but in the *direct* emitter: an
-`ELSEIF` condition was being folded against the value lattice of the `THEN` arm it followed. See
-`CodeGen/CodeGenerator.cs` `EmitIf` and `Tests/CodeGen/ElseIfProgramPointTests.cs`.
+`ELSEIF` condition was being folded against the value lattice of the `THEN` arm it followed. The direct
+emitter has since been retired; `PowerBasic.Compiler.Tests/CodeGen/ElseIfProgramPointTests.cs` keeps the
+regression.
 
 ### The bar for retiring `PowerBasic35Emitter`
 

@@ -44,8 +44,9 @@ The IR-to-BASIC writer follows the same contract (issue #612):
   keep that rounding boundary.
 - **Must:** Given a nested expression, preserve grouping and evaluation order. Do not duplicate
   potentially trapping arithmetic or move it across control-flow or effectful statements.
-- **Should:** Given the fixed-point and non-dyadic FOR loops in `pb36/DIFF35.BAS`, the rendered
-  program writes the same file as the original, including the final counters and accumulated sums.
+- **Should:** Given the fixed-point and non-dyadic FOR loops in `tests/diff/DIFF35.BAS` under `pb36`,
+  the rendered program writes the same file as the original, including the final counters and
+  accumulated sums.
 - **Won't:** Change the IR's floating-point semantics, runtime formatters, or other back ends.
 
 ### The direct emitter holds an integral operand on the x87 stack across a CALL — eight deep and it is silently wrong
