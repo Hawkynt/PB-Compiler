@@ -145,6 +145,7 @@ public static class CrossFunctionHotTraceLayout {
     result.Exports.AddRange(unit.Exports);
     result.Imports.AddRange(unit.Imports);
     result.Commons.AddRange(unit.Commons);
+    result.FarSegments.AddRange(unit.FarSegments);
     result.Fixups.AddRange(unit.Fixups);
     result.RelativeFixups.AddRange(unit.RelativeFixups);
 
