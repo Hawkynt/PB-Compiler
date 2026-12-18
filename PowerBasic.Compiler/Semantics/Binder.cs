@@ -1352,13 +1352,20 @@ public sealed partial class Binder {
       seededParams.Add(p.Name);
     }
 
-    // locals assigned in the body persist across resumes as enumerator fields (type from suffix/DEFtype)
+    // locals assigned in the body persist across resumes as enumerator fields, typed as the body's
+    // DIM declares them (DIM v AS LONG), else by suffix/DEFtype
+    var declared = new Dictionary<string, TypeName>(StringComparer.OrdinalIgnoreCase);
+    foreach (var dim in AstWalker.DescendantNodes(f.Body).OfType<DimStmt>())
+      foreach (var v in dim.Variables)
+        if (v is { ArrayBounds: null, Type: { } declaredType })
+          declared.TryAdd(v.Name, declaredType);
     var locals = new Dictionary<string, TypeSuffix>(StringComparer.OrdinalIgnoreCase);
     CollectAssignedNames(f.Body, locals);
     foreach (var (local, suffix) in locals) {
       if (paramNames.Contains(local) || captures.ContainsKey(local))
         continue;
-      if (LocalFieldTypeName(pos, this.TypeFromSuffixOrDefault(local, suffix)) is not { } localType) {
+      if ((suffix == TypeSuffix.None && declared.TryGetValue(local, out var dimType) ? dimType
+          : LocalFieldTypeName(pos, this.TypeFromSuffixOrDefault(local, suffix))) is not { } localType) {
         this.Error(pos, $"generator local '{local}' has an unsupported type (only scalars and strings persist across YIELDs)");
         continue;
       }

@@ -9,7 +9,7 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// Value semantics the PB 3.6 showcase depends on, executed on the routed x86-16 path in both
 /// optimizer modes: the signedness rule of the <c>&gt;&gt;</c> operator, PB's unscaled
 /// <c>ptr + n</c> (the form the back-emitter lowers <c>+*</c> to), and the type a suffixed
-/// <c>DIM v# = value</c> declares.
+/// <c>DIM v# = value</c> declares, and the type a generator local keeps across a YIELD.
 /// </summary>
 [TestFixture]
 public sealed class BackendShiftPointerSemanticsTests {
@@ -66,5 +66,25 @@ public sealed class BackendShiftPointerSemanticsTests {
       """;
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(" 1.10000002384186  4"),
       "v# is a DOUBLE holding the SINGLE literal, exactly as DIM v#: v# = 1.1");
+  }
+
+  /// <summary>A generator local persists in its enumerator as the type its DIM declares - a LONG held as SINGLE would lose 16777217.</summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenGeneratorLocalDeclaredLong_ThenItPersistsAsLong(bool optimize) {
+    const string source = """
+      FUNCTION Big() AS LONG
+        DIM v AS LONG
+        v = 16777217
+        YIELD v
+        v = v + 2
+        YIELD v
+      END FUNCTION
+      DIM x AS LONG
+      FOR EACH x IN Big()
+        PRINT x;
+      NEXT
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(" 16777217  16777219"));
   }
 }
