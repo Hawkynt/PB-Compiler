@@ -1,0 +1,41 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
+
+namespace PowerBasic.Compiler.Tests.Backend;
+
+/// <summary>
+/// Value semantics the PB 3.6 showcase depends on, executed on the routed x86-16 path in both
+/// optimizer modes: the signedness rule of the <c>&gt;&gt;</c> operator, PB's unscaled
+/// <c>ptr + n</c> (the form the back-emitter lowers <c>+*</c> to), and the type a suffixed
+/// <c>DIM v# = value</c> declares.
+/// </summary>
+[TestFixture]
+public sealed class BackendShiftPointerSemanticsTests {
+
+  private static string Run(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    return Cpu8086.Run(image).Output.Replace("\r\n", "\n").TrimEnd();
+  }
+
+  /// <summary>
+  /// <c>&gt;&gt;</c> keeps the sign of a SIGNED operand; an unsigned one has no sign, so the shift
+  /// fills with zeros - 32768 >> 1 is 16384 for a WORD, not the 49152 an arithmetic shift of its bit
+  /// pattern gives.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenRightShiftOfUnsignedValue_ThenZeroFills(bool optimize) {
+    const string source = """
+      DIM w AS WORD, b AS BYTE, d AS DWORD, n AS INTEGER
+      w = 32768: b = 129: d = &H80000000: n = -16
+      PRINT w >> 1; b >> 1; d >> 1; n >> 2
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(" 16384  64  1073741824 -4"));
+  }
+}

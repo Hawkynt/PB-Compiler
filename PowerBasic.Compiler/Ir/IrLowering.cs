@@ -7677,7 +7677,7 @@ public sealed partial class IrLowering {
       // or logical is the operand's own signedness, exactly as the direct emitter picks SAR or SHR:
       // a right shift of a signed value keeps its sign, and of an unsigned one does not.
       BinaryOp.ShiftLeft => IrBinaryOp.Shl,
-      BinaryOp.ShiftRightArith => IrBinaryOp.AShr,
+      BinaryOp.ShiftRightArith => signed ? IrBinaryOp.AShr : IrBinaryOp.LShr,
       BinaryOp.ShiftRightLogical => IrBinaryOp.LShr,
       _ => throw new IrLoweringException($"unsupported binary op {expr.Op}"),
     };
