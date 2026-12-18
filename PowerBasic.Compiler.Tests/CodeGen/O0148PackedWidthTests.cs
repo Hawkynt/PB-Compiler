@@ -8,6 +8,7 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [TestFixture]
 public sealed class O0148PackedWidthTests {
 
+  // a raw string literal keeps the checkout's line endings (CRLF on Windows); the shifted-loop test edits by "\n"
   private static string Loop(string feature, string optimize, string expression, int n, bool inPlace) => $$"""
     $CPU 80586 {{feature}}
     $OPTIMIZE {{optimize}}
@@ -30,7 +31,7 @@ public sealed class O0148PackedWidthTests {
       ! nop
       Opaque% = v%
     END FUNCTION
-    """;
+    """.ReplaceLineEndings("\n");
 
   private static (byte[] Image, string[] Calls, string Ir) Compile(string source) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
