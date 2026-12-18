@@ -518,7 +518,37 @@ public sealed class PowerBasic35Emitter {
   private readonly Dictionary<string, string> _thunks = new(StringComparer.OrdinalIgnoreCase);
   private readonly List<ProcedureSymbol> _thunkTargets = [];
 
+  // A generator's TRY around a YIELD is flattened by the binder into handler plumbing: arm the catch
+  // label, restore the caller's handler at each suspension, re-arm on resume. In pb35 the catch label
+  // is entered in handler mode, so it saves ERR and leaves with RESUME (a YIELD from handler mode
+  // would leave it unbalanced); the catch code then reads the saved code until the join label the
+  // normal path jumps over it to.
+  private readonly HashSet<string> _generatorCatchLabels = new(StringComparer.OrdinalIgnoreCase);
+  private string? _generatorCatchEnd;
+  private Statement? _previousStatement;
+
   private void WriteStatement(Statement statement) {
+    this.WriteStatementOuter(statement);
+    this._previousStatement = statement;
+  }
+
+  private void WriteGeneratorLabel(LabelStmt label) {
+    if (this._generatorCatchEnd is { } end && label.Name.Equals(end, StringComparison.OrdinalIgnoreCase)) {
+      this._errAlias = null;
+      this._generatorCatchEnd = null;
+    }
+    this.LineNoIndent($"{Id(label.Name)}:");
+    if (!this._generatorCatchLabels.Contains(label.Name))
+      return;
+    var saved = $"{Id(label.Name)}err%";
+    this.Line($"{saved} = ERR");
+    this.Line($"RESUME {Id(label.Name)}r");
+    this.LineNoIndent($"{Id(label.Name)}r:");
+    this._errAlias = saved;
+    this._generatorCatchEnd = this._previousStatement is GotoStmt skip ? skip.Target : null;
+  }
+
+  private void WriteStatementOuter(Statement statement) {
     // statement-level desugar (member-call statement, property-set assignment): emit the core form
     if (this._model.DesugaredStatements.TryGetValue(statement, out var lowered)) {
       this.WriteStatement(lowered);
@@ -795,7 +825,7 @@ public sealed class PowerBasic35Emitter {
       case StdInStmt s: this.Line($"STDIN {(s.Line ? "LINE" : this.Expr(s.Count!))}, {this.Expr(s.Target)}"); break;
       case ArraySortStmt s: this.WriteArraySort(s); break;
       case ArrayScanStmt s: this.WriteArrayScan(s); break;
-      case LabelStmt s: this.LineNoIndent($"{Id(s.Name)}:"); break;
+      case LabelStmt s: this.WriteGeneratorLabel(s); break;
       case GotoStmt s: this.Line($"GOTO {Id(s.Target)}"); break;
       case GosubStmt s: this.Line($"GOSUB {Id(s.Target)}"); break;
       case GotoPtrStmt s: this.Line($"GOTO DWORD {this.Expr(s.Pointer)}"); break;
@@ -849,7 +879,13 @@ public sealed class PowerBasic35Emitter {
         break;
       case ResourceStmt res: this.WriteResource(res); break;
       case TypeDecl or UnionDecl or TypeAliasDecl or EnumDecl or DeclareStmt or SubDecl or FunctionDecl or DefFnDecl or DefTypeStmt: break; // emitted from the unit declaration pass (a type alias is resolved away entirely)
-      case HandlerSaveStmt or HandlerRestoreStmt or HandlerArmStmt or HandlerReraiseStmt: break;            // synthesized coroutine plumbing
+      case HandlerArmStmt arm:
+        if (!arm.PreserveError)
+          this._generatorCatchLabels.Add(arm.CatchLabel);
+        this.Line($"ON ERROR GOTO {Id(arm.CatchLabel)}");
+        break;
+      case HandlerRestoreStmt: this.Line("ON ERROR GOTO 0"); break;   // pb35 restores the caller's handler on return
+      case HandlerSaveStmt or HandlerReraiseStmt: break;            // synthesized coroutine plumbing
       default: this.Line($"' [unsupported: {statement.GetType().Name}]"); break;
     }
   }

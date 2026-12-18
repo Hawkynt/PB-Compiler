@@ -210,6 +210,16 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36GeneratorTryAroundYield_ArmsTheCatchAndResumesOutOfIt() {
+    var basic = RenderAndRebind("FUNCTION G(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    TRY\n      YIELD 100 \\ (2 - i)\n    CATCH\n      YIELD -ERR\n    END TRY\n  NEXT\nEND FUNCTION\nDIM v AS LONG\nFOR EACH v IN G(3)\n  PRINT v;\nNEXT\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Match(@"ON ERROR GOTO S_L\d+"), "the TRY arms its catch label");
+      Assert.That(basic, Does.Match(@"RESUME S_L\d+r"), "the catch leaves handler mode before it can YIELD");
+      Assert.That(basic, Does.Match(@"-S_L\d+err%"), "and reads the saved ERR, which RESUME cleared");
+    });
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");
