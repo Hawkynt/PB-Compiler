@@ -1041,7 +1041,10 @@ depend on them and in [docs/PB36.md](docs/PB36.md).
 ## 📋 Status
 
 Under construction — see [REQUIREMENTS.md](REQUIREMENTS.md) for the MoSCoW
-breakdown and [CHANGELOG.md](CHANGELOG.md) for progress. In short: the full
+breakdown, [docs/ROADMAP.md](docs/ROADMAP.md) for what is open and what closed it, the
+[optimization catalogue](docs/optimizations/README.md) for per-pass status, and the
+[nightly releases](https://github.com/Hawkynt/PB-Compiler/releases) for the changes in each
+build ([CHANGELOG.md](CHANGELOG.md) is updated at stable releases). In short: the full
 PowerBASIC 3.5 surface (lexer/preprocessor, parser, semantics, 8086–386 + x87
 assembler, MZ/PBU/PBL emitters and DOS runtime) is in place and exercised against
 the [PB-SvgaLibrary](https://github.com/Hawkynt/PB-SvgaLibrary) corpus; the
