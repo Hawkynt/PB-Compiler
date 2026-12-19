@@ -322,7 +322,11 @@ The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
 - $STRING n caps the length of one dynamic string at the documented usable
   bytes (1006/2030/4078/8174/16366/32750); exceeding it raises error 15
   (oracle-verified, DIFF20). The storage stays our single far heap - only the
-  observable limit follows the segment granularity.
+  observable limit follows the segment granularity. A string literal, the
+  literal text of an interpolated string or a DATA item longer than 32750
+  characters can never become a value, so the front end rejects it at its
+  source position; a compile-time concatenation that would pass the limit
+  stays a runtime join and raises error 15 there.
 - CHAIN file$ transfers control via DOS EXEC and carries COMMON scalars and
   dynamic strings through a `PBCHAIN.$$$` temp-file handoff in declaration
   order (the stable cross-image layout); RUN file$ transfers without COMMON.

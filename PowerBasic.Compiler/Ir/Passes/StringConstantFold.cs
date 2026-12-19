@@ -327,8 +327,9 @@ public static class StringConstantFold {
 
   /// <summary>A concatenation of two literals becomes the one literal it spells.</summary>
   private static bool FoldConcat(IrModule module, IrCall call) {
-    if (LiteralOperand(call, 1) is not { } left || LiteralOperand(call, 2) is not { } right)
-      return false;
+    if (LiteralOperand(call, 1) is not { } left || LiteralOperand(call, 2) is not { } right
+        || left.Bytes.Length + right.Bytes.Length > module.StringLengthLimit)
+      return false;                   // a join past the limit is error 15 at run time: keep it there
 
     var bytes = new byte[left.Bytes.Length + right.Bytes.Length];
     left.Bytes.CopyTo(bytes, 0);

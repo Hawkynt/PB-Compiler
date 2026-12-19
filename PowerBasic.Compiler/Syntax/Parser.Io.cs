@@ -240,13 +240,15 @@ public sealed partial class Parser {
     var current = "";
     var hadTokens = false;
     Token? previous = null;
+    var itemPos = this.Current.Position;
     while (this.Current.Kind is not (TokenKind.EndOfLine or TokenKind.EndOfFile)) {
       var token = this.Advance();
       hadTokens = true;
       if (token.Kind == TokenKind.Comma) {
-        items.Add(current.Trim());
+        AddDataItem(items, current, itemPos);
         current = "";
         previous = null;
+        itemPos = this.Current.Position;
         continue;
       }
       if (previous != null && IsWordLike(previous.Value.Kind) && IsWordLike(token.Kind))
@@ -255,8 +257,16 @@ public sealed partial class Parser {
       previous = token;
     }
     if (hadTokens)
-      items.Add(current.Trim());
+      AddDataItem(items, current, itemPos);
     return new DataStmt(pos, items);
+  }
+
+  /// <summary>Adds one trimmed DATA item; READ could never take one longer than a string holds.</summary>
+  private static void AddDataItem(List<string> items, string text, SourcePosition position) {
+    var item = text.Trim();
+    if (item.Length > Lexer.MaxStringLength)
+      throw new ParserException(Lexer.StringTooLongMessage("DATA item", item.Length), position);
+    items.Add(item);
   }
 
   private static bool IsWordLike(TokenKind kind) => kind
