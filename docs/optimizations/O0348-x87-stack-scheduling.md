@@ -6,6 +6,7 @@
 | **Stage** | Machine IR, after selection and before ordinary scheduling/allocation |
 | **Gate** | Optimizer (`MachineOptimizationState`) |
 | **Source** | `Backend/X87StackOptimizer.cs`, invoked by `MachineScheduler` for optimizer-marked functions |
+| **Verified by** | `X87StackOptimizerTests` (`Scheduling_*`, `Scheduler_*`) |
 | **Related** | [C0003](C0003-x87-scheduling.md), [O0349](O0349-x87-value-retention.md), [O0013](O0013-promotion-lowering.md) |
 
 ## What is implemented

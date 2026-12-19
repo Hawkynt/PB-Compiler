@@ -4,7 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented via the range lattice — testing the same condition twice on one path folds. Inside `IF x < 10 THEN`, the lattice refines `x` to `[..,9]`, so a nested `IF x < 10` is proven always-true (its compare eliminated) and `IF x >= 10` always-false (its arm dropped). Verified in the emitted x86 (one `CMP` where the source has three) |
 | **Stage** | Mid-end (dominator-scoped) |
-| **IR** | ✅ `Ir/Passes/Gvn.cs` — the value table keys `IrCmp` by predicate and operands (commutative predicates ordered), scoped to the dominator tree, so a comparison recomputed anywhere the first one dominates is replaced by it rather than re-evaluated. This is the dominator-scoped half; the range-lattice half that PROVES a repeated test is `CorrelatedValueProp` |
+| **IR** | ✅ `Ir/Passes/Gvn.cs` — the value table keys `IrCmp` by predicate and operands (commutative predicates ordered), scoped to the dominator tree, so a comparison recomputed anywhere the first one dominates is replaced by it rather than re-evaluated. This is the dominator-scoped half; the opposite test (`x >= 10`) is decided later in the standard pipeline (`CorrelatedValueProp` alone handles only equality guards) |
+| **Verified by** | `RepeatedComparisonEliminationTests` — the standard pipeline keeps one of three lowered comparisons, and a write between the tests keeps the inner ones |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0045](O0045-ir-correlated-value-propagation.md), [O0081](O0081-flag-reuse.md) |
 
 ## The idea
@@ -16,7 +17,7 @@ any arithmetic.
 
 The value lattice ([O0016](O0016-value-fact-analysis.md)) already refines ranges
 per arm, and the IR tier already propagates equality facts
-([O0045](O0045-ir-correlated-value-propagation.md)). What is missing is the
+([O0045](O0045-ir-correlated-value-propagation.md)). This entry adds the
 comparison-level fact: remembering the *predicate*, not only the resulting
 interval.
 
@@ -31,10 +32,6 @@ END IF
 ```
 
 ## Today
-
-The second comparison is emitted and branched on.
-
-## Planned
 
 The inner `IF` is folded to its taken arm and the compare disappears — and with
 [O0002](O0002-dead-code-elimination.md), so does any arm it makes unreachable.

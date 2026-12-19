@@ -1,5 +1,5 @@
 ' @title: TYPE bit-field members
-' @desc:  AS BIT * n packs fields into a hidden $bits WORD; each write is a mask-preserving read-modify-write.
+' @desc:  AS BIT * n packs fields into a hidden $bits BYTE or WORD; each write is a mask-preserving read-modify-write.
 TYPE StatusReg
   Mode    AS BIT * 3
   Enabled AS BIT

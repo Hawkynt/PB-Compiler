@@ -169,6 +169,7 @@ public sealed class IrBasicWriterCensusTests {
   /// O0037 adds 15 fractional FOR fixtures confirmed to render and re-bind.
   /// O0111 adds 15 affine-loop oracle fixtures, all of which render and re-bind under pb35.
   /// O0394 adds LITHOT, its hot-loop literal placement oracle fixture.
+  /// The PB 3.6 showcase adds DECLS; its other programs do not reach the writer yet.
   ///
   /// Add a name when a program starts re-binding. Removing one is a regression and needs a reason.
   /// </summary>
@@ -228,6 +229,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb30/WORDFILL.BAS",
     "pb30/O0126.BAS",
     "pb36/AFFINE.BAS",  // O0110: runtime affine loops render and re-bind under pb35
+    "pb36/DECLS.BAS",   // tests/showcase: PB 3.6 declarations and initializers
     "pb30/O0111.BAS",
     "pb30/O0037.BAS",
     "pb30/SKEW125.BAS",

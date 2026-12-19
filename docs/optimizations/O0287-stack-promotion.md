@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact-size PRINT trees up to 64 bytes and signed INTEGER/LONG STR$ frame promotion; full dialect verification pending |
+| **Status** | ✅ Implemented — exact-size PRINT trees up to 64 bytes and signed INTEGER/LONG STR$ frame promotion |
 | **Stage** | Mid-end |
 | **IR** | `Ir/Passes/StringStackPromotion.cs`, run by `IrMiddleEndPipeline` after the string canonicalizers and before O0339 |
 | **Tests** | `O0287StackPromotionTests`, `BackendStringLifetimeTests`, `BackendDialectDifferentialTests`, `STRSTACK.BAS` in the differential batteries |
@@ -142,7 +142,7 @@ including backedges; the byte slot remains fixed in the entry frame.
 The `STRSTACK.BAS` fixtures exercise signed integer boundaries and direct and
 assigned strings against the configured historical dialect oracles. The harness
 explicitly runs the original source with optimization both disabled and enabled.
-The full oracle matrix remains to be verified. Arbitrary heap-source slices
+Every configured dialect oracle agrees in both modes. Arbitrary heap-source slices
 and other handle-visible uses remain outside the bounded-tree proof.
 
 ## Correctness constraints

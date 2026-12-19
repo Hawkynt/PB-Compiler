@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (section-granular data) |
 | **Stage** | Image assembly |
 | **Source** | `Runtime/DosRuntime.*` (per-subsystem data sections), `CodeGen/RuntimeTrimmer.cs` |
+| **Verified by** | `OptimizerTests.Emit_GivenHelloWorldWithVariable_WhenPb36_ThenRuntimeTrimsBelowTwoKiB` (image smaller than the 2 KiB descriptor table alone), `OptimizerTests.Emit_GivenFileProgram_WhenPb36_ThenCompilesWithFileAndStringSections` |
 | **Gate** | `--optimize` |
 | **Related** | [P0001](P0001-runtime-trimming.md), [P0003](P0003-bss.md), [P0004](P0004-right-sized-memory.md) |
 

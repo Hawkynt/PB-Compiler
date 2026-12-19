@@ -1,0 +1,33 @@
+case 0
+  risky 0
+  no fault
+  (runs first: DEFERs unwind last-in-first-out)
+  deferred cleanup for 0
+  finally
+case 11
+  risky 11
+  (runs first: DEFERs unwind last-in-first-out)
+  deferred cleanup for 11
+  division fault
+  finally
+case 61
+  risky 61
+  (runs first: DEFERs unwind last-in-first-out)
+  deferred cleanup for 61
+  disk full
+  finally
+case 62
+  risky 62
+  (runs first: DEFERs unwind last-in-first-out)
+  deferred cleanup for 62
+  big fault 62
+  finally
+case 5
+  risky 5
+  (runs first: DEFERs unwind last-in-first-out)
+  deferred cleanup for 5
+  other fault 5
+  finally
+inner finally
+outer caught 11
+ 385

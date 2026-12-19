@@ -4,6 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented (bounded caller-value specialization) |
 | **Stage** | Whole-program |
+| **Source** | `Ir/Passes/ContextSensitiveCloning.cs` |
+| **Verified by** | `ContextSensitiveCloningTests`, `BackendGeneratedCloneRoutingTests` (clone survives inlining, routes and matches the unoptimized build) |
 | **Related** | [O0160](O0160-call-site-cloning.md), [O0158](O0158-interprocedural-range-propagation.md), [O0269](O0269-profile-guided-inlining.md) |
 
 ## The idea

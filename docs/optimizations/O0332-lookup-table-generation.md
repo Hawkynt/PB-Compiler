@@ -287,5 +287,4 @@ genuine compiler or interpreter's output, separately from the round-trip lane.
   raw MBF result arrays and finite domains beyond bounded single-source expressions.
 - Enable exact floating tables on additional targets after their routing and
   runtime precision contracts are verified.
-- Verify output against genuine dialect oracles in both optimizer modes.
 - Support additional operations only with equivalent runtime behavior.

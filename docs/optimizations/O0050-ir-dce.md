@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/Dce.cs` |
+| **Verified by** | `IrPassesTests` (`Dce_RemovesUnusedSideEffectFreeInstruction`, `Dce_KeepsStoresAndCalls`) |
 | **Related** | [O0043](O0043-ir-instcombine.md), [O0042](O0042-ir-mem2reg.md), [O0054](O0054-ir-global-dce.md) |
 
 ## What it is

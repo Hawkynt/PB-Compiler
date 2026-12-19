@@ -224,11 +224,15 @@ pbc UNIT.BAS                  # $COMPILE UNIT inside -> UNIT.PBU
 pbc MAIN.BAS                  # $LINK "UNIT.PBU" / "MY.PBL" inside -> linked EXE
 pbc --emit-c PROG.BAS         # optimize through the IR and emit portable C99
 pbc --emit-llvm PROG.BAS      # ... or textual LLVM for the native toolchain
+pbc --emit-basic PROG.BAS     # un-parse back to PB 3.5 source (pb36 features lowered)
+pbc --emit-com PROG.BAS       # a flat DOS .COM image (no $LINK)
+pbc --list PROG.BAS           # also write a .LST map of the compiled image
 pbc --platform x64 PROG.BAS   # a native x64 executable (also x86-32; --emit-obj/--emit-lib)
 pbc --platform 6502 PROG.BAS  # a Commodore 64 PROG.PRG
 pbc --platform vic20 PROG.BAS # a 24 KiB-expanded VIC-20 PROG.PRG
 pbc --platform apple2 PROG.BAS # a DOS 3.3 Apple II PROG.BIN
 pbc --platform atari8 PROG.BAS # an Atari DOS PROG.XEX (BASIC disabled)
+pbc --platform freebsd-x64 PROG.BAS # a static FreeBSD ELF (also netbsd-*, *-x86-32)
 pbc lib build MY.PBL *.PBU    # bundle units into a library
 pbc lib list MY.PBL           # show exports/imports of a library or unit
 pbc --version                 # the version and the commit pbc was built from
@@ -236,8 +240,12 @@ pbc --version                 # the version and the commit pbc was built from
 
 Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 `-L <dir>` (`$LINK` search path), the runtime-check switches `-EB`/`-EN`/`-EO`/`-ES`
-(bounds/numeric/overflow/stack), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
-`pbc --help`, shown [at the top of this page](#pb-compiler).
+(preset `$ERROR BOUNDS`/`NUMERIC`/`OVERFLOW`/`STACK ON`; a `$ERROR` metastatement in the
+source still wins), `-OZF` (`$OPTIMIZE SPEED`), the front-end dumps
+`--dump-tokens`/`--dump-ast`/`--dump-bind`, and the hosted C/LLVM opt-ins `--parallel-loops`
+([O0311](docs/optimizations/O0311-parallel-loop-versioning.md)) and `--gpu-offload`
+([O0319](docs/optimizations/O0319-gpu-offload.md)). `--dialect` also accepts `basica`, `gw` (or
+`gwbasic`) and `qbasic`. The full list is `pbc --help`, shown [at the top of this page](#pb-compiler).
 
 For DOS sample-guided layout, build a baseline and its separate sampling launcher:
 
@@ -284,7 +292,9 @@ It is the **language-features** dialect — a strict superset of `pb35` that add
 opt-in modern syntax and compiler sugar while keeping the same observable behavior.
 Every `pb36` construct is rejected below 3.6 with a `requires PowerBASIC 3.6`
 diagnostic, and none of it changes the meaning of an existing `pb35` program. Full
-detail in [docs/PB36.md](docs/PB36.md); the highlights:
+detail in [docs/PB36.md](docs/PB36.md); the [PB 3.6 showcase](docs/PB36-SHOWCASE.md)
+runs every feature below and shows each program next to the PB 3.5 source
+`--emit-basic` lifts it to. The highlights:
 
 > **Optimization is a separate, dialect-independent axis.** The full optimization
 > pipeline (below) is always reachable from the command line in *any* dialect via
@@ -297,8 +307,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **`DIM` with initializer** — `DIM x = value` (type inferred) or
   `DIM x AS type = value`.
 - **Array initializer literals** — `DIM a%() = {10, 20, 30}`, with inclusive
-  ranges (`lo..hi`) and spread of a static array (`..arr`); the same literal in
-  square brackets — `DIM a%() = [99..105]` — doubles as a range/collection literal.
+  ranges (`lo TO hi`) and spread of a static array (`..arr()`); the same literal in
+  square brackets — `DIM a%() = [99 TO 105]` — doubles as a range/collection literal.
 - **Object initializers** — `DIM p = NEW Udt { .field = value, ... }`.
 - **`ENUM` blocks** — named compile-time integer constants in their own
   namespace; the enum name aliases its underlying integer type.
@@ -315,7 +325,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   3.6 spelling; the wordy `SHIFT LEFT`/`SHIFT RIGHT` and `ROTATE LEFT`/`ROTATE
   RIGHT` statements are older (PB 3.0) and still accepted. They are not quite
   synonyms: the statements shift **logically**, so `SHIFT RIGHT n%, 1` is
-  `n% >>>= 1` rather than the arithmetic `n% >>= 1`.
+  `n% >>>= 1` rather than the arithmetic `n% >>= 1`. `>>` is arithmetic only for a
+  signed operand; on a BYTE, WORD or DWORD it fills with zeros like `>>>`.
 - **Scaled pointer arithmetic** — `ptr +* index` / `ptr -* index` step a typed
   pointer by element size (leaving raw `ptr + n` unscaled, as before).
 - **From-end array index** — `arr(^1)` is the last element.
@@ -372,9 +383,10 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   write-once: assignable only inside the type's own constructor, rejected
   elsewhere at compile time.
 - **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..16 bits) packs
-  consecutive bit-fields into a hidden 16-bit storage word; a read becomes a
-  shift-and-mask and a write a read-modify-write that preserves the neighbouring
-  fields — pure binder desugar over WORD arithmetic, ideal for register/hardware structs.
+  consecutive bit-fields into a hidden storage cell (a BYTE when the run fits in 8 bits,
+  else a WORD); a read becomes a shift-and-mask and a write a read-modify-write that
+  preserves the neighbouring fields — pure binder desugar over integer arithmetic, ideal
+  for register/hardware structs.
 - **Layout control** — `TYPE T PACKED` (the byte-packed default), `TYPE T ALIGN n`
   (each field on an n-byte boundary capped at its natural alignment, total rounded to n),
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit
@@ -440,7 +452,7 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 
 **Memory and control flow**
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
-- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo..hi]` range, or
+- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo TO hi]` range, or
   a generator's yielded sequence.
 - **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
   enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
@@ -499,10 +511,10 @@ refreshed on `main` after every merge — so neither is edited by hand:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 378 | 31 | 1 | 410 |
+| O — optimization passes | 379 | 30 | 1 | 410 |
 | P — lean output | 7 | 0 | 0 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **392** | **31** | **1** | **424** |
+| **all** | **393** | **30** | **1** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -624,7 +636,7 @@ next free number rather than displacing anything.
 | ✅ | [O0107](docs/optimizations/O0107-branch-folding-through-phi.md) | Branch folding through phi | Specialize a join where the incoming edges already decide the branch. |
 | ✅ | [O0108](docs/optimizations/O0108-branchless-select.md) | Branchless select / min / max / abs | Short data-dependent branches become mask arithmetic or `CMOV`. |
 | ✅ | [O0109](docs/optimizations/O0109-macro-fusion-placement.md) | Macro-fusion placement | Keep `CMP`/`TEST` adjacent to its branch on cores that fuse them — the opposite of what an 8086 wants. |
-| 🟡 | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
+| ✅ | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
 | ✅ | [O0111](docs/optimizations/O0111-redundant-induction-variables.md) | Redundant IV elimination | Loop variables that advance in lockstep collapse to one. |
 | ✅ | [O0112](docs/optimizations/O0112-countdown-loop.md) | Countdown loops | A fixed-trip loop counts down with `DEC`/`JNZ`, dropping the compare entirely. |
 | ✅ | [O0113](docs/optimizations/O0113-loop-bounds-hoisted.md) | Loop bounds in registers | The limit and step are held across the loop instead of reloaded per iteration. |
@@ -1033,7 +1045,10 @@ depend on them and in [docs/PB36.md](docs/PB36.md).
 ## 📋 Status
 
 Under construction — see [REQUIREMENTS.md](REQUIREMENTS.md) for the MoSCoW
-breakdown and [CHANGELOG.md](CHANGELOG.md) for progress. In short: the full
+breakdown, [docs/ROADMAP.md](docs/ROADMAP.md) for what is open and what closed it, the
+[optimization catalogue](docs/optimizations/README.md) for per-pass status, and the
+[nightly releases](https://github.com/Hawkynt/PB-Compiler/releases) for the changes in each
+build ([CHANGELOG.md](CHANGELOG.md) is updated at stable releases). In short: the full
 PowerBASIC 3.5 surface (lexer/preprocessor, parser, semantics, 8086–386 + x87
 assembler, MZ/PBU/PBL emitters and DOS runtime) is in place and exercised against
 the [PB-SvgaLibrary](https://github.com/Hawkynt/PB-SvgaLibrary) corpus; the
@@ -1050,6 +1065,8 @@ execution tests.
 | `PowerBasic.Compiler.Tests/` | NUnit test suite (TDD, Given-When-Then) |
 | `tests/` | PowerBASIC test battery executed under DOSBox (incl. `tests/diff/` differential oracles) |
 | `scripts/` | DOSBox integration & differential harness |
+| `runtime/` | C runtime for `--emit-c`/`--emit-llvm` output (`pbc_rt`), plus the OpenMP support for `--parallel-loops` and `--gpu-offload` |
+| `tools/` | Encrypted vintage-compiler oracle archives ([tools/README.md](tools/README.md)) |
 | `docs/` | Dialect matrices, quirks, the `pb36` design, and [one page per optimization](docs/optimizations/README.md) |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | The open frontier, and the evidence behind each closed item |
 | [`INDEX.md`](INDEX.md) | Symbol locator - every type, method and global with its `file:line` |

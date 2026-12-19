@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; small hidden-buffer aggregate results and explicit far pointer arguments |
+| **Status** | 🟡 Partial — per-procedure selection includes words, BYREF near pointers, LONG and typed IEEE real register arguments, transfer-cost selection and comparison flags; small hidden-buffer aggregate results and explicit far pointer arguments; other wider shapes remain planned, and escaping or opaque result buffers and incomplete O0279 target sets keep the ordinary ABI |
 | **Stage** | Whole-module IR + x86 back end (emission) |
 | **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs`; `Ir/Passes/ReturnedConditionConvention.cs`; `Backend/InstructionSelector.cs`; `Ir/Passes/ReturnStructureReduction.cs`; `Ir/Passes/PrivateFarArguments.cs` |
 | **Verified by** | `PowerBasic.Compiler.Tests/Ir/PrivateCallingConventionTests.cs`, `CallingConventionTests.cs`, `PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateResultConventionTests.cs`, `PowerBasic.Compiler.Tests/Ir/PrivateAggregateAbiTests.cs` |

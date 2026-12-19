@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end, last pass of the standard pipeline |
 | **Source** | `Ir/Passes/SimplifyCfg.cs` |
+| **Verified by** | `SimplifyCfgTests` |
 | **Related** | [O0044](O0044-ir-sccp.md), [O0051](O0051-ir-if-conversion.md), [O0107](O0107-branch-folding-through-phi.md) |
 
 ## What it is

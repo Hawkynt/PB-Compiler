@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/CorrelatedValueProp.cs` |
+| **Verified by** | `CorrelatedValuePropTests` |
 | **Related** | [O0044](O0044-ir-sccp.md), [O0016](O0016-value-fact-analysis.md) |
 
 ## What it is

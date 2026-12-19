@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (`BSWAP`, `XADD`, `CMPXCHG`, `CMOVcc`, MMX/SSE2/AVX/AVX-512 integer SIMD); the named `! MEMCPY`/`! MEMSET`/`! ZERO` sugar is ⬜ planned |
 | **Stage** | Assembler + inline-asm parser |
 | **Source** | `Asm/Assembler.Simd.cs`, `Asm/Assembler.Instructions.cs`, `CodeGen/CodeGenerator.InlineAsm.cs` |
+| **Verified by** | `AssemblerSimdTests` (MMX/SSE2/AVX/AVX-512 encodings), `TextAssemblerTests` (inline-asm parsing incl. `CMOVcc` and VEX/EVEX forms), `C0002Cpu486Tests` (`BSWAP`/`XADD`/`CMPXCHG`), `InlineAsmIsaCoverageTests` (`$CPU` target matrix) |
 | **Gate** | `$CPU` feature flags (`80386`, `80486`, `80586 [MMX] [SSE] [AVX] [AVX512]`) |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0039](O0039-inline-asm-scheduling.md), [C0002](C0002-486-codegen.md) |
 

@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for private packed scalar record arrays |
 | **Stage** | Whole-program data layout |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — static access weights keep hot fields in a smaller packed record and split sufficiently cold fields into side arrays keyed by the same element index |
+| **Verified by** | `DataLayoutTransformsTests` (`O0322_*`) |
 | **Related** | [O0321](O0321-field-reordering.md), [O0320](O0320-aos-to-soa.md), [O0163](O0163-dead-field-elimination.md) |
 
 ## The idea

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Implemented subset; validation in progress |
+| **Status** | ✅ Implemented — flat x64 AVX2 byte-index dword gather (scatter: [O0259](O0259-scatter-stores.md)) |
 | **Stage** | Emitter |
 | **Source** | `Ir/Passes/PackedLoopVectorization.Gather.cs`, `Backend/IrBackendModule.cs`, `Backend/X86Native/X86NativeCompiler.Gather.cs`, `Backend/X86Native/X86Assembler.Gather.cs` |
 | **Tests** | `GatherSelectionTests` (selection, rejection, opcode/guard encoding and source-level output) |

@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | x86 back end (emission) |
 | **Source** | `CodeGen/CodeGenerator.Backend.cs` — `EmitBackendFunction`; `CodeGen/CodeGenerator.BackendGenerated.cs` — `EmitBackendGeneratedFunctions`; `CodeGen/CodeGenerator.SemanticMerge.cs` |
+| **Verified by** | `OptimizerTests` (`Emit_GivenCpu486ProcAlignment_ThenOnlyHotProcEntryIsAligned`, `Execute_GivenCpu486_WhenAlignedProcs_ThenOutputUnchanged`), `SelectiveFunctionAlignmentTests` |
 | **Gate** | `--optimize` + `$CPU 80486`/`80586` |
 | **Split from** | [O0041](O0041-branch-layout.md) |
 

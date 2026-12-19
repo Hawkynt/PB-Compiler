@@ -393,7 +393,7 @@ functions get genuine integer IR and the selector fires. The routing (`CodeGener
 - Selection fixes for real IR: a register is materialized for an immediate `IMUL` multiplier (`a%*2`);
   argument vregs are numbered before phi vregs so argument `i` is vreg `i`.
 
-### Definition ABI and call-site ABIs (`CallingConventionTests`, `BackendCallRoutingTests`)
+### Definition ABI and call-site ABIs (`CallingConventionTests`, `BackendRegisterConventionRoutingTests`)
 
 `MachineEmitter.EmitFunction` began with exactly one calling convention: arguments pushed left to
 right at `[BP+4..]`, callee-cleans through `RET n`, nothing in a register. That is PowerBASIC's
@@ -440,7 +440,7 @@ rejects a class with no modelled rule (an aggregate, a Microsoft far pointer) an
 FASTCALL's multiword values. Definitions reach that check through `LayoutFrame`; external
 declarations have no frame, so `EmitCall` applies the same rule before either caller path can bypass it.
 
-### The routed frame (`BackendFrameTests`)
+### The routed frame
 
 A procedure with a **local array** used to be kept off the back end outright, after `CODEGEN.BAS`
 printed `accumulate-32283` where the direct emitter prints `accumulate 3`. That was blamed on the
