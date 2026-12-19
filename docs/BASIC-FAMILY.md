@@ -111,9 +111,13 @@ differential battery before the dialect can be claimed:
   `DialectFacts` with a family axis: `Family.Microsoft` vs `Family.Borland`);
   QB metacommands inside comments (`'$INCLUDE: 'F.BI'`) need a comment
   scanner; GW requires line numbers and forbids block IF/SUB.
-- **Binder**: intrinsic catalogs per dialect (GW lacks `INSTR` start
-  argument? — verify; QB lacks `MIN`/`MAX`/`VERIFY`/`EXTRACT$` etc. which are
-  PB-only); error-code table identical enough to share.
+- **Binder**: intrinsic catalogs per dialect - measured against the originals and
+  recorded in `DialectFacts` (`HasIntrinsic`, `IntrinsicArity`). GW-BASIC has the
+  `INSTR` start argument too; `MIN`/`MAX`/`VERIFY`/`EXTRACT$` and the rest of the
+  PB-only names are ordinary identifiers in every Microsoft dialect, and QB 1.0-3.0
+  still lack the QB 4.0 additions (`CLNG`, `CVL`, `MKL$`, `SEEK`, `FREEFILE`, `UCASE$`,
+  `LCASE$`, `LTRIM$`, `RTRIM$`, `SETMEM`, `FILEATTR`, `VARSEG`). Error-code table
+  identical enough to share.
 - **CodeGen/Runtime**: FOR loop test order switch, overflow-check defaults,
   PRINT float formatting per dialect, RND generator per dialect, string
   length limits.

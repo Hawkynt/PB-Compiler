@@ -279,6 +279,22 @@ public sealed class SuffixAndRadixTests {
     Assert.That(stmt.Arguments[0], Is.InstanceOf<ByValArgExpr>());
   }
 
+  [TestCase("CALL Foo((p))")]
+  [TestCase("CALL Foo(((p)))")]
+  [TestCase("CALL Foo((a(1)))")]
+  public void Parse_GivenParenthesizedVariableArgument_WhenParsed_ThenParenArgExpr(string source) {
+    var stmt = ParserTestHelper.ParseSingle<CallStmt>(source);
+    Assert.That(stmt.Arguments[0], Is.InstanceOf<ParenArgExpr>());
+  }
+
+  [TestCase("CALL Foo(p)")]
+  [TestCase("CALL Foo((p) + 1)")]
+  [TestCase("CALL Foo((1))")]
+  public void Parse_GivenArgumentThatIsNotAParenthesizedVariable_WhenParsed_ThenNoParenArgExpr(string source) {
+    var stmt = ParserTestHelper.ParseSingle<CallStmt>(source);
+    Assert.That(stmt.Arguments[0], Is.Not.InstanceOf<ParenArgExpr>());
+  }
+
   [Test]
   public void Parse_GivenDefQud_WhenParsed_ThenQuadDefType() {
     var stmt = ParserTestHelper.ParseSingle<DefTypeStmt>("DEFQUD Q");
