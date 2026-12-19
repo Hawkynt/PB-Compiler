@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for routed x86-16 machine functions — PBU2 preserves block boundaries, CFG successors and internal relative control-flow records through the linker |
 | **Stage** | Code generation → linker |
 | **Source** | `Asm/Assembler.PostLink.cs`, `CodeGen/CodeGenerator.PostLink.cs`, `Emit/PbuFile.cs`, `Emit/PostLinkLayout.cs` |
+| **Verified by** | `PostLinkRelocatableTests` (bound labels and internal control records survive assembly), `PbuPostLinkMetadataTests` (PBU2 fragment/fixup round trip), `PostLinkLayoutTests` |
 | **Related** | [O0274](O0274-profile-guided-code-layout.md), [O0276](O0276-post-link-optimization.md), [O0268](O0268-profile-collection.md) |
 
 ## The idea

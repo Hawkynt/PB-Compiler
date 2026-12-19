@@ -220,8 +220,16 @@ public static partial class PortableRuntime {
               Next();
             });
         });
+        // the DOS runtime's windows: Turbo Basic and PB 2.x wrap a radix value to sixteen bits; from
+        // PB 3.x on 32768-65535 read as a negative INTEGER and 2^31 up to 2^32 as a negative LONG
+        var sixteenBits = module.EffectiveDialect <= Syntax.Dialect.Pb21;
+        if (sixteenBits)
+          total.Set(w.B.And(total.Get(), w.I64(0xFFFF)));
         w.If(w.B.And(w.Cmp(IrCmpPred.Sgt, total.Get(), w.I64(0x7FFF)), w.Cmp(IrCmpPred.Sle, total.Get(), w.I64(0xFFFF))),
           () => total.Set(w.B.Sub(total.Get(), w.I64(0x10000))));
+        if (!sixteenBits)
+          w.If(w.B.And(w.Cmp(IrCmpPred.Sgt, total.Get(), w.I64(0x7FFF_FFFF)), w.Cmp(IrCmpPred.Sle, total.Get(), w.I64(0xFFFF_FFFF))),
+            () => total.Set(w.B.Sub(total.Get(), w.I64(0x1_0000_0000))));
         var result = w.B.Cast(IrCastOp.SIToFP, total.Get(), IrType.F64);
         this.Consume(w, handle);
         w.Return(w.B.Select(negative.Get(), w.B.Binary(IrBinaryOp.FSub, new IrConstantFloat(IrType.F64, 0), result), result));

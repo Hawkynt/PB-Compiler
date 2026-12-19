@@ -4,6 +4,7 @@
 |---|---|
 | **Status** | ✅ Done — `CMP reg,0 → TEST reg,reg`, bit-test conditions, and late reuse of ZF/SF/PF from a preceding result-producing ALU instruction all ship |
 | **Stage** | Assembler peephole + codegen |
+| **Verified by** | `FlagReuseTests` (result-flag reuse), `AssemblerPeepholeTests` (`CMP r,0` → `TEST r,r`), `OptimizerTests` (`Emit_GivenBitTest*` bit-test conditions) |
 | **Related** | [O0008](O0008-peephole-zero-idiom.md), [O0031](O0031-branch-fusion.md), [O0038](O0038-instruction-scheduling.md) |
 
 ## The idea

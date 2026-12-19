@@ -6,6 +6,7 @@
 | **Stage** | IR middle end |
 | **Gate** | Ordinary optimizer; SPEED may add its explicit relaxed-FP assumptions |
 | **IR** | `FpSimplify` + `FpDomainAnalysis` consuming `IrRangeAnalysis` |
+| **Verified by** | `FpClassificationSimplificationTests`, `FpOptimizationTests` (`Classification_*`) |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0012](O0012-float-demotion.md), [C0003](C0003-x87-scheduling.md) |
 
 ## What is implemented

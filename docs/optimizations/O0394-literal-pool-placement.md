@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — implementation and validation pending |
+| **Status** | ✅ Implemented — hot-loop literal islands; measured per-literal counts remain a Could |
 | **Stage** | Final IR literal layout and native image emission |
 | **Source** | `Ir/Passes/LiteralPooling.cs`, `Ir/Analysis/LiteralPoolPlacement.cs`, native emitters |
 | **Tests** | `LiteralPoolPlacementTests`, `LiteralPoolingTests`, `tests/diff/LITHOT.BAS` via `scripts/run-diff-tests.sh` (sidecar `LITHOT.diff`) |

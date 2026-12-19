@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (same-block SSA ownership lifetimes) |
 | **Stage** | Mid-end |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/HandleOwnershipElision.cs` |
+| **Verified by** | `O0291HandleOwnershipElisionTests` |
 | **Related** | [O0179](O0179-string-self-assignment.md), [O0296](O0296-string-move-instead-of-copy.md), [O0260](O0260-escape-analysis.md) |
 
 ## The idea

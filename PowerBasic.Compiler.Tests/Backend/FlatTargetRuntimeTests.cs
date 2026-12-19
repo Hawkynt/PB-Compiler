@@ -74,6 +74,47 @@ public sealed class FlatTargetRuntimeTests {
       PRINT t$
       PRINT w$; n% + 1
       """, "a    b .142857142857143\nc   d\nword 43"),
+    // $STRING 8 caps a string at 8174 bytes; one more is error 15, built or appended (DIFF20)
+    ("string-length-limit", """
+      $STRING 8
+      ON ERROR GOTO TrapBig
+      ok$ = STRING$(8174, "x")
+      PRINT LEN(ok$)
+      big$ = STRING$(8175, "x")
+      AfterBig:
+      PRINT e%; LEN(big$)
+      e% = 0
+      ON ERROR GOTO TrapAppend
+      ok$ = ok$ + "y"
+      AfterAppend:
+      PRINT e%; LEN(ok$)
+      END
+      TrapBig:
+      e% = ERR
+      RESUME AfterBig
+      TrapAppend:
+      e% = ERR
+      RESUME AfterAppend
+      """, " 8174\n 15  0\n 15  8174"),
+    // SCREEN 0 asks for the text mode a program already has, which changes nothing; the cursor stays
+    // where LOCATE put it (CONSET, DEFSEG)
+    ("screen-text-mode", """
+      LOCATE 3, 2
+      SCREEN 0
+      r% = CSRLIN
+      SCREEN 0, 0
+      PRINT r%; CSRLIN
+      """, " 3  3"),
+    // ABS of an EXTENDED clears its sign, a negative zero's included (EXTABS)
+    ("ext-abs", """
+      DIM x AS EXT, y AS EXT
+      x = -1.25##
+      PRINT ABS(x); ABS(x) + ABS(x)
+      x = 0##
+      POKE VARPTR(x) + 9, 128
+      y = ABS(x)
+      PRINT PEEK(VARPTR(y) + 9)
+      """, " 1.25  2.5\n 0"),
   ];
 
   private static IEnumerable<TestCaseData> Cases()

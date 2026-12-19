@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (`pb36` object model) |
 | **Stage** | IR middle end |
 | **Source** | `Ir/Passes/Inliner.cs` — `Run`, `IsInlinable`; methods reach it as ordinary procedures with a BYREF `THIS` (`Semantics/Binder.cs`) |
+| **Verified by** | `OptimizerTests` (`Emit_GivenTrivialTypeMethod_WhenPb36_ThenInlinedThroughByRefReceiverAndPurged`) |
 | **Gate** | `--optimize` |
 | **Split from** | [O0006](O0006-inlining.md) |
 

@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR middle end + x86 back end (register allocation) |
 | **Source** | `Ir/Passes/Mem2Reg.cs` (the variable becomes SSA values); `Backend/LinearScanAllocator.cs` — `TryCoalesced` (under SPEED, SI/DI are offered first to what `LivenessAnalysis.LoopCarried` reports); `Backend/CopyCoalescer.cs` |
+| **Verified by** | `BackendResidencyTests` (`Allocate_GivenLoopCarriedValues_*`), `OptimizerTests` (`Emit_GivenDoLoopTwoAccumulators_WhenPb36Speed_ThenTheLoopValuesShareTheSiDiPair`) |
 | **Gate** | `--optimize`; the SI/DI preference needs `$OPTIMIZE SPEED` |
 | **Split from** | [O0005](O0005-register-residency.md) |
 

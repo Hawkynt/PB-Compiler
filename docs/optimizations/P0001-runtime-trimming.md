@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | Image assembly, after user code is emitted |
 | **Source** | `CodeGen/RuntimeTrimmer.cs`, `Runtime/DosRuntime.BindDeferred` |
+| **Verified by** | `OptimizerTests` (runtime-trimming region: trimmed hello world, string kernel kept, pb35 layout untouched), `BackendRuntimeCallTests.Emit_GivenARoutedPrintingFunction_ThenTheRuntimeTrimmerStillKeepsThePrintSections` |
 | **Gate** | `--optimize` (not the dialect) |
 | **Related** | [P0002](P0002-data-on-demand.md), [P0007](P0007-trivial-io-lowering.md), [O0022](O0022-dead-procedure-elimination.md) |
 

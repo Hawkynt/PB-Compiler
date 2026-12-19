@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end (`--emit-c` / `--emit-llvm`), first pass of the standard pipeline |
 | **Source** | `Ir/Passes/Mem2Reg.cs` |
+| **Verified by** | `Mem2RegTests` |
 | **Related** | [O0017](O0017-sccp.md) (the AST-tier SSA), [O0043](O0043-ir-instcombine.md), [O0046](O0046-ir-gvn.md) |
 
 ## What it is

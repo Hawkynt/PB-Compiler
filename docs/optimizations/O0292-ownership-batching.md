@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (straight-line repeats + non-empty counted loops) |
 | **Stage** | Mid-end |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/OwnershipBatching.cs` |
+| **Verified by** | `OwnershipBatchingTests` |
 | **Related** | [O0291](O0291-handle-ownership-elision.md), [O0290](O0290-loop-temporary-reuse.md), [O0028](O0028-loop-invariant-code-motion.md) |
 
 ## The idea

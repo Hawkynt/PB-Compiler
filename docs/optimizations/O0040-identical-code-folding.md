@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | Assembler, after the peephole / jump threading, before fixup resolution |
 | **Source** | `Asm/Assembler.TailMerge.cs` |
+| **Verified by** | `TailMergeTests` |
 | **Gate** | `--optimize` + `$OPTIMIZE SIZE` (off by default) |
 | **Related** | [O0022](O0022-dead-procedure-elimination.md), [O0011](O0011-literal-overlap-pooling.md), [P0006](P0006-header-squeeze.md) |
 

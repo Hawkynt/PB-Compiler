@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — constant-progression searches over immutable 8/16-bit integer tables, raw fixed-width records and borrowed string views; native target-aware dispatch selection |
+| **Status** | 🟡 Partial — constant-progression searches over immutable 8/16-bit integer tables, raw fixed-width records and borrowed string views; native target-aware dispatch selection; mutable/dynamic string searches and a vintage-oracle fixture remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/StaticSearchRecognition.cs`, `Ir/Passes/ReadOnlyGlobals.cs`, `CodeGen/TargetCost.cs` |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` |
-| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `StringSearchRecognitionTests`, `PerfectHashStaticSearchTests`, `BackendDialectDifferentialTests` (CI verification pending) |
+| **Verified by** | `StaticDispatchOptimizationTests`, `FixedRecordSearchRecognitionTests`, `StringSearchRecognitionTests`, `PerfectHashStaticSearchTests`, `BackendDialectDifferentialTests` |
 | **Related** | [O0073](O0073-algorithmic-idiom-catalog.md), [O0098](O0098-balanced-decision-tree.md), [O0335](O0335-perfect-hash-data.md) |
 
 ## The idea
@@ -102,4 +102,4 @@ Reference: [NIST DADS, binary search](https://xlinux.nist.gov/dads/HTML/binarySe
 
 - Arbitrary owned dynamic-string comparisons and mutable string arrays. The consuming comparator remains unchanged when ownership, allocation/error behavior, and immutable ordering cannot be proved. Non-consuming packed-literal view and raw fixed-record searches are implemented.
 - Additional non-constant or full-range unsigned induction progressions and runtime-initialized tables not covered by the exact counted-loop proof.
-- Corpus-wide execution/oracle parity across all dialects and both optimizer modes. The portable source search test compares raw output between modes and checks the result sequence against a linear oracle in every declared dialect; the constructed IR and emitted-native tests independently require actual recognition. Vintage-compiler oracle execution and corpus-wide validation remain pending.
+- Corpus-wide execution/oracle parity across all dialects and both optimizer modes. The portable source search test compares raw output between modes and checks the result sequence against a linear oracle in every declared dialect; the constructed IR and emitted-native tests independently require actual recognition. No vintage-compiler differential fixture exists yet.

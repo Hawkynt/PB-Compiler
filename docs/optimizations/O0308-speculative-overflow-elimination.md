@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for counted signed add/sub loops, including profitable checked-array preflight for O0026 vectorization |
 | **Stage** | IR middle end + runtime |
 | **Source** | `Ir/Passes/SpeculativeOverflowElimination.cs` (O(1) guard); `Ir/Passes/PackedLoopVectorization.cs` — `MatchChecked` / `RewriteChecked` (array preflight); `Runtime/DosRuntime.Packed.cs` — `EmitCheckedKernel` (`rt_packed16_add_checked` / `rt_packed16_sub_checked`) |
+| **Verified by** | `O0308SpeculativeOverflowEliminationTests` (preheader guard), `O0308ArrayPreflightTests` (checked-array preflight, overflow still raises error 6) |
 | **Related** | [O0026](O0026-auto-vectorization.md), [O0219](O0219-overflow-check-elimination.md), [O0306](O0306-loop-versioning.md), [O0350](O0350-overflow-check-coalescing.md) |
 
 ## The idea

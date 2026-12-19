@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/Sccp.cs` |
+| **Verified by** | `SccpTests` |
 | **Related** | [O0017](O0017-sccp.md) (the AST-tier equivalent), [O0052](O0052-ir-simplify-cfg.md) |
 
 ## What it is

@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (word values plus Watcom LONG pairs in AX/DX/BX/CX) |
 | **Stage** | IR module pass (after the call graph is final) + x86 back end (both sides of the call) |
 | **Source** | `Ir/Passes/PrivateCallingConvention.cs`; `Backend/X86CallAbi.cs`; `Backend/MachineEmitter.cs` |
+| **Verified by** | `PrivateCallingConventionTests` (WATCALL rewrite, LONG register pairs, execution against the stack ABI) |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED`, `pb36` only |
 | **Related** | [O0006](O0006-inlining.md), [O0018](O0018-interprocedural-constant-propagation.md), [O0282](O0282-internal-calling-convention.md), [docs/LINKER.md](../LINKER.md) (`WATCALL`) |
 
