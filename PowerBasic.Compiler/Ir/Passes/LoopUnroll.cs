@@ -356,7 +356,7 @@ public static class LoopUnroll {
         || !ReferenceEquals(header.Instructions[^2], test))
       return null;
 
-    var predecessors = fn.Blocks.Where(b => b.Terminator is { } t && t.Successors.Contains(header)).ToList();
+    var predecessors = fn.PredecessorsOf(header).ToList();
     if (predecessors.Count != 2)
       return null;
 
@@ -394,11 +394,8 @@ public static class LoopUnroll {
     if (ReferenceEquals(exit, header) || bodyBlocks.Contains(exit))
       return null;
     // only the header may be entered from outside the chain
-    foreach (var block in fn.Blocks)
-      if (!bodyBlocks.Contains(block) && !ReferenceEquals(block, header) && block.Terminator is { } outside)
-        foreach (var successor in outside.Successors)
-          if (bodyBlocks.Contains(successor))
-            return null;
+    if (!IsEnteredOnlyFrom(fn, bodyBlocks, header))
+      return null;
 
     // the counter is the phi the test looks at, against a constant limit
     if (test.Lhs is not IrPhi counter || !phis.Contains(counter) || test.Rhs is not IrConstantInt limit)
@@ -425,6 +422,15 @@ public static class LoopUnroll {
     return new(header, bodyBlocks, latch, preheader, exit, counter, init, step, count);
   }
 
+  /// <summary>Whether every edge into the chain comes from the chain itself or from the header.</summary>
+  private static bool IsEnteredOnlyFrom(IrFunction fn, List<IrBasicBlock> bodyBlocks, IrBasicBlock header) {
+    foreach (var block in bodyBlocks)
+      foreach (var predecessor in fn.PredecessorsOf(block))
+        if (!ReferenceEquals(predecessor, header) && !bodyBlocks.Contains(predecessor))
+          return false;
+    return true;
+  }
+
   /// <summary>
   /// Matches O0063's safe core: a variable-trip, unit-stride integer FOR loop. Unit stride is not an
   /// arbitrary first slice. With a larger modular step, PB can jump across the comparison boundary,
@@ -443,7 +449,7 @@ public static class LoopUnroll {
         || !ReferenceEquals(header.Instructions[^2], test))
       return null;
 
-    var predecessors = fn.Blocks.Where(b => b.Terminator is { } t && t.Successors.Contains(header)).ToList();
+    var predecessors = fn.PredecessorsOf(header).ToList();
     if (predecessors.Count != 2)
       return null;
 
@@ -468,11 +474,8 @@ public static class LoopUnroll {
     if (ReferenceEquals(exit, header) || bodyBlocks.Contains(exit))
       return null;
 
-    foreach (var block in fn.Blocks)
-      if (!bodyBlocks.Contains(block) && !ReferenceEquals(block, header) && block.Terminator is { } outside)
-        foreach (var successor in outside.Successors)
-          if (bodyBlocks.Contains(successor))
-            return null;
+    if (!IsEnteredOnlyFrom(fn, bodyBlocks, header))
+      return null;
 
     if (test.Lhs is not IrPhi counter || !phis.Contains(counter))
       return null;

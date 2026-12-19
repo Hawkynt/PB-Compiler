@@ -33,10 +33,11 @@ internal sealed record CountedLoop(
 
   /// <summary>Optionally admits unsigned predicates within a proven nonnegative signed range.</summary>
   public static CountedLoop? Match(IrFunction fn, IrBasicBlock header, bool allowNonnegativeUnsigned) {
-    if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch)
+    if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch
+        || !HasCounterShape(header, test))
       return null;
 
-    var predecessors = fn.Blocks.Where(b => b.Terminator is { } t && t.Successors.Contains(header)).ToList();
+    var predecessors = fn.PredecessorsOf(header).ToList();
     if (predecessors.Count != 2)
       return null;
 
@@ -56,6 +57,13 @@ internal sealed record CountedLoop(
   }
 
   /// <summary>
+  /// The part of the counter contract that needs no region: a header phi compared against a constant.
+  /// Checked before the region walk, which can cover most of the function when the header is no loop.
+  /// </summary>
+  private static bool HasCounterShape(IrBasicBlock header, IrCmp test)
+    => test.Lhs is IrPhi counter && ReferenceEquals(counter.Parent, header) && test.Rhs is IrConstantInt;
+
+  /// <summary>
   /// Recognizes the same historical counted-loop contract while sourcing recurrence and trip-count facts from
   /// shared loop/scalar-evolution analyses. This overload deliberately does not broaden the accepted shape.
   /// </summary>
@@ -67,10 +75,10 @@ internal sealed record CountedLoop(
     ArgumentNullException.ThrowIfNull(scalarEvolution);
 
     if (header.Terminator is not IrCondBr { Condition: IrCmp test } branch
-        || !SupportsCountedPredicate(test.Pred))
+        || !SupportsCountedPredicate(test.Pred) || !HasCounterShape(header, test))
       return null;
 
-    var predecessors = fn.Blocks.Where(b => b.Terminator is { } t && t.Successors.Contains(header)).ToList();
+    var predecessors = fn.PredecessorsOf(header).ToList();
     if (predecessors.Count != 2)
       return null;
 
