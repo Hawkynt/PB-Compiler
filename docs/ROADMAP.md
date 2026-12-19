@@ -259,9 +259,10 @@ floor under how many they accept - they are this section's to-do list.
   `tests/diff/**/*.BAS` for x86-32, x64 and the 6502 against the DOS build and pins, by name, every
   program that does not agree (`docs/BACKENDS.md`): `COLOR`, graphics, the console
   in a pipe, the hosted stack's depth and the C64's 46 KB. One gap is left: on x86-32 and x64
-  `PEEK(VARPTR(x))` reads the stand-in megabyte rather than `x` (`gw/MBF32MIN`, `gw/MBFABS`).
+  `PEEK(VARPTR(x))` reads the stand-in megabyte rather than `x` (`gw/MBF32MIN`, `gw/MBFABS`; #902).
   Compile time is the other cost: under `$OPTIMIZE SPEED` a short string loop (`DIFF83`, `DIFF94`,
-  `DIFF95`) takes minutes on every flat target, against seconds for DOS.
+  `DIFF95`) takes minutes on every flat target, against seconds for DOS, so the battery is explicit
+  and outside CI until it fits a job (#903).
 - **Smaller 6502 code.** Code is dominated by `LDA`/`STA` between memory cells, every SSA value
   living in one. Done: frames overlay along the call graph (the innermost in page zero), values
   whose lives never meet share a cell, a narrowing cast takes its source's cell, phi copies move
