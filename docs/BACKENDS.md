@@ -644,22 +644,21 @@ PBU named by `$LINK`, so `LINKDEMO` is measured with the same `MATHUNIT.PBU` inp
 Its numeric, BYREF, nested-call and dynamic-string calls use the routed stack ABI in both optimizer
 modes, through either a PBU or a PBL. Routed calls to near CDECL and STDCALL declarations now preserve
 their IR convention identity, push argument groups right-to-left, and apply caller/callee cleanup as
-declared. Near FASTCALL calls stage leading one-word values and remain callee-clean. WATCALL also
+declared. Near FASTCALL calls stage leading one-word values and remain callee-clean; MSFASTCALL and
+BCFASTCALL allocate by the vendors' typed tables. WATCALL also
 allocates LONGs to DX:AX or CX:BX, pushes overflow right-to-left and restores it in the caller;
 source-declared
 FASTCALL/WATCALL *definitions* route with them, because the routed prologue now pushes those same
 registers into the negative frame cells `LayoutFrame` had always assigned them. Merely having a link
 input no longer rejects the entire module.
 
-Two limits remain. WATCALL now models word values and Watcom's LONG pairs; float, far-pointer and
-aggregate register classes still decline, and FASTCALL remains word-only until its Microsoft and
-Borland identities are split. The call and definition sides share one placement plan, which stops
-them disagreeing about which shapes exist. A GENERATED definition - a clone, or a procedure
-whose signature an interprocedural pass rewrote - has no `ProcedureSymbol` carrying that spill plan, so
-`X86CallAbi.TryDefinitionStackLayout` derives the frame from the IR signature alone and declines a
-register convention outright.
+Every register convention places its arguments through one planner,
+`X86CallAbi.PlanRegisterArguments`, which the call site, the source definition and a GENERATED
+definition (a clone, or a procedure whose signature an interprocedural pass rewrote) all ask. That
+is what lets `X86CallAbi.TryDefinitionStackLayout` derive a generated definition's spill plan from
+its IR signature alone. Aggregate register classes (`X86ArgumentClass.Other`) still decline.
 
-The six near conventions and the rules each one selects:
+The declarable near conventions and the rules each one selects:
 
 <!-- x86-call-abi: re-derived from X86CallAbi by BackendCallAbiDocumentationTests -->
 
@@ -670,6 +669,8 @@ The six near conventions and the rules each one selects:
 | `CDECL` | - | right-to-left | caller |
 | `STDCALL` | - | right-to-left | callee |
 | `FASTCALL` | AX, DX, BX | left-to-right | callee |
+| `MSFASTCALL` | AX, DX, BX | left-to-right | callee |
+| `BCFASTCALL` | AX, DX, BX | left-to-right | callee |
 | `WATCALL` | AX, DX, BX, CX | right-to-left | caller |
 
 Dynamic-string `SWAP` removes the former invisible lowering row. The IR loads the raw handle from

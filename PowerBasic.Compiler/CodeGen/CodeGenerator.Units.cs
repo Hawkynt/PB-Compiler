@@ -79,7 +79,7 @@ public sealed partial class CodeGenerator {
         kv.Key.Name,
         kv.Key.IsFunction,
         SignatureOf(kv.Key),
-        this._listingLinkedExports is { } exports && exports.TryGetValue(kv.Key.Alias ?? kv.Key.Name, out var offset)
+        this._listingLinkedExports is { } exports && exports.TryGetValue(ExternalNameDecoration.LinkName(kv.Key), out var offset)
           ? checked((int)offset) : kv.Value.IsBound ? kv.Value.Position : -1,
         kv.Key.IsExternal))
       .OrderBy(p => p.IsExternal)        // defined first, then link-resolved
@@ -210,7 +210,7 @@ public sealed partial class CodeGenerator {
     var unit = new PbuFile { Name = name, CpuFlags = this.CpuRequirementFlags() };
     foreach (var (proc, label) in this._procLabels)
       if (!proc.IsExternal)
-        unit.Exports.Add(new(proc.Alias ?? proc.Name, proc.IsFunction ? PbuExportKind.Function : PbuExportKind.Sub,
+        unit.Exports.Add(new(ExternalNameDecoration.LinkName(proc), proc.IsFunction ? PbuExportKind.Function : PbuExportKind.Sub,
           PbuFile.HashSignature(SignatureOf(proc)), (uint)label.Position));
 
     this.AddImportsAndFixups(unit, relocatable, codeLength);
@@ -236,7 +236,7 @@ public sealed partial class CodeGenerator {
 
     foreach (var (proc, label) in this._procLabels)
       if (!proc.IsExternal)
-        main.Exports.Add(new(proc.Alias ?? proc.Name, proc.IsFunction ? PbuExportKind.Function : PbuExportKind.Sub,
+        main.Exports.Add(new(ExternalNameDecoration.LinkName(proc), proc.IsFunction ? PbuExportKind.Function : PbuExportKind.Sub,
           PbuFile.HashSignature(SignatureOf(proc)), (uint)label.Position));
 
     // runtime export table: every bound named label (rt_*), hash 0 = unchecked

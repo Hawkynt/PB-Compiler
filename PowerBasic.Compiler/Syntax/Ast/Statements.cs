@@ -55,7 +55,13 @@ public enum Visibility { Default, Public, Private }
 /// pushes right to left but the callee cleans; <see cref="Pascal"/> pushes left to
 /// right and the callee cleans.
 /// </summary>
-public enum CallConvention { Basic, Cdecl, Stdcall, Pascal, Fastcall, Watcall }
+public enum CallConvention {
+  Basic, Cdecl, Stdcall, Pascal, Fastcall, Watcall,
+  /// <summary>Microsoft C 6.0/7.0 16-bit <c>_fastcall</c>: typed AX/DX/BX allocation, Pascal-order stack, <c>@name</c>.</summary>
+  MsFastcall,
+  /// <summary>Borland C++ 3.1 16-bit <c>_fastcall</c>: typed AX/DX/BX allocation, Pascal-order stack, <c>@name</c>.</summary>
+  BcFastcall,
+}
 
 /// <summary>
 /// Formal parameter: <c>BYVAL</c>/<c>SEG</c> modifiers, optional <c>AS</c> type, optional <c>()</c>

@@ -202,41 +202,50 @@ public sealed partial class CodeGenerator {
 
   private static Reg[] ConventionRegisters(CallConvention convention) => convention switch {
     CallConvention.Watcall => [Reg.AX, Reg.DX, Reg.BX, Reg.CX],
-    CallConvention.Fastcall => [Reg.AX, Reg.DX, Reg.BX],
+    CallConvention.Fastcall or CallConvention.MsFastcall or CallConvention.BcFastcall => [Reg.AX, Reg.DX, Reg.BX],
     _ => [],
   };
 
   private static bool IsRegisterConvention(ProcedureSymbol procedure)
     => ConventionRegisters(procedure.CallConv).Length > 0;
 
+  /// <summary>
+  /// The IR identity whose allocator lays out <paramref name="procedure"/> under <paramref name="convention"/>.
+  /// A BASIC procedure seen as WATCALL is O0282's private one, which passes floats in registers.
+  /// </summary>
+  private static Ir.IrCallConvention RegisterAbiOf(ProcedureSymbol procedure, CallConvention convention) => convention switch {
+    CallConvention.Watcall when procedure.CallConv == CallConvention.Basic => Ir.IrCallConvention.WatcallFpc,
+    CallConvention.Watcall => Ir.IrCallConvention.Watcall,
+    CallConvention.Fastcall => Ir.IrCallConvention.Fastcall,
+    CallConvention.MsFastcall => Ir.IrCallConvention.MsFastcall,
+    CallConvention.BcFastcall => Ir.IrCallConvention.BcFastcall,
+    _ => Ir.IrCallConvention.Basic,
+  };
+
+  /// <summary>
+  /// The register class of a source parameter - the same class <see cref="X86CallAbi.Classify(IrType)"/>
+  /// gives the IR argument it lowers to, so the frame laid out here and the one the routed backend
+  /// derives from the IR signature place every parameter alike.
+  /// </summary>
+  private static X86ArgumentClass ArgumentClassOf(ProcedureSymbol procedure, VariableSymbol parameter) {
+    if (!parameter.ByVal || IsBackendRecordCopyParameter(procedure, parameter))
+      return X86ArgumentClass.NearPointer;
+    if (parameter.Type is ScalarType scalar)
+      return scalar switch {
+        { IsFloat: true, ByteSize: 4 } => X86ArgumentClass.Single,
+        { IsFloat: true, ByteSize: 8 } => X86ArgumentClass.Double,
+        { IsFloat: false, ByteSize: <= 2 } => X86ArgumentClass.Word,
+        { IsFloat: false, ByteSize: 4 } => X86ArgumentClass.Long,
+        _ => X86ArgumentClass.Other,
+      };
+    // a BYVAL string crosses as its one-word handle
+    return ParamSlotSize(procedure, parameter) == 2 ? X86ArgumentClass.NearPointer : X86ArgumentClass.Other;
+  }
+
   private static X86RegisterArgumentLayout RegisterArgumentLayout(
-      ProcedureSymbol procedure, CallConvention convention) {
-    var registers = ConventionRegisters(convention);
-    if (convention == CallConvention.Watcall)
-      return X86CallAbi.PlanWatcallArguments(
-        procedure.Parameters.Select(parameter => WatcallArgumentWords(procedure, parameter,
-          allowPrivateFloats: procedure.CallConv == CallConvention.Basic)).ToArray());
-
-    var count = Math.Min(registers.Length, procedure.Parameters.Count);
-    var placements = Enumerable.Range(0, count)
-      .Select(index => new X86RegisterArgumentPlacement(index, new[] { registers[index] }))
-      .ToArray();
-    return new(placements, count);
-  }
-
-  private static int? WatcallArgumentWords(ProcedureSymbol procedure, VariableSymbol parameter,
-      bool allowPrivateFloats) {
-    if (ParamSlotSize(procedure, parameter) == 2)
-      return 1;
-    if (allowPrivateFloats && parameter is { ByVal: true, Type: ScalarType { IsFloat: true, ByteSize: 4 or 8 } })
-      return ParamSlotSize(procedure, parameter) / 2;
-    return parameter is { ByVal: true, Type: ScalarType { IsFloat: false, ByteSize: 4 } }
-      ? 2
-      : null;
-  }
-
-  private static int RegisterParamCount(ProcedureSymbol procedure, CallConvention convention)
-    => RegisterArgumentLayout(procedure, convention).FirstStackArgument;
+      ProcedureSymbol procedure, CallConvention convention)
+    => X86CallAbi.PlanRegisterArguments(RegisterAbiOf(procedure, convention),
+      [.. procedure.Parameters.Select(parameter => ArgumentClassOf(procedure, parameter))]);
 
   private static Reg[] RegisterSpillOrder(ProcedureSymbol procedure, CallConvention convention)
     => RegisterArgumentLayout(procedure, convention).RegisterArguments
@@ -250,23 +259,34 @@ public sealed partial class CodeGenerator {
   /// </summary>
   private CallConvention EffectiveConvention(ProcedureSymbol procedure)
     => procedure.CallConv == CallConvention.Basic
-       && this._backendModule?.FindFunction(Ir.IrLowering.IrNameOf(procedure)) is { Convention: Ir.IrCallConvention.Watcall }
+       && this._backendModule?.FindFunction(Ir.IrLowering.IrNameOf(procedure)) is { Convention: Ir.IrCallConvention.WatcallFpc }
       ? CallConvention.Watcall
       : procedure.CallConv;
 
-  private static bool HasUnsupportedRegisterParam(ProcedureSymbol procedure)
-    => procedure.CallConv switch {
-      CallConvention.Fastcall => procedure.Parameters.Any(parameter => ParamSlotSize(procedure, parameter) != 2),
-      CallConvention.Watcall => RegisterArgumentLayout(procedure, procedure.CallConv)
-        .UnsupportedRegisterArgumentIndex is not null,
-      _ => false,
-    };
+  /// <summary>
+  /// Whether a register-convention declaration has a parameter its allocator has no rule for, or one
+  /// that would reach a register at a width the register cannot hold. The repository's FASTCALL keeps
+  /// its long-standing rule that EVERY parameter is one word.
+  /// </summary>
+  private static bool HasUnsupportedRegisterParam(ProcedureSymbol procedure) {
+    if (!IsRegisterConvention(procedure))
+      return false;
+    if (procedure.CallConv == CallConvention.Fastcall)
+      return procedure.Parameters.Any(parameter => ParamSlotSize(procedure, parameter) != 2);
+    var layout = RegisterArgumentLayout(procedure, procedure.CallConv);
+    return layout.UnsupportedRegisterArgumentIndex is not null
+      || layout.RegisterArguments.Any(placement => placement.WordRegisters.Count * 2
+        != ParamSlotSize(procedure, procedure.Parameters[placement.ArgumentIndex]));
+  }
 
-  private static string UnsupportedRegisterParamMessage(ProcedureSymbol procedure)
-    => procedure.CallConv == CallConvention.Watcall
-      ? $"{procedure.CallConv} {procedure.Name}: a register argument must be word-sized or a BYVAL LONG"
-      : $"{procedure.CallConv} {procedure.Name}: a register-convention parameter must be word-sized "
-        + "(BYVAL <= 2 bytes or BYREF); multiword values need a vendor-specific FASTCALL identity";
+  private static string UnsupportedRegisterParamMessage(ProcedureSymbol procedure) => procedure.CallConv switch {
+    CallConvention.Watcall => $"{procedure.CallConv} {procedure.Name}: a register argument must be word-sized, "
+      + "a BYVAL LONG/DWORD or a BYVAL SINGLE/DOUBLE",
+    CallConvention.MsFastcall or CallConvention.BcFastcall => $"{procedure.CallConv} {procedure.Name}: "
+      + "a parameter must be word-sized, BYREF, a BYVAL LONG/DWORD or a BYVAL SINGLE/DOUBLE",
+    _ => $"{procedure.CallConv} {procedure.Name}: a register-convention parameter must be word-sized "
+      + "(BYVAL <= 2 bytes or BYREF); use MSFASTCALL or BCFASTCALL for the vendors' LONG and float rules",
+  };
 
   private static bool PushesRightToLeft(CallConvention convention)
     => convention is CallConvention.Cdecl or CallConvention.Stdcall or CallConvention.Watcall;
@@ -308,12 +328,10 @@ public sealed partial class CodeGenerator {
     }
 
     var offset = 4;
-    var stackParameters = Enumerable.Range(
-      registerLayout.FirstStackArgument,
-      procedure.Parameters.Count - registerLayout.FirstStackArgument).ToList();
+    var stackParameters = registerLayout.StackArguments(procedure.Parameters.Count);
     foreach (var i in PushesRightToLeft(convention)
       ? stackParameters
-      : Enumerable.Reverse(stackParameters)) {
+      : stackParameters.Reverse()) {
       procedure.Parameters[i].Offset = offset;
       offset += ParamSlotSize(procedure, procedure.Parameters[i]);
     }

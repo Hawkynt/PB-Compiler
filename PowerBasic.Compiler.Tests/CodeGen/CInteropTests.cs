@@ -531,6 +531,67 @@ public sealed class CInteropTests {
       "Watcom must read a=AX, b=CX:BX (high:low), c=DX for this mixed signature");
   }
 
+  /// <summary>A genuine object for one vendor register rule, its BASIC declaration (no ALIAS) and the answer.</summary>
+  public sealed record VendorRegisterCase(ForeignCc Cc, string CSource, string Symbol, string Declaration,
+      string Call, string Expected, string Rule) {
+    public override string ToString() => $"{this.Cc.Display} {this.Symbol}";
+  }
+
+  private static IEnumerable<TestCaseData> VendorRegisterObjects() {
+    const string deref = "(p AS INTEGER, BYVAL a AS INTEGER) AS INTEGER";
+    const string lsub = "(BYVAL a AS LONG, BYVAL b AS INTEGER, BYVAL c AS LONG) AS LONG";
+    // near pointer BX, int AX
+    yield return new TestCaseData(new VendorRegisterCase(Bcc31 with { CompileCmd = "C:\\BIN\\BCC.EXE -c -ms LEAF.C > CC.LOG" },
+      "int __fastcall deref(int *p,int a){ return *p-a; }\n", "@deref", "deref BCFASTCALL " + deref,
+      "deref(v, 7)", "993", "p=BX, a=AX")).SetName("VendorRegister_PointerFirst_bcc31");
+    yield return new TestCaseData(new VendorRegisterCase(Msc6 with { CompileCmd = "CL /c /AS /Gs LEAF.C > CC.LOG" },
+      "int _fastcall deref(int *p,int a){ return *p-a; }\n", "@deref", "deref MSFASTCALL " + deref,
+      "deref(v, 7)", "993", "p=BX, a=AX")).SetName("VendorRegister_PointerFirst_msc6");
+    // long DX:AX, int BX, the second long on the stack (callee pops it)
+    yield return new TestCaseData(new VendorRegisterCase(Bcc31 with { CompileCmd = "C:\\BIN\\BCC.EXE -c -ms LEAF.C > CC.LOG" },
+      "long __fastcall lsub(long a,int b,long c){ return a-b+c; }\n", "@lsub", "lsub BCFASTCALL " + lsub,
+      "lsub(70000, 5, 100000)", "169995", "a=DX:AX, b=BX, c=stack")).SetName("VendorRegister_Long_bcc31");
+    yield return new TestCaseData(new VendorRegisterCase(Msc6 with { CompileCmd = "CL /c /AS /Gs LEAF.C > CC.LOG" },
+      "long _fastcall lsub(long a,int b,long c){ return a-b+c; }\n", "@lsub", "lsub MSFASTCALL " + lsub,
+      "lsub(70000, 5, 100000)", "169995", "a=DX:AX, b=BX, c=stack")).SetName("VendorRegister_Long_msc6");
+    // wcc's default -fpi: the float, and the long after it, on the stack
+    yield return new TestCaseData(new VendorRegisterCase(Wc10 with { CompileCmd = "wcc -ms -0 -s LEAF.C > CC.LOG" },
+      "long wfl(int a,float x,long b){ return b-a; }\n", "wfl_",
+      "wfl WATCALL (BYVAL a AS INTEGER, BYVAL x AS SINGLE, BYVAL b AS LONG) AS LONG",
+      "wfl(5, 2.5, 70000)", "69995", "a=AX, x and b=stack")).SetName("VendorRegister_WatcallFloat_wc10");
+  }
+
+  [TestCaseSource(nameof(VendorRegisterObjects))]
+  public void Link_GivenVendorRegisterObject_WhenCalledWithoutAlias_ThenMatchesForeignAbi(VendorRegisterCase c) {
+    var slot = EnsureToolchain(c.Cc.Slot);
+    Assume.That(slot, Is.Not.Null, $"{c.Cc.Display}: toolchain unavailable - skipped");
+    Assume.That(DosBoxRunner.Executable, Is.Not.Null, "DOSBox not found - skipped");
+
+    var unit = OmfToPbu.Convert(OmfReader.ReadObject(CompileLeaf(slot!, c.Cc with { CSource = c.CSource })));
+    Assert.That(unit.Exports.Any(e => e.Name == c.Symbol), Is.True,
+      $"{c.Cc.Display}: object did not export {c.Symbol} - exports [{string.Join(", ", unit.Exports.Select(e => e.Name))}]");
+
+    var source = $"""
+      DECLARE FUNCTION {c.Declaration}
+      DIM v AS INTEGER
+      v = 1000
+      OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      PRINT #1, {c.Call}
+      CLOSE #1
+      END
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35),
+      "T.BAS", Dialect.Pb35), Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model);
+    var exe = generator.EmitExecutable([unit], []);
+    Assert.That(generator.Errors, Is.Empty, "codegen: " + string.Join("; ", generator.Errors));
+
+    var (_, files) = DosBoxRunner.RunWithFiles(exe, ["RESULT.TXT"]);
+    Assert.That(files.ContainsKey("RESULT.TXT"), Is.True, $"{c.Cc.Display}: linked program wrote no RESULT.TXT");
+    Assert.That(files["RESULT.TXT"].Trim(), Is.EqualTo(c.Expected), $"{c.Cc.Display} must read {c.Rule}");
+  }
+
   // ---- linking + calling a C++ function by its mangled name -----------------
 
   // Compiled as C++ (BCC -P), so the public is name-mangled. A free function still uses

@@ -101,20 +101,21 @@ historical VIRTUAL compatibility distinction.
 Extends the OMF reader/linker + calling-convention work already landed.
 
 ### Must
-- **Routed near ABIs. Done for common-word callers and WATCALL LONGs.** `IrCall` preserves the declared BASIC, PASCAL,
-  CDECL, STDCALL, FASTCALL or WATCALL identity. The x86-16 descriptor maps order, cleanup, distance and
+- **Routed near ABIs. Done.** `IrCall` preserves the declared BASIC, PASCAL,
+  CDECL, STDCALL, FASTCALL, MSFASTCALL, BCFASTCALL or WATCALL identity. The x86-16 descriptor maps order, cleanup, distance and
   register slots; routed CDECL/STDCALL callers use right-to-left argument groups and CDECL caller
   cleanup. Routed FASTCALL callers stage leading 8/16-bit or near-pointer values in AX/DX/BX.
   WATCALL also assigns LONGs to DX:AX or CX:BX, stops register allocation when no legal pair remains,
   pushes overflow right-to-left and removes it in the caller. Source
-  procedure DEFINITIONS route under all six conventions as well, the register ones through a prologue
-  that spills those same registers into their frame cells. Wider register value classes remain below,
-  as does a GENERATED definition under a register convention: its layout comes from the IR signature
-  alone, which carries no spill plan.
-- **Vendor-specific register ABI identities.** The current BASIC `FASTCALL` surface names the
-  repository's established AX/DX/BX convention, but Microsoft and Borland register conventions are not
-  interchangeable across compiler versions. Split those identities, decoration rules and size classes
-  before claiming bit-exact foreign FASTCALL compatibility; keep WATCALL distinct.
+  procedure DEFINITIONS route under every convention as well, the register ones through a prologue
+  that spills those same registers into their frame cells, and so do GENERATED definitions (clones):
+  `X86CallAbi.TryDefinitionStackLayout` derives their spill plan from the IR signature and convention
+  alone (`BackendGeneratedCloneRoutingTests` runs an O0283 clone under every register convention).
+- **Vendor-specific register ABI identities. Done (#586).** `FASTCALL` stays the repository's own
+  positional AX/DX/BX word convention. `MSFASTCALL` (Microsoft C 6.0/7.0 `_fastcall`) and `BCFASTCALL`
+  (Borland C++ 3.1 `_fastcall`) are separate identities with the vendors' typed allocation, Pascal-order
+  callee-cleaned stack and `@name` decoration; `WATCALL` remains distinct. The rules, their sources and
+  what is verified against genuine objects are in docs/LINKER.md ("fastcall / watcall").
 - **C++ name mangling / demangling.** *Diagnostic half done:* a C++ free function links
   through `ALIAS "<mangled public>"`, and `Emit/Omf/Demangle.cs` turns an unresolved
   Borland, MSVC or Watcom public back into `name(types)` in the link error
@@ -133,10 +134,13 @@ Extends the OMF reader/linker + calling-convention work already landed.
   `CodeGenerator`, far `CALL` in `InstructionSelector`.
 
 ### Should
-- **Remaining register arg-size rules**: WATCALL LONG pairs are done. Float/far-pointer
-  WATCALL classes and vendor-specific FASTCALL LONG/float/pointer allocation remain.
-  *Touch points:* `X86CallAbi.cs`, `InstructionSelector.cs`, `MachineEmitter.cs`,
-  `PrivateCallingConvention.cs`.
+- **Register argument classes. Done (#588).** WATCALL LONG and far-pointer pairs (segment in the
+  high register; a far-typed IR argument at a call site, or O0282's private far pair - BASIC source
+  has no far-pointer parameter, so no source definition takes one); WATCALL floats follow wcc's default `-fpi` rule (on the stack, and every later
+  argument with them), while O0282's private `WatcallFpc` identity keeps Watcom's `-fpc` register
+  floats; MSFASTCALL/BCFASTCALL allocate ints, near pointers and LONGs by the vendors' tables and push
+  floats. One planner, `X86CallAbi.PlanRegisterArguments`, serves call sites, source definitions and
+  generated definitions. A Microsoft far pointer declines (QuickC 2.5 and C/C++ 7.0 disagree).
 - **C-runtime linking (M3).** *No-crt0 subset done.* Beyond leaf `strlen`, a genuine
   `printf`-family routine now links and runs: Borland/Turbo C small-model **`sprintf`**
   formats an integer into a buffer through the real `CS.LIB` formatting engine
@@ -172,8 +176,9 @@ Extends the OMF reader/linker + calling-convention work already landed.
   `OmfLibraryWriterTests`, `LinkOracleTests`). The CLI exposes both: `pbc --emit-obj`
   writes a linkable `.OBJ`, `pbc lib build out.LIB ...` writes an OMF archive
   (`EmitObjTests`, `LibBuildTests`).
-- **Per-convention auto name-decoration** (stdcall `_name@N`, fastcall `@name`,
-  watcall `name_`, pascal upper) instead of requiring `ALIAS`.
+- **Per-convention auto name-decoration. Done (#591).** Without an `ALIAS`, an import or a defined
+  procedure's public is decorated for its convention: cdecl `_name`, stdcall `_name@N`, fastcall
+  `@name`, watcall `name_`, pascal upper case (docs/LINKER.md, "Automatic name decoration").
 
 ## B. BASIC language features codegen still rejects
 
@@ -350,8 +355,8 @@ the body — before the selector is asked, so a procedure it skips lands in neit
 and 263/263 means "of the functions we attempted, how many succeeded". The routed rows come from the
 production code generator's own record of its own decision (`CodeGenerator.BackendDeclines`). The
 optimized corpus gap is now empty: `LINKDEMO` routes when the census supplies the `MATHUNIT.PBU` named
-by its `$LINK`; near CDECL/STDCALL declarations route too, as do word FASTCALL and word/LONG
-WATCALL call shapes. Other wider register values still decline individually. With optimization
+by its `$LINK`; near CDECL/STDCALL declarations route too, as do FASTCALL, MSFASTCALL, BCFASTCALL
+and WATCALL call shapes, including their LONG, far-pointer and float classes. With optimization
 off, four selector gaps remain: two phi edge-copy cycles, one `FPToSI f80 -> i64`, and one `f32`
 `select`. Near BYREF
 INTEGER/WORD/LONG/DWORD/SINGLE/DOUBLE
@@ -588,7 +593,8 @@ on the physical result pair.
 module ownership moves **127 → 129 of 142**, and allocation declines remain zero. The differential
 moves to **260 participating, 251 agreeing, 9 emulator-limited, and 0 disagreeing**. `DIFF58` agrees
 in both modes; both `DIFF08` executions stop only because the test executor does not yet implement DOS
-device-information call `AX=4400h`.
+device-information call `AX=4400h`. (The executor has since gained that call and the other DOS file services; see
+the differential-execution section below.)
 
 ### Segmented raw-memory comparison - DS globals and SS locals
 
@@ -1120,8 +1126,28 @@ The rule that makes it worth trusting is that it **fails loudly**: an unimplemen
 unhandled DOS call or a runaway program throws, and the test is skipped rather than passed. Its x87
 model keeps integral values exact through `FILD`, integral arithmetic, comparison and `FISTP`; this is
 required because the real extended format has a 64-bit significand and represents every signed QUAD.
-Non-integral values still use a host `double`, so the executor does not claim fidelity for differences
-that depend on the extra eleven fraction bits of a real 8087 temporary.
+
+**Non-integral fidelity (#613).** The corpus differential runs the executor in its exact mode. Every
+non-integral x87 value is then an `Extended80`: `FLD`/`FST` of SINGLE, DOUBLE and EXT, add, subtract,
+multiply, divide, square root, comparison, `FRNDINT` and the integer stores round as the control
+word's rounding field says, and SINGLE/DOUBLE stores narrow from the full 64-bit significand, so a
+difference that lives in the eleven extra fraction bits of an 8087 temporary is a difference the
+comparison sees. Signed zeros are kept, including the integer shortcut's cases (`FCHS` of +0, a zero
+product with a negative operand, `x - x` rounded downward, `FRNDINT` of a small negative value).
+Transcendentals (`FSIN` … `FPATAN`, `F2XM1`, `FYL2X`, `FSCALE`, `FPREM`, the constant loads) run the
+production software-x87 engine, so they are deterministic and keep every operand bit, but they are not
+a model of a particular Intel microcode revision. MBF values are bytes the runtime converts through
+these same instructions, so they inherit the same exactness. The 24- and 53-bit precision-control
+settings are not modelled: arithmetic under either one stops the run rather than rounding at the wrong
+width.
+
+**DOS file services.** Create (3Ch), create-new (5Bh), open (3Dh, with its read/write/read-write
+access code), close, read, write, seek, delete, rename, find-first/next, IOCTL device information,
+directories and free space run against an in-memory disk, and the error codes are MS-DOS's: 2 file
+not found, 3 path not found, 5 access denied (writing a read-only handle, reading a write-only one,
+renaming onto an existing name), 6 invalid handle (closing, reading or writing one that is not open),
+0Ch invalid access code, 1 invalid seek origin, 50h create-new onto an existing file.
+`Cpu8086DosFileTests` and `Cpu8086X87SignedZeroTests` pin both halves.
 
 What it already proves, on programs it can run end to end: routed and directly-emitted code agree on
 integer arithmetic, a constant divide, control flow through a loop and a merge, a value spilled across
@@ -1129,9 +1155,9 @@ a call, a SHARED global written by one path and read by the other, and a whole m
 end owns.
 
 `BackendCorpusDifferentialTests` runs the same comparison over the **whole battery**, optimized and
-unoptimized. The current run has 266 compilations in which the back end participates: 256 run both
-ways and agree, 10 cannot be compared because the 8086 executor lacks one required instruction or DOS
-service, and 0 disagree. No participating compilation throws. The outcomes stay separate deliberately: "not
+unoptimized. The current run has 588 programs in which the back end participates: all 588 run both ways
+and agree, 0 cannot be compared, and 0 disagree; `DIFF08` and every other file-writing program is
+among the agreeing ones. No participating compilation throws. The outcomes stay separate deliberately: "not
 compared" is never counted as agreement, because collapsing them is how a coverage number starts
 lying. Any disagreement fails the build.
 
