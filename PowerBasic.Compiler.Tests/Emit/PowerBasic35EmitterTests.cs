@@ -109,6 +109,138 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
+  public void Render_Pb36AnonymousProperty_KeepsBackingFieldInLiftedType() {
+    var basic = RenderAndRebind("TYPE Box\n  w AS INTEGER\n  PROPERTY Count AS LONG\nEND TYPE\nDIM b AS Box\nb.Count = 7\nPRINT b.Count\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("S_Count AS LONG"), "the lifted accessors read and write the hidden backing field, so the TYPE declares it");
+  }
+
+  [Test]
+  public void Render_Pb36TupleFunctionKeywordResult_WritesTheResultBuffer() {
+    var basic = RenderAndRebind("FUNCTION DivMod(BYVAL a AS LONG, BYVAL b AS LONG) AS (LONG, LONG)\n  FUNCTION = (a \\ b, a MOD b)\nEND FUNCTION\nq&, r& = DivMod(17, 5)\nPRINT q&; r&\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("FUNCTION.Item"), "a SUB has no FUNCTION result - the store goes through the BYREF buffer");
+      Assert.That(basic, Does.Contain("S_sret.Item1 = "));
+    });
+  }
+
+  [Test]
+  public void Render_Pb36TupleTemporaries_AreDeclaredWithTheirType() {
+    var basic = RenderAndRebind("DIM a AS LONG, b AS LONG\na = 100000: b = 3\na, b = (b, a)\nPRINT a; b\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM S_destr1 AS LONG").And.Contain("DIM S_destr2 AS LONG"),
+      "an undeclared temp would default to SINGLE under pb35 and round a LONG");
+  }
+
+  [Test]
+  public void Render_Pb36ShiftAndRotateOperators_LowerToPb35Statements() {
+    var basic = RenderAndRebind("DIM n AS INTEGER\nn = -16\nPRINT n >> 2; n >>> 12; n <<> 1\nn <<= 3\nPRINT n\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain(" SHR ").And.Not.Contain(" ROL ").And.Not.Contain(" SHL "), "pb35 has no shift operators in expressions");
+      Assert.That(basic, Does.Contain("SHIFT RIGHT pbtmp"), "a shift in an expression becomes the statement on a typed temp");
+      Assert.That(basic, Does.Contain("ROTATE LEFT pbtmp"));
+      Assert.That(basic, Does.Contain("= NOT pbtmp"), "an arithmetic shift of a signed value goes through its complement");
+      Assert.That(basic, Does.Contain("SHIFT LEFT n, 3"), "n <<= 3 is the SHIFT statement itself");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36SuffixedArrayInitializer_DeclaresTheBoundsOnce() {
+    var basic = RenderAndRebind("DIM p%() = {2, 3}\nDIM m%() = {1, 10 TO 12, ..p%()}\nPRINT UBOUND(m%)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM m%(5)").And.Not.Contain("AS INTEGER"), "the spread literal is sized, and the suffix is the element type");
+  }
+
+  [Test]
+  public void Render_Pb36CapturingLambda_MovesTheCaptureIntoASharedCell() {
+    var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = x => x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("DIM Scap_Demo_offset AS LONG"), "the captured local becomes a module-level cell");
+      Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, "SHARED Scap_Demo_offset").Count, Is.EqualTo(2), "named SHARED by the enclosing SUB and the lambda");
+      Assert.That(basic, Does.Contain("FUNCTION = x + Scap_Demo_offset"), "the lambda reads the variable itself, by reference");
+      Assert.That(basic, Does.Not.Contain("DIM offset"), "the local's DIM became the cell's reset");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36NamedDelegateParameter_IsACodePointer() {
+    var basic = RenderAndRebind("DECLARE FUNCTION Cmp(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("BYVAL f AS DWORD"));
+      Assert.That(basic, Does.Not.Contain("DIM S_lambda"), "a lambda's result is its FUNCTION name, not a local of the same name");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36CatchReadingErr_ReadsTheSavedCodeAfterResume() {
+    var basic = RenderAndRebind("DIM x AS INTEGER\nTRY\n  x = 1 \\ 0\nCATCH\n  PRINT \"caught\"; ERR\nEND TRY\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("RESUME Stryjoin"), "the handler is left with RESUME, so the CATCH runs as ordinary code");
+      Assert.That(basic, Does.Contain("PRINT \"caught\"; Stryerr"), "RESUME and ON ERROR GOTO 0 clear ERR, so the CATCH reads the saved code");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36Arena_LiftsToDynamicArrayErasedOnEveryExit() {
+    var basic = RenderAndRebind("SUB S(BYVAL n AS INTEGER)\n  WITH ARENA\n    DIM ARENA a(1 TO n) AS INTEGER\n    a(1) = 42\n    PRINT a(1)\n  END ARENA\nEND SUB\nS 3\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("unsupported"));
+      Assert.That(basic, Does.Contain("REDIM a(1 TO n) AS INTEGER"));
+      Assert.That(basic, Does.Contain("ERASE a"), "the region's release runs on the shared exit");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36OutcomePropagation_ReturnsTheErrorEarly() {
+    var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = P(s)? * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("OutcomePropagationExpr"));
+      Assert.That(basic, Does.Contain("EXIT SUB"), "a failed Outcome returns from the enclosing (struct-return) FUNCTION");
+      Assert.That(basic, Does.Contain("S_sret.Value = S_outcome1.Value * 2"));
+    });
+  }
+
+  [Test]
+  public void Render_Pb36GenericArrayField_KeepsItsLowerBound() {
+    var basic = RenderAndRebind("TYPE Bag OF T\n  items(1 TO 8) AS T\nEND TYPE\nDIM b AS Bag OF LONG\nb.items(8) = 7\nPRINT b.items(8)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("items(1 TO 8) AS LONG"), "items(7) would make b.items(8) run past the field");
+  }
+
+  [Test]
+  public void Render_Pb36Reduce_DeclaresItsIteratorOnce() {
+    var basic = RenderAndRebind("FUNCTION Sq(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    YIELD i * i\n  NEXT\nEND FUNCTION\nFUNCTION Sum(BYVAL a AS LONG, BYVAL v AS LONG) AS LONG\n  Sum = a + v\nEND FUNCTION\nPRINT REDUCE(Sq(4), Sum, 0)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Not.Contain("$iterator"));
+  }
+
+  [Test]
+  public void Render_Pb36GeneratorTryAroundYield_ArmsTheCatchAndResumesOutOfIt() {
+    var basic = RenderAndRebind("FUNCTION G(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    TRY\n      YIELD 100 \\ (2 - i)\n    CATCH\n      YIELD -ERR\n    END TRY\n  NEXT\nEND FUNCTION\nDIM v AS LONG\nFOR EACH v IN G(3)\n  PRINT v;\nNEXT\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Match(@"ON ERROR GOTO S_L\d+"), "the TRY arms its catch label");
+      Assert.That(basic, Does.Match(@"RESUME S_L\d+r"), "the catch leaves handler mode before it can YIELD");
+      Assert.That(basic, Does.Match(@"-S_L\d+err\b"), "and reads the saved ERR, which RESUME cleared");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36CatchNumberWhen_GuardRunsOnlyAfterEarlierClausesFail() {
+    var basic = RenderAndRebind("SUB S(BYVAL code AS INTEGER)\n  TRY\n    ERROR code\n  CATCH 11\n    PRINT \"eleven\"\n  CATCH 61 WHEN code > 60\n    PRINT \"disk\"\n  CATCH\n    PRINT \"other\"\n  END TRY\nEND SUB\nS 61\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("IIF("), "pb35 has no IIF");
+      Assert.That(basic.ReplaceLineEndings("\n"), Does.Match(@"ELSE\n\s+DIM pbtmp\d+ AS INTEGER\n\s+IF Stryerr\d+% = 61 THEN"),
+        "the guarded clause nests under ELSE, so its WHEN runs only once the number matched and clause 11 did not");
+    });
+  }
+
+  [Test]
+  public void Render_Pb36ShiftInLoopTestAndForLimit_IsHoistedIntoStatements() {
+    var basic = RenderAndRebind("DIM n AS INTEGER, k AS INTEGER\nn = 64\nDO WHILE (n >> 1) > 4\n  n = n - 8\nLOOP\nFOR k = 1 TO n >> 3\n  PRINT k;\nNEXT\n", Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Not.Contain("SHR"), "pb35 has no shift operator");
+      Assert.That(basic.ReplaceLineEndings("\n"), Does.Match(@"DO\n\s+DIM pbtmp\d+ AS INTEGER\n"), "the loop test is recomputed inside the loop on every pass");
+      Assert.That(basic, Does.Contain("EXIT DO"));
+      Assert.That(basic, Does.Match(@"FOR k = 1 TO pbtmp\d+"), "the FOR limit, evaluated once, is hoisted before the loop");
+    });
+  }
+
+  [Test]
   public void Render_Pb36GenericType_MonomorphizesAndRecompiles() {
     var basic = RenderAndRebind("TYPE Box OF T\n  Item AS T\n  SUB Put(BYVAL v AS T)\n    THIS.Item = v\n  END SUB\nEND TYPE\nDIM b AS Box OF LONG\nb.Put(42)\nPRINT b.Item\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("TYPE Box_Long"), "the generic monomorphizes to a concrete TYPE");

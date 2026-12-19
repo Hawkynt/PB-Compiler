@@ -299,7 +299,10 @@ The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
 - $OPTION SIGNED makes the *PTR/*SEG functions return signed ints
   (implemented in the binder; CODEPTR/CODESEG included).
 - $ERROR BOUNDS/NUMERIC/OVERFLOW/STACK insert runtime checks (PBC switches
-  -EB/-EN/-EO/-ES preset them): BOUNDS -> error 9 on out-of-range indexes,
+  -EB/-EN/-EO/-ES preset them for every back end, through
+  SemanticModel.DefaultRuntimeChecks; a $ERROR metastatement in the source
+  overrides the preset either way - not yet oracle-verified against PBC.EXE):
+  BOUNDS -> error 9 on out-of-range indexes,
   OVERFLOW -> error 6 after signed INTEGER/LONG add/sub/mul, NUMERIC ->
   error 6 when a FOR counter wraps at its type boundary, STACK -> error 201
   from the SP headroom probe at procedure entry ($STACK n sets the probe

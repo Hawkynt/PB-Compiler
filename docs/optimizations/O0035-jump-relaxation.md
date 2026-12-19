@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (short-form relaxation on every optimized image; jump-to-next removal) |
 | **Stage** | Assembler |
 | **Source** | `Asm/Assembler.cs` (branch fixups), `Asm/Assembler.Peephole.cs` |
+| **Verified by** | `JumpRelaxationTests` |
 | **Gate** | `--optimize` (was `$OPTIMIZE SIZE` only) |
 | **Related** | [O0008](O0008-peephole-zero-idiom.md), [O0041](O0041-branch-layout.md), [P0006](P0006-header-squeeze.md) |
 | **Split into** | [O0230](O0230-jump-to-next-removal.md) |

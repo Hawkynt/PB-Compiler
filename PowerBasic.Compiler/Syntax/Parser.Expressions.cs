@@ -604,10 +604,14 @@ public sealed partial class Parser {
     var elements = new List<CollectionElement>();
     if (this.Current.Kind != close)
       do {
-        if (this.Match(TokenKind.DotDot)) { // ..arr spread | ..arr(lo TO hi) slice spread
+        if (this.Match(TokenKind.DotDot)) { // ..arr / ..arr() spread | ..arr(lo TO hi) slice spread
           var srcName = this.Expect(TokenKind.Identifier, "array name");
           var source = new NameExpr(srcName.Position, srcName.Text, srcName.Suffix);
-          if (this.Current.Kind == TokenKind.LParen) {
+          if (this.Current.Kind == TokenKind.LParen && this.Peek(1).Kind == TokenKind.RParen) {
+            this.Advance(); // '('
+            this.Advance(); // ')' - arr() names the whole array, as it does when passed to a procedure
+            elements.Add(new SpreadElement(pos, source));
+          } else if (this.Current.Kind == TokenKind.LParen) {
             this.Advance(); // '('
             Expression? ParseSliceBound() {
               if (this.IsKeyword(0, "TO") || this.Current.Kind == TokenKind.RParen)

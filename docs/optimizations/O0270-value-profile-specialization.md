@@ -4,6 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented in the IR middle-end for supplied value profiles; collection remains O0268 |
 | **Stage** | Whole-program / IR middle-end |
+| **Verified by** | `ValueProfileSpecializationTests` |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/ValueProfileSpecialization.cs` |
 | **Related** | [O0268](O0268-profile-collection.md), [O0160](O0160-call-site-cloning.md), [O0164](O0164-partial-evaluation.md), [O0304](O0304-guarded-specialization.md) |
 

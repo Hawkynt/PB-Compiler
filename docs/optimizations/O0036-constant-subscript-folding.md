@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (compile-time subscripts, any rank; a module-level array's element address is loaded as one `MOV reg, OFFSET`) |
 | **Stage** | IR middle end (folding) + x86 back end (instruction selection) |
 | **Source** | index arithmetic folded by `Ir/Passes/InstCombine.cs` / `Ir/Passes/Sccp.cs`; `Backend/InstructionSelector.cs` — `TryGepDisplacement`, `SelectGlobalGep`, `PointerMemory`; bounds checks decided by `Ir/Passes/RangeCheckElim.cs` |
+| **Verified by** | `BackendArrayElementTests` (`TrySelect_GivenAConstantElementIndex_ThenTheStrideBecomesADisplacement`, `Run_GivenAStringArrayAtAConstantIndex_ThenTheStrideFoldsIntoTheDisplacement`) |
 | **Gate** | `--optimize` |
 | **Related** | [O0004](O0004-strength-reduction.md), [O0016](O0016-value-fact-analysis.md), [O0030](O0030-induction-variable-strength-reduction.md) |
 

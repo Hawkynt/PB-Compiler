@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented as a scheduling pseudo-resource; FPU-stack residency across unrolled bodies is ⬜ planned |
 | **Stage** | Assembler |
 | **Source** | `Asm/Assembler.Fpu.cs` (`FpuMemory`, `FpuStack`), `Asm/Assembler.Schedule.cs` (`_FPUSTACK`) |
+| **Verified by** | `AssemblerScheduleTests` (`RunSchedule_GivenFpuPairInsideWindow_ThenIntegerWorkSchedulesAcrossIt`, `RunSchedule_GivenTwoFpuOps_ThenTheirRelativeOrderIsPinned`) |
 | **Gate** | `pb36` + `$OPTIMIZE SPEED` (the scheduler's gate) |
 | **Related** | [O0038](O0038-instruction-scheduling.md), [O0013](O0013-promotion-lowering.md), [O0037](O0037-fixed-point-for-counters.md) |
 

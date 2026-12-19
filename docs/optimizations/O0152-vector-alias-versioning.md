@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — guarded near and common-segment streams implemented; native oracle validation pending |
+| **Status** | ✅ Implemented — guarded near and common-segment streams; DOSBox-X execution only, no genuine-compiler fixture |
 | **Source** | `Ir/Passes/PackedLoopVectorization.cs`, `Ir/Passes/LoopVersioning.cs`, `Ir/Passes/LoopUnroll.cs`, `Ir/IrLowering.cs`, `Runtime/DosRuntime.Packed.cs`, `Backend/RuntimeAbi.cs` |
 | **Verified by (test coverage)** | `PackedLoopVersioningTests`, `O0152DependenceVersioningTests`, `AutoVectorizeTests` (existing packed kernels) |
 | **Stage** | Emitter |
@@ -32,8 +32,8 @@ END SUB
 
 The packed recognizer now accepts invariant signed INTEGER limits and
 explicit common-segment streams from DOS array descriptors. The original loop
-is kept as the fallback. Native execution of the example remains to be
-confirmed by CI.
+is kept as the fallback. `O0152DependenceVersioningTests` runs the example under
+DOSBox-X MMX against the scalar path.
 
 ## Guard shape
 

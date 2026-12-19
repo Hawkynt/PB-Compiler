@@ -32,6 +32,8 @@ PB scalar types map directly (`IrTypeMapper`): INTEGER→`i16` and WORD→`u16`,
 LONG→`i32` and DWORD→`u32`, QUAD→`i64` and QWORD→`u64`, BYTE→`u8` and SBYTE→`i8`,
 SINGLE/DOUBLE/EXT→`f32/f64/f80`. Non-scalars (strings, UDTs, dynamic arrays) are
 not yet mapped.
+`f80` constants keep their exact x87 bit pattern; see
+[exact floating constants in the IR](IR-FLOATING-CONSTANTS.md).
 
 ### Wide integers and fixed vectors (#610)
 
@@ -394,8 +396,9 @@ optimization disagreements**; the nine rendering disagreements are the writer's 
 listed by name with a diagnosis, so the list cannot grow unnoticed.
 
 This found a real miscompile the first time it ran — not in a pass, but in the *direct* emitter: an
-`ELSEIF` condition was being folded against the value lattice of the `THEN` arm it followed. See
-`CodeGen/CodeGenerator.cs` `EmitIf` and `Tests/CodeGen/ElseIfProgramPointTests.cs`.
+`ELSEIF` condition was being folded against the value lattice of the `THEN` arm it followed. The direct
+emitter has since been retired; `PowerBasic.Compiler.Tests/CodeGen/ElseIfProgramPointTests.cs` keeps the
+regression.
 
 ### The bar for retiring `PowerBasic35Emitter`
 

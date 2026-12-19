@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for fixed-width sliding-window recurrences |
 | **Stage** | Mid-end |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — recognizes `t(i) = f(t(i-1), …, t(i-k), …)`, requires a complete affine dependence proof, carries the live history as loop-carried phis, and removes the array traffic/storage |
+| **Verified by** | `DataLayoutTransformsTests` (`O0329_*`) |
 | **Related** | [O0328](O0328-temporary-array-fusion.md), [O0138](O0138-overlapping-load-combining.md), [O0172](O0172-loop-dependence-analysis.md), [O0290](O0290-loop-temporary-reuse.md) |
 
 ## The idea

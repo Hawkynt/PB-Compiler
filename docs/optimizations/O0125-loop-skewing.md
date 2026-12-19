@@ -5,7 +5,7 @@
 | **Status** | 🟡 Partial — dependence-selected wavefronts for rectangular affine nests; wider dependence equations and vectorization remain |
 | **Stage** | Mid-end |
 | **Source** | `Ir/Passes/LoopSkewing.cs`, `Ir/Passes/LoopInterchange.cs` |
-| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopSkewingTests.cs`, `tests/diff/SKEW125.BAS` (execution pending) |
+| **Verified by** | `PowerBasic.Compiler.Tests/Ir/LoopSkewingTests.cs`, `tests/diff/SKEW125.BAS` (pb36 lane optimized; no off/on modes sidecar) |
 | **Related** | [O0122](O0122-loop-interchange.md), [O0124](O0124-loop-tiling.md), [O0172](O0172-loop-dependence-analysis.md) |
 
 ## The idea

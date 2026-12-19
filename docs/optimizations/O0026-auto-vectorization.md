@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (elementwise loops over 2-byte arrays; MMX execution-verified, wider widths encoding-verified) |
 | **Stage** | IR (native pipeline, after the standard middle end) + runtime kernels |
 | **Source** | `Ir/Passes/PackedLoopVectorization.cs` (run from `IrMiddleEndPipeline.RunNativeModule`); `Runtime/DosRuntime.Packed.cs` — `EmitPackedKernel`; `Asm/Assembler.Simd.cs` |
+| **Verified by** | `PackedLoopVectorizationTests`, `AutoVectorizeTests` (MMX/SSE2/AVX2/AVX-512 emission and execution) |
 | **Gate** | `--optimize` + `$OPTIMIZE SPEED` + `$CPU 80586 MMX` (or `SSE2`, `AVX2`, `AVX512BW`) |
 | **Related** | [R0004](R0004-asm-intrinsics.md), [O0074](O0074-wider-vectorization.md) |
 

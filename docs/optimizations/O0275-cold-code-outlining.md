@@ -4,6 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Stage** | Mid-end + layout |
+| **Verified by** | `ColdCodeOutliningTests`, `BackendColdCodeOutliningTests` |
 | **Related** | [O0105](O0105-hot-cold-splitting.md), [O0367](O0367-exception-handler-outlining.md), [O0402](O0402-layout-aware-outlining.md) |
 
 ## The idea

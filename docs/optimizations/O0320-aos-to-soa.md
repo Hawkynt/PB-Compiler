@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for private fixed-size packed scalar record arrays |
 | **Stage** | Whole-program data layout |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — recovers affine record stride/field offsets from byte GEPs, proves the decomposed and rebuilt fixed-width address arithmetic wrap-free, rejects escaping or overlapping storage, then replaces the record buffer with one typed array per field |
+| **Verified by** | `DataLayoutTransformsTests` (`O0320_*`) |
 | **Related** | [O0059](O0059-scalar-replacement.md), [O0163](O0163-dead-field-elimination.md), [O0026](O0026-auto-vectorization.md), [O0144](O0144-interleaved-access-vectorization.md) |
 
 ## The idea

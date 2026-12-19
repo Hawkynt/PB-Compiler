@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (integer subset, v1) |
 | **Stage** | IR module pass (interprocedural phase of `IrMiddleEndPipeline.Standard`) |
 | **Source** | `Ir/Passes/PureCallEvaluation.cs`, `Ir/Passes/IrCompileTimeEvaluator.cs` — `IsPureGraph`, `TryEvaluate` |
+| **Verified by** | `PureCallEvaluationTests` |
 | **Gate** | `--optimize` |
 | **Sample** | [`docs/decompilation/optimizations/30-pure-function-folding.bas`](../decompilation/optimizations/30-pure-function-folding.bas) |
 | **Related** | [O0001](O0001-constant-folding.md), [O0018](O0018-interprocedural-constant-propagation.md), [O0022](O0022-dead-procedure-elimination.md) |

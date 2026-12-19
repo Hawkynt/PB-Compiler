@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for private affine 2D scalar arrays when cache geometry is supplied |
 | **Stage** | Data layout |
 | **IR** | ✅ `Ir/Passes/DataLayoutTransforms.cs` — detects row strides that repeat the same cache set, pads each physical row by one cache line, and rewrites affine element addresses; disabled when the target has no cache model |
+| **Verified by** | `DataLayoutTransformsTests` (`O0326_*`) |
 | **Related** | [O0325](O0325-array-padding-alignment.md), [O0124](O0124-loop-tiling.md), [O0174](O0174-target-cost-models.md) |
 
 ## The idea

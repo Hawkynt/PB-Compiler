@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (minimal header, no inter-section padding, literal dedup, code folding) |
 | **Stage** | Image writer |
 | **Source** | `Emit/MzExeWriter.cs`, `Asm/Assembler.TailMerge.cs` |
+| **Verified by** | `MzExeWriterTests` (minimal paragraph-aligned header), `OptimizerTests.Emit_GivenContainedLiterals_WhenPb36_ThenPoolSharesBytes`, `TailMergeTests` |
 | **Gate** | `--optimize`; code folding additionally needs `$OPTIMIZE SIZE` |
 | **Related** | [O0011](O0011-literal-overlap-pooling.md), [O0040](O0040-identical-code-folding.md), [P0003](P0003-bss.md) |
 

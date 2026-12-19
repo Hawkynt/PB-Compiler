@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (including MemorySSA-backed load GVN) |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/Gvn.cs` |
+| **Verified by** | `GvnTests` |
 | **Related** | [O0003](O0003-common-subexpression-elimination.md) (the AST tier), [O0047](O0047-ir-redundant-memory.md), [O0060](O0060-memory-ssa.md) |
 
 ## What it is
