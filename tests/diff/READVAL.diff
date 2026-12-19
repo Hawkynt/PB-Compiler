@@ -1,0 +1,3 @@
+# O0286: numeric READ items parsed in place must match the genuine output
+# in the default and every explicit optimizer mode.
+modes: default off on speed
