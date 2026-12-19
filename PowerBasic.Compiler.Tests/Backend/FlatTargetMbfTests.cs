@@ -89,7 +89,7 @@ public sealed class FlatTargetMbfTests {
     return output;
   }
 
-  private static string OnDos(string dialect, string source) {
+  internal static string OnDos(string dialect, string source) {
     var work = Directory.CreateTempSubdirectory("pbc-mbf-dos-");
     try {
       var exe = Compile(dialect, null, source, work);
@@ -101,7 +101,7 @@ public sealed class FlatTargetMbfTests {
     }
   }
 
-  private static string OnFlat(string platform, string dialect, string source) {
+  internal static string OnFlat(string platform, string dialect, string source) {
     var work = Directory.CreateTempSubdirectory("pbc-mbf-flat-");
     try {
       var output = Compile(dialect, platform, source, work);
