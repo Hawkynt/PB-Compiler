@@ -153,4 +153,13 @@ public sealed class CompileTimeScalingTests {
     var (_, fn) = IfChain(20000, withElse: true);
     Within(TimeSpan.FromSeconds(20), () => SpeculativeIntegerNarrowing.Run(fn), "narrowing on 20000 IFs");
   }
+
+  /// <summary>Block versioning keys its regions by this number, which it used to rebuild per join.</summary>
+  [Test]
+  public void ReversePostorderIndex_GivenAnIfChain_ThenEachBlocksPositionInTheOrder() {
+    var (_, fn) = IfChain(50, withElse: true);
+    var dominators = IrDominators.Build(fn)!;
+    for (var i = 0; i < dominators.ReversePostorder.Count; ++i)
+      Assert.That(dominators.ReversePostorderIndex(dominators.ReversePostorder[i]), Is.EqualTo(i));
+  }
 }
