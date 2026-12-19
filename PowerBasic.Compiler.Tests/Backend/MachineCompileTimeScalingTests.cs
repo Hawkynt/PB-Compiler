@@ -50,6 +50,58 @@ public sealed class MachineCompileTimeScalingTests {
     Assert.That(watch.Elapsed, Is.LessThan(budget), what);
   }
 
+  /// <summary>The dominator sets the x87 flow graph used to keep, as the reference for its tree.</summary>
+  private static Dictionary<MBlock, HashSet<MBlock>> DominatorSets(MBlock entry, HashSet<MBlock> reachable,
+      IReadOnlyDictionary<MBlock, List<MBlock>> predecessors) {
+    var result = new Dictionary<MBlock, HashSet<MBlock>>();
+    foreach (var block in reachable)
+      result[block] = ReferenceEquals(block, entry) ? [entry] : new HashSet<MBlock>(reachable);
+    for (var changed = true; changed;) {
+      changed = false;
+      foreach (var block in reachable) {
+        var incoming = predecessors[block].Where(reachable.Contains).ToList();
+        if (ReferenceEquals(block, entry) || incoming.Count == 0)
+          continue;
+        var next = new HashSet<MBlock>(result[incoming[0]]);
+        foreach (var predecessor in incoming.Skip(1))
+          next.IntersectWith(result[predecessor]);
+        next.Add(block);
+        if (!result[block].SetEquals(next)) {
+          result[block] = next;
+          changed = true;
+        }
+      }
+    }
+    return result;
+  }
+
+  [Test]
+  public void X87FlowGraph_GivenRandomGraphs_ThenDominatesAsTheDominatorSetsSay() {
+    var random = new Random(87);
+    for (var round = 0; round < 300; ++round) {
+      var function = new X86MachineFunction("g");
+      var blocks = Enumerable.Range(0, 2 + random.Next(12)).Select(i => new MBlock($"b{i}")).ToList();
+      foreach (var block in blocks)
+        for (var edges = random.Next(3); edges > 0; --edges)
+          block.Successors.Add(blocks[random.Next(blocks.Count)].Label);
+      function.Blocks.AddRange(blocks);
+
+      var graph = X87StackOptimizer.FlowGraph.Build(function);
+      var sets = DominatorSets(blocks[0], graph.Reachable, graph.Predecessors);
+      foreach (var dominator in blocks)
+        foreach (var block in blocks)
+          Assert.That(graph.Dominates(dominator, block),
+            Is.EqualTo(sets.TryGetValue(block, out var set) && set.Contains(dominator)),
+            $"round {round}: {dominator.Label} dominates {block.Label}");
+    }
+  }
+
+  [Test, Category("Performance")]
+  public void X87FlowGraph_GivenALongIfChain_ThenNoDominatorSetPerBlock() {
+    var function = IfChain(8000);
+    Within(TimeSpan.FromSeconds(20), () => X87StackOptimizer.FlowGraph.Build(function), "x87 flow graph of 8000 IFs");
+  }
+
   [Test, Category("Performance")]
   public void MachineLoopRotation_GivenALongIfChain_ThenNoWalkPerCompare() {
     var function = IfChain(20000);
