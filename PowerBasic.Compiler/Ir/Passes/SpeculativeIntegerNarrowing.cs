@@ -58,12 +58,13 @@ public static class SpeculativeIntegerNarrowing {
 
     var exit = headerBranch.IfFalse;
     var body = new List<IrBasicBlock>();
+    var inBody = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
     var queue = new Queue<IrBasicBlock>([headerBranch.IfTrue]);
     IrBasicBlock? latch = null;
 
     while (queue.Count > 0) {
       var block = queue.Dequeue();
-      if (ReferenceEquals(block, header) || ReferenceEquals(block, exit) || body.Contains(block))
+      if (ReferenceEquals(block, header) || ReferenceEquals(block, exit) || !inBody.Add(block))
         continue;
 
       body.Add(block);
@@ -115,8 +116,8 @@ public static class SpeculativeIntegerNarrowing {
 
     // Nothing outside may enter the middle of the cloned region. The header itself already has the
     // two predecessor proof above, so this only needs to fence the body.
-    foreach (var block in fn.Blocks)
-      if (!regionSet.Contains(block) && block.Successors.Any(body.Contains))
+    foreach (var block in body)
+      if (fn.PredecessorsOf(block).Any(predecessor => !regionSet.Contains(predecessor)))
         return null;
 
     return new(header, body, latch, preheader, exit);

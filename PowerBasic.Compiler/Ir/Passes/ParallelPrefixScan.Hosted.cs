@@ -36,8 +36,7 @@ public static partial class ParallelPrefixScan {
       return null;
 
     // No alternative entry into the iteration body and no observable SSA live-outs.
-    if (fn.Blocks.Any(block => !ReferenceEquals(block, header)
-          && block.Terminator is { } term && term.Successors.Contains(loop.Latch))
+    if (fn.PredecessorsOf(loop.Latch).Any(block => !ReferenceEquals(block, header))
         || loop.Region.SelectMany(block => block.Instructions)
           .Any(inst => inst.Users.Any(user => user.Parent is not { } parent || !loop.Region.Contains(parent))))
       return null;
