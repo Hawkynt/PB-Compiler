@@ -182,8 +182,9 @@ public static partial class X86NativeCompiler {
     /// <summary>The bytes a value of <paramref name="type"/> occupies in memory.</summary>
     public int SizeOf(IrType type) {
       if (type.IsFloat) {
+        // an MBF cell is only ever copied here: MbfStorageConversion turned its conversions into calls
         if (type.IsMbf)
-          throw Decline("Microsoft Binary Format floats have no native lowering yet");
+          return type.Bits / 8;
         return type.Bits switch { 32 => 4, 64 => 8, 80 => 10, _ => throw Decline($"{type} has no native lowering") };
       }
       // a far-heap pointer is DOS's; on a flat machine every pointer is the same width

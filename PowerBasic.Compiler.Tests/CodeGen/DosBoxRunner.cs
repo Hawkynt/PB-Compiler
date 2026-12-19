@@ -104,40 +104,60 @@ public static class DosBoxRunner {
   /// streams to the end first blocks until the emulator closes them, so a probe of an emulator
   /// that works never returns at all. That deadlock is invisible in a test run. It looks like a
   /// slow suite, right up until the run is killed with nothing to show.
+  ///
+  /// The MEMORY is bounded too: the streams are scanned for the refusal as they arrive and nothing
+  /// is kept. The probe used to collect everything the emulator said into one string, and an
+  /// emulator that keeps printing for the whole wait - one per candidate, four candidates - grew
+  /// that string by gigabytes until the test host died with "Out of memory." (#897).
   /// </summary>
-  private static bool StartsCleanly(string executable, (string Name, string? Value)[] vars) {
+  internal static bool StartsCleanly(string executable, (string Name, string? Value)[] vars, int timeoutMs = 15000) {
     try {
       var probe = new ProcessStartInfo(executable, "-c exit") {
         UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
       };
       Apply(vars, probe);
 
-      var text = new System.Text.StringBuilder();
       using var process = Process.Start(probe)!;
-      void Collect(object _, DataReceivedEventArgs e) {
-        if (e.Data != null)
-          lock (text)
-            text.AppendLine(e.Data);
-      }
-      process.OutputDataReceived += Collect;
-      process.ErrorDataReceived += Collect;
-      process.BeginOutputReadLine();
-      process.BeginErrorReadLine();
+      Task<bool>[] readers = [
+        ScanForRefusal(process.StandardOutput.BaseStream),
+        ScanForRefusal(process.StandardError.BaseStream),
+      ];
 
-      var exited = process.WaitForExit(15000);
+      var exited = process.WaitForExit(timeoutMs);
       if (!exited) {
         process.Kill(entireProcessTree: true);
         process.WaitForExit(5000);
       }
-      lock (text) {
-        var said = text.ToString();
-        return !said.Contains("ABORT", StringComparison.OrdinalIgnoreCase)
-            && !said.Contains("Could not initialize video", StringComparison.OrdinalIgnoreCase);
-      }
+      Task.WaitAll(readers, 5000);
+      return !readers.Any(reader => reader.IsCompletedSuccessfully && reader.Result);
     } catch {
       return false;
     }
   }
+
+  /// <summary>What an emulator prints when it cannot start its video.</summary>
+  private static readonly string[] _refusals = ["ABORT", "Could not initialize video"];
+
+  /// <summary>
+  /// Reads <paramref name="stream"/> to its end and answers whether it contained a refusal. Keeps
+  /// one chunk and a marker-length overlap, however much is read, and goes on draining after a
+  /// match so the emulator never blocks on a full pipe.
+  /// </summary>
+  internal static Task<bool> ScanForRefusal(Stream stream) => Task.Run(() => {
+    var overlap = _refusals.Max(marker => marker.Length) - 1;
+    var buffer = new byte[4096];
+    var carry = "";
+    var found = false;
+    int read;
+    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+      if (found)
+        continue;
+      var window = carry + System.Text.Encoding.Latin1.GetString(buffer, 0, read);
+      found = _refusals.Any(marker => window.Contains(marker, StringComparison.OrdinalIgnoreCase));
+      carry = window[Math.Max(0, window.Length - overlap)..];
+    }
+    return found;
+  });
 
   /// <summary>Sets or removes each named variable on <paramref name="psi"/> - a null value removes.</summary>
   private static void Apply((string Name, string? Value)[] vars, ProcessStartInfo psi) {

@@ -40,6 +40,7 @@ public static partial class PortableRuntime {
         "exp2" => this.Exp2,
         "exp10" => this.Exp10,
         "pow" => this.RaiseToPower,
+        "fabs" => this.AbsoluteValue,
         _ => (IrFunction?)null,
       };
       if (body is null)
@@ -78,6 +79,17 @@ public static partial class PortableRuntime {
         i.Set(w.B.Add(i.Get(), w.I32(1)));
       });
     }
+
+    private IrFunction? _absolute;
+
+    /// <summary><c>|x|</c>: the sign bit cleared, so a negative zero comes back positive, as FABS answers.</summary>
+    private IrFunction AbsoluteValue => this._absolute ??= this.MathFunction("fabs", 1, w => {
+      var image = w.Buffer(10);
+      w.B.Store(w.Function.Parameters[0], image);
+      var top = w.B.Gep(image, w.I32(9));
+      w.B.Store(w.B.And(w.B.Load(IrType.I8, top), w.I8(0x7F)), top);
+      w.B.Ret(w.B.Load(IrType.F80, image));
+    });
 
     private IrFunction? _scale;
 
