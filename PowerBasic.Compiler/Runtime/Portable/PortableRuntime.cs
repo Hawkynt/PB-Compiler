@@ -110,7 +110,7 @@ public static partial class PortableRuntime {
 
     private void DefineIfKnown(IrFunction function) {
       var body = this.StringRoutine(function.Name) ?? this.TextRoutine(function.Name) ?? this.UsingRoutine(function.Name) ?? this.ClockRoutine(function.Name) ?? this.FieldRoutine(function.Name) ?? this.InternalRoutine(function.Name) ?? this.NumberRoutine(function.Name) ?? this.ArrayRoutine(function.Name) ?? this.SortRoutine(function.Name) ?? this.DirectoryRoutine(function.Name) ?? this.ProcessRoutine(function.Name) ?? this.InterruptRoutine(function.Name) ?? this.CoalescedRoutine(function)
-        ?? this.FileRoutine(function.Name) ?? this.MathRoutine(function.Name)
+        ?? this.FileRoutine(function.Name) ?? this.MathRoutine(function.Name) ?? this.MbfRoutine(function.Name)
         ?? (Action<IrWriter>?)(function.Name switch {
         "rt_print_str" => w => {
           w.B.Call(IrType.Void, this.Out, w.Function.Parameters[0], w.ToIndex(w.Function.Parameters[1]));

@@ -99,6 +99,18 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// </summary>
   public bool AllocationSinkingDenied { get; internal set; }
 
+  /// <summary>
+  /// The longest string the program may build, in bytes: <c>$STRING n</c>'s usable bytes per string
+  /// segment (<see cref="StringLengthLimitFor"/>), 32750 without the directive. One byte more is
+  /// error 15, "String too long", on every platform, as the DOS runtime raises it.
+  /// </summary>
+  public int StringLengthLimit { get; set; } = StringLengthLimitFor(32);
+
+  /// <summary>The usable bytes per string of a <c>$STRING</c> segment granularity in KB.</summary>
+  public static int StringLengthLimitFor(long granularity) => granularity switch {
+    1 => 1006, 2 => 2030, 4 => 4078, 8 => 8174, 16 => 16366, _ => 32750,
+  };
+
   /// <summary>Whether a lifetime was sunk; hybrid emitters must then keep all source bodies in IR.</summary>
   public bool HasSunkAllocations { get; internal set; }
 

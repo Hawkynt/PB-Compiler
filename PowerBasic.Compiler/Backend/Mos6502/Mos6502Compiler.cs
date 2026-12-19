@@ -95,8 +95,9 @@ public static partial class Mos6502Compiler {
   /// <summary>The bytes a value of <paramref name="type"/> occupies.</summary>
   private static int SizeOf(IrType type) {
     if (type.IsFloat) {
+      // an MBF cell is only ever copied here: MbfStorageConversion turned its conversions into calls
       if (type.IsMbf)
-        throw Decline("Microsoft Binary Format floats have no 6502 lowering yet");
+        return type.Bits / 8;
       return type.Bits switch { 32 => 4, 64 => 8, 80 => 10, _ => throw Decline($"{type} has no 6502 lowering") };
     }
     // a far-heap pointer is DOS's; the 6502 has one 64 KB space
