@@ -65,6 +65,110 @@ public static class PhiCongruence {
       classOf[phi] = id;
     }
 
+    if (SharePredecessorOrder(phis))
+      RefineBySignature(phis, classOf);
+    else
+      RefineByLeader(classOf);
+
+    var eliminated = 0;
+    foreach (var group in classOf.GroupBy(p => p.Value).Select(g => g.Select(p => p.Key).ToList())) {
+      for (var i = 1; i < group.Count; ++i) {
+        group[i].ReplaceAllUsesWith(group[0]);
+        group[i].EraseFromParent();
+        ++eliminated;
+      }
+    }
+    return eliminated;
+  }
+
+  /// <summary>Whether every phi lists the same predecessors in the same order, as the lowering makes them.</summary>
+  private static bool SharePredecessorOrder(List<IrPhi> phis) {
+    var first = phis[0].IncomingBlocks;
+    foreach (var phi in phis.Skip(1)) {
+      var blocks = phi.IncomingBlocks;
+      if (blocks.Count != first.Count)
+        return false;
+      for (var i = 0; i < blocks.Count; ++i)
+        if (!ReferenceEquals(blocks[i], first[i]))
+          return false;
+    }
+    return true;
+  }
+
+  /// <summary>
+  /// The same refinement as <see cref="RefineByLeader"/>, a whole round at a time. Over one shared
+  /// predecessor list <see cref="Agree"/> is an equivalence, and refining the classes only ever makes it
+  /// stricter, so both reach the one coarsest stable partition - but splitting off only the members that
+  /// disagree with a leader takes a round per class, and comparing each to the leader made a header with
+  /// a phi per enclosing loop cost the cube of the nesting depth. Here every phi gets a signature (its
+  /// class and what each predecessor brings, in the terms <see cref="SameValue"/> compares) and the
+  /// classes split along the signatures until none does.
+  /// </summary>
+  internal static void RefineBySignature(List<IrPhi> phis, Dictionary<IrPhi, int> classOf) {
+    var predecessors = phis[0].IncomingBlocks;
+    for (var classes = classOf.Values.Distinct().Count(); ;) {
+      var signatures = phis.Select(phi => new Signature(classOf[phi], phi.Type,
+        predecessors.Select(predecessor => phi.IncomingFrom(predecessor) is { } value
+          ? Key(value, classOf, depth: 4) : null).ToArray())).ToList();
+      var ids = new Dictionary<Signature, int>();
+      for (var i = 0; i < phis.Count; ++i) {
+        if (!ids.TryGetValue(signatures[i], out var id))
+          ids[signatures[i]] = id = ids.Count;
+        classOf[phis[i]] = id;
+      }
+      if (ids.Count == classes)
+        return;
+      classes = ids.Count;
+    }
+  }
+
+  /// <summary>
+  /// A value as <see cref="SameValue"/> sees it at <paramref name="depth"/>: two values are the same
+  /// exactly when their keys are equal.
+  /// </summary>
+  private static object Key(IrValue value, Dictionary<IrPhi, int> classOf, int depth) => value switch {
+    IrConstantInt constant => (1, constant.Value, constant.Type),
+    IrPhi phi when classOf.TryGetValue(phi, out var phiClass) => (2, phiClass),
+    IrPhi => new Identity(value),
+    _ when depth <= 0 => new Identity(value),
+    IrBinary binary => (3, binary.Op, Key(binary.Lhs, classOf, depth - 1), Key(binary.Rhs, classOf, depth - 1)),
+    IrCast cast => (4, cast.Op, cast.Type, Key(cast.Value, classOf, depth - 1)),
+    _ => new Identity(value),
+  };
+
+  private sealed class Identity(IrValue value) {
+    private readonly IrValue _value = value;
+    public override bool Equals(object? obj) => obj is Identity other && ReferenceEquals(other._value, this._value);
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this._value);
+  }
+
+  /// <summary>A phi's class, type and incoming keys; a missing incoming value (null) never agrees.</summary>
+  private sealed class Signature(int phiClass, IrType type, object?[] incoming) {
+    private readonly int _class = phiClass;
+    private readonly IrType _type = type;
+    private readonly object?[] _incoming = incoming;
+    private readonly int _hash = incoming.Aggregate(HashCode.Combine(phiClass, type),
+      (hash, key) => HashCode.Combine(hash, key));
+
+    public override int GetHashCode() => this._hash;
+
+    public override bool Equals(object? obj) => obj is Signature other && other._class == this._class
+      && Equals(other._type, this._type) && other._incoming.Length == this._incoming.Length
+      && this.IncomingEqual(other);
+
+    private bool IncomingEqual(Signature other) {
+      for (var i = 0; i < this._incoming.Length; ++i)
+        if (this._incoming[i] is not { } key || !key.Equals(other._incoming[i]))
+          return false;
+      return true;
+    }
+  }
+
+  /// <summary>
+  /// Splits off, a class at a time, the members that disagree with the class's first phi. Kept for the
+  /// phis whose predecessor lists differ, where agreeing need not be symmetric.
+  /// </summary>
+  internal static void RefineByLeader(Dictionary<IrPhi, int> classOf) {
     for (var splitting = true; splitting;) {
       splitting = false;
       foreach (var group in classOf.GroupBy(p => p.Value).Select(g => g.Select(p => p.Key).ToList()).ToList()) {
@@ -81,16 +185,6 @@ public static class PhiCongruence {
         splitting = true;
       }
     }
-
-    var eliminated = 0;
-    foreach (var group in classOf.GroupBy(p => p.Value).Select(g => g.Select(p => p.Key).ToList())) {
-      for (var i = 1; i < group.Count; ++i) {
-        group[i].ReplaceAllUsesWith(group[0]);
-        group[i].EraseFromParent();
-        ++eliminated;
-      }
-    }
-    return eliminated;
   }
 
   private static int MergeAffineInductions(IrLoopAnalysis.Loop loop, IrDominators dominators) {

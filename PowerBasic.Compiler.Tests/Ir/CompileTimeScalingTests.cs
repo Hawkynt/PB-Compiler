@@ -106,6 +106,52 @@ public sealed class CompileTimeScalingTests {
     Assert.That(fn.Blocks.Any(components.OnCycle), Is.False);
   }
 
+  /// <summary>Random phis over one predecessor list: whatever splits first, the classes must end equal.</summary>
+  [Test]
+  public void PhiClasses_GivenRandomHeaders_ThenSignaturesSplitAsLeadersDo() {
+    var random = new Random(111);
+    for (var round = 0; round < 400; ++round) {
+      var fn = new IrFunction("h", IrType.Void, [new IrArgument(IrType.I32, 0, "a"), new IrArgument(IrType.I32, 1, "b")]);
+      var entry = fn.CreateBlock("entry");
+      var header = fn.CreateBlock("header");
+      var latch = fn.CreateBlock("latch");
+      var types = new[] { IrType.I16, IrType.I32 };
+      var phis = Enumerable.Range(0, 2 + random.Next(10))
+        .Select(_ => new IrBuilder(header).Phi(types[random.Next(types.Length)])).ToList();
+      var l = new IrBuilder(latch);
+      IrValue Pick(IrType type, bool fromLatch) {
+        var sameType = phis.Where(p => Equals(p.Type, type)).ToList();
+        return random.Next(5) switch {
+          0 => IrBuilder.ConstInt(type, random.Next(3)),
+          1 when Equals(type, IrType.I32) => fn.Parameters[random.Next(2)],
+          2 when fromLatch => l.Add(sameType[random.Next(sameType.Count)], IrBuilder.ConstInt(type, random.Next(2))),
+          3 when fromLatch => l.Binary(random.Next(2) == 0 ? IrBinaryOp.Add : IrBinaryOp.Mul,
+            sameType[random.Next(sameType.Count)], sameType[random.Next(sameType.Count)]),
+          _ => sameType[random.Next(sameType.Count)],
+        };
+      }
+      foreach (var phi in phis) {
+        phi.AddIncoming(Pick(phi.Type, fromLatch: false), entry);
+        phi.AddIncoming(Pick(phi.Type, fromLatch: true), latch);
+      }
+
+      Dictionary<IrPhi, int> Start() {
+        var classOf = new Dictionary<IrPhi, int>(ReferenceEqualityComparer.Instance);
+        foreach (var phi in phis)
+          classOf[phi] = Equals(phi.Type, IrType.I16) ? 0 : 1;
+        return classOf;
+      }
+      var byLeader = Start();
+      var bySignature = Start();
+      PhiCongruence.RefineByLeader(byLeader);
+      PhiCongruence.RefineBySignature(phis, bySignature);
+
+      foreach (var a in phis)
+        foreach (var b in phis)
+          Assert.That(bySignature[a] == bySignature[b], Is.EqualTo(byLeader[a] == byLeader[b]), $"round {round}");
+    }
+  }
+
   private static void Within(TimeSpan budget, Action action, string what) {
     var watch = Stopwatch.StartNew();
     action();
@@ -161,5 +207,27 @@ public sealed class CompileTimeScalingTests {
     var dominators = IrDominators.Build(fn)!;
     for (var i = 0; i < dominators.ReversePostorder.Count; ++i)
       Assert.That(dominators.ReversePostorderIndex(dominators.ReversePostorder[i]), Is.EqualTo(i));
+  }
+
+  [Test, Category("Performance")]
+  public void PhiCongruence_GivenAHeaderWithThousandsOfDistinctPhis_ThenNotARoundPerPhi() {
+    var fn = new IrFunction("h", IrType.Void);
+    var entry = fn.CreateBlock("entry");
+    var header = fn.CreateBlock("header");
+    var latch = fn.CreateBlock("latch");
+    var exit = fn.CreateBlock("exit");
+    new IrBuilder(entry).Br(header);
+    var h = new IrBuilder(header);
+    var l = new IrBuilder(latch);
+    var phis = Enumerable.Range(0, 8000).Select(_ => h.Phi(IrType.I32)).ToList();
+    for (var i = 0; i < phis.Count; ++i) {
+      phis[i].AddIncoming(IrBuilder.ConstI32(i), entry);
+      phis[i].AddIncoming(l.Mul(phis[i], IrBuilder.ConstI32(3)), latch);   // no recurrence to merge
+    }
+    h.CondBr(h.Cmp(IrCmpPred.Slt, phis[0], IrBuilder.ConstI32(10)), latch, exit);
+    l.Br(header);
+    new IrBuilder(exit).Ret();
+
+    Within(TimeSpan.FromSeconds(20), () => PhiCongruence.Run(fn), "phi congruence on 8000 phis");
   }
 }
