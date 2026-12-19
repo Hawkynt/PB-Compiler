@@ -36,7 +36,9 @@ public sealed class DosBoxRunnerProbeTests {
     using var probing = new CancellationTokenSource();
     var sampler = Task.Run(() => {
       while (!probing.IsCancellationRequested) {
-        peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: false));
+        // live memory, not garbage: a fast emulator outruns the collector, and the chunks it leaves
+        // behind are not what the probe keeps
+        peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: true));
         Thread.Sleep(20);
       }
     });
