@@ -437,7 +437,13 @@ public sealed class IrRet : IrInstruction {
 
 /// <summary>An unconditional branch: <c>br target</c>.</summary>
 public sealed class IrBr(IrBasicBlock target) : IrInstruction(IrType.Void) {
-  public IrBasicBlock Target { get; set; } = target;
+  public IrBasicBlock Target {
+    get;
+    set {
+      field = value;
+      this.InvalidateCfg();
+    }
+  } = target;
   public override bool IsTerminator => true;
   public override IEnumerable<IrBasicBlock> Successors => [this.Target];
 }
@@ -451,8 +457,22 @@ public sealed class IrCondBr : IrInstruction {
   }
 
   public IrValue Condition => this.GetOperand(0);
-  public IrBasicBlock IfTrue { get; set; }
-  public IrBasicBlock IfFalse { get; set; }
+
+  public IrBasicBlock IfTrue {
+    get;
+    set {
+      field = value;
+      this.InvalidateCfg();
+    }
+  }
+
+  public IrBasicBlock IfFalse {
+    get;
+    set {
+      field = value;
+      this.InvalidateCfg();
+    }
+  }
   public override bool IsTerminator => true;
   public override IEnumerable<IrBasicBlock> Successors => [this.IfTrue, this.IfFalse];
 }
@@ -468,10 +488,20 @@ public sealed class IrSwitch : IrInstruction {
   }
 
   public IrValue Condition => this.GetOperand(0);
-  public IrBasicBlock DefaultTarget { get; set; }
+  public IrBasicBlock DefaultTarget {
+    get;
+    set {
+      field = value;
+      this.InvalidateCfg();
+    }
+  }
+
   public IReadOnlyList<(long Value, IrBasicBlock Target)> Cases => this._cases;
 
-  public void AddCase(long value, IrBasicBlock target) => this._cases.Add((value, target));
+  public void AddCase(long value, IrBasicBlock target) {
+    this._cases.Add((value, target));
+    this.InvalidateCfg();
+  }
 
   /// <summary>
   /// Resolves one fixed-width integer pattern. Like LLVM integer constants, a case may use either
@@ -535,6 +565,7 @@ public sealed class IrIndirectBr : IrInstruction {
     for (var i = 0; i < this._targets.Count; ++i)
       if (ReferenceEquals(this._targets[i], from))
         this._targets[i] = to;
+    this.InvalidateCfg();
   }
 
   public override bool IsTerminator => true;

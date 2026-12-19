@@ -303,20 +303,19 @@ public static partial class Mos6502Compiler {
         }
       this.CoalescePhiCells(values, ranges, aliases);
       var floor = frame.Size;
-      var active = new List<(int End, int Offset, int Bytes)>();
+      var active = new List<(int End, int Offset, int Bytes)>();   // kept sorted by Offset
       foreach (var value in values.Where(value => !aliases.ContainsKey(value)).OrderBy(value => ranges[value].Start)) {
         var (start, end) = ranges[value];
         active.RemoveAll(slot => slot.End < start);
         var bytes = SizeOf(value.Type);
         // the lowest offset no live slot overlaps
         var offset = floor;
-        foreach (var slot in active.OrderBy(slot => slot.Offset))
+        foreach (var slot in active)
           if (offset + bytes > slot.Offset && slot.Offset + slot.Bytes > offset)
             offset = slot.Offset + slot.Bytes;
-        while (active.Any(slot => offset + bytes > slot.Offset && slot.Offset + slot.Bytes > offset))
-          offset = active.Where(slot => offset + bytes > slot.Offset && slot.Offset + slot.Bytes > offset).Max(slot => slot.Offset + slot.Bytes);
+        offset = FrameSlotPacking.FirstFreeOffset(active, offset, bytes, 1);
         frame.AddAt(value, offset, bytes);
-        active.Add((end, offset, bytes));
+        FrameSlotPacking.Insert(active, (end, offset, bytes));
       }
       foreach (var (cast, source) in aliases)
         frame.AddAt(cast, frame.Slots[source].Offset, SizeOf(cast.Type));

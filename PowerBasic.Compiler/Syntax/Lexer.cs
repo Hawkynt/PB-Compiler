@@ -27,6 +27,9 @@ public sealed class Lexer {
 
   /// <summary>Tokenizes <paramref name="source"/>; the stream always ends with <see cref="TokenKind.EndOfFile"/>.</summary>
   public static IEnumerable<Token> Tokenize(string source, string file, Dialect dialect = Dialect.Pb35) {
+    // DOS text files may end with Ctrl-Z (1Ah), and DOS stops reading text there: nothing after it is source.
+    if (source.IndexOf('\x1A') is >= 0 and var endOfText)
+      source = source[..endOfText];
     if (dialect.IsGwBasica())
       ValidateNumberedPhysicalLines(source, file, dialect);
 

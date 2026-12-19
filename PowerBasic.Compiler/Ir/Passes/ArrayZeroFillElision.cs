@@ -166,9 +166,7 @@ public static class ArrayZeroFillElision {
         || !header.Instructions.All(instruction => instruction is IrLoad or IrCmp or IrCondBr))
       return false;
 
-    var predecessors = function.Blocks
-      .Where(block => block.Terminator is { } terminator && terminator.Successors.Contains(header))
-      .ToList();
+    var predecessors = function.PredecessorsOf(header).ToList();
     if (predecessors.Count != 2 || !predecessors.Contains(preheader))
       return false;
 

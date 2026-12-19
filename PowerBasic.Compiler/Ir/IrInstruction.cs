@@ -30,6 +30,9 @@ public abstract class IrInstruction : IrValue {
   /// <summary>The basic blocks this instruction may transfer control to (empty for non-terminators).</summary>
   public virtual IEnumerable<IrBasicBlock> Successors => [];
 
+  /// <summary>A terminator calls this after retargeting an edge, so its function re-derives predecessors.</summary>
+  protected void InvalidateCfg() => this.Parent?.Parent?.InvalidateCfg();
+
   /// <summary>Appends an operand and registers this instruction as a user of it.</summary>
   protected void AddOperand(IrValue operand) {
     this._operands.Add(operand);

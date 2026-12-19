@@ -278,7 +278,26 @@ public sealed partial class Parser {
 
   #region statement dispatch
 
+  /// <summary>
+  /// The deepest a statement may nest inside others (IF in FOR in SELECT ...). Like
+  /// <see cref="MaxExpressionDepth"/>, it keeps every recursive pass after the parser inside its stack.
+  /// </summary>
+  internal const int MaxStatementDepth = 255;
+
+  private int _statementNesting;
+
   private Statement ParseStatement() {
+    if (this._statementNesting >= MaxStatementDepth)
+      throw this.Error($"statements nested too deeply (more than {MaxStatementDepth} levels)");
+    ++this._statementNesting;
+    try {
+      return this.ParseStatementNested();
+    } finally {
+      --this._statementNesting;
+    }
+  }
+
+  private Statement ParseStatementNested() {
     var statement = this.ParseStatementCore();
     // IS payload bindings collected inside this statement's expressions (ternary conditions,
     // SELECT subjects, ...) hoist as DIM + copy right before it; ParseIf/ParseSelect have

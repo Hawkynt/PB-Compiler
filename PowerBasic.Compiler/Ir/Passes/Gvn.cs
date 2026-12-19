@@ -59,7 +59,30 @@ public static class Gvn {
     private int _nextMemoryId;
     public int Removed { get; private set; }
 
-    public void Visit(IrBasicBlock block, Dictionary<IrBasicBlock, List<IrBasicBlock>> children) {
+    /// <summary>
+    /// Walks the dominator tree in preorder, children in order, with an explicit stack: the tree is as
+    /// deep as the CFG is long, and a module body of a few thousand single-line IFs overflowed a recursive
+    /// walk. A block's leaders leave the table once its whole subtree is done.
+    /// </summary>
+    public void Visit(IrBasicBlock entry, Dictionary<IrBasicBlock, List<IrBasicBlock>> children) {
+      var pending = new Stack<(IrBasicBlock Block, List<string>? Added)>();
+      pending.Push((entry, null));
+      while (pending.Count > 0) {
+        var (block, added) = pending.Pop();
+        if (added is not null) {
+          foreach (var key in added)                   // leave the dominator scope
+            this._table.Remove(key);
+          continue;
+        }
+        pending.Push((block, this.Number(block)));
+        if (children.TryGetValue(block, out var kids))
+          for (var i = kids.Count - 1; i >= 0; --i)
+            pending.Push((kids[i], null));
+      }
+    }
+
+    /// <summary>Numbers one block's instructions, replacing redundant ones; returns the keys it added.</summary>
+    private List<string> Number(IrBasicBlock block) {
       var added = new List<string>();
       foreach (var inst in block.Instructions.ToList()) {
         var key = this.KeyOf(inst);
@@ -74,13 +97,7 @@ public static class Gvn {
           added.Add(key);
         }
       }
-
-      if (children.TryGetValue(block, out var kids))
-        foreach (var child in kids)
-          this.Visit(child, children);
-
-      foreach (var key in added)                       // leave the dominator scope
-        this._table.Remove(key);
+      return added;
     }
 
     private string? KeyOf(IrInstruction inst) => inst switch {

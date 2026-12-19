@@ -38,7 +38,7 @@ internal static class ScatterLoopAnalysis {
           || phi.IncomingFrom(body) is not IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt increment } update
           || update.Lhs != phi || increment.Value != 4 || update.Parent != body)
         return null;
-    if (function.Blocks.Count(block => block.Terminator?.Successors.Contains(body) == true) != 1)
+    if (function.PredecessorsOf(body).Count != 1)
       return null;
 
     var taken = function.AddressTakenBlocks();
