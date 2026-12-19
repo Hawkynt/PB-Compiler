@@ -105,6 +105,16 @@ public sealed class FlatTargetRuntimeTests {
       SCREEN 0, 0
       PRINT r%; CSRLIN
       """, " 3  3"),
+    // ABS of an EXTENDED clears its sign, a negative zero's included (EXTABS)
+    ("ext-abs", """
+      DIM x AS EXT, y AS EXT
+      x = -1.25##
+      PRINT ABS(x); ABS(x) + ABS(x)
+      x = 0##
+      POKE VARPTR(x) + 9, 128
+      y = ABS(x)
+      PRINT PEEK(VARPTR(y) + 9)
+      """, " 1.25  2.5\n 0"),
   ];
 
   private static IEnumerable<TestCaseData> Cases()
