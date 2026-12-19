@@ -230,4 +230,25 @@ public sealed class CompileTimeScalingTests {
 
     Within(TimeSpan.FromSeconds(20), () => PhiCongruence.Run(fn), "phi congruence on 8000 phis");
   }
+
+  [Test, Category("Performance")]
+  public void LoopAnalysis_GivenLoopsNestedDeep_ThenParentsWithoutComparingEverySet() {
+    const int depth = 1500;
+    var fn = new IrFunction("n", IrType.Void, [new IrArgument(IrType.I1, 0, "c")]);
+    var entry = fn.CreateBlock("entry");
+    var headers = Enumerable.Range(0, depth).Select(i => fn.CreateBlock($"h{i}")).ToList();
+    var latches = Enumerable.Range(0, depth).Select(i => fn.CreateBlock($"l{i}")).ToList();
+    var exit = fn.CreateBlock("exit");
+    new IrBuilder(entry).Br(headers[0]);
+    for (var i = 0; i < depth; ++i) {
+      new IrBuilder(headers[i]).CondBr(fn.Parameters[0], i + 1 < depth ? headers[i + 1] : latches[i],
+        i == 0 ? exit : latches[i - 1]);
+      new IrBuilder(latches[i]).Br(headers[i]);
+    }
+    new IrBuilder(exit).Ret();
+
+    IrLoopAnalysis? loops = null;
+    Within(TimeSpan.FromSeconds(20), () => loops = IrLoopAnalysis.Build(fn, IrDominators.Build(fn)), "loops 1500 deep");
+    Assert.That(loops!.Loops.Max(loop => loop.Depth), Is.EqualTo(depth));
+  }
 }
