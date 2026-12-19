@@ -63,34 +63,60 @@ public static class ValueLiveRanges {
           defined[block].Add(instruction);
         }
       }
-    // live in and out of each block, to a fixed point
-    var liveIn = function.Blocks.ToDictionary(block => block, _ => new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance));
-    var liveOut = function.Blocks.ToDictionary(block => block, _ => new HashSet<IrInstruction>(ReferenceEqualityComparer.Instance));
+    // live in and out of each block, to a fixed point - as bit sets over the tracked values, since the
+    // sets of a large function's blocks hold thousands of values each and change one round at a time
+    var tracking = new Dictionary<IrInstruction, int>(ReferenceEqualityComparer.Instance);
+    var byIndex = new List<IrInstruction>();
+    foreach (var value in values)
+      if (tracking.TryAdd(value, byIndex.Count))
+        byIndex.Add(value);
+    var words = (byIndex.Count + 63) / 64;
+    ulong[] Bits(IEnumerable<IrInstruction> set) {
+      var bits = new ulong[words];
+      foreach (var value in set)
+        if (tracking.TryGetValue(value, out var i))
+          bits[i >> 6] |= 1UL << (i & 63);
+      return bits;
+    }
+    var blocks = function.Blocks;
+    var blockIndex = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
+    for (var b = 0; b < blocks.Count; ++b)
+      blockIndex.Add(blocks[b], b);
+    var upwardBits = blocks.Select(block => Bits(upward[block])).ToArray();
+    var definedBits = blocks.Select(block => Bits(defined[block])).ToArray();
+    var incomingBits = blocks.Select(block => Bits(incoming[block])).ToArray();
+    var headPhiBits = blocks.Select(block => Bits(block.Phis.Where(tracked.Contains))).ToArray();
+    // a successor's own phis are written on the edge, so they are not live out of its predecessor
+    var ownPhiBits = blocks.Select(_ => new ulong[words]).ToArray();
+    for (var i = 0; i < byIndex.Count; ++i)
+      if (byIndex[i] is IrPhi { Parent: { } home } && blockIndex.TryGetValue(home, out var at))
+        ownPhiBits[at][i >> 6] |= 1UL << (i & 63);
+    var liveIn = blocks.Select(_ => new ulong[words]).ToArray();
+    var liveOut = blocks.Select(_ => new ulong[words]).ToArray();
     for (var changed = true; changed;) {
       changed = false;
-      foreach (var block in function.Blocks.AsEnumerable().Reverse()) {
-        var output = new HashSet<IrInstruction>(incoming[block], ReferenceEqualityComparer.Instance);
-        foreach (var successor in block.Successors)
-          foreach (var value in liveIn[successor])
-            if (value is not IrPhi phi || phi.Parent != successor)
-              output.Add(value);
-        var input = new HashSet<IrInstruction>(upward[block], ReferenceEqualityComparer.Instance);
-        foreach (var value in output)
-          if (!defined[block].Contains(value))
-            input.Add(value);
-        foreach (var phi in block.Phis)
-          if (tracked.Contains(phi))
-            input.Add(phi);
-        if (!output.SetEquals(liveOut[block]) || !input.SetEquals(liveIn[block])) {
-          (liveOut[block], liveIn[block], changed) = (output, input, true);
+      for (var b = blocks.Count - 1; b >= 0; --b) {
+        var output = (ulong[])incomingBits[b].Clone();
+        foreach (var successor in blocks[b].Successors) {
+          var s = blockIndex[successor];
+          for (var w = 0; w < words; ++w)
+            output[w] |= liveIn[s][w] & ~ownPhiBits[s][w];
         }
+        var input = new ulong[words];
+        for (var w = 0; w < words; ++w)
+          input[w] = upwardBits[b][w] | output[w] & ~definedBits[b][w] | headPhiBits[b][w];
+        if (!output.AsSpan().SequenceEqual(liveOut[b]) || !input.AsSpan().SequenceEqual(liveIn[b]))
+          (liveOut[b], liveIn[b], changed) = (output, input, true);
       }
     }
-    foreach (var block in function.Blocks) {
-      foreach (var value in liveIn[block])
-        Cover(value, first[block]);
-      foreach (var value in liveOut[block])
-        Cover(value, last[block]);
+    void CoverAll(ulong[] bits, int at) {
+      for (var w = 0; w < words; ++w)
+        for (var word = bits[w]; word != 0; word &= word - 1)
+          Cover(byIndex[w * 64 + System.Numerics.BitOperations.TrailingZeroCount(word)], at);
+    }
+    for (var b = 0; b < blocks.Count; ++b) {
+      CoverAll(liveIn[b], first[blocks[b]]);
+      CoverAll(liveOut[b], last[blocks[b]]);
     }
     foreach (var value in values) {
       if (!ranges.ContainsKey(value))
