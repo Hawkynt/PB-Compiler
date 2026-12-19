@@ -9,6 +9,35 @@ public sealed class GvnTests {
 
   private static int Count<T>(IrFunction fn) => fn.AllInstructions.OfType<T>().Count();
 
+  /// <summary>
+  /// A straight run of thousands of blocks is a dominator tree thousands of levels deep. The walk recursed
+  /// once per level and overflowed the stack (which kills the process, so without the fix this takes the
+  /// test host down); it runs here on a 256 KiB thread.
+  /// </summary>
+  [Test]
+  public void Run_OverAChainOfTenThousandBlocks_DoesNotRecursePerBlock() {
+    const int blocks = 10_000;
+    var x = new IrArgument(IrType.I32, 0, "x");
+    var fn = new IrFunction("chain", IrType.I32, [x]);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var sum = b.Mul(x, x);
+    for (var i = 1; i <= blocks; ++i) {
+      var next = fn.CreateBlock($"b{i}");
+      b.Br(next);
+      b.Position(next);
+      sum = b.Add(sum, b.Mul(x, x));
+    }
+    b.Ret(sum);
+
+    var removed = 0;
+    var runner = new Thread(() => removed = Gvn.Run(fn), 256 * 1024);
+    runner.Start();
+    runner.Join();
+
+    Assert.That(removed, Is.EqualTo(blocks));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
   [Test]
   public void Run_EliminatesRedundantComputationWithinABlock() {
     // %a = mul x,x ; %b = mul x,x ; ret a + b  ->  b folds into a
