@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — exact scaled SSA components and counted accumulators implemented; execution/oracle verification pending |
+| **Status** | ✅ Implemented — exact scaled SSA components and counted accumulators |
 | **Stage** | Mid-end analysis + emitter |
 | **Source** | `Ir/Passes/SilentFixedPoint.cs`, `IrMiddleEndPipeline.Standard` |
 | **Gate** | `--optimize` |

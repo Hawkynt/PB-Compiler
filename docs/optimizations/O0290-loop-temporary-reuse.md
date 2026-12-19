@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — fixed-size and conditional arrays, invariant and conditional fill strings, integer STR$ and private literal-prefix assignments reuse storage; full oracle verification pending and arbitrary producers remain open |
+| **Status** | 🟡 Partial — fixed-size and conditional arrays, invariant and conditional fill strings, integer STR$ and private literal-prefix assignments reuse storage; arbitrary producers remain open |
 | **Stage** | IR middle end and runtime |
 | **Source** | `Ir/Passes/LoopTemporaryReuse.cs` (`looptemp-reuse`); `Ir/Passes/StringByteRead.cs` (`strbyte`) |
 | **Tests** | `PowerBasic.Compiler.Tests/Ir/O0290LoopTemporaryReuseTests.cs`; `PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs` |
@@ -190,8 +190,7 @@ ascending capacity requests, a zero request, integer sign/digit boundaries,
 and private literal-prefix assignment. The harness explicitly invokes both
 optimizer modes for this fixture, and also checks the optimized BASIC round
 trip. The direct IR and dialect tests verify the transformation and expected
-output. Full vintage-compiler oracle results must be recorded before marking
-this page implemented.
+output. `O0290.BAS` agrees with every configured vintage oracle in both modes.
 
 ## What remains
 

@@ -6,6 +6,7 @@
 | **Stage** | IR middle end + target lowering |
 | **Gate** | Optimizer + `$OPTIMIZE SPEED` / `-OZF` |
 | **IR** | `FpDomainAnalysis`, `FpDomainSpecialization`, `FpFastMath` |
+| **Verified by** | `FpDomainSpecializationTests`, `FpOptimizationTests` (`DomainSpecialization_*`, `Transcendental_*`) |
 | **Related** | [O0337](O0337-polynomial-evaluation.md), [O0332](O0332-lookup-table-generation.md), [O0341](O0341-reciprocal-approximation.md) |
 
 ## What is implemented

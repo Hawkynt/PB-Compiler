@@ -76,7 +76,56 @@ public sealed class PowerBasic35Emitter {
     return writer._sb.ToString();
   }
 
+  // Capturing lambdas. pb35's delegate is a bare code pointer, so the environment cannot travel with
+  // it, and the routed pb35 path keeps a data pointer out of shared storage, so the cell cannot hold
+  // an address either. A STACK closure (captures by reference, cannot outlive its frame) therefore
+  // moves each captured variable into a module-level cell that the enclosing procedure and the lambda
+  // both name through SHARED - the variable itself, reset where its DIM stood (a BYVAL parameter is
+  // copied in on entry). An ESCAPING closure snapshots by value, into a per-lambda cell written where
+  // the closure is created. Faithful except under re-entry: a recursive activation of the enclosing
+  // procedure shares the cell, where the native closure would see its own frame.
+  private readonly Dictionary<VariableSymbol, string> _stackCells = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<ProcedureSymbol, List<string>> _snapshotCells = new(ReferenceEqualityComparer.Instance);
+  private readonly Dictionary<ProcedureSymbol, List<string>> _sharedCells = new(ReferenceEqualityComparer.Instance);
+  private readonly List<(string Cell, PbType Type)> _cellDecls = [];
+  private ProcedureSymbol? _currentProc;
+
+  private void PlanCaptureCells() {
+    var lambdas = this._model.LambdaProcs.Values.Distinct(ReferenceEqualityComparer.Instance).Cast<ProcedureSymbol>()
+      .Where(l => l.Captures.Count > 0).ToList();
+    void Share(ProcedureSymbol? proc, string cell) {
+      if (proc is not null && !(this._sharedCells.TryGetValue(proc, out var list) ? list : this._sharedCells[proc] = []).Contains(cell))
+        this._sharedCells[proc].Add(cell);
+    }
+    for (var n = 0; n < lambdas.Count; n++) {
+      var lambda = lambdas[n];
+      var enclosing = this._model.LambdaEnclosing.GetValueOrDefault(lambda);
+      if (lambda.IsEscapingClosure) {
+        var cells = lambda.Captures.Select(c => $"Scap{n + 1}_{Id(c.Name)}").ToList();
+        this._snapshotCells[lambda] = cells;
+        for (var i = 0; i < cells.Count; i++) {
+          this._cellDecls.Add((cells[i], lambda.Captures[i].Type));
+          Share(enclosing, cells[i]);
+          Share(lambda, cells[i]);
+        }
+        continue;
+      }
+      foreach (var outer in lambda.Captures) {
+        if (!this._stackCells.TryGetValue(outer, out var cell)) {
+          // a module-level variable already is one: the lambda only has to name it SHARED
+          cell = enclosing is null ? Id(outer.Name) : $"Scap_{Id(enclosing.Name)}_{Id(outer.Name)}";
+          this._stackCells[outer] = cell;
+          if (enclosing is not null)
+            this._cellDecls.Add((cell, outer.Type));
+        }
+        Share(enclosing, cell);
+        Share(lambda, cell);
+      }
+    }
+  }
+
   private void EmitProgram(CompilationUnit unit) {
+    this.PlanCaptureCells();
     // Emit a $COMPAT directive for every dialect whose runtime differs from pb35 (everything but the
     // pb35 family itself), so the pb35 recompile replicates that dialect's PRINT float formatting,
     // float-to-integer rounding, ^Z-on-close, 16-bit integer arithmetic and VAL radix wrapping - and
@@ -120,6 +169,8 @@ public sealed class PowerBasic35Emitter {
     // Synthesized UDT-typed locals (a FOR EACH enumerator $foreach1 : Squares) are created implicitly
     // by the binder with no surface DIM; declare them so member accesses bind to a real instance.
     this.EmitSynthesizedDims(this._model.ModuleVariables);
+    foreach (var (cell, type) in this._cellDecls)
+      this.Line($"DIM {cell} AS {TypeText(type)}");
 
     foreach (var statement in this._model.MainBody)
       this.WriteStatement(statement);
@@ -171,16 +222,42 @@ public sealed class PowerBasic35Emitter {
     ++this._indent;
     foreach (var f in t.Fields)
       this.Line(this.FormatTypeField(f));
+    // Property backing fields ($Prop) are appended by the binder after the declared fields; the lifted
+    // accessors read and write them, so the pb35 TYPE has to carry them too (at the same offsets).
+    if (this._model.Udts.TryGetValue(t.Name, out var resolved))
+      foreach (var hidden in resolved.Fields.Where(field => field.Name.StartsWith('$')))
+        this.Line($"{Id(hidden.Name)}{FieldDims(hidden)} AS {TypeText(hidden.Type)}");
     --this._indent;
     this.Line("END TYPE");
   }
 
-  /// <summary>Declares synthesized (compiler-named) UDT-typed locals that have no surface DIM, so they bind to a real instance under pb35.</summary>
-  private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars) {
-    foreach (var (name, sym) in vars)
-      if (name.IndexOfAny(['$', '@', '.']) >= 0 && sym.Storage != VariableStorage.Parameter && sym.Type is UdtType u)
-        this.Line($"DIM {Id(name)} AS {Id(u.Name)}");
+  /// <summary>
+  /// Declares synthesized (compiler-named) locals that have no surface DIM: a UDT-typed one so it binds
+  /// to a real instance under pb35, and a scalar one (a tuple/destructure temp, a FOR EACH index) so it
+  /// keeps the type the binder gave it instead of falling back to pb35's default SINGLE - which would
+  /// silently round a LONG through 24 bits of mantissa.
+  /// </summary>
+  private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars, ProcedureSymbol? proc = null) {
+    var result = proc is { IsFunction: true } ? proc.Variables.GetValueOrDefault(proc.Name) : null;
+    foreach (var (name, sym) in vars) {
+      if (sym.Storage is VariableStorage.Parameter or VariableStorage.Captured || sym.Type is ArrayType
+          || ReferenceEquals(sym, result) || ReferenceEquals(sym, proc?.ClosureEnvPtr))
+        continue;   // the function's own result, and a closure's env pointer (replaced by the capture cells)
+      if (sym.Type is UdtType ? name.IndexOfAny(['$', '@', '.']) < 0 : !IsSynthesizedName(name))
+        continue;
+      this._preDeclared.Add(sym);
+      var keyword = sym.Storage == VariableStorage.Static ? "STATIC" : "DIM";
+      this.Line($"{keyword} {Id(name)} AS {TypeText(sym.Type)}");
+    }
   }
+
+  // synthesized variables already declared at the top of the current scope: a binder-made DIM of the
+  // same variable in the body (a REDUCE's $iterator) must not declare it twice
+  private readonly HashSet<VariableSymbol> _preDeclared = new(ReferenceEqualityComparer.Instance);
+
+  /// <summary>A compiler-generated name: the $-prefixed hidden namespace, or a mangled @ generic/. member name.</summary>
+  private static bool IsSynthesizedName(string name)
+    => name.Length > 1 && (name[0] == '$' || name[..^1].IndexOf('@') >= 0);
 
   /// <summary>Emits a resolved (synthesized or monomorphized) UDT as a pb35 TYPE block, with sanitized field names.</summary>
   private void WriteUdtType(UdtType u) {
@@ -188,10 +265,16 @@ public sealed class PowerBasic35Emitter {
     this.Line($"{(u.IsUnion ? "UNION" : "TYPE")} {Id(u.Name)}");
     ++this._indent;
     foreach (var fld in u.Fields)
-      this.Line($"{Id(fld.Name)}{(fld.ElementCount > 1 ? $"({fld.ElementCount - 1})" : "")} AS {TypeText(fld.Type)}");
+      this.Line($"{Id(fld.Name)}{FieldDims(fld)} AS {TypeText(fld.Type)}");
     --this._indent;
     this.Line(u.IsUnion ? "END UNION" : "END TYPE");
   }
+
+  /// <summary>An array field's dimensions with their own lower bounds (items(1 TO 8)), so subscripts keep meaning what they did.</summary>
+  private static string FieldDims(UdtField field)
+    => field.Bounds is { Count: > 0 } bounds
+      ? "(" + string.Join(", ", bounds.Select(b => b.Lower == 0 ? $"{b.Upper}" : $"{b.Lower} TO {b.Upper}")) + ")"
+      : field.ElementCount > 1 ? $"({field.ElementCount - 1})" : "";
 
   /// <summary>A TYPE whose pb35 layout differs from its surface fields: bit-fields, ALIGN/SIZE padding, or explicit AT offsets.</summary>
   private static bool IsLayoutTransformed(TypeDecl t)
@@ -259,7 +342,7 @@ public sealed class PowerBasic35Emitter {
     foreach (var fld in fields) {
       if (fld.Offset > cursor)
         lines.Add($"Spad{++pad} AS STRING * {fld.Offset - cursor}");
-      lines.Add($"{Id(fld.Name)}{(fld.ElementCount > 1 ? $"({fld.ElementCount - 1})" : "")} AS {TypeText(fld.Type)}");
+      lines.Add($"{Id(fld.Name)}{FieldDims(fld)} AS {TypeText(fld.Type)}");
       cursor = fld.Offset + fld.TotalSize;
     }
     if (totalSize > cursor)
@@ -366,7 +449,14 @@ public sealed class PowerBasic35Emitter {
     var savedScope = this._scopeVars;
     var savedRemap = this._nameRemap;
     this._scopeVars = proc.Variables;
-    this.EmitSynthesizedDims(proc.Variables);   // synthesized UDT-typed locals need an explicit pb35 DIM
+    var savedProc = this._currentProc;
+    this._currentProc = proc;
+    if (this._sharedCells.TryGetValue(proc, out var cellsUsed))
+      this.Line($"SHARED {string.Join(", ", cellsUsed)}");
+    foreach (var parameter in proc.Parameters)   // a captured BYVAL parameter lives in its cell from entry on
+      if (this._stackCells.TryGetValue(parameter, out var parameterCell))
+        this.Line($"{parameterCell} = {Id(parameter.Name)}");
+    this.EmitSynthesizedDims(proc.Variables, proc);   // synthesized locals need an explicit pb35 DIM
     // The function result is assigned in the body through the function name (or, for a lifted TYPE
     // member, through its ResultName - e.g. a PROPERTY GET assigns "Size"; or, for an sret function,
     // through the result buffer). When the emitted name differs (sanitized "." names, renamed
@@ -376,6 +466,7 @@ public sealed class PowerBasic35Emitter {
     var resultTarget = sretRemap ?? name;
     if (resultTarget != proc.Name) remap[proc.Name] = resultTarget;
     if (proc.ResultName is { } rn && rn != resultTarget) remap[rn] = resultTarget;
+    if (sretRemap is not null) remap["FUNCTION"] = sretRemap;   // FUNCTION = (a, b) / FUNCTION.Item1 = ... store into the buffer too
     if (remap.Count > 0 && (proc.IsFunction || proc.HasSretParam)) this._nameRemap = remap;
     var savedOnError = this._currentOnError;
     this._currentOnError = "0";   // error handlers are per-procedure - a module-level trap is not in scope here
@@ -384,6 +475,7 @@ public sealed class PowerBasic35Emitter {
     this._currentOnError = savedOnError;
     this._nameRemap = savedRemap;
     this._scopeVars = savedScope;
+    this._currentProc = savedProc;
     --this._indent;
     this.Line($"END {kind}");
   }
@@ -426,12 +518,47 @@ public sealed class PowerBasic35Emitter {
   private readonly Dictionary<string, string> _thunks = new(StringComparer.OrdinalIgnoreCase);
   private readonly List<ProcedureSymbol> _thunkTargets = [];
 
+  // A generator's TRY around a YIELD is flattened by the binder into handler plumbing: arm the catch
+  // label, restore the caller's handler at each suspension, re-arm on resume. In pb35 the catch label
+  // is entered in handler mode, so it saves ERR and leaves with RESUME (a YIELD from handler mode
+  // would leave it unbalanced); the catch code then reads the saved code until the join label the
+  // normal path jumps over it to.
+  private readonly HashSet<string> _generatorCatchLabels = new(StringComparer.OrdinalIgnoreCase);
+  private string? _generatorCatchEnd;
+  private Statement? _previousStatement;
+
   private void WriteStatement(Statement statement) {
+    this.WriteStatementOuter(statement);
+    this._previousStatement = statement;
+  }
+
+  private void WriteGeneratorLabel(LabelStmt label) {
+    if (this._generatorCatchEnd is { } end && label.Name.Equals(end, StringComparison.OrdinalIgnoreCase)) {
+      this._errAlias = null;
+      this._generatorCatchEnd = null;
+    }
+    this.LineNoIndent($"{Id(label.Name)}:");
+    if (!this._generatorCatchLabels.Contains(label.Name))
+      return;
+    // STATIC, so a YIELD inside the CATCH does not lose it: MoveNext returns and is called again
+    var saved = $"{Id(label.Name)}err";
+    this.Line($"STATIC {saved} AS INTEGER");
+    this.Line($"{saved} = ERR");
+    this.Line($"RESUME {Id(label.Name)}r");
+    this.LineNoIndent($"{Id(label.Name)}r:");
+    this._errAlias = saved;
+    this._generatorCatchEnd = this._previousStatement is GotoStmt skip ? skip.Target : null;
+  }
+
+  private void WriteStatementOuter(Statement statement) {
     // statement-level desugar (member-call statement, property-set assignment): emit the core form
     if (this._model.DesugaredStatements.TryGetValue(statement, out var lowered)) {
       this.WriteStatement(lowered);
       return;
     }
+    // n <<= k (n = n << k) is the pb35 SHIFT/ROTATE statement itself: no temp needed
+    if (this.TryWriteInPlaceShift(statement))
+      return;
     // Value-position constructs with no pb35 expression form (a ternary IfExpr, a function called
     // through a code pointer) are hoisted to a temp computed before this statement, then substituted
     // at their use site.
@@ -452,7 +579,49 @@ public sealed class PowerBasic35Emitter {
       this.CollectHoistable(e, ref top);
     if (top is null)
       return null;
-    foreach (var node in top) {
+    var hoisted = new List<Expression>();
+    foreach (var node in top)
+      this.HoistNode(node, hoisted);
+    return hoisted;
+  }
+
+  /// <summary>Hoists one value-position construct into a temp (its own hoistable operands first), recording every substituted node.</summary>
+  private void HoistNode(Expression node, List<Expression> hoisted) {
+    hoisted.Add(node);
+    {
+      if (node is OutcomePropagationExpr propagation) {
+        // Fetch()? : materialize the Outcome, return its error code from the enclosing Outcome
+        // FUNCTION (a SUB with a result buffer here) on failure, and use the payload otherwise
+        var (materialize, error, setError, value) = this._model.OutcomePropagations[propagation];
+        this.WriteStatement(materialize);
+        this.Line($"IF {this.Expr(error)} <> 0 THEN");
+        ++this._indent;
+        this.WriteStatement(setError);
+        this.Line("EXIT SUB");
+        --this._indent;
+        this.Line("END IF");
+        this._exprSubst[node] = this.Expr(value);
+        return;
+      }
+      if (node is LambdaExpr lambda) {
+        // escaping closure creation: snapshot each captured value into the lambda's cells
+        var lifted = this._model.LambdaProcs[lambda];
+        var cells = this._snapshotCells[lifted];
+        for (var i = 0; i < cells.Count; i++)
+          this.Line($"{cells[i]} = {this.Expr(new NameExpr(lambda.Position, lifted.Captures[i].Name, TypeSuffix.None))}");
+        this._exprSubst[node] = $"CODEPTR32({this.GetThunk(lifted)})";
+        return;
+      }
+      if (node is BinaryExpr shift && IsShiftOrRotate(shift.Op)) {
+        // operands are evaluated before the shift, so their own hoistables go first (nested shifts)
+        List<Expression>? inner = null;
+        this.CollectHoistable(shift.Left, ref inner);
+        this.CollectHoistable(shift.Right, ref inner);
+        foreach (var operand in inner ?? [])
+          this.HoistNode(operand, hoisted);
+        this._exprSubst[node] = this.WriteShiftTemp(shift);
+        return;
+      }
       var temp = "pbtmp" + (++this._tempCounter);
       if (IsSegmentedPeek(node)) {
         // PEEK(seg:offset) has no inline pb35 form: set DEF SEG = seg before the statement and render
@@ -460,7 +629,7 @@ public sealed class PowerBasic35Emitter {
         var peek = (CallOrIndexExpr)node;
         this.Line($"DEF SEG = {this.Expr(peek.Arguments[0])}");
         this._exprSubst[node] = $"{peek.Name}{Suffix(peek.Suffix)}({this.Expr(peek.Arguments[1])})";
-        continue;
+        return;
       }
       if (node is IfExpr ife) {
         this.Line($"DIM {temp} AS {TypeText(this._model.TypeOf(ife))}");
@@ -485,14 +654,107 @@ public sealed class PowerBasic35Emitter {
       }
       this._exprSubst[node] = temp;
     }
-    return top;
+  }
+
+  /// <summary>Writes <c>v = v OP k</c> (a shift/rotate of a variable into itself) as the pb35 statement on <c>v</c>.</summary>
+  private bool TryWriteInPlaceShift(Statement statement) {
+    if (statement is not AssignStmt assign)
+      return false;
+    var value = this._model.Desugared.TryGetValue(assign.Value, out var d) ? d : assign.Value;
+    if (value is not BinaryExpr shift || !IsShiftOrRotate(shift.Op) || !Equals(this.LoweredType(assign.Target), this.LoweredType(shift)))
+      return false;
+    List<Expression>? nested = null;
+    this.CollectHoistable(shift.Right, ref nested);
+    var target = this.Expr(assign.Target);
+    if (nested is not null || this.Expr(shift.Left) != target)
+      return false;
+    this.WriteShiftStatement(target, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
+    return true;
+  }
+
+  /// <summary>The capture cell a name stands for: a captured variable inside its lambda, or the captured local itself in the enclosing procedure.</summary>
+  private string? CaptureCellOf(NameExpr x) {
+    if (this._stackCells.Count == 0 && this._snapshotCells.Count == 0)
+      return null;
+    var symbol = this.ScopeSymbol(x.Name + Suffix(x.Suffix)) ?? this.ScopeSymbol(x.Name);
+    if (symbol is null)
+      return null;
+    if (symbol.Storage == VariableStorage.Captured && this._currentProc is { } lambda && symbol.Offset < lambda.Captures.Count)
+      return this._snapshotCells.TryGetValue(lambda, out var snapshot) ? snapshot[symbol.Offset]
+        : this._stackCells.GetValueOrDefault(lambda.Captures[symbol.Offset]);
+    return this._stackCells.TryGetValue(symbol, out var cell) && this._currentProc is not null ? cell : null;
+  }
+
+  private static bool IsShiftOrRotate(BinaryOp op)
+    => op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical or BinaryOp.RotateLeft or BinaryOp.RotateRight;
+
+  /// <summary>
+  /// A pb36 shift/rotate operator has no pb35 expression form, but pb35 has the statements: SHIFT
+  /// LEFT/RIGHT (logical) and ROTATE LEFT/RIGHT, at the variable's own width. So the operator becomes
+  /// a temp of the operand's type, the statement on it, and the temp in the expression. An arithmetic
+  /// right shift of a signed value is the logical shift of its complement, complemented back.
+  /// </summary>
+  private string WriteShiftTemp(BinaryExpr shift) {
+    var temp = "pbtmp" + (++this._tempCounter);
+    this.Line($"DIM {temp} AS {TypeText(this.LoweredType(shift))}");
+    this.Line($"{temp} = {this.Expr(shift.Left)}");
+    this.WriteShiftStatement(temp, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
+    return temp;
+  }
+
+  /// <summary>Emits the pb35 statement(s) that apply <paramref name="op"/> to the variable <paramref name="target"/> in place.</summary>
+  private void WriteShiftStatement(string target, BinaryOp op, string count, PbType type) {
+    if (op == BinaryOp.ShiftRightArith && type is ScalarType { Signed: true }) {
+      this.Line($"IF {target} < 0 THEN");
+      ++this._indent;
+      this.Line($"{target} = NOT {target}");
+      this.Line($"SHIFT RIGHT {target}, {count}");
+      this.Line($"{target} = NOT {target}");
+      --this._indent;
+      this.Line("ELSE");
+      ++this._indent;
+      this.Line($"SHIFT RIGHT {target}, {count}");
+      --this._indent;
+      this.Line("END IF");
+      return;
+    }
+    var statement = op switch {
+      BinaryOp.ShiftLeft => "SHIFT LEFT",
+      BinaryOp.RotateLeft => "ROTATE LEFT",
+      BinaryOp.RotateRight => "ROTATE RIGHT",
+      _ => "SHIFT RIGHT",   // logical, and arithmetic of an unsigned value (no sign to keep)
+    };
+    this.Line($"{statement} {target}, {count}");
+  }
+
+  /// <summary>
+  /// Shifts with an exact arithmetic equivalent stay in the expression, which keeps bit-field code
+  /// readable: a constant right shift of an UNSIGNED value is an integer division (a bit-field read),
+  /// and a constant left shift of a value masked so that nothing reaches the sign bit is a multiply
+  /// (a bit-field write). Anything else needs the statement form.
+  /// </summary>
+  private bool HasPureShiftForm(BinaryExpr shift) {
+    if (this.ConstInt(shift.Right) is not { } k || k is < 0 or >= 31)
+      return false;
+    var type = this.LoweredType(shift);
+    if (shift.Op is BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical)
+      return type is ScalarType { Signed: false };
+    if (shift.Op != BinaryOp.ShiftLeft || type is not ScalarType { Size: > 0 } scalar)
+      return false;
+    var left = this._model.Desugared.TryGetValue(shift.Left, out var d) ? d : shift.Left;
+    var mask = left is BinaryExpr { Op: BinaryOp.And } masked ? this.ConstInt(masked.Right) ?? this.ConstInt(masked.Left) : null;
+    var limit = scalar.Signed ? (1L << (scalar.Size * 8 - 1)) - 1 : (1L << (scalar.Size * 8)) - 1;
+    return mask is >= 0 && mask.Value << (int)k <= limit;
   }
 
   /// <summary>Collects the topmost hoistable nodes (a ternary IfExpr, a code-pointer call) - not descending into a ternary's branches (preserving short-circuit).</summary>
   private void CollectHoistable(Expression e, ref List<Expression>? acc) {
     var r = this._model.Desugared.TryGetValue(e, out var d) ? d
       : this._model.RewrittenIndex.TryGetValue(e, out var w) ? w : e;
-    if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)) {
+    if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
+        || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
+        || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
+        || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
       (acc ??= []).Add(r);
       return;   // a leaf to hoist; its branches/args are emitted at hoist time
     }
@@ -529,6 +791,9 @@ public sealed class PowerBasic35Emitter {
     WriteStmt w => w.Items,
     CallStmt c => c.Arguments,
     IncrDecrStmt d when d.Amount is { } amt => [amt],
+    IfStmt i => [i.Condition],          // evaluated once, before any arm - unlike its ELSEIF conditions
+    ForStmt f => f.Step is { } step ? [f.From, f.To, step] : [f.From, f.To],   // evaluated once, at entry
+    SelectStmt sel => [sel.Subject],
     ReturnStmt or GotoStmt or LabelStmt => [],
     _ => [],
   };
@@ -565,7 +830,7 @@ public sealed class PowerBasic35Emitter {
       case StdInStmt s: this.Line($"STDIN {(s.Line ? "LINE" : this.Expr(s.Count!))}, {this.Expr(s.Target)}"); break;
       case ArraySortStmt s: this.WriteArraySort(s); break;
       case ArrayScanStmt s: this.WriteArrayScan(s); break;
-      case LabelStmt s: this.LineNoIndent($"{Id(s.Name)}:"); break;
+      case LabelStmt s: this.WriteGeneratorLabel(s); break;
       case GotoStmt s: this.Line($"GOTO {Id(s.Target)}"); break;
       case GosubStmt s: this.Line($"GOSUB {Id(s.Target)}"); break;
       case GotoPtrStmt s: this.Line($"GOTO DWORD {this.Expr(s.Pointer)}"); break;
@@ -605,6 +870,7 @@ public sealed class PowerBasic35Emitter {
       case DoLoopStmt s: this.WriteDoLoop(s); break;
       case SelectStmt s: this.WriteSelect(s); break;
       case TryStmt s: this.WriteTry(s); break;
+      case ArenaStmt s: this.WriteArena(s); break;
       case DestructureStmt s: this.Line($"{string.Join(", ", s.Targets.Select(t => this.Expr(t)))} = {this.Expr(s.Value)}"); break;
       case DeferStmt s: this.Line("' DEFER:"); this.WriteStatement(s.Deferred); break;
       case MetaStmt s: this.WriteMeta(s); break;
@@ -618,7 +884,13 @@ public sealed class PowerBasic35Emitter {
         break;
       case ResourceStmt res: this.WriteResource(res); break;
       case TypeDecl or UnionDecl or TypeAliasDecl or EnumDecl or DeclareStmt or SubDecl or FunctionDecl or DefFnDecl or DefTypeStmt: break; // emitted from the unit declaration pass (a type alias is resolved away entirely)
-      case HandlerSaveStmt or HandlerRestoreStmt or HandlerArmStmt or HandlerReraiseStmt: break;            // synthesized coroutine plumbing
+      case HandlerArmStmt arm:
+        if (!arm.PreserveError)
+          this._generatorCatchLabels.Add(arm.CatchLabel);
+        this.Line($"ON ERROR GOTO {Id(arm.CatchLabel)}");
+        break;
+      case HandlerRestoreStmt: this.Line("ON ERROR GOTO 0"); break;   // pb35 restores the caller's handler on return
+      case HandlerSaveStmt or HandlerReraiseStmt: break;            // synthesized coroutine plumbing
       default: this.Line($"' [unsupported: {statement.GetType().Name}]"); break;
     }
   }
@@ -669,6 +941,30 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteDim(DimStmt s) {
+    // a local captured by a stack closure lives in its module-level cell: its DIM becomes the reset
+    // a fresh local would have had
+    if (this._stackCells.Count > 0 && this._currentProc is not null) {
+      var moved = s.Variables.Where(v => (this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name)) is { } sym && this._stackCells.ContainsKey(sym)).ToList();
+      foreach (var v in moved) {
+        var sym = this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name)!;
+        this.Line($"{this._stackCells[sym]} = {(sym.Type is StringType or FixedStringType or FlexType ? "\"\"" : "0")}");
+      }
+      if (moved.Count == s.Variables.Count)
+        return;
+      if (moved.Count > 0)
+        s = s with { Variables = [.. s.Variables.Except(moved)] };
+    }
+    if (this._preDeclared.Count > 0) {
+      var kept = s.Variables.Where(v => (this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name)) is not { } sym || !this._preDeclared.Contains(sym)).ToList();
+      if (kept.Count == 0)
+        return;
+      if (kept.Count < s.Variables.Count)
+        s = s with { Variables = kept };
+    }
+    if (s.Class == ArrayClass.Arena) {   // an arena scratch array is an ordinary dynamic one in pb35
+      this.Line($"REDIM {string.Join(", ", s.Variables.Select(this.FormatVarDecl))}");
+      return;
+    }
     var keyword = s.Storage switch {
       StorageClass.Local => "LOCAL", StorageClass.Static => "STATIC", StorageClass.Public => "PUBLIC",
       StorageClass.Common => s.CommonBlock is { } b ? $"COMMON /{b}/" : "COMMON", StorageClass.Shared => "SHARED", _ => "DIM",
@@ -695,8 +991,11 @@ public sealed class PowerBasic35Emitter {
     // stream. Emit just the declaration (with the inferred type from the bound symbol when none was
     // written, and array bounds from the symbol), so the result is compilable PB 3.5.
     if (v.Initializer is not null) {
-      if (this.ScopeSymbol(v.Name)?.Type is ArrayType arr && arr.StaticBounds is { } sb)
-        return $"{v.Name}{Suffix(v.Suffix)}({string.Join(", ", sb.Select(b => b.Lower == 0 ? b.Upper.ToString() : $"{b.Lower} TO {b.Upper}"))}) AS {TypeText(arr.Element)}";
+      // the symbol is keyed with its type suffix (primes%() is "primes%()"), so probe that first; a
+      // suffixed name already carries its element type, and repeating it with AS is a pb35 error
+      if ((this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name))?.Type is ArrayType arr && arr.StaticBounds is { } sb)
+        return $"{v.Name}{Suffix(v.Suffix)}({string.Join(", ", sb.Select(b => b.Lower == 0 ? b.Upper.ToString() : $"{b.Lower} TO {b.Upper}"))})"
+          + (v.Suffix == TypeSuffix.None ? $" AS {TypeText(arr.Element)}" : "");
       // an array-initializer literal ({ v1, v2, lo TO hi }) is spliced to per-element stores at indices
       // 0..N-1, so size the array to its element count.
       if (v.Initializer is ArrayLiteralExpr lit && this.CountLiteralElements(lit) is { } n) {
@@ -865,7 +1164,21 @@ public sealed class PowerBasic35Emitter {
   private void WriteIf(IfStmt s) {
     this.Line($"IF {this.Expr(s.Condition)} THEN");
     this.Block(s.Then);
-    foreach (var (cond, body) in s.ElseIfs) {
+    for (var k = 0; k < s.ElseIfs.Count; ++k) {
+      var (cond, body) = s.ElseIfs[k];
+      List<Expression>? needsHoist = null;
+      this.CollectHoistable(cond, ref needsHoist);
+      if (needsHoist is not null) {
+        // an ELSEIF condition with no pb35 expression form (CATCH n WHEN c is a ternary) cannot be
+        // hoisted before the IF - it must run only when the earlier arms failed - so the rest of the
+        // chain nests under ELSE, where the condition is an ordinary IF's
+        this.Line("ELSE");
+        ++this._indent;
+        this.WriteStatement(new IfStmt(s.Position, cond, body, s.ElseIfs.Skip(k + 1).ToList(), s.Else));
+        --this._indent;
+        this.Line("END IF");
+        return;
+      }
       this.Line($"ELSEIF {this.Expr(cond)} THEN");
       this.Block(body);
     }
@@ -874,6 +1187,11 @@ public sealed class PowerBasic35Emitter {
       this.Block(els);
     }
     this.Line("END IF");
+  }
+
+  private static IfStmt LoopExit(LoopTestKind kind, Expression condition) {
+    var exit = kind == LoopTestKind.While ? new UnaryExpr(condition.Position, UnaryOp.Not, condition) : condition;
+    return new IfStmt(condition.Position, exit, [new ExitStmt(condition.Position, ExitKind.Do)], [], null);
   }
 
   private void WriteFor(ForStmt s) {
@@ -889,7 +1207,31 @@ public sealed class PowerBasic35Emitter {
     this.Line("NEXT");
   }
 
+  private bool NeedsHoisting(Expression? e) {
+    if (e is null)
+      return false;
+    List<Expression>? found = null;
+    this.CollectHoistable(e, ref found);
+    return found is not null;
+  }
+
   private void WriteDoLoop(DoLoopStmt s) {
+    if (this.NeedsHoisting(s.PreCondition) || this.NeedsHoisting(s.PostCondition)) {
+      // a test with no pb35 expression form (a shift operator, a ternary) must be recomputed on every
+      // pass, so it moves into the loop as a statement-level IF ... EXIT DO, where it can be hoisted
+      this.Line("DO");
+      ++this._indent;
+      if (s.PreTest != LoopTestKind.None)
+        this.WriteStatement(LoopExit(s.PreTest, s.PreCondition!));
+      --this._indent;
+      this.Block(s.Body);
+      ++this._indent;
+      if (s.PostTest != LoopTestKind.None)
+        this.WriteStatement(LoopExit(s.PostTest, s.PostCondition!));
+      --this._indent;
+      this.Line("LOOP");
+      return;
+    }
     this.Line("DO" + Test(s.PreTest, s.PreCondition));
     this.Block(s.Body);
     this.Line("LOOP" + Test(s.PostTest, s.PostCondition));
@@ -932,63 +1274,69 @@ public sealed class PowerBasic35Emitter {
 
   private static string Quote(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";
 
+  // The saved error code a CATCH body reads where the source says ERR (null outside a CATCH).
+  private string? _errAlias;
+
   private void WriteTry(TryStmt s) {
-    // Lower TRY/CATCH/FINALLY onto pb35 ON ERROR (the same machinery the binder uses, no RESUME):
-    // a fault in the body jumps to the catch label with ERR set; FINALLY runs on both the normal and
-    // the caught path. (A no-CATCH TRY runs body then finally; full fault-propagation of an uncaught
-    // error is beyond what a source-level reconstruction expresses, so this covers the CATCH form.)
+    // TRY/CATCH/FINALLY on pb35 ON ERROR. A fault jumps to the catch label, which saves ERR and
+    // leaves the handler with RESUME - so the CATCH/FINALLY code runs as ordinary code, where a new
+    // fault or a re-raise reaches the handler outside this TRY instead of re-entering this one, and
+    // the handler lexically armed at TRY entry is re-armed at the join (ON ERROR GOTO 0 when none),
+    // mirroring the codegen's restore of the entry handler. RESUME and ON ERROR GOTO 0 both clear
+    // ERR, so the CATCH body reads the saved code wherever the source reads ERR.
     var id = ++this._tempCounter;
     var catchLabel = $"Strycatch{id}";
-    var finallyLabel = $"Stryfinally{id}";
-    // The exit edges disarm with ON ERROR GOTO 0 (which leaves ERR readable - arming a real target
-    // clears the error cell), and the handler lexically armed at TRY entry is re-armed once at the
-    // shared exit, mirroring the codegen's restore of the entry handler. "0" when none - then the
-    // re-arm is omitted and an uncaught re-raise is fatal exactly like the compiled form.
+    var joinLabel = $"Stryjoin{id}";
+    var errVar = $"Stryerr{id}%";
     var previous = this._currentOnError;
-    if (s.Catch is { } c) {
-      this.Line($"ON ERROR GOTO {catchLabel}");
-      this._currentOnError = catchLabel;
+    if (s.Catch is null && s.Finally is null) {
       this.Block(s.Body);
-      this.Line("ON ERROR GOTO 0");
-      this.Line($"GOTO {finallyLabel}");
-      this.LineNoIndent($"{catchLabel}:");
-      this.Line("ON ERROR GOTO 0");   // disarm only - the catch body still reads the faulting ERR
-      this._currentOnError = "0";
-      this.Block(c);
-      this.LineNoIndent($"{finallyLabel}:");
-      if (s.Finally is { } f1)
-        this.Block(f1);
-      if (previous != "0")
-        this.Line($"ON ERROR GOTO {previous}");
-    } else if (s.Finally is { } fin) {
-      // no CATCH but a FINALLY (the DEFER shape): the cleanup must run on the fault path too, so arm
-      // a handler over the body. The FINALLY body is emitted ONCE and shared by both edges via GOTO;
-      // the fault edge saves ERR into a variable FIRST (the FINALLY statements may raise/handle
-      // errors of their own and change ERR) and a nonzero saved code is re-raised after the cleanup,
-      // reaching the re-armed previous handler.
-      var fid = ++this._tempCounter;
-      var faultLabel = $"Stryfault{fid}";
-      var finLabel = $"Stryfin{fid}";
-      var errVar = $"Stryerr{fid}%";
-      this.Line($"{errVar} = 0");
-      this.Line($"ON ERROR GOTO {faultLabel}");
-      this._currentOnError = faultLabel;
-      this.Block(s.Body);
-      this.Line("ON ERROR GOTO 0");
-      this.Line($"GOTO {finLabel}");
-      this.LineNoIndent($"{faultLabel}:");
-      this.Line($"{errVar} = ERR");
-      this.Line("ON ERROR GOTO 0");
-      this._currentOnError = "0";
-      this.LineNoIndent($"{finLabel}:");
-      this.Block(fin);
-      if (previous != "0")
-        this.Line($"ON ERROR GOTO {previous}");
-      this.Line($"IF {errVar} <> 0 THEN ERROR {errVar}");
-    } else {
-      this.Block(s.Body);
+      return;
     }
+    this.Line($"{errVar} = 0");
+    this.Line($"ON ERROR GOTO {catchLabel}");
+    this._currentOnError = catchLabel;
+    this.Block(s.Body);
+    this.Line($"GOTO {joinLabel}");
+    this.LineNoIndent($"{catchLabel}:");
+    this.Line($"{errVar} = ERR");
+    this.Line($"RESUME {joinLabel}");
+    this.LineNoIndent($"{joinLabel}:");
+    this.Line($"ON ERROR GOTO {previous}");
     this._currentOnError = previous;
+    if (s.Catch is { } c) {
+      // the CATCH chain (with its own re-raise of an unmatched error) runs only after a fault
+      this.Line($"IF {errVar} <> 0 THEN");
+      var savedAlias = this._errAlias;
+      this._errAlias = errVar;
+      this.Block(c);
+      this._errAlias = savedAlias;
+      this.Line("END IF");
+      if (s.Finally is { } f1)
+        this.WriteBlockUnindented(f1);
+    } else {
+      // no CATCH, only FINALLY (the DEFER shape): the cleanup runs on both edges, and a fault is
+      // re-raised after it - the saved code, because the cleanup may fault and handle errors itself
+      this.WriteBlockUnindented(s.Finally!);
+      this.Line($"IF {errVar} <> 0 THEN ERROR {errVar}");
+    }
+  }
+
+  private void WriteBlockUnindented(IReadOnlyList<Statement> body) {
+    foreach (var statement in body)
+      this.WriteStatement(statement);
+  }
+
+  /// <summary>
+  /// WITH ARENA: its scratch arrays become ordinary dynamic arrays (REDIM, emitted where their DIM
+  /// ARENA stood) and the region's group release becomes an ERASE that runs on every exit - the
+  /// normal one and a fault, which is then re-raised - exactly the TRY/FINALLY shape.
+  /// </summary>
+  private void WriteArena(ArenaStmt arena) {
+    var arrays = arena.Body.OfType<DimStmt>().Where(d => d.Class == ArrayClass.Arena)
+      .SelectMany(d => d.Variables).Select(v => new NameExpr(v.Position, v.Name, v.Suffix)).ToList();
+    this.Line("' WITH ARENA: scratch arrays, released on every exit");
+    this.WriteTry(new TryStmt(arena.Position, arena.Body, null, arrays.Count > 0 ? [new EraseStmt(arena.Position, arrays)] : []));
   }
 
   private string FormatSelector(CaseSelector c) {
@@ -1024,6 +1372,9 @@ public sealed class PowerBasic35Emitter {
       FloatLiteralExpr x => this.FormatFloatLiteral(x),
       StringLiteralExpr x => "\"" + x.Value.Replace("\"", "\"\"") + "\"",
       NamedConstantExpr x => "%" + x.Name,
+      NameExpr { Name: var errName } when this._errAlias is { } alias && errName.Equals("ERR", StringComparison.OrdinalIgnoreCase) => alias,
+      CallOrIndexExpr { Name: var errCall, Arguments.Count: 0 } when this._errAlias is { } alias2 && errCall.Equals("ERR", StringComparison.OrdinalIgnoreCase) => alias2,
+      NameExpr x when this.CaptureCellOf(x) is { } cell => cell,
       NameExpr x => (this._nameRemap is { } m && m.TryGetValue(x.Name, out var rn) ? rn : Id(x.Name)) + Suffix(x.Suffix),   // remap a renamed overload's result; Id() maps synthesized locals
       // O25 pure-function folding: a foldable constant-argument call becomes its computed literal
       CallOrIndexExpr x when this._folds is { } folds && folds.TryGetValue(x, out var folded) => FormatConstant(folded),
@@ -1087,11 +1438,12 @@ public sealed class PowerBasic35Emitter {
       var op = x.Op == BinaryOp.PointerAdd ? "+" : "-";
       return Paren(parentPrec, 4, $"{this.Expr(x.Left, 4)} {op} {this.Expr(x.Right, 8)} * {pt.Target.Size}");
     }
-    // A constant-amount logical shift has no pb35 operator usable in expression position (SHL/SHR
-    // parse only inside PRINT), so lower it to the equivalent multiply/integer-divide by 2^k - exact
-    // for the unsigned/masked values bit-fields use, and recompilable everywhere. Arithmetic shift
-    // and rotates have no such equivalent and keep their operator (illustrative only).
-    if (x.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightLogical && this.ConstInt(x.Right) is { } k && k is >= 0 and < 31) {
+    // A shift has no pb35 operator usable in expression position (SHL/SHR parse only inside PRINT).
+    // In a statement the hoister has already replaced it by a temp and a SHIFT/ROTATE statement;
+    // what reaches here is either a shift with an exact multiply/integer-divide equivalent (the
+    // unsigned/masked values bit-fields use) or one in a position nothing can be hoisted out of (a
+    // loop condition), which keeps the same arithmetic form as the nearest readable rendering.
+    if ((this.HasPureShiftForm(x) || x.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightLogical) && this.ConstInt(x.Right) is { } k && k is >= 0 and < 31) {
       var factor = 1L << (int)k;
       return x.Op == BinaryOp.ShiftLeft
         ? Paren(parentPrec, 7, $"{this.Expr(x.Left, 7)} * {factor}")
@@ -1275,6 +1627,8 @@ public sealed class PowerBasic35Emitter {
     if (t.UserTypeName is { } udt) {
       if (this._model.TypeAliases.TryGetValue(udt, out var aliased))
         return this.TypeNameText(aliased);   // pb36 type alias: substitute the underlying type (chains resolve recursively)
+      if (!this._model.Udts.ContainsKey(udt) && this._model.Procedures.ContainsKey(udt))
+        return "DWORD";   // a named delegate type (a DECLAREd prototype's name) is a code pointer in pb35
       return this._model.EnumTypes.ContainsKey(udt) ? "INTEGER" : udt;   // ENUM names alias an integer in pb35
     }
     if (t.Builtin == BuiltinType.FixedString && t.FixedLength is { } len)

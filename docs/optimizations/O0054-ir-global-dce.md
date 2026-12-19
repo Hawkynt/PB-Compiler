@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end, module level |
 | **Source** | `Ir/Passes/GlobalDce.cs` |
+| **Verified by** | `GlobalDceTests` |
 | **Related** | [O0022](O0022-dead-procedure-elimination.md), [O0023](O0023-dead-global-elimination.md), [O0053](O0053-ir-inliner.md) |
 
 ## What it is

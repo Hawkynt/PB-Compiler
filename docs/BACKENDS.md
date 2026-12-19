@@ -937,7 +937,7 @@ unrolling). Four of the seven declined before, all four on that one message; all
 allocate now. Corpus coverage under the FULL pipeline is unchanged at 261 of 262 - the optimizer was
 already rescuing every corpus instance, which is precisely why this had gone unnoticed - so the whole
 gain is that selection no longer depends on it. This is a narrow, local version of what
-`CodeGen/IntervalRange.cs` does for the direct emitter; the note at the end of this document about
+`CodeGen/IntervalRange.cs` did for the retired direct emitter; the note at the end of this document about
 feeding those range facts into the IR is still the general answer.
 
 **One leaf of that proof was still throwing away what it knew, and it is the leaf the legalization set
@@ -1607,7 +1607,8 @@ compares against the right word, and `zext` still masks to 0/1. `BackendLoopStep
 loop shapes both ways under the interpreter with the fault **folded into the compared output** rather
 than thrown (a runaway loop otherwise reports as "the interpreter cannot run this image", which is the
 defect wearing an excuse), and `BackendTruthValueTests.Select_GivenBooleanNotSpelledAsXorWithTrue`
-pins the operand itself. All four fail on an unfixed tree.
+pinned the operand itself. All four failed on an unfixed tree; the truth-value fixture was removed
+with the direct emitter in #279.
 
 ### A narrowed float was not narrowed, so a SINGLE variable held eighty bits - FIXED
 

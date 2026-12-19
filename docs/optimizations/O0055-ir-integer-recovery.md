@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | IR mid-end |
 | **Source** | `Ir/Passes/IntegerRecovery.cs` |
+| **Verified by** | `IntegerRecoveryTests` |
 | **Related** | [O0013](O0013-promotion-lowering.md) (the x86 equivalent), [O0043](O0043-ir-instcombine.md) |
 
 ## What it is

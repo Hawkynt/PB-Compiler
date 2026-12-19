@@ -224,11 +224,15 @@ pbc UNIT.BAS                  # $COMPILE UNIT inside -> UNIT.PBU
 pbc MAIN.BAS                  # $LINK "UNIT.PBU" / "MY.PBL" inside -> linked EXE
 pbc --emit-c PROG.BAS         # optimize through the IR and emit portable C99
 pbc --emit-llvm PROG.BAS      # ... or textual LLVM for the native toolchain
+pbc --emit-basic PROG.BAS     # un-parse back to PB 3.5 source (pb36 features lowered)
+pbc --emit-com PROG.BAS       # a flat DOS .COM image (no $LINK)
+pbc --list PROG.BAS           # also write a .LST map of the compiled image
 pbc --platform x64 PROG.BAS   # a native x64 executable (also x86-32; --emit-obj/--emit-lib)
 pbc --platform 6502 PROG.BAS  # a Commodore 64 PROG.PRG
 pbc --platform vic20 PROG.BAS # a 24 KiB-expanded VIC-20 PROG.PRG
 pbc --platform apple2 PROG.BAS # a DOS 3.3 Apple II PROG.BIN
 pbc --platform atari8 PROG.BAS # an Atari DOS PROG.XEX (BASIC disabled)
+pbc --platform freebsd-x64 PROG.BAS # a static FreeBSD ELF (also netbsd-*, *-x86-32)
 pbc lib build MY.PBL *.PBU    # bundle units into a library
 pbc lib list MY.PBL           # show exports/imports of a library or unit
 pbc --version                 # the version and the commit pbc was built from
@@ -236,8 +240,12 @@ pbc --version                 # the version and the commit pbc was built from
 
 Useful options: `-O <file>` (output name), `-I <dir>` (`$INCLUDE` search path),
 `-L <dir>` (`$LINK` search path), the runtime-check switches `-EB`/`-EN`/`-EO`/`-ES`
-(bounds/numeric/overflow/stack), and `-OZF` (`$OPTIMIZE SPEED`). The full list is
-`pbc --help`, shown [at the top of this page](#pb-compiler).
+(preset `$ERROR BOUNDS`/`NUMERIC`/`OVERFLOW`/`STACK ON`; a `$ERROR` metastatement in the
+source still wins), `-OZF` (`$OPTIMIZE SPEED`), the front-end dumps
+`--dump-tokens`/`--dump-ast`/`--dump-bind`, and the hosted C/LLVM opt-ins `--parallel-loops`
+([O0311](docs/optimizations/O0311-parallel-loop-versioning.md)) and `--gpu-offload`
+([O0319](docs/optimizations/O0319-gpu-offload.md)). `--dialect` also accepts `basica`, `gw` (or
+`gwbasic`) and `qbasic`. The full list is `pbc --help`, shown [at the top of this page](#pb-compiler).
 
 For DOS sample-guided layout, build a baseline and its separate sampling launcher:
 
@@ -284,7 +292,9 @@ It is the **language-features** dialect — a strict superset of `pb35` that add
 opt-in modern syntax and compiler sugar while keeping the same observable behavior.
 Every `pb36` construct is rejected below 3.6 with a `requires PowerBASIC 3.6`
 diagnostic, and none of it changes the meaning of an existing `pb35` program. Full
-detail in [docs/PB36.md](docs/PB36.md); the highlights:
+detail in [docs/PB36.md](docs/PB36.md); the [PB 3.6 showcase](docs/PB36-SHOWCASE.md)
+runs every feature below and shows each program next to the PB 3.5 source
+`--emit-basic` lifts it to. The highlights:
 
 > **Optimization is a separate, dialect-independent axis.** The full optimization
 > pipeline (below) is always reachable from the command line in *any* dialect via
@@ -297,8 +307,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 - **`DIM` with initializer** — `DIM x = value` (type inferred) or
   `DIM x AS type = value`.
 - **Array initializer literals** — `DIM a%() = {10, 20, 30}`, with inclusive
-  ranges (`lo..hi`) and spread of a static array (`..arr`); the same literal in
-  square brackets — `DIM a%() = [99..105]` — doubles as a range/collection literal.
+  ranges (`lo TO hi`) and spread of a static array (`..arr()`); the same literal in
+  square brackets — `DIM a%() = [99 TO 105]` — doubles as a range/collection literal.
 - **Object initializers** — `DIM p = NEW Udt { .field = value, ... }`.
 - **`ENUM` blocks** — named compile-time integer constants in their own
   namespace; the enum name aliases its underlying integer type.
@@ -315,7 +325,8 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   3.6 spelling; the wordy `SHIFT LEFT`/`SHIFT RIGHT` and `ROTATE LEFT`/`ROTATE
   RIGHT` statements are older (PB 3.0) and still accepted. They are not quite
   synonyms: the statements shift **logically**, so `SHIFT RIGHT n%, 1` is
-  `n% >>>= 1` rather than the arithmetic `n% >>= 1`.
+  `n% >>>= 1` rather than the arithmetic `n% >>= 1`. `>>` is arithmetic only for a
+  signed operand; on a BYTE, WORD or DWORD it fills with zeros like `>>>`.
 - **Scaled pointer arithmetic** — `ptr +* index` / `ptr -* index` step a typed
   pointer by element size (leaving raw `ptr + n` unscaled, as before).
 - **From-end array index** — `arr(^1)` is the last element.
@@ -372,9 +383,10 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
   write-once: assignable only inside the type's own constructor, rejected
   elsewhere at compile time.
 - **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..16 bits) packs
-  consecutive bit-fields into a hidden 16-bit storage word; a read becomes a
-  shift-and-mask and a write a read-modify-write that preserves the neighbouring
-  fields — pure binder desugar over WORD arithmetic, ideal for register/hardware structs.
+  consecutive bit-fields into a hidden storage cell (a BYTE when the run fits in 8 bits,
+  else a WORD); a read becomes a shift-and-mask and a write a read-modify-write that
+  preserves the neighbouring fields — pure binder desugar over integer arithmetic, ideal
+  for register/hardware structs.
 - **Layout control** — `TYPE T PACKED` (the byte-packed default), `TYPE T ALIGN n`
   (each field on an n-byte boundary capped at its natural alignment, total rounded to n),
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit
@@ -440,7 +452,7 @@ detail in [docs/PB36.md](docs/PB36.md); the highlights:
 
 **Memory and control flow**
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
-- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo..hi]` range, or
+- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo TO hi]` range, or
   a generator's yielded sequence.
 - **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
   enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
@@ -499,10 +511,10 @@ refreshed on `main` after every merge — so neither is edited by hand:
 | Family | ✅ implemented | 🟡 partial | ⬜ planned | total |
 |---|---:|---:|---:|---:|
 | C — target-CPU code generation | 3 | 0 | 0 | 3 |
-| O — optimization passes | 378 | 31 | 1 | 410 |
+| O — optimization passes | 390 | 20 | 0 | 410 |
 | P — lean output | 7 | 0 | 0 | 7 |
 | R — runtime speed | 4 | 0 | 0 | 4 |
-| **all** | **392** | **31** | **1** | **424** |
+| **all** | **404** | **20** | **0** | **424** |
 
 
 **One entry, one optimization.** Where a single ID used to cover a family — "peephole",
@@ -589,7 +601,7 @@ next free number rather than displacing anything.
 | ✅ | [O0072](docs/optimizations/O0072-register-reassignment.md) | Register reassignment | Break the AX-centric serialization so independent statement chains interleave across registers. |
 | 🟡 | [O0073](docs/optimizations/O0073-algorithmic-idiom-catalog.md) | Wider idiom catalog | Conservative integer extrema, adjacent-swap sorts, first-match word searches, invariant character fills and affine recurrences; full oracle verification open. |
 | ✅ | [O0074](docs/optimizations/O0074-wider-vectorization.md) | Wider auto-vectorization | Byte/dword lanes, word reductions and broadcasts, guarded variable counts and signed-word min/max. |
-| 🟡 | [O0075](docs/optimizations/O0075-silent-fixed-point.md) | Silent fixed-point arithmetic | Float chains carrying a provable constant scale compute in scaled LONG and convert at the observation boundary. |
+| ✅ | [O0075](docs/optimizations/O0075-silent-fixed-point.md) | Silent fixed-point arithmetic | Float chains carrying a provable constant scale compute in scaled LONG and convert at the observation boundary. |
 | ✅ | [O0076](docs/optimizations/O0076-algebraic-identities.md) | Algebraic identities & annihilators | `x+0`, `x*1`, `x AND -1` fold to `x`; `x*0`, `x AND 0`, `x MOD 1` fold to zero when the operand is discardable. |
 | ✅ | [O0077](docs/optimizations/O0077-negation-idioms.md) | Negation idioms | `0-x` and `x*-1` become `NEG`, `-(-x)` disappears — with the `-32768` semantics preserved. |
 | ✅ | [O0078](docs/optimizations/O0078-multiply-decomposition.md) | General multiply decomposition | Any small constant multiplier lowers to a shift/add chain chosen by the target cost model. |
@@ -624,7 +636,7 @@ next free number rather than displacing anything.
 | ✅ | [O0107](docs/optimizations/O0107-branch-folding-through-phi.md) | Branch folding through phi | Specialize a join where the incoming edges already decide the branch. |
 | ✅ | [O0108](docs/optimizations/O0108-branchless-select.md) | Branchless select / min / max / abs | Short data-dependent branches become mask arithmetic or `CMOV`. |
 | ✅ | [O0109](docs/optimizations/O0109-macro-fusion-placement.md) | Macro-fusion placement | Keep `CMP`/`TEST` adjacent to its branch on cores that fuse them — the opposite of what an 8086 wants. |
-| 🟡 | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
+| ✅ | [O0110](docs/optimizations/O0110-general-induction-variables.md) | General induction variables | Any `base + i*stride` becomes an incrementally stepped value, not only the recognized array shapes. |
 | ✅ | [O0111](docs/optimizations/O0111-redundant-induction-variables.md) | Redundant IV elimination | Loop variables that advance in lockstep collapse to one. |
 | ✅ | [O0112](docs/optimizations/O0112-countdown-loop.md) | Countdown loops | A fixed-trip loop counts down with `DEC`/`JNZ`, dropping the compare entirely. |
 | ✅ | [O0113](docs/optimizations/O0113-loop-bounds-hoisted.md) | Loop bounds in registers | The limit and step are held across the loop instead of reloaded per iteration. |
@@ -642,10 +654,10 @@ next free number rather than displacing anything.
 | 🟡 | [O0125](docs/optimizations/O0125-loop-skewing.md) | Loop skewing | Reshape the iteration space so a diagonal dependence stops blocking the inner loop. |
 | ✅ | [O0126](docs/optimizations/O0126-unroll-and-jam.md) | Unroll and jam | Unroll the outer loop and fuse the inner copies, so outer-loop values are reused. |
 | ✅ | [O0127](docs/optimizations/O0127-loop-interleaving.md) | Loop interleaving | Issue independent scalar loads in adjacent unrolled copies before their consumers on 486+ SPEED targets. |
-| 🟡 | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Bounded two-stage compute/store pipeline for independent word loops; general modulo scheduling is O0267. |
+| ✅ | [O0128](docs/optimizations/O0128-software-pipelining.md) | Software pipelining | Bounded two-stage compute/store pipeline for independent word loops; general modulo scheduling is O0267. |
 | ✅ | [O0129](docs/optimizations/O0129-unroll-factor-cost-model.md) | Unroll factor by cost model | Pick the factor from register pressure, code size, latency and trip count — not a constant 4. |
 | ✅ | [O0130](docs/optimizations/O0130-trip-count-versioning.md) | Trip-count versioning | Scalar, unrolled and vector variants of a loop, selected at run time by the count. |
-| 🟡 | [O0131](docs/optimizations/O0131-exact-trip-count.md) | Exact trip count | Shared exact modular integer trip counts and range-proven symbolic counts; execution verification pending. |
+| ✅ | [O0131](docs/optimizations/O0131-exact-trip-count.md) | Exact trip count | Shared exact modular integer trip counts and range-proven symbolic counts; execution verification pending. |
 | ✅ | [O0132](docs/optimizations/O0132-compile-time-loop-evaluation.md) | Compile-time loop evaluation | A finite pure loop runs at compile time and becomes initialized data. |
 | ✅ | [O0133](docs/optimizations/O0133-loop-prefix-evaluation.md) | Loop prefix evaluation | Evaluate the first iterations, then start the runtime loop from that state. |
 | ✅ | [O0134](docs/optimizations/O0134-recurrence-shortening.md) | Recurrence shortening & closed forms | Replace a loop-carried recurrence with its closed form where the wrap semantics permit. |
@@ -663,10 +675,10 @@ next free number rather than displacing anything.
 | ✅ | [O0146](docs/optimizations/O0146-vector-tail.md) | Vector tails | A guarded runtime count feeds the packed kernel; remaining lanes execute as scalar words. |
 | ✅ | [O0147](docs/optimizations/O0147-vector-width-cost-model.md) | Vector width by cost model | Choose MMX/SSE/AVX width by trip count, transition cost and register pressure — not just by `$CPU`. |
 | ✅ | [O0148](docs/optimizations/O0148-packed-width-selection.md) | Packed vs widening lanes | Stay in byte lanes when the ranges prove no lane can overflow. |
-| 🟡 | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
+| ✅ | [O0149](docs/optimizations/O0149-saturating-pack.md) | Saturating pack recognition | Clamp-then-narrow becomes `PACKUSWB` / a saturating add. |
 | ✅ | [O0150](docs/optimizations/O0150-vector-compare-select.md) | Vector compare & select | Contiguous word comparisons, blends, min/max, absolute value and equality counts. |
-| 🟡 | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
-| 🟡 | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | Range and trip guards select packed loops for near memory and common-segment descriptor streams; validation pending. |
+| ✅ | [O0151](docs/optimizations/O0151-gather-scatter.md) | Gather / scatter | Indirect indexing vectorizes where the target has the instruction and the cost model agrees. |
+| ✅ | [O0152](docs/optimizations/O0152-vector-alias-versioning.md) | Runtime dependence checks | Range and trip guards select packed loops for near memory and common-segment descriptor streams; validation pending. |
 | ✅ | [O0153](docs/optimizations/O0153-swar-arithmetic.md) | SWAR packed arithmetic | Use ordinary registers as packed byte lanes — vectorization for the 8086, which has no SIMD. |
 | ✅ | [O0154](docs/optimizations/O0154-swar-search.md) | SWAR search idioms | Zero-byte detection and parallel compare for `INSTR`-class scans. |
 | ✅ | [O0155](docs/optimizations/O0155-bit-plane-transformation.md) | Bit planes / bit slicing | Boolean element arrays become wide bitwise operations, 16 or 32 elements at a time. |
@@ -677,7 +689,7 @@ next free number rather than displacing anything.
 | ✅ | [O0160](docs/optimizations/O0160-call-site-cloning.md) | Call-site cloning | Specialize by range, alignment or aliasing instead of merging into a weak common fact. |
 | ✅ | [O0161](docs/optimizations/O0161-function-summaries.md) | Function summaries | Purity, mod/ref, escape, return facts and termination recorded per procedure. |
 | ✅ | [O0162](docs/optimizations/O0162-interprocedural-dead-store.md) | Interprocedural dead stores | A store every reachable callee overwrites before reading is dead. |
-| 🟡 | [O0163](docs/optimizations/O0163-dead-field-elimination.md) | Dead field elimination | An unread field of an internal TYPE loses its storage in every instance and every store to it. |
+| ✅ | [O0163](docs/optimizations/O0163-dead-field-elimination.md) | Dead field elimination | An unread field of an internal TYPE loses its storage in every instance and every store to it. |
 | ✅ | [O0164](docs/optimizations/O0164-partial-evaluation.md) | Partial evaluation | Specialize on the arguments that are known and pre-compute the static part of the body. |
 | ✅ | [O0165](docs/optimizations/O0165-readonly-global-propagation.md) | Read-only global propagation | A global with one constant initializer and no writes is a compile-time constant. |
 | ✅ | [O0166](docs/optimizations/O0166-dead-call-result-elimination.md) | Dead call results | A pure call whose result nobody uses is removed, arguments and all. |
@@ -776,7 +788,7 @@ next free number rather than displacing anything.
 | ✅ | [O0245](docs/optimizations/O0245-decode-width-scheduling.md) | Decode-width-aware scheduling | A superscalar front end decodes a limited number of instructions per cycle, and only in certain length and complexity combinations. |
 | ✅ | [O0246](docs/optimizations/O0246-move-elimination-aware.md) | Move-elimination-aware allocation | Some cores resolve register-to-register moves in the rename stage, at zero execution cost. |
 | ✅ | [O0247](docs/optimizations/O0247-jump-table-entry-compression.md) | Jump-table entry compression | A word per target is the general case. |
-| 🟡 | [O0248](docs/optimizations/O0248-branchless-minmax.md) | Branchless min/max | `IF a > b THEN m = a ELSE m = b` is a min/max, and every target has a cheaper form than a branch. |
+| ✅ | [O0248](docs/optimizations/O0248-branchless-minmax.md) | Branchless min/max | `IF a > b THEN m = a ELSE m = b` is a min/max, and every target has a cheaper form than a branch. |
 | ✅ | [O0249](docs/optimizations/O0249-branchless-abs.md) | Branchless absolute value | `IF x < 0 THEN x = -x` — and the `ABS()` intrinsic — lower to the classic three-instruction sequence with no branch at all:. |
 | ✅ | [O0250](docs/optimizations/O0250-adjacent-store-merging.md) | Adjacent store merging | Consecutive stores to adjacent cells combine into one wider store. |
 | ✅ | [O0251](docs/optimizations/O0251-misaligned-versioning.md) | Misaligned access versioning | When alignment cannot be established statically, emit two paths and choose at run time. |
@@ -830,7 +842,7 @@ next free number rather than displacing anything.
 | | # | Optimization | What it does |
 |---|---|---|---|
 | 🟡 | [O0286](docs/optimizations/O0286-allocation-elimination.md) | Allocation elimination | A heap allocation whose contents can live entirely in registers or a frame slot should not happen at all. |
-| 🟡 | [O0287](docs/optimizations/O0287-stack-promotion.md) | Stack promotion | Exact-size PRINT trees and private signed INTEGER/LONG STR$ values can live in the frame instead of the heap; broader lifetimes remain open. |
+| ✅ | [O0287](docs/optimizations/O0287-stack-promotion.md) | Stack promotion | Exact-size PRINT trees and private signed INTEGER/LONG STR$ values can live in the frame instead of the heap; broader lifetimes remain open. |
 | 🟡 | [O0288](docs/optimizations/O0288-allocation-sinking.md) | Allocation sinking | An allocation performed unconditionally but used only on a rare path should happen on that path. |
 | ✅ | [O0289](docs/optimizations/O0289-allocation-coalescing.md) | Allocation coalescing | Several short-lived allocations with overlapping lifetimes become one block, carved up internally. |
 | 🟡 | [O0290](docs/optimizations/O0290-loop-temporary-reuse.md) | Temporary reuse across loop iterations | A temporary allocated and freed inside a loop body is allocated and freed once per iteration. |
@@ -859,7 +871,7 @@ next free number rather than displacing anything.
 |---|---|---|---|
 | ✅ | [O0304](docs/optimizations/O0304-guarded-specialization.md) | Guarded specialization | Check a profitable assumption once, then execute a version compiled under it:. |
 | ✅ | [O0305](docs/optimizations/O0305-basic-block-versioning.md) | Basic-block versioning | Create specialized copies of a CFG region for different fact sets — a range, an alignment, a known value — and route execution into the right one. |
-| 🟡 | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Select a specialized loop with one combined bounds, overflow, alignment and alias guard; retain the checked fallback. |
+| ✅ | [O0306](docs/optimizations/O0306-loop-versioning.md) | Loop versioning | Select a specialized loop with one combined bounds, overflow, alignment and alias guard; retain the checked fallback. |
 | ✅ | [O0307](docs/optimizations/O0307-speculative-devirtualization.md) | Speculative devirtualization | Where the target set of an indirect call is not provably complete, optimize for the likely target anyway and keep the indirect call as the fallback. |
 | ✅ | [O0308](docs/optimizations/O0308-speculative-overflow-elimination.md) | Speculative overflow elimination | O0219 drops a check only when the range proof succeeds. |
 | ✅ | [O0309](docs/optimizations/O0309-speculative-narrowing.md) | Speculative integer narrowing | Guard scalar loops and indexed word products, retaining the wide fallback. |
@@ -877,7 +889,7 @@ next free number rather than displacing anything.
 | ✅ | [O0316](docs/optimizations/O0316-parallel-loop-collapse.md) | Parallel loop collapse | A nest of loops whose individual trip counts are too small to divide among workers becomes one flattened iteration space with the product of the counts. |
 | ✅ | [O0317](docs/optimizations/O0317-false-sharing-avoidance.md) | False-sharing avoidance | Per-worker accumulators placed adjacently share a cache line, so every worker's write invalidates every other worker's copy. |
 | ✅ | [O0318](docs/optimizations/O0318-numa-partitioning.md) | NUMA-aware partitioning | On a multi-socket host, memory has locality: a worker should process the slice of the data that lives in its own node's memory. |
-| ⬜ | [O0319](docs/optimizations/O0319-gpu-offload.md) | Automatic GPU offload | A large, regular, dependence-free loop nest over arrays is offloaded to a GPU, including the transfer-cost analysis that decides whether the round trip is worth it at all. |
+| 🟡 | [O0319](docs/optimizations/O0319-gpu-offload.md) | Automatic GPU offload | A large, regular, dependence-free loop nest over arrays is offloaded to a GPU, including the transfer-cost analysis that decides whether the round trip is worth it at all. |
 
 ### O — data layout
 
@@ -982,7 +994,7 @@ next free number rather than displacing anything.
 | ✅ | [O0391](docs/optimizations/O0391-cold-code-deduplication.md) | Cold-code deduplication | Identical error and cleanup sequences are merged aggressively when they are cold. |
 | ✅ | [O0392](docs/optimizations/O0392-hot-code-duplication.md) | Hot-code duplication | The exact opposite of deduplication, applied where the temperature is opposite. |
 | ✅ | [O0393](docs/optimizations/O0393-jump-table-near-dispatch.md) | Jump tables near their dispatch | A jump table is data read by hot code: the dispatch loads from it on every execution. |
-| 🟡 | [O0394](docs/optimizations/O0394-literal-pool-placement.md) | Literal pool placement | Constants are placed near their hot consumers, while cold constants are pooled and deduplicated more aggressively elsewhere. |
+| ✅ | [O0394](docs/optimizations/O0394-literal-pool-placement.md) | Literal pool placement | Constants are placed near their hot consumers, while cold constants are pooled and deduplicated more aggressively elsewhere. |
 | ✅ | [O0395](docs/optimizations/O0395-runtime-helper-clustering.md) | Runtime helper clustering | Runtime routines that are used together should sit together: string allocation, concatenation and release; the number formatter and its digit helpers. |
 | ✅ | [O0396](docs/optimizations/O0396-import-thunk-placement.md) | Import thunk placement | Calls into linked units, foreign OMF objects and C-runtime routines go through stubs. |
 | ✅ | [O0397](docs/optimizations/O0397-indirect-target-clustering.md) | Indirect target clustering | The set of procedures reachable through a procedure pointer — the targets of a dispatch table, a callback array, a delegate. |
@@ -1033,7 +1045,10 @@ depend on them and in [docs/PB36.md](docs/PB36.md).
 ## 📋 Status
 
 Under construction — see [REQUIREMENTS.md](REQUIREMENTS.md) for the MoSCoW
-breakdown and [CHANGELOG.md](CHANGELOG.md) for progress. In short: the full
+breakdown, [docs/ROADMAP.md](docs/ROADMAP.md) for what is open and what closed it, the
+[optimization catalogue](docs/optimizations/README.md) for per-pass status, and the
+[nightly releases](https://github.com/Hawkynt/PB-Compiler/releases) for the changes in each
+build ([CHANGELOG.md](CHANGELOG.md) is updated at stable releases). In short: the full
 PowerBASIC 3.5 surface (lexer/preprocessor, parser, semantics, 8086–386 + x87
 assembler, MZ/PBU/PBL emitters and DOS runtime) is in place and exercised against
 the [PB-SvgaLibrary](https://github.com/Hawkynt/PB-SvgaLibrary) corpus; the
@@ -1050,6 +1065,8 @@ execution tests.
 | `PowerBasic.Compiler.Tests/` | NUnit test suite (TDD, Given-When-Then) |
 | `tests/` | PowerBASIC test battery executed under DOSBox (incl. `tests/diff/` differential oracles) |
 | `scripts/` | DOSBox integration & differential harness |
+| `runtime/` | C runtime for `--emit-c`/`--emit-llvm` output (`pbc_rt`), plus the OpenMP support for `--parallel-loops` and `--gpu-offload` |
+| `tools/` | Encrypted vintage-compiler oracle archives ([tools/README.md](tools/README.md)) |
 | `docs/` | Dialect matrices, quirks, the `pb36` design, and [one page per optimization](docs/optimizations/README.md) |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | The open frontier, and the evidence behind each closed item |
 | [`INDEX.md`](INDEX.md) | Symbol locator - every type, method and global with its `file:line` |

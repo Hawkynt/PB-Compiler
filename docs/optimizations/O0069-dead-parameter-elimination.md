@@ -4,6 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented |
 | **Stage** | Whole-program analysis + emitter |
+| **Verified by** | `DeadParameterEliminationTests`, `DeadParameterEliminationSafetyTests`, `DeadParameterEliminationObservableTests` |
 | **Related** | [O0018](O0018-interprocedural-constant-propagation.md), [O0021](O0021-register-parameters.md), [O0022](O0022-dead-procedure-elimination.md) |
 | **IR** | ✅ `DeadParameterElimination` shrinks owned signatures/calls to a fixpoint and emits one bounded strict-majority literal-shape clone when profitable. |
 

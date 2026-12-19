@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Implemented for integer recurrences; execution verification pending |
+| **Status** | ✅ Implemented for integer recurrences — execution verified on the in-repo 8086 emulator only, not DOSBox or a genuine compiler |
 | **Stage** | Mid-end analysis |
 | **Source** | [IrTripCount.cs](../../PowerBasic.Compiler/Ir/Analysis/IrTripCount.cs), [IrScalarEvolution.cs](../../PowerBasic.Compiler/Ir/Analysis/IrScalarEvolution.cs) |
-| **Verified by (pending CI)** | [IrTripCountTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrTripCountTests.cs), [IrScalarEvolutionTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrScalarEvolutionTests.cs), [LoopUnrollTests.cs](../../PowerBasic.Compiler.Tests/Ir/LoopUnrollTests.cs), [BackendDialectDifferentialTests.cs](../../PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs) |
+| **Verified by** | [IrTripCountTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrTripCountTests.cs), [IrScalarEvolutionTests.cs](../../PowerBasic.Compiler.Tests/Ir/IrScalarEvolutionTests.cs), [LoopUnrollTests.cs](../../PowerBasic.Compiler.Tests/Ir/LoopUnrollTests.cs), [BackendDialectDifferentialTests.cs](../../PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs) |
 | **Related** | [O0007](O0007-loop-unrolling.md), [O0112](O0112-countdown-loop.md), [O0129](O0129-unroll-factor-cost-model.md), [O0016](O0016-value-fact-analysis.md) |
 
 ## Contract

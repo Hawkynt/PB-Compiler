@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented for O0360 terminal branches — post-link layout regenerates fall-through control and relaxes Jcc/JMP encodings to a monotone fixpoint |
 | **Stage** | After layout |
 | **Source** | `Emit/PostLinkLayout.cs` (`PostLinkLayoutRewriter`) |
+| **Verified by** | `PostLinkLayoutTests` (`Rewrite_*`: rebuilt fall-throughs, long Jcc pair on 8086, near Jcc on 386) |
 | **Related** | [O0035](O0035-jump-relaxation.md), [O0360](O0360-basic-block-fragments.md), [O0093](O0093-jump-threading.md) |
 
 ## The idea

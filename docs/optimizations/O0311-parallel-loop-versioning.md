@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented — conservative first slice; **hosted C/LLVM only**, explicit `--parallel-loops` opt-in |
 | **Stage** | IR mid-end after mem2reg, before the ordinary hosted optimization pipeline |
 | **Source** | `Ir/Passes/ParallelLoopVersioning.cs`, `runtime/pbc_parallel.c` |
+| **Verified by** | `ParallelLoopVersioningTests` |
 | **Related** | [O0172](O0172-loop-dependence-analysis.md), [O0312](O0312-parallel-reduction.md), [docs/BACKENDS.md](../BACKENDS.md) |
 
 ## The idea

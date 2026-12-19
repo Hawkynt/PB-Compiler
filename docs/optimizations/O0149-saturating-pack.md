@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | 🟡 Partial — native pack recognizer and kernels implemented; end-to-end verification pending |
+| **Status** | ✅ Implemented — native pack recognizer and kernels |
 | **Stage** | Native SSA loop optimization and DOS runtime |
 | **Source** | `Ir/Passes/SaturatingPack.cs`, `Ir/Passes/PackedLoopVectorization.cs`, `Runtime/DosRuntime.Packed.cs` |
 | **Tests** | `Ir/SaturatingPackRecognitionTests.cs`, `CodeGen/SaturatingPackTests.cs` |

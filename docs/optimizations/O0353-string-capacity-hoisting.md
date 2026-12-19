@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented (exact-trip side-effect-free builders) |
 | **Stage** | Mid-end + runtime |
 | **IR** | `PowerBasic.Compiler/Ir/Passes/StringCapacityHoisting.cs` |
+| **Verified by** | `O0353StringCapacityHoistingSafetyTests`, `O0350O0353MiddleEndTests` (`StringCapacityHoisting_*`) |
 | **Related** | [O0294](O0294-string-builder-recognition.md), [O0208](O0208-inplace-literal-append.md), [O0292](O0292-ownership-batching.md) |
 
 ## The idea

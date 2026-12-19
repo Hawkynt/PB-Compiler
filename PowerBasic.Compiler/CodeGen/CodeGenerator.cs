@@ -50,13 +50,6 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// <summary>Surviving assembler-generated 386 near conditional branches after emission.</summary>
   internal int Near386ConditionalJumpCount => this._asm.Near386ConditionalJumpCount;
 
-  // $ERROR BOUNDS/NUMERIC/OVERFLOW/STACK state (PBC -EB/-EN/-EO/-ES set the
-  // initial state; $ERROR ... ON|OFF metastatements toggle it lexically)
-  public bool CheckBounds { get; set; }
-  public bool CheckNumeric { get; set; }
-  public bool CheckOverflow { get; set; }
-  public bool CheckStack { get; set; }
-
   /// <summary>$OPTIMIZE SPEED / -OZF: favor inline code over runtime calls.</summary>
   public bool OptimizeSpeed { get; set; }
 

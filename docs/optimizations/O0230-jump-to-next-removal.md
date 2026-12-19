@@ -5,6 +5,7 @@
 | **Status** | ✅ Implemented |
 | **Stage** | Assembler |
 | **Source** | `Asm/Assembler.cs` (`RunJumpRelaxation`) |
+| **Verified by** | battery `ComparisonBranchesOnItsOwnFlags` (`tests/optimize/CODEGEN.BAS`, asserts no `JMP +0`) |
 | **Gate** | standalone non-unit image (`EnableJumpRelaxation`, runs on the faithful path too by design) |
 | **Split from** | [O0035](O0035-jump-relaxation.md) (which is now short-form relaxation) |
 
