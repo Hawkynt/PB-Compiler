@@ -20,7 +20,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// temporary lifetime even when the SSA value is carried into another block.
 /// </para>
 /// </summary>
-public static class StringAllocationElimination {
+public static partial class StringAllocationElimination {
 
   private const string _LEN = "rt_str_len";
   private const string _LEFT = "rt_str_left";

@@ -37,6 +37,7 @@ namespace PowerBasic.Compiler.Runtime;
 ///   Asc:         AX=handle -> AX=first byte or 0 (consumes)
 ///   Len:         AX=handle -> AX=length (consumes)
 ///   Val:         AX=handle -> ST0 (consumes; integer and simple x.y forms)
+///   ValMem:      DX=segment, SI=offset, CX=length -> ST0 (Val of those bytes; no allocation)
 ///   Radix:       DX:AX=value, CL=bits/digit (1/3/4), CH=min digits -> AX
 ///   StrI16:      AX=value -> AX=STR$ text (clobbers DX)
 ///   StrI32:      DX:AX=value -> AX=STR$ text
@@ -82,6 +83,9 @@ public sealed partial class DosRuntime {
   public Label Asc { get; private set; } = null!;
   public Label Len { get; private set; } = null!;
   public Label Val { get; private set; } = null!;
+
+  /// <summary>Whether the <c>valmem</c> section holds <c>rt_val_mem</c> (O0286); set only when a READ was rewritten to it.</summary>
+  public bool EmitInPlaceValue { get; set; }
   public Label Radix { get; private set; } = null!;
   public Label StrI16 { get; private set; } = null!;
   public Label StrI32 { get; private set; } = null!;
@@ -1906,6 +1910,7 @@ public sealed partial class DosRuntime {
     asm.Xor(Reg.DX, Reg.DX);                        // DL=sign, DH=fraction digit count
 
     asm.MarkLabel(spaces);
+    asm.MarkLabel("rt_val_spaces");                // O0286 rt_val_mem enters here (no bytes)
     asm.Jcxz(toScale);
     asm.Cmp(Mem.Byte(Reg.SI).Es(), (byte)' ');
     asm.Jne(sign);
@@ -2138,6 +2143,7 @@ public sealed partial class DosRuntime {
     asm.Fchs();
 
     asm.MarkLabel(finish);
+    asm.MarkLabel("rt_val_finish");                // and leaves through here
     asm.Pop(Reg.ES);
     asm.Pop(Reg.SI);
     asm.Pop(Reg.DX);
@@ -2146,6 +2152,47 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.AX);
     asm.Call(this.StrFree);
     asm.Ret();
+  }
+
+  /// <summary>
+  /// O0286 <c>rt_val_mem</c>: SI:DX = far bytes, CX = their count -> ST0, the VAL of exactly those bytes,
+  /// without first copying them into a string the parse would free straight away. It parses through
+  /// <c>rt_val</c>'s own body with a null handle pushed, so the shared exit releases nothing. A count
+  /// above the <c>$STRING</c> cap takes the original path instead: <c>rt_strmem</c> raises the same
+  /// "String too long" the copy would have raised, and a count of zero answers rt_val's null-handle 0.
+  /// Its own section, and empty unless <see cref="EmitInPlaceValue"/> is set: an untrimmed (faithful)
+  /// image carries every section, and a build the rewrite never touched must stay byte-identical.
+  /// </summary>
+  private void EmitValMem(Assembler asm) {
+    if (!this.EmitInPlaceValue)
+      return;
+    var spaces = asm.Lbl("rt_val_spaces");
+    var finish = asm.Lbl("rt_val_finish");
+    var inPlace = asm.DefineLabel();
+    var parse = asm.DefineLabel();
+    asm.MarkLabel("rt_val_mem");
+    asm.Cmp(Reg.CX, Mem.Word(asm.Lbl("rt_strmaxlen")));
+    asm.Jbe(inPlace);
+    asm.Call(this.StrMem);
+    asm.Jmp(this.Val);
+
+    asm.MarkLabel(inPlace);
+    asm.Xor(Reg.AX, Reg.AX);                        // the handle the shared exit frees: none
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.ES);
+    asm.Mov(Mem.Word(asm.Lbl("rt_st2")), (Imm)0);   // seen-decimal-point flag
+    asm.Fldz();
+    asm.Test(Reg.CX, Reg.CX);
+    asm.Jnz(parse);
+    asm.Jmp(finish);
+    asm.MarkLabel(parse);
+    asm.Mov(Reg.ES, Reg.DX);
+    asm.Xor(Reg.DX, Reg.DX);                        // DL=sign, DH=fraction digit count
+    asm.Jmp(spaces);
   }
 
   private void EmitRadix(Assembler asm) {

@@ -337,6 +337,10 @@ public sealed partial class CodeGenerator {
       nativeX87LookupTables: true,
       placeHotLiterals: module.OwnsProcedureAbi && LiteralPoolPlacement.CanPlace(module),
       deferColdOutlining: this._layoutOutliningActive);
+    // O0286: a numeric READ parses its DATA item in place through the DOS runtime's rt_val_mem. A unit
+    // keeps the portable copy-and-parse; nothing here proves where its IR ends up.
+    if (this.Optimize && !this.OptimizeSize && !this._isUnit && StringAllocationElimination.RunDataValues(module) > 0)
+      this._rt.EmitInPlaceValue = true;
 
     if (this._closedLto)
       foreach (var global in module.Globals.Where(global => DosIrLink.IsImportedCell(global) && global.HasNoUsers).ToArray())

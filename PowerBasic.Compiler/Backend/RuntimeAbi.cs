@@ -716,6 +716,10 @@ internal static class RuntimeAbi {
     // "Val: AX=handle -> ST0 (consumes)". The only runtime entry so far that answers on the x87 stack
     ["rt_str_val"] = new("rt_val", [new(ArgKind.Word, Reg.AX)], _callerSaved,
       Result: Reg.AX, Answer: ResultKind.St0),
+    // O0286: the same parse straight from far bytes (a READ item in the DATA pool), with no string made
+    ["rt_val_mem"] = new("rt_val_mem",
+      [new(ArgKind.Pointer, Reg.SI, Reg.DX), new(ArgKind.Word, Reg.CX)], _callerSaved,
+      Result: Reg.AX, Answer: ResultKind.St0),
 
     // "StrLeft/StrRight: AX=handle, CX=count -> AX (consumes)"
     ["rt_str_left"] = new("rt_strleft",
