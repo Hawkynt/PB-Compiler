@@ -546,6 +546,29 @@ public sealed class DialectGateTests {
     => AssertAccepted("DECLARE SUB Foo(BYVAL n%)\nEND", dialect);
 
   /// <summary>
+  /// BYVAL at a CALL site. BASCOM 1.00 answers <c>CALL BUMP(BYVAL X!)</c> with a syntax error and
+  /// QB 3.00 with "Missing right parenthesis"; the copy those releases pass is spelled CALL BUMP((X!)).
+  /// It used to get through to the back end, which declined it with an internal message.
+  /// </summary>
+  [TestCase(Dialect.Qb10)]
+  [TestCase(Dialect.Qb30)]
+  public void Gate_GivenAByValArgument_WhenBeforeQb40_ThenRefused(Dialect dialect) {
+    const string source = "X! = 1.5\nCALL S(BYVAL X!)\nEND\nSUB S(A!) STATIC\nEND SUB";
+    try {
+      var errors = Compile(source, dialect);
+      Assert.That(errors, Has.Some.Contains("BYVAL argument").And.Contains("requires QB 4.0"));
+    } catch (ParserException e) {
+      Assert.That(e.Message, Does.Contain("BYVAL argument").And.Contain("requires QB 4.0"));
+    }
+  }
+
+  [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Pb35)]
+  public void Gate_GivenAByValArgument_WhenTheDialectHasIt_ThenParsed(Dialect dialect)
+    => Assert.That(Parser.Parse(Lexer.Tokenize("CALL S(BYVAL X%)", "T.BAS", dialect), "T.BAS", dialect).Statements,
+      Is.Not.Empty);
+
+  /// <summary>
   /// Two more the oracles moved out of the Microsoft family. BC answers REPLACE with "Equal sign
   /// missing" - it reads the word as a variable - and LOCAL with "Statement unrecognizable".
   /// </summary>

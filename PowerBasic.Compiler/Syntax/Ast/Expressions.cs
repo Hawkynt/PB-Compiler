@@ -53,6 +53,13 @@ public sealed record PtrDerefExpr(SourcePosition Position, Expression Pointer, E
 /// <summary>Argument-position <c>BYVAL</c> override: passes the pointer target / forces by-value.</summary>
 public sealed record ByValArgExpr(SourcePosition Position, Expression Value) : Expression(Position);
 
+/// <summary>
+/// A call argument that is nothing but a parenthesized variable, e.g. <c>CALL S((X!))</c>. The parentheses
+/// make it an expression rather than storage, so a BYREF parameter receives a temporary copy and the
+/// callee's writes never reach the variable. Genuine PBC 3.5, QB 1.0-4.5 and BASCOM agree on that.
+/// </summary>
+public sealed record ParenArgExpr(SourcePosition Position, Expression Value) : Expression(Position);
+
 /// <summary>pb36 <c>NOTHING</c>: the empty value of a nullable type (clears its presence flag on assignment).</summary>
 public sealed record NothingExpr(SourcePosition Position) : Expression(Position);
 
