@@ -551,6 +551,12 @@ public sealed class IrBasicWriterCensusTests {
     "tb11/PATHPROP.BAS",
     "tb11/RSQRT.BAS",
     "tb11/SHUTDOWN.BAS",
+    // #602: the intrinsic-name oracle program of the releases that predate the later built-ins
+    "basica/INTRNAMA.BAS",
+    "gw/INTRNAMA.BAS",
+    "qb10/INTRNAMA.BAS",
+    "qb20/INTRNAMA.BAS",
+    "qb30/INTRNAMA.BAS",
   ];
 
   private const int _floor = 173;   // 13 at the first measurement; +scalar slots, +PRINT, +file I/O, +arrays,
