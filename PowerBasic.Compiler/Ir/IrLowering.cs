@@ -127,9 +127,14 @@ public sealed partial class IrLowering {
     => TryLowerModule(model, null, out declinedBecause);
 
   /// <summary>As above, for a flat target when <paramref name="flatArrayDescriptors"/> says so (see <see cref="IrModule.FlatArrayDescriptors"/>).</summary>
-  public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors, out string? declinedBecause) {
+  public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors, out string? declinedBecause)
+    => TryLowerModule(model, flatArrayDescriptors, null, out declinedBecause);
+
+  /// <summary>As above, skipping the BASICA/GW-BASIC text <paramref name="unreachableDeferred"/> names, which control cannot reach.</summary>
+  public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors,
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause) {
     ArgumentNullException.ThrowIfNull(model);
-    return HirToMir.Lower(BoundAstToHir.Lower(model), null, out declinedBecause, flatArrayDescriptors);
+    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause, flatArrayDescriptors);
   }
 
   /// <summary>
@@ -168,6 +173,10 @@ public sealed partial class IrLowering {
         || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
         || model.MetaStatements.Any(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase)),
     };
+    // $STRING n caps every string's length; the DOS runtime holds it in rt_strmaxlen, the portable one here
+    if (model.MetaStatements.FirstOrDefault(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase))
+        is { Arguments: [{ Kind: TokenKind.IntegerLiteral } granularity, ..] })
+      module.StringLengthLimit = IrModule.StringLengthLimitFor(granularity.IntegerValue);
     var procMap = new Dictionary<ProcedureSymbol, IrFunction>(ReferenceEqualityComparer.Instance);
 
     // An EXTERNAL procedure is included too, as a signature with no body - which is exactly what
