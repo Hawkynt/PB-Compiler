@@ -169,7 +169,7 @@ public sealed class FlatTargetDiffBatteryTests {
     => pins.SingleOrDefault(pin => pin.On(platform) && pin.Program.Equals(program, StringComparison.OrdinalIgnoreCase));
 
   // 549 programs on three targets take hours, more than a CI shard's budget: the battery runs when a
-  // filter names it (FullyQualifiedName~FlatTargetDiffBatteryTests); the pin guard below always runs
+  // filter names this method (FullyQualifiedName~FlatTargetDiffBatteryTests.Run_); the pin guard always runs
   [TestCaseSource(nameof(Cases)), Explicit("hours long: run it by name")]
   public void Run_GivenADiffProgram_ThenTheFlatBuildDoesWhatTheDosBuildDoes(string platform, string program) {
     var flat = OnFlat(platform, program, out var declined);
