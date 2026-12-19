@@ -28,4 +28,25 @@ public sealed class FlatTargetValTests {
     Assert.That(dos, Is.Not.Empty, "the DOS build writes RESULT.TXT");
     Assert.That(FlatTargetMbfTests.OnFlat(platform, dialect, Source), Is.EqualTo(dos));
   }
+
+  /// <summary>
+  /// GW-BASIC text a line control jumps over is never parsed, by the interpreter or by the DOS build;
+  /// the flat targets skip the same lines rather than declining the program (DEADTEXT).
+  /// </summary>
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Run_GivenUnreachableInterpreterText_ThenItCompilesAsOnDos(string platform) {
+    const string source = """
+      10 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+      20 IF -1 GOTO 40
+      30 THIS IS ARBITRARY TEXT
+      40 PRINT #1, "skipped"
+      50 CLOSE #1
+      60 SYSTEM
+      """;
+    var dos = FlatTargetMbfTests.OnDos("gw", source);
+    Assert.That(dos, Is.EqualTo("skipped"));
+    Assert.That(FlatTargetMbfTests.OnFlat(platform, "gw", source), Is.EqualTo(dos));
+  }
 }

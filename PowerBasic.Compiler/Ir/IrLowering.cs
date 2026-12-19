@@ -122,9 +122,14 @@ public sealed partial class IrLowering {
     => TryLowerModule(model, null, out declinedBecause);
 
   /// <summary>As above, for a flat target when <paramref name="flatArrayDescriptors"/> says so (see <see cref="IrModule.FlatArrayDescriptors"/>).</summary>
-  public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors, out string? declinedBecause) {
+  public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors, out string? declinedBecause)
+    => TryLowerModule(model, flatArrayDescriptors, null, out declinedBecause);
+
+  /// <summary>As above, skipping the BASICA/GW-BASIC text <paramref name="unreachableDeferred"/> names, which control cannot reach.</summary>
+  public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors,
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause) {
     ArgumentNullException.ThrowIfNull(model);
-    return HirToMir.Lower(BoundAstToHir.Lower(model), null, out declinedBecause, flatArrayDescriptors);
+    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause, flatArrayDescriptors);
   }
 
   /// <summary>
