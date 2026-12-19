@@ -19,8 +19,26 @@ public sealed class IrDominators {
     this.ReversePostorder = ComputeReversePostorder(fn.Entry!);
     for (var i = 0; i < this.ReversePostorder.Count; ++i)
       this._rpoIndex[this.ReversePostorder[i]] = i;
-    this.ComputeIdoms();
-    this.ComputeFrontiers();
+    var predecessors = PredecessorsOf(fn);
+    this.ComputeIdoms(predecessors);
+    this.ComputeFrontiers(predecessors);
+  }
+
+  /// <summary>
+  /// Every block's predecessors, in the order and with the multiplicity of <see cref="IrBasicBlock.Predecessors"/>,
+  /// from one pass over the terminators. That property scans every block of the function on each query, and
+  /// asking it once per block per round made dominators quadratic in the block count: minutes for a module
+  /// body of a thousand single-line IFs.
+  /// </summary>
+  private static Dictionary<IrBasicBlock, List<IrBasicBlock>> PredecessorsOf(IrFunction fn) {
+    var predecessors = new Dictionary<IrBasicBlock, List<IrBasicBlock>>(ReferenceEqualityComparer.Instance);
+    foreach (var block in fn.Blocks)
+      foreach (var successor in block.Successors.Distinct())
+        if (predecessors.TryGetValue(successor, out var list))
+          list.Add(block);
+        else
+          predecessors[successor] = [block];
+    return predecessors;
   }
 
   /// <summary>Builds dominators for a function with a body; returns null for a declaration.</summary>
@@ -95,7 +113,7 @@ public sealed class IrDominators {
     return postorder;
   }
 
-  private void ComputeIdoms() {
+  private void ComputeIdoms(Dictionary<IrBasicBlock, List<IrBasicBlock>> predecessors) {
     var entry = this.ReversePostorder[0];
     this._idom[entry] = entry;
 
@@ -105,7 +123,7 @@ public sealed class IrDominators {
       for (var i = 1; i < this.ReversePostorder.Count; ++i) {
         var block = this.ReversePostorder[i];
         IrBasicBlock? newIdom = null;
-        foreach (var pred in block.Predecessors) {
+        foreach (var pred in predecessors.GetValueOrDefault(block) ?? []) {
           if (!this._idom.ContainsKey(pred))
             continue;                                // not yet processed
           newIdom = newIdom is null ? pred : this.Intersect(pred, newIdom);
@@ -128,12 +146,12 @@ public sealed class IrDominators {
     return a;
   }
 
-  private void ComputeFrontiers() {
+  private void ComputeFrontiers(Dictionary<IrBasicBlock, List<IrBasicBlock>> predecessors) {
     foreach (var block in this.ReversePostorder)
       this._frontier[block] = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
 
     foreach (var block in this.ReversePostorder) {
-      var preds = block.Predecessors.Where(this.IsReachable).ToList();
+      var preds = (predecessors.GetValueOrDefault(block) ?? []).Where(this.IsReachable).ToList();
       if (preds.Count < 2)
         continue;
       var idom = this._idom[block];

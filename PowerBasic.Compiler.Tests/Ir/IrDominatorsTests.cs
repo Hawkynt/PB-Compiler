@@ -20,6 +20,40 @@ public sealed class IrDominatorsTests {
     return (fn, entry, a, b, merge);
   }
 
+  /// <summary>
+  /// A module body of thousands of single-line IFs is a chain of diamonds. Dominators used to ask every
+  /// block for its predecessors, which scans the whole function each time, so they were quadratic in the
+  /// block count and the unoptimized build of a thousand such lines took minutes.
+  /// </summary>
+  [Test]
+  [Category("Performance")]
+  public void Build_OverThousandsOfDiamondsInARow_IsLinearEnoughToFinishInSeconds() {
+    const int diamonds = 4000;
+    var fn = new IrFunction("chain", IrType.Void);
+    var head = fn.CreateBlock("entry");
+    var heads = new List<IrBasicBlock> { head };
+    for (var i = 0; i < diamonds; ++i) {
+      var a = fn.CreateBlock($"a{i}");
+      var b = fn.CreateBlock($"b{i}");
+      var merge = fn.CreateBlock($"m{i}");
+      new IrBuilder(head).CondBr(IrBuilder.ConstBool(true), a, b);
+      new IrBuilder(a).Br(merge);
+      new IrBuilder(b).Br(merge);
+      heads.Add(head = merge);
+    }
+    new IrBuilder(head).Ret();
+
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var dom = IrDominators.Build(fn)!;
+    clock.Stop();
+
+    Assert.Multiple(() => {
+      for (var i = 1; i < heads.Count; ++i)
+        Assert.That(dom.ImmediateDominatorOf(heads[i]), Is.SameAs(heads[i - 1]));
+      Assert.That(clock.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)), $"{diamonds * 3 + 1} blocks");
+    });
+  }
+
   [Test]
   public void Idom_OverDiamond_AllArmsDominatedByEntry() {
     var (fn, entry, a, b, merge) = Diamond();
