@@ -135,6 +135,103 @@ public sealed class IrModelTests {
     Assert.That(entry.Predecessors, Is.Empty);
   }
 
+  /// <summary>What <see cref="IrBasicBlock.Predecessors"/> is defined as: one scan of the sibling terminators.</summary>
+  private static IrBasicBlock[] ScannedPredecessors(IrBasicBlock block)
+    => block.Parent!.Blocks.Where(b => b.Successors.Any(s => ReferenceEquals(s, block))).ToArray();
+
+  [Test]
+  public void Block_Predecessors_GivenEveryKindOfCfgEdit_ThenFollowTheEdit() {
+    var fn = new IrFunction("f", IrType.Void);
+    var entry = fn.CreateBlock("entry");
+    var a = fn.CreateBlock("a");
+    var b = fn.CreateBlock("b");
+    var c = fn.CreateBlock("c");
+    var br = new IrBuilder(entry).Br(a);
+    var cond = new IrBuilder(a).CondBr(IrBuilder.ConstBool(true), b, b);   // two edges, one predecessor
+    var sw = new IrBuilder(b).Switch(IrBuilder.ConstI32(0), c);
+    new IrBuilder(c).Ret();
+    var stored = a.Predecessors;
+
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { a }));
+    Assert.That(stored, Is.EqualTo(new[] { entry }));
+
+    br.Target = b;                                                       // retarget an unconditional branch
+    Assert.That(a.Predecessors, Is.Empty);
+    Assert.That(stored, Is.Empty, "a sequence taken before the edit is re-read when enumerated");
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { entry, a }));
+
+    cond.IfFalse = c;                                                    // and each arm of a conditional one
+    cond.IfTrue = a;
+    Assert.That(a.Predecessors, Is.EqualTo(new[] { a }));
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { entry }));
+
+    sw.AddCase(1, a);                                                    // a switch gains a case
+    sw.DefaultTarget = b;                                                // and moves its default
+    Assert.That(a.Predecessors, Is.EqualTo(new[] { a, b }));
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { entry, b }));
+    Assert.That(c.Predecessors, Is.EqualTo(new[] { a }));
+
+    cond.EraseFromParent();                                              // the terminator goes ...
+    Assert.That(c.Predecessors, Is.Empty);
+    new IrBuilder(a).Br(c);                                              // ... and a new one closes the block
+    Assert.That(c.Predecessors, Is.EqualTo(new[] { a }));
+
+    fn.ReorderBlocks([entry, c, b, a]);                                  // predecessors come in block order
+    Assert.That(a.Predecessors, Is.EqualTo(new[] { b }));
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { entry, b }));
+
+    var late = fn.CreateBlock("late");
+    new IrBuilder(late).IndirectBr(IrBuilder.ConstI32(0), [c]);
+    Assert.That(c.Predecessors, Is.EqualTo(new[] { a, late }));
+    ((IrIndirectBr)late.Terminator!).ReplaceTarget(c, b);
+    Assert.That(c.Predecessors, Is.EqualTo(new[] { a }));
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { entry, b, late }));
+
+    fn.RemoveBlock(late);
+    Assert.That(b.Predecessors, Is.EqualTo(new[] { entry, b }));
+    Assert.That(late.Predecessors, Is.Empty);
+  }
+
+  [Test]
+  public void Block_Predecessors_GivenRandomEdits_ThenMatchAFreshScanAfterEach() {
+    var random = new Random(903);
+    var fn = new IrFunction("f", IrType.Void);
+    var blocks = Enumerable.Range(0, 12).Select(i => fn.CreateBlock($"b{i}")).ToList();
+    IrBasicBlock Any() => blocks[random.Next(blocks.Count)];
+    foreach (var block in blocks)
+      new IrBuilder(block).Br(Any());
+
+    for (var step = 0; step < 400; ++step) {
+      var block = Any();
+      switch (block.Terminator) {
+        case IrBr br when random.Next(3) == 0:
+          br.Target = Any();
+          break;
+        case IrCondBr cond when random.Next(2) == 0:
+          cond.IfTrue = Any();
+          break;
+        case IrSwitch sw when random.Next(2) == 0:
+          sw.AddCase(step, Any());
+          break;
+        case { } terminator:
+          terminator.EraseFromParent();
+          var builder = new IrBuilder(block);
+          switch (random.Next(4)) {
+            case 0: builder.Br(Any()); break;
+            case 1: builder.CondBr(IrBuilder.ConstBool(true), Any(), Any()); break;
+            case 2: builder.Switch(IrBuilder.ConstI32(0), Any()); break;
+            default: builder.Ret(); break;
+          }
+          break;
+      }
+      if (step % 50 == 49)
+        fn.ReorderBlocks([fn.Blocks[0], .. fn.Blocks.Skip(1).OrderBy(_ => random.Next())]);
+
+      foreach (var each in blocks)
+        Assert.That(each.Predecessors, Is.EqualTo(ScannedPredecessors(each)), $"step {step}, {each.Label}");
+    }
+  }
+
   [Test]
   public void Phi_IncomingFrom_ReturnsTheValueForThePredecessor() {
     var fn = new IrFunction("f", IrType.I32);

@@ -3,7 +3,9 @@ namespace PowerBasic.Compiler.Ir;
 /// <summary>
 /// A maximal straight-line run of instructions ending in exactly one terminator.
 /// Phis (if any) lead the block; the terminator closes it. Predecessors are derived
-/// from the terminators of sibling blocks so CFG edges never drift out of sync.
+/// from the terminators of sibling blocks so CFG edges never drift out of sync: the owning
+/// function caches the derived map and drops it whenever a terminator, a block's last
+/// instruction or the block list changes.
 /// </summary>
 public sealed class IrBasicBlock : IrValue {
 
@@ -40,16 +42,24 @@ public sealed class IrBasicBlock : IrValue {
   /// <summary>The successor blocks per the terminator (empty if not yet terminated).</summary>
   public IEnumerable<IrBasicBlock> Successors => this.Terminator?.Successors ?? [];
 
-  /// <summary>The blocks that branch to this one (derived from sibling terminators).</summary>
+  /// <summary>
+  /// The blocks that branch to this one (derived from sibling terminators), each once, in function
+  /// block order. The sequence is re-read from the current CFG every time it is enumerated.
+  /// </summary>
   public IEnumerable<IrBasicBlock> Predecessors =>
-    this.Parent is null
-      ? []
-      : this.Parent.Blocks.Where(b => b.Successors.Any(s => ReferenceEquals(s, this)));
+    this.Parent is { } function ? EnumeratePredecessors(function, this) : [];
+
+  private static IEnumerable<IrBasicBlock> EnumeratePredecessors(IrFunction function, IrBasicBlock block) {
+    // The cached list is replaced, never mutated, so editing the CFG mid-enumeration is safe.
+    foreach (var predecessor in function.PredecessorsOf(block))
+      yield return predecessor;
+  }
 
   /// <summary>Appends an instruction, claiming ownership.</summary>
   public T Append<T>(T instruction) where T : IrInstruction {
     instruction.Parent = this;
     this._instructions.Add(instruction);
+    this.Parent?.InvalidateCfg();
     return instruction;
   }
 
@@ -66,7 +76,9 @@ public sealed class IrBasicBlock : IrValue {
   /// <summary>Inserts an instruction at a positional index (used to keep allocas at the block head).</summary>
   public T InsertAt<T>(int index, T instruction) where T : IrInstruction {
     instruction.Parent = this;
+    var last = this.LastInstruction;
     this._instructions.Insert(index, instruction);
+    this.NoteLastInstructionChange(last);
     return instruction;
   }
 
@@ -76,14 +88,26 @@ public sealed class IrBasicBlock : IrValue {
     var at = 0;
     while (at < this._instructions.Count && this._instructions[at] is IrPhi)
       ++at;
+    var last = this.LastInstruction;
     this._instructions.Insert(at, phi);
+    this.NoteLastInstructionChange(last);
     return phi;
   }
 
   /// <summary>Detaches an instruction from this block (does not drop its operand uses).</summary>
   public void Remove(IrInstruction instruction) {
+    var last = this.LastInstruction;
     if (this._instructions.Remove(instruction))
       instruction.Parent = null;
+    this.NoteLastInstructionChange(last);
+  }
+
+  private IrInstruction? LastInstruction => this._instructions.Count > 0 ? this._instructions[^1] : null;
+
+  /// <summary>The terminator is the last instruction: a new last one may change the CFG.</summary>
+  private void NoteLastInstructionChange(IrInstruction? previousLast) {
+    if (!ReferenceEquals(previousLast, this.LastInstruction))
+      this.Parent?.InvalidateCfg();
   }
 
   public override string ToString() => this.Label;
