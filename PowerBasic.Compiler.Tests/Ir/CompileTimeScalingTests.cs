@@ -143,6 +143,12 @@ public sealed class CompileTimeScalingTests {
   }
 
   [Test, Category("Performance")]
+  public void ColdCodeOutlining_GivenALongIfChain_ThenSidesThatRejoinAreRefusedAtOnce() {
+    var (module, _) = IfChain(20000);
+    Within(TimeSpan.FromSeconds(20), () => ColdCodeOutlining.Run(module), "outlining on 20000 IFs");
+  }
+
+  [Test, Category("Performance")]
   public void SpeculativeIntegerNarrowing_GivenALongIfChain_ThenNoLoopWalkFromAJoin() {
     var (_, fn) = IfChain(20000, withElse: true);
     Within(TimeSpan.FromSeconds(20), () => SpeculativeIntegerNarrowing.Run(fn), "narrowing on 20000 IFs");
