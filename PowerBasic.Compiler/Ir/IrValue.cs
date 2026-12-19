@@ -30,6 +30,25 @@ public abstract class IrValue {
   internal void RemoveUser(IrInstruction user) => this._users.Remove(user);
 
   /// <summary>
+  /// Removes one use by <paramref name="user"/>, searching from both ends. Only for a user dropping
+  /// ALL its uses of this value: once every occurrence is gone, which one went first leaves no trace,
+  /// and a copy made and dropped again - the usual case - sits at the end of a list that can hold
+  /// thousands of uses of one argument, where the front-first search made each drop cost them all.
+  /// </summary>
+  internal void RemoveUserFromEitherEnd(IrInstruction user) {
+    for (int front = 0, back = this._users.Count - 1; front <= back; ++front, --back) {
+      if (ReferenceEquals(this._users[back], user)) {
+        this._users.RemoveAt(back);
+        return;
+      }
+      if (ReferenceEquals(this._users[front], user)) {
+        this._users.RemoveAt(front);
+        return;
+      }
+    }
+  }
+
+  /// <summary>
   /// Rewrites every operand that points at this value so it points at
   /// <paramref name="replacement"/> instead, keeping all use-lists consistent.
   /// This is the workhorse of constant folding, GVN and instruction simplification.
