@@ -5,9 +5,42 @@ namespace PowerBasic.Compiler.Syntax;
 /// <summary>Expression parsing: PowerBASIC operator precedence, atoms and postfix chains.</summary>
 public sealed partial class Parser {
 
+  /// <summary>
+  /// The deepest expression the compiler takes. Every pass after the parser walks an expression
+  /// recursively, one stack frame or more per level, so a deeper one - a thousand-term sum, nested
+  /// parentheses or calls, a run of minus signs - would overflow the stack instead of compiling. The
+  /// limit sits well inside what the smallest default thread stack (1 MiB) holds through every pass.
+  /// </summary>
+  internal const int MaxExpressionDepth = 256;
+
+  private int _expressionNesting;
+
   // precedence low -> high: IMP, EQV, XOR, OR, AND, NOT, comparisons, ISTRUE/ISFALSE,
   // + -, MOD, \, * /, unary -, ^, atom
-  private Expression ParseExpression() => this.ParseCoalesce();
+  private Expression ParseExpression() {
+    this.EnterExpression();
+    try {
+      var start = this._pos;
+      var expression = this.ParseCoalesce();
+      // A left-associative chain (a + b + c ...) grows the tree without recursing here, so measure it.
+      // An expression of fewer tokens than the limit cannot be deeper than the limit.
+      if (this._expressionNesting == 1 && this._pos - start > MaxExpressionDepth
+          && AstWalker.ExpressionDepth(expression) > MaxExpressionDepth)
+        throw new ParserException(_tooComplex, expression.Position);
+      return expression;
+    } finally {
+      --this._expressionNesting;
+    }
+  }
+
+  private static readonly string _tooComplex = $"expression too complex (nested more than {MaxExpressionDepth} deep)";
+
+  private void EnterExpression() {
+    if (++this._expressionNesting > MaxExpressionDepth) {
+      --this._expressionNesting;
+      throw this.Error(_tooComplex);
+    }
+  }
 
   // pb36 null-coalescing '??' - lowest precedence (below IMP), left-associative: a ?? b ?? c
   private Expression ParseCoalesce() {
@@ -95,7 +128,12 @@ public sealed partial class Parser {
       return this.ParseComparison();
 
     var pos = this.Advance().Position;
-    return new UnaryExpr(pos, UnaryOp.Not, this.ParseNot());
+    this.EnterExpression();
+    try {
+      return new UnaryExpr(pos, UnaryOp.Not, this.ParseNot());
+    } finally {
+      --this._expressionNesting;
+    }
   }
 
   private Expression ParseComparison() {
@@ -304,10 +342,17 @@ public sealed partial class Parser {
     switch (this.Current.Kind) {
       case TokenKind.Minus: {
         var pos = this.Advance().Position;
-        return new UnaryExpr(pos, UnaryOp.Negate, this.ParseUnary());
+        this.EnterExpression();
+        try {
+          return new UnaryExpr(pos, UnaryOp.Negate, this.ParseUnary());
+        } finally {
+          --this._expressionNesting;
+        }
       }
       case TokenKind.Plus:
         this.Advance();
+        while (this.Current.Kind == TokenKind.Plus)   // a run of unary pluses changes nothing
+          this.Advance();
         return this.ParseUnary();
       default:
         return this.ParsePower();
@@ -327,7 +372,12 @@ public sealed partial class Parser {
       return this.ParsePrimary();
 
     var pos = this.Advance().Position;
-    return new UnaryExpr(pos, UnaryOp.Negate, this.ParseExponent());
+    this.EnterExpression();
+    try {
+      return new UnaryExpr(pos, UnaryOp.Negate, this.ParseExponent());
+    } finally {
+      --this._expressionNesting;
+    }
   }
 
   /// <summary>

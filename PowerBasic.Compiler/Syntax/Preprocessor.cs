@@ -319,10 +319,24 @@ public sealed class Preprocessor {
     return left;
   }
 
+  private int _evalNesting;
+
+  // the parentheses, signs and NOTs this recursion descends through are bounded like the parser's
   private long EvalUnary(IReadOnlyList<Token> t, ref int pos) {
     if (pos >= t.Count)
       throw new PreprocessorException("unexpected end of constant expression", default);
+    if (this._evalNesting >= Parser.MaxExpressionDepth)
+      throw new PreprocessorException(
+        $"constant expression too complex (nested more than {Parser.MaxExpressionDepth} deep)", t[pos].Position);
+    ++this._evalNesting;
+    try {
+      return this.EvalUnaryNested(t, ref pos);
+    } finally {
+      --this._evalNesting;
+    }
+  }
 
+  private long EvalUnaryNested(IReadOnlyList<Token> t, ref int pos) {
     var token = t[pos];
     if (token.Kind == TokenKind.Minus) {
       ++pos;
