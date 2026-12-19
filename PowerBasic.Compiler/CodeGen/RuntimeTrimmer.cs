@@ -121,7 +121,7 @@ internal static class RuntimeTrimmer {
     // section references. Otherwise an optimized-only cross-section CALL
     // (e.g. PAINT -> rt_linefill for planar scanlines) is invisible to the
     // default unoptimized probe and leaves a dangling link-time symbol.
-    var rt = new DosRuntime { EnableTargetOptimizations = true, EnableArena = true };
+    var rt = new DosRuntime { EnableTargetOptimizations = true, EnableArena = true, EmitInPlaceValue = true };
     var boundaries = new List<(string Name, int Start, int End)>();
 
     var entryStart = asm.Position;
