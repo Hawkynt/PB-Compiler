@@ -15,7 +15,7 @@ PRINT #1, X!; Y#; Z%; S$
 CALL BUMP(X!, (Y#), Z%, (S$))
 PRINT #1, X!; Y#; Z%; S$
 CLOSE #1
-END
+SYSTEM
 
 SUB BUMP (A!, B#, C%, T$) STATIC
   A! = A! * 3: B# = B# * 3: C% = C% + 1: T$ = T$ + "C"
