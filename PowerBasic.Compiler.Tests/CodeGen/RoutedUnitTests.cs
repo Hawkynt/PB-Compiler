@@ -297,7 +297,7 @@ public sealed class RoutedUnitTests {
       f.Name.Equals("StepValue", StringComparison.OrdinalIgnoreCase));
     Assert.Multiple(() => {
       Assert.That(compiler.BackendModuleForTesting!.OwnsProcedureAbi, Is.True);
-      Assert.That(function.Convention, Is.EqualTo(IrCallConvention.Watcall));
+      Assert.That(function.Convention, Is.EqualTo(IrCallConvention.WatcallFpc));
       Assert.That(Cpu8086.Run(image).Output.Trim().Replace("\r\n", "|"), Is.EqualTo("3 | 4"));
       Assert.That(unit.Exports.Single().Name, Is.EqualTo("StepValue").IgnoreCase);
     });

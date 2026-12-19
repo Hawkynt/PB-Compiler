@@ -54,6 +54,10 @@ public sealed class BackendRegisterConventionRoutingTests {
   [TestCase("FASTCALL", true)]
   [TestCase("WATCALL", false)]
   [TestCase("WATCALL", true)]
+  [TestCase("MSFASTCALL", false)]
+  [TestCase("MSFASTCALL", true)]
+  [TestCase("BCFASTCALL", false)]
+  [TestCase("BCFASTCALL", true)]
   public void Procedure_GivenRegisterConvention_ThenEveryArgumentArrivesInItsPlace(string convention, bool optimize)
     => AssertRoutedPrints(ByValSource(convention), "S", optimize,
       "1  2  3  4  5|-13|-6  7 -8  9 -10|-4|99");
@@ -80,6 +84,10 @@ public sealed class BackendRegisterConventionRoutingTests {
   [TestCase("FASTCALL", true)]
   [TestCase("WATCALL", false)]
   [TestCase("WATCALL", true)]
+  [TestCase("MSFASTCALL", false)]
+  [TestCase("MSFASTCALL", true)]
+  [TestCase("BCFASTCALL", false)]
+  [TestCase("BCFASTCALL", true)]
   public void Procedure_GivenRegisterConventionByRef_ThenTheCallersStorageIsUpdated(string convention, bool optimize)
     => AssertRoutedPrints(ByRefSource(convention), "S", optimize, "107  193|104  196");
 
@@ -108,6 +116,10 @@ public sealed class BackendRegisterConventionRoutingTests {
   [TestCase("FASTCALL", true)]
   [TestCase("WATCALL", false)]
   [TestCase("WATCALL", true)]
+  [TestCase("MSFASTCALL", false)]
+  [TestCase("MSFASTCALL", true)]
+  [TestCase("BCFASTCALL", false)]
+  [TestCase("BCFASTCALL", true)]
   public void Procedure_GivenRegisterConventionWithFrameStorage_ThenLocalsDoNotOverlapTheSpilledArguments(
       string convention, bool optimize)
     => AssertRoutedPrints(FrameSharingSource(convention), "F", optimize, "122|19");   // 29n + 7m
@@ -124,4 +136,32 @@ public sealed class BackendRegisterConventionRoutingTests {
       """;
     AssertRoutedPrints(source, "F", optimize, "65531|-131064");
   }
+
+  /// <summary>
+  /// Every value class at once - a LONG, a BYREF pointer, floats, words - so each allocator places some
+  /// in registers and some on the stack, and for the vendor FASTCALLs a register argument follows a
+  /// stacked one. Definition and call site are both compiled here, so this proves they agree; the
+  /// placements themselves are pinned against hand-assembled objects in VendorRegisterConventionTests.
+  /// </summary>
+  private static string MixedSource(string convention) => $$"""
+    FUNCTION F {{convention}} (BYVAL a AS LONG, b AS INTEGER, BYVAL c AS SINGLE, BYVAL d AS INTEGER, BYVAL e AS DOUBLE, BYVAL g AS LONG) AS LONG NOINLINE
+      b = b + 1
+      F = a - b * 1000 + c * 10 - d + e * 100 + g
+    END FUNCTION
+    DIM n AS INTEGER
+    n = 4
+    PRINT F(100000, n, 1.5, 3, 0.25, 7)
+    PRINT n
+    PRINT F(-70000, n, -2.5, -8, 1.5, 65536)
+    PRINT n
+    """;
+
+  [TestCase("MSFASTCALL", false)]
+  [TestCase("MSFASTCALL", true)]
+  [TestCase("BCFASTCALL", false)]
+  [TestCase("BCFASTCALL", true)]
+  [TestCase("WATCALL", false)]
+  [TestCase("WATCALL", true)]
+  public void Procedure_GivenEveryValueClass_ThenDefinitionAndCallSiteAgree(string convention, bool optimize)
+    => AssertRoutedPrints(MixedSource(convention), "F", optimize, "95044|5|-10331|6");
 }
