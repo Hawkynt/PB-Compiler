@@ -74,7 +74,7 @@ public sealed partial class CodeGenerator {
 
   private HashSet<DeferredSourceStmt>? _unreachableDeferred;
 
-  private static HashSet<DeferredSourceStmt>? UnreachableDeferredSource(
+  internal static HashSet<DeferredSourceStmt>? UnreachableDeferredSource(
       IReadOnlyList<Statement> body,
       ConstantFolder folder) {
     var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

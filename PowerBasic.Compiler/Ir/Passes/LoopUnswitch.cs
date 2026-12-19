@@ -53,7 +53,7 @@ public static class LoopUnswitch {
     if (header.Terminator is not IrCondBr)
       return null;
 
-    var predecessors = fn.Blocks.Where(b => b.Terminator is { } t && t.Successors.Contains(header)).ToList();
+    var predecessors = fn.PredecessorsOf(header).ToList();
     if (predecessors.Count != 2)
       return null;
 

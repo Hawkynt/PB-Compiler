@@ -340,9 +340,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // usable bytes per string (the multi-segment design stays single-heap)
     var stringMeta = model.MetaStatements.FirstOrDefault(m => m.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase));
     if (stringMeta is { Arguments: [{ Kind: TokenKind.IntegerLiteral } granularity, ..] }) {
-      var usable = granularity.IntegerValue switch {
-        1 => 1006, 2 => 2030, 4 => 4078, 8 => 8174, 16 => 16366, _ => 32750,
-      };
+      var usable = IrModule.StringLengthLimitFor(granularity.IntegerValue);
       asm.Mov(Mem.Word(asm.Lbl("rt_strmaxlen")), usable);
     }
 

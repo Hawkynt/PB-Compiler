@@ -1,3 +1,21 @@
+# Copy an emulator log as evidence, whole up to DIFF_LOG_LIMIT bytes (default 1 MiB). A longer
+# one keeps its first quarter and its last three quarters of that budget around a line naming
+# the cut: a guest stuck in an illegal-opcode loop makes DOSBox-X log gigabytes, and CI uploads
+# this directory.
+diff_capture_log() { # $1 = log file, $2 = destination
+  local limit=${DIFF_LOG_LIMIT:-1048576} size
+  size=$(wc -c < "$1")
+  if [ "$size" -le "$limit" ]; then
+    cp "$1" "$2"
+    return 0
+  fi
+  {
+    head -c $((limit / 4)) "$1"
+    printf '\n... [%d bytes of this log cut] ...\n' $((size - limit))
+    tail -c $((limit - limit / 4)) "$1"
+  } > "$2"
+}
+
 # Preserve text evidence before the next differential case reuses its directory.
 # Never copy oracle executables, objects, libraries, or arbitrary guest files.
 diff_capture_failure() { # $1 = capture directory, $2 = guest directory, $3 = config file
@@ -13,7 +31,7 @@ diff_capture_failure() { # $1 = capture directory, $2 = guest directory, $3 = co
     cp "$conf" "$capture/DOSBOX.CONF"
   fi
   if [ -f "${conf}.log" ]; then
-    cp "${conf}.log" "$capture/DOSBOX.LOG"
+    diff_capture_log "${conf}.log" "$capture/DOSBOX.LOG"
   fi
   # Names and sizes distinguish an IDE stall from a generated program stall
   # without publishing proprietary toolchain bytes.

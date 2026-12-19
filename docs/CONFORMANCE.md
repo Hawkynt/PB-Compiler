@@ -69,7 +69,9 @@ runtime harness's `core=auto` profile. Output comparisons are not relaxed to hid
 
 Missing-output failures preserve the source, available text outputs, emulator log, configuration and
 guest-file names/sizes under a fresh `build/diff-failures/run.*/<dialect>/<case>/<lane>/` directory.
-The next case cannot overwrite this evidence. CI uploads these captures beside its test results;
+The next case cannot overwrite this evidence. An emulator log longer than `DIFF_LOG_LIMIT` (1 MiB)
+keeps its head and tail around a line naming the cut: a genuine program stuck in an illegal-opcode
+loop makes DOSBox-X log gigabytes. CI uploads these captures beside its test results;
 oracle executables, libraries, objects and arbitrary guest files are excluded. Logging stays outside
 the mounted guest directory so it cannot change file-enumeration results. Run
 `bash scripts/tests/diff-diagnostics-test.sh` to check failure retention and capture isolation.
@@ -80,10 +82,25 @@ Both original tools accept `T.BAS` directly as an argument, so their drivers now
 entry. On 2026-10-29, original TB 1.1 and PB 2.10f compiled the captured failing inputs through this
 path; complete outputs were byte-identical to successful legacy-driver captures. The initial wait,
 remaining key pacing, deadlines and comparisons are unchanged. `OracleIdeInputTests` guards the
-autoload contract. This removes the observed dialog dependency, not every possible AUTOTYPE race;
-the underlying missing/mistimed-key cause remains unproven and missing outputs still fail the gate.
-The 2026-10-29 runtime run also captured a TB11 stall with `T.EXE` already present: returning from
-the IDE to execute it remains a separate automation risk, not an output disagreement or a skip.
+autoload contract. This removed the observed dialog dependency, not the AUTOTYPE race itself.
+The 2026-10-29 runtime run also captured a TB11 stall with `T.EXE` already present.
+
+That race was reproduced on 2026-12-18 with the genuine PB 2.10f IDE (#897). AUTOTYPE types on the
+host's clock while the IDE advances on the emulated one, and `cycles=max` fills every emulated
+millisecond with as much work as the host allows: on a busy host the emulated clock falls behind,
+the keys arrive while the IDE is still loading or compiling, and it never returns to DOS. With
+`pb21/DIFF01` on a CPU shared with one busy loop, `cycles=max` produced no `RESULT.TXT` in 3 of 3
+runs, while `cycles=fixed 30000` passed 4 of 4, and 3 of 3 with three busy loops. An oracle whose
+template uses `autotype` therefore runs on a fixed cycle count (`ORACLE_AUTOTYPE_CYCLES`, default
+30000); every other oracle and our own side keep `cycles=max`. This narrows the race rather than
+closing it: on a host at load average ~190 one of 77 pb21 programs still lost its keys once and
+passed on the retry.
+
+A genuine oracle that still leaves no `RESULT.TXT` is retried (`ORACLE_ATTEMPTS`, default 3) and
+then reported as `INFRA`, an infrastructure error, not as a `FAIL`: nothing was compared. Each
+attempt's emulator log is kept as `DOSBOX.attemptN.LOG`, and the message says whether the watchdog
+ended DOSBox and whether `T.EXE` was built. The harness exits 1 for any `FAIL`, 2 when the only
+problems are infrastructure errors; both fail the gate. Our own side is never retried.
 
 ## DOS execution-state coverage
 

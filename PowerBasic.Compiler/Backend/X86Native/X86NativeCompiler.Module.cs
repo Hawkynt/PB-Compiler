@@ -182,8 +182,9 @@ public static partial class X86NativeCompiler {
     /// <summary>The bytes a value of <paramref name="type"/> occupies in memory.</summary>
     public int SizeOf(IrType type) {
       if (type.IsFloat) {
+        // an MBF cell is only ever copied here: MbfStorageConversion turned its conversions into calls
         if (type.IsMbf)
-          throw Decline("Microsoft Binary Format floats have no native lowering yet");
+          return type.Bits / 8;
         return type.Bits switch { 32 => 4, 64 => 8, 80 => 10, _ => throw Decline($"{type} has no native lowering") };
       }
       // a far-heap pointer is DOS's; on a flat machine every pointer is the same width
@@ -276,7 +277,7 @@ public static partial class X86NativeCompiler {
       var floor = (below + 15) / 16 * 16;
       var ranges = ValueLiveRanges.Of(function, values);
       frame.Registers = FlatX86RegisterAllocator.Allocate(function, machine, ranges);
-      var active = new List<(int End, int Offset, int Bytes)>();
+      var active = new List<(int End, int Offset, int Bytes)>();   // kept sorted by Offset
       var used = 0;
       foreach (var value in values.Where(value => !frame.Registers.ContainsKey(value))
           .OrderBy(value => ranges[value].Start)) {
@@ -285,12 +286,9 @@ public static partial class X86NativeCompiler {
         var size = this.SizeOf(value.Type);
         var alignment = size >= 8 ? 8 : size >= 4 ? 4 : size >= 2 ? 2 : 1;
         var bytes = (size + alignment - 1) / alignment * alignment;
-        var offset = 0;
-        while (active.Any(slot => offset + bytes > slot.Offset && slot.Offset + slot.Bytes > offset))
-          offset = (active.Where(slot => offset + bytes > slot.Offset && slot.Offset + slot.Bytes > offset)
-            .Max(slot => slot.Offset + slot.Bytes) + alignment - 1) / alignment * alignment;
+        var offset = FrameSlotPacking.FirstFreeOffset(active, 0, bytes, alignment);
+        FrameSlotPacking.Insert(active, (end, offset, bytes));
         frame.Places.Add(value, -(floor + offset + bytes));
-        active.Add((end, offset, bytes));
         used = Math.Max(used, offset + bytes);
       }
       frame.Size = (floor + used + 15) / 16 * 16;

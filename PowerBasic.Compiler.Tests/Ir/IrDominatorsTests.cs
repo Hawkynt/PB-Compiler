@@ -104,4 +104,48 @@ public sealed class IrDominatorsTests {
     Assert.That(dom.ImmediateDominatorOf(body), Is.SameAs(header));
     Assert.That(dom.ImmediateDominatorOf(exit), Is.SameAs(header));
   }
+
+  [Test]
+  public void Frontier_GivenTheCfgEditedAfterTheBuild_ThenStillDescribesTheBuiltCfg() {
+    var (fn, _, a, b, merge) = Diamond();
+    var dom = IrDominators.Build(fn)!;
+
+    ((IrBr)a.Terminator!).Target = b;              // a -> b: merge loses a predecessor
+
+    Assert.That(dom.FrontierOf(a), Is.EquivalentTo(new[] { merge }));
+    Assert.That(dom.FrontierOf(b), Is.EquivalentTo(new[] { merge }));
+  }
+
+  /// <summary>Dominance as defined: <paramref name="a"/> lies on <paramref name="b"/>'s immediate-dominator chain.</summary>
+  private static bool OnIdomChain(IrDominators dom, IrBasicBlock a, IrBasicBlock b) {
+    if (!dom.IsReachable(b))
+      return false;
+    for (var cur = b; ; cur = dom.ImmediateDominatorOf(cur)!) {
+      if (ReferenceEquals(cur, a))
+        return true;
+      if (ReferenceEquals(cur, dom.ImmediateDominatorOf(cur)))
+        return false;
+    }
+  }
+
+  [Test]
+  public void Dominates_GivenRandomCfgs_ThenAgreesWithTheIdomChain() {
+    var random = new Random(903);
+    for (var round = 0; round < 60; ++round) {
+      var fn = new IrFunction("r", IrType.Void);
+      var blocks = Enumerable.Range(0, 3 + random.Next(14)).Select(i => fn.CreateBlock($"b{i}")).ToList();
+      IrBasicBlock Any() => blocks[random.Next(blocks.Count)];
+      foreach (var block in blocks)
+        switch (random.Next(4)) {
+          case 0: new IrBuilder(block).Br(Any()); break;
+          case 1: new IrBuilder(block).Ret(); break;
+          default: new IrBuilder(block).CondBr(IrBuilder.ConstBool(true), Any(), Any()); break;
+        }
+      var dom = IrDominators.Build(fn)!;
+
+      foreach (var a in blocks)
+        foreach (var b in blocks)
+          Assert.That(dom.Dominates(a, b), Is.EqualTo(OnIdomChain(dom, a, b)), $"round {round}: {a} dom {b}");
+    }
+  }
 }

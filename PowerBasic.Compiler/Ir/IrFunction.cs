@@ -13,6 +13,7 @@ public sealed class IrFunction : IrGlobalValue {
   private int _nextProfileBlockId;
   private IrCallConvention _convention;
   private bool _hasConvention;
+  private Dictionary<IrBasicBlock, List<IrBasicBlock>>? _predecessors;
 
   public IrFunction(string name, IrType returnType, IEnumerable<IrArgument>? parameters = null) : base(name) {
     this.ReturnType = returnType;
@@ -248,6 +249,7 @@ public sealed class IrFunction : IrGlobalValue {
     this.AttachProfileIdentity(block);
     block.Parent = this;
     this._blocks.Add(block);
+    this.InvalidateCfg();
     return block;
   }
 
@@ -265,6 +267,7 @@ public sealed class IrFunction : IrGlobalValue {
     this.AttachProfileIdentity(block);
     block.Parent = this;
     this._blocks.Insert(0, block);
+    this.InvalidateCfg();
     return block;
   }
 
@@ -295,6 +298,7 @@ public sealed class IrFunction : IrGlobalValue {
 
     this._blocks.Clear();
     this._blocks.AddRange(blocks);
+    this.InvalidateCfg();
   }
 
   /// <summary>
@@ -316,6 +320,7 @@ public sealed class IrFunction : IrGlobalValue {
   public void RemoveBlock(IrBasicBlock block) {
     if (!this._blocks.Remove(block))
       return;
+    this.InvalidateCfg();
     foreach (var instruction in block.Instructions.ToList())
       instruction.EraseFromParent();
     block.Parent = null;
@@ -350,6 +355,35 @@ public sealed class IrFunction : IrGlobalValue {
       foreach (var inst in block.Instructions.ToList())
         inst.EraseFromParent();
     this._blocks.Clear();
+    this.InvalidateCfg();
+  }
+
+  /// <summary>Drops the cached predecessor map; the next predecessor query re-derives it.</summary>
+  internal void InvalidateCfg() => this._predecessors = null;
+
+  /// <summary>
+  /// The blocks whose terminator names <paramref name="block"/> as a successor, each once, in block
+  /// order - exactly what scanning <see cref="Blocks"/> would give, from a map built once per CFG
+  /// shape instead of one scan of every block per query.
+  /// </summary>
+  internal IReadOnlyList<IrBasicBlock> PredecessorsOf(IrBasicBlock block) {
+    var map = this._predecessors ??= this.BuildPredecessorMap();
+    return map.TryGetValue(block, out var predecessors) ? predecessors : [];
+  }
+
+  private Dictionary<IrBasicBlock, List<IrBasicBlock>> BuildPredecessorMap() {
+    var map = new Dictionary<IrBasicBlock, List<IrBasicBlock>>(ReferenceEqualityComparer.Instance);
+    foreach (var block in this._blocks)
+      foreach (var successor in block.Successors) {
+        if (successor is null)
+          continue;
+        if (!map.TryGetValue(successor, out var predecessors))
+          map[successor] = predecessors = [];
+        // A block's edges to one successor arrive together, so a repeat is always the last entry.
+        if (predecessors.Count == 0 || !ReferenceEquals(predecessors[^1], block))
+          predecessors.Add(block);
+      }
+    return map;
   }
 
   private void AttachProfileIdentity(IrBasicBlock block) {

@@ -100,6 +100,7 @@ public static partial class PortableRuntime {
     private IrFunction NewString => this._newString ??= this.Internal("rt.newString", IrType.Ptr, [this.Index], w => {
       var length = w.Variable(w.Index, w.Function.Parameters[0]);
       w.If(w.Cmp(IrCmpPred.Slt, length.Get(), w.Ix(0)), () => length.Set(w.Ix(0)));
+      this.LimitLength(w, length.Get());
       var handle = w.B.Call(IrType.Ptr, this.Allocate, w.B.Add(length.Get(), w.Ix(4)), w.Ix(14));
       w.B.Store(length.Get(), handle);
       w.B.Ret(handle);
@@ -112,6 +113,11 @@ public static partial class PortableRuntime {
       w.B.Call(IrType.Void, this.CopyBytes, Bytes(w, handle), bytes, w.B.Load(w.Index, handle));
       w.B.Ret(handle);
     });
+
+    /// <summary>A string longer than <see cref="IrModule.StringLengthLimit"/> is error 15, as on DOS.</summary>
+    private void LimitLength(IrWriter w, IrValue length)
+      => w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(module.StringLengthLimit)),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(15)));
 
     private IrValue Make(IrWriter w, IrValue bytes, IrValue length) => w.B.Call(IrType.Ptr, this.MakeString, bytes, length);
 
@@ -316,6 +322,7 @@ public static partial class PortableRuntime {
       var total = w.B.Add(prefixLength, length);
       w.If(w.Cmp(IrCmpPred.Slt, total, prefixLength),
         () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(14)));
+      this.LimitLength(w, total);
       var sizeClass = w.B.Load(w.Index, w.B.Gep(target, w.Ix(-BlockHeader)));
       var capacity = w.B.Sub(w.B.Shl(w.Ix(16), sizeClass), w.Ix(BlockHeader + 4));
       w.If(w.Cmp(IrCmpPred.Sle, total, capacity), () => {

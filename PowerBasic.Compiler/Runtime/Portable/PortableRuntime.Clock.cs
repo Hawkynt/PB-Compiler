@@ -70,6 +70,13 @@ public static partial class PortableRuntime {
         this.SetColumn(w, w.Ix(0));
         w.B.Ret();
       },
+      // SCREEN n: text is the only mode a terminal or the C64's screen editor has, and asking for the
+      // mode in force changes nothing, as on DOS; a graphics mode is not there to switch to (error 5)
+      "rt_screen_mode" => w => {
+        w.If(w.Cmp(IrCmpPred.Ne, w.Function.Parameters[0], IrBuilder.ConstInt(w.Function.Parameters[0].Type, 0)),
+          () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(5)));
+        w.B.Ret();
+      },
       "rt_locate" => w => {
         // a row or column of 0 is the one LOCATE left out, which stays where it is
         var row = w.B.SExt(w.Function.Parameters[0], IrType.I32);
