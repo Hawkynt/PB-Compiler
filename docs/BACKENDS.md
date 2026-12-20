@@ -1498,6 +1498,16 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A DWORD or QWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
+
+Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
+type with a same-width integer bit cast, and the selector copied only the 8- and 16-bit ones, so a
+`BitCast u32 -> i32` declined its whole procedure: it is now a copy of the word pair, and the 64-bit one
+a copy of the eight-byte cell. And `X86CallAbi.TryDefinitionStackLayout`, which lays out the frame of a
+definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$partial1` - had no stack
+slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
+caller with it. The slot is eight bytes, as a source procedure's frame has it.
+
 ### QWORD did not compile at all - FIXED (#932)
 
 Routing is mandatory, and the x86-16 selector declined every procedure that held an unsigned 64-bit

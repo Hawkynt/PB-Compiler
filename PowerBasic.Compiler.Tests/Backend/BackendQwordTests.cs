@@ -188,4 +188,57 @@ public sealed class BackendQwordTests {
   public void Declare_GivenQwordInPb35_ThenIsASourceError()
     => Assert.Throws<ParserException>(() =>
       Parser.Parse(Lexer.Tokenize("DIM q AS QWORD\n", "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35));
+
+  /// <summary>
+  /// A same-width bit cast of a DWORD, `BitCast u32 -> i32`, which KnownBitsSimplify leaves when it
+  /// keeps a result's type. The selector copied only the 8- and 16-bit ones, so this CRC-16 declined
+  /// (#940). The answer is CRC-16/CCITT-FALSE of "123456789", 0x29B1.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void BitCast_GivenADwordOfTheSameWidth_ThenCopiesTheBits(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Compute??(data_() AS BYTE)
+      DECLARE FUNCTION PlyWrapU16??(BYVAL x AS EXT)
+      FUNCTION Compute??(data_() AS BYTE)
+        LOCAL crc AS WORD, i AS LONG, bit_ AS LONG, tmp AS LONG, tmp2 AS LONG, tmp3 AS LONG, tmp4 AS LONG
+        crc = 65535
+        i = 0
+        DO WHILE i < UBOUND(data_) + 1
+          tmp2 = CLNG(crc)
+          tmp = CLNG(data_(i))
+          SHIFT LEFT tmp, 8
+          crc = PlyWrapU16??(tmp2 XOR CLNG(PlyWrapU16??(tmp)))
+          bit_ = 0
+          DO WHILE bit_ < 8
+            IF (CLNG(crc) AND 32768) <> 0 THEN
+              tmp3 = CLNG(crc)
+              SHIFT LEFT tmp3, 1
+              crc = PlyWrapU16??(tmp3 XOR 4129)
+            ELSE
+              tmp4 = CLNG(crc)
+              SHIFT LEFT tmp4, 1
+              crc = PlyWrapU16??(tmp4)
+            END IF
+            bit_ = bit_ + 1
+          LOOP
+          i = i + 1
+        LOOP
+        Compute?? = crc
+      END FUNCTION
+      FUNCTION PlyWrapU16??(BYVAL x AS EXT)
+        LOCAL d AS DWORD
+        d = x
+        PlyWrapU16?? = d AND &HFFFF&
+      END FUNCTION
+      DIM b() AS BYTE, i AS LONG, s AS STRING
+      s = "123456789"
+      REDIM b(0 TO LEN(s) - 1) AS BYTE
+      FOR i = 1 TO LEN(s)
+        b(i - 1) = ASC(MID$(s, i, 1))
+      NEXT i
+      PRINT Compute??(b())
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("10673"));
+  }
 }

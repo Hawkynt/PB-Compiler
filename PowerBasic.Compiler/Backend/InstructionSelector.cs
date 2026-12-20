@@ -3533,6 +3533,30 @@ public sealed partial class InstructionSelector {
         this._vregs[cast] = copy;
         return true;
       }
+      // ...and the DWORD and QWORD of it, `u32 -> i32` and `u64 -> i64`: the same copy of the bits, a
+      // pair of words or the eight-byte cell. A QWORD reinterpreted as a QUAD and back is how a
+      // program mixes the two, and it declined.
+      case IrCastOp.BitCast when from.IsInteger && to.IsInteger && from.Bits == to.Bits && IsWide(from): {
+        if (!this.TryOperandPair(cast.Value, out var low, out var high))
+          return false;
+        var (lowCopy, highCopy) = this.FreshPair(cast);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowCopy, low], MovEffect(lowCopy, low)));
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [highCopy, high], MovEffect(highCopy, high)));
+        return true;
+      }
+      case IrCastOp.BitCast when from.IsInteger && to.IsInteger && from.Bits == to.Bits && IsQuad(from): {
+        if (!this.TryQwordSlot(cast.Value, out var cell))
+          return false;
+        var copied = this._function.StackSlots.Count;
+        this._function.StackSlots.Add(8);
+        this._qslots[cast] = copied;
+        for (var offset = 0; offset < 8; offset += 2) {
+          var word = new MOperand.Register(this.FreshVreg(IrType.I16));
+          this.LoadWord(word, new MOperand.StackSlot(cell, MRegSize.Word, offset));
+          this.StoreWord(new MOperand.StackSlot(copied, MRegSize.Word, offset), word);
+        }
+        return true;
+      }
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {
         this._vregs[cast] = truth;
