@@ -15,7 +15,7 @@ public static class HirVerifier {
     foreach (var function in module.Functions) {
       if (function.Procedure is { } procedure && !procedures.Add(procedure))
         errors.Add($"HIR module contains procedure '{procedure.Name}' more than once");
-      foreach (var statement in EnumerateStatements(function.Body))
+      foreach (var statement in HirWalker.PreOrder(function.Body))
         if (statement is HirBoundStatement { Source: null }
             or HirEndStatement { Source: null }
             or HirAssignmentStatement { Source: null }
@@ -52,40 +52,5 @@ public static class HirVerifier {
         errors.Add($"external HIR function '{function.Name}' must not contain a body");
     }
     return errors;
-  }
-
-  private static IEnumerable<HirStatement> EnumerateStatements(IEnumerable<HirStatement>? statements) {
-    if (statements is null)
-      yield break;
-    foreach (var statement in statements) {
-      if (statement is null)
-        continue;
-      yield return statement;
-      switch (statement) {
-        case HirIfStatement conditional:
-          foreach (var nested in EnumerateStatements(conditional.ThenBody))
-            yield return nested;
-          foreach (var clause in conditional.ElseIfs ?? [])
-            foreach (var nested in EnumerateStatements(clause.Body))
-              yield return nested;
-          if (conditional.ElseBody is { } elseBody)
-            foreach (var nested in EnumerateStatements(elseBody))
-              yield return nested;
-          break;
-        case HirForStatement forLoop:
-          foreach (var nested in EnumerateStatements(forLoop.Body))
-            yield return nested;
-          break;
-        case HirDoLoopStatement doLoop:
-          foreach (var nested in EnumerateStatements(doLoop.Body))
-            yield return nested;
-          break;
-        case HirSelectStatement selection:
-          foreach (var arm in selection.Arms ?? [])
-            foreach (var nested in EnumerateStatements(arm.Body))
-              yield return nested;
-          break;
-      }
-    }
   }
 }

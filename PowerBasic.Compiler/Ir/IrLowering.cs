@@ -623,81 +623,23 @@ public sealed partial class IrLowering {
     return this._gosubDispatch;
   }
 
-  private static IEnumerable<string> CollectLabels(IReadOnlyList<Statement> statements) {
-    foreach (var s in statements)
-      switch (s) {
-        case LabelStmt l: yield return l.Name; break;
-        case IfStmt i:
-          foreach (var n in CollectLabels(i.Then)) yield return n;
-          foreach (var (_, body) in i.ElseIfs)
-            foreach (var n in CollectLabels(body)) yield return n;
-          if (i.Else is { } e)
-            foreach (var n in CollectLabels(e)) yield return n;
-          break;
-        case ForStmt f:
-          foreach (var n in CollectLabels(f.Body)) yield return n;
-          break;
-        case DoLoopStmt d:
-          foreach (var n in CollectLabels(d.Body)) yield return n;
-          break;
-        case SelectStmt sel:
-          foreach (var arm in sel.Arms)
-            foreach (var n in CollectLabels(arm.Body)) yield return n;
-          break;
-      }
-  }
+  private static IEnumerable<string> CollectLabels(IReadOnlyList<Statement> statements)
+    => AstWalker.BlockPreOrder(statements).OfType<LabelStmt>().Select(label => label.Name);
 
-  private static IEnumerable<string> CollectHirLabels(IReadOnlyList<HirStatement> statements) {
-    foreach (var statement in statements)
-      switch (statement) {
-        case HirBoundStatement bound:
-          foreach (var label in CollectLabels([bound.Source]))
-            yield return label;
-          break;
-        case HirIfStatement conditional:
-          foreach (var label in CollectHirLabels(conditional.ThenBody))
-            yield return label;
-          foreach (var clause in conditional.ElseIfs)
-            foreach (var label in CollectHirLabels(clause.Body))
-              yield return label;
-          if (conditional.ElseBody is { } elseBody)
-            foreach (var label in CollectHirLabels(elseBody))
-              yield return label;
-          break;
-        case HirForStatement loop:
-          foreach (var label in CollectHirLabels(loop.Body))
-            yield return label;
-          break;
-        case HirDoLoopStatement loop:
-          foreach (var label in CollectHirLabels(loop.Body))
-            yield return label;
-          break;
-        case HirSelectStatement selection:
-          foreach (var arm in selection.Arms)
-            foreach (var label in CollectHirLabels(arm.Body))
-              yield return label;
-          break;
-      }
-  }
+  private static IEnumerable<string> CollectHirLabels(IReadOnlyList<HirStatement> statements)
+    => BoundSources(statements).SelectMany(source => CollectLabels([source]));
+
+  /// <summary>The bound statements of a structured HIR body, its nested bodies included, in source order.</summary>
+  private static IEnumerable<Statement> BoundSources(IEnumerable<HirStatement> statements)
+    => HirWalker.PreOrder(statements).OfType<HirBoundStatement>().Select(bound => bound.Source);
 
   /// <summary>
   /// Whether the body resumes at a statement boundary the fault picks - <c>ON ERROR RESUME NEXT</c>,
   /// or a bare <c>RESUME</c> / <c>RESUME NEXT</c> in a handler. <c>RESUME &lt;label&gt;</c> does not
   /// count: it names its destination, so it is an ordinary branch and costs no bookkeeping.
   /// </summary>
-  private static bool ContainsResume(IReadOnlyList<Statement> statements) {
-    foreach (var s in statements)
-      switch (s) {
-        case OnErrorStmt { ResumeNext: true }: return true;
-        case ResumeStmt { Kind: not ResumeKind.Label }: return true;
-        case IfStmt i when ContainsResume(i.Then) || i.ElseIfs.Any(e => ContainsResume(e.Body)) || (i.Else is { } el && ContainsResume(el)):
-          return true;
-        case ForStmt f when ContainsResume(f.Body): return true;
-        case DoLoopStmt d when ContainsResume(d.Body): return true;
-        case SelectStmt sel when sel.Arms.Any(a => ContainsResume(a.Body)): return true;
-      }
-    return false;
-  }
+  private static bool ContainsResume(IReadOnlyList<Statement> statements)
+    => AstWalker.BlockPreOrder(statements).Any(s => s is OnErrorStmt { ResumeNext: true } or ResumeStmt { Kind: not ResumeKind.Label });
 
   /// <summary>
   /// Whether the body has error handling in scope at all - which is the direct emitter's own gate on
@@ -705,68 +647,23 @@ public sealed partial class IrLowering {
   /// a handler that only reads ERL and jumps to a named label needs the line number recorded, and
   /// needs no statement boundaries at all.
   /// </summary>
-  private static bool ContainsErrorHandling(IReadOnlyList<Statement> statements) {
-    foreach (var s in statements)
-      switch (s) {
-        case OnErrorStmt or ResumeStmt or HandlerArmStmt: return true;
-        case IfStmt i when ContainsErrorHandling(i.Then) || i.ElseIfs.Any(e => ContainsErrorHandling(e.Body)) || (i.Else is { } el && ContainsErrorHandling(el)):
-          return true;
-        case ForStmt f when ContainsErrorHandling(f.Body): return true;
-        case DoLoopStmt d when ContainsErrorHandling(d.Body): return true;
-        case SelectStmt sel when sel.Arms.Any(a => ContainsErrorHandling(a.Body)): return true;
-      }
-    return false;
-  }
+  private static bool ContainsErrorHandling(IReadOnlyList<Statement> statements)
+    => AstWalker.BlockPreOrder(statements).Any(s => s is OnErrorStmt or ResumeStmt or HandlerArmStmt);
 
-  private static bool ContainsGosub(IReadOnlyList<Statement> statements) {
-    foreach (var s in statements)
-      switch (s) {
-        // all three push a return id onto the same stack - the dispatched form no less than the two
-        // that name their destination, since what it dispatches to is a GOSUB
-        case GosubStmt or GosubPtrStmt or OnGotoStmt { IsGosub: true }: return true;
-        // Event handlers return through the ordinary GOSUB stack.
-        case OnEventStmt: return true;
-        case IfStmt i when ContainsGosub(i.Then) || i.ElseIfs.Any(e => ContainsGosub(e.Body)) || (i.Else is { } el && ContainsGosub(el)):
-          return true;
-        case ForStmt f when ContainsGosub(f.Body): return true;
-        case DoLoopStmt d when ContainsGosub(d.Body): return true;
-        case SelectStmt sel when sel.Arms.Any(a => ContainsGosub(a.Body)): return true;
-      }
-    return false;
-  }
+  // all three push a return id onto the same stack - the dispatched form no less than the two that
+  // name their destination, since what it dispatches to is a GOSUB; event handlers return through
+  // the ordinary GOSUB stack too
+  private static bool ContainsGosub(IReadOnlyList<Statement> statements)
+    => AstWalker.BlockPreOrder(statements).Any(s => s is GosubStmt or GosubPtrStmt or OnGotoStmt { IsGosub: true } or OnEventStmt);
 
-  private static bool ContainsHirResume(IReadOnlyList<HirStatement> statements) => statements.Any(statement => statement switch {
-    HirBoundStatement bound => ContainsResume([bound.Source]),
-    HirIfStatement conditional => ContainsHirResume(conditional.ThenBody)
-      || conditional.ElseIfs.Any(clause => ContainsHirResume(clause.Body))
-      || (conditional.ElseBody is { } elseBody && ContainsHirResume(elseBody)),
-    HirForStatement loop => ContainsHirResume(loop.Body),
-    HirDoLoopStatement loop => ContainsHirResume(loop.Body),
-    HirSelectStatement selection => selection.Arms.Any(arm => ContainsHirResume(arm.Body)),
-    _ => false,
-  });
+  private static bool ContainsHirResume(IReadOnlyList<HirStatement> statements)
+    => BoundSources(statements).Any(source => ContainsResume([source]));
 
-  private static bool ContainsHirErrorHandling(IReadOnlyList<HirStatement> statements) => statements.Any(statement => statement switch {
-    HirBoundStatement bound => ContainsErrorHandling([bound.Source]),
-    HirIfStatement conditional => ContainsHirErrorHandling(conditional.ThenBody)
-      || conditional.ElseIfs.Any(clause => ContainsHirErrorHandling(clause.Body))
-      || (conditional.ElseBody is { } elseBody && ContainsHirErrorHandling(elseBody)),
-    HirForStatement loop => ContainsHirErrorHandling(loop.Body),
-    HirDoLoopStatement loop => ContainsHirErrorHandling(loop.Body),
-    HirSelectStatement selection => selection.Arms.Any(arm => ContainsHirErrorHandling(arm.Body)),
-    _ => false,
-  });
+  private static bool ContainsHirErrorHandling(IReadOnlyList<HirStatement> statements)
+    => BoundSources(statements).Any(source => ContainsErrorHandling([source]));
 
-  private static bool ContainsHirGosub(IReadOnlyList<HirStatement> statements) => statements.Any(statement => statement switch {
-    HirBoundStatement bound => ContainsGosub([bound.Source]),
-    HirIfStatement conditional => ContainsHirGosub(conditional.ThenBody)
-      || conditional.ElseIfs.Any(clause => ContainsHirGosub(clause.Body))
-      || (conditional.ElseBody is { } elseBody && ContainsHirGosub(elseBody)),
-    HirForStatement loop => ContainsHirGosub(loop.Body),
-    HirDoLoopStatement loop => ContainsHirGosub(loop.Body),
-    HirSelectStatement selection => selection.Arms.Any(arm => ContainsHirGosub(arm.Body)),
-    _ => false,
-  });
+  private static bool ContainsHirGosub(IReadOnlyList<HirStatement> statements)
+    => BoundSources(statements).Any(source => ContainsGosub([source]));
 
   // ---- helpers -------------------------------------------------------------
 
@@ -5392,27 +5289,11 @@ public sealed partial class IrLowering {
     this._b.Position(endif);
   }
 
-  private static bool ContainsDeferredSource(IEnumerable<HirStatement> statements) => statements.Any(statement => statement switch {
-    HirBoundStatement bound => ContainsDeferredSource(bound.Source),
-    HirIfStatement conditional => ContainsDeferredSource(conditional.ThenBody)
-      || conditional.ElseIfs.Any(clause => ContainsDeferredSource(clause.Body))
-      || (conditional.ElseBody is { } elseBody && ContainsDeferredSource(elseBody)),
-    HirForStatement loop => ContainsDeferredSource(loop.Body),
-    HirDoLoopStatement loop => ContainsDeferredSource(loop.Body),
-    HirSelectStatement selection => selection.Arms.Any(arm => ContainsDeferredSource(arm.Body)),
-    _ => false,
-  });
+  private static bool ContainsDeferredSource(IEnumerable<HirStatement> statements)
+    => BoundSources(statements).Any(ContainsDeferredSource);
 
-  private static bool ContainsDeferredSource(Statement statement) => statement switch {
-    DeferredSourceStmt => true,
-    IfStmt nested => nested.Then.Any(ContainsDeferredSource)
-      || nested.ElseIfs.Any(clause => clause.Body.Any(ContainsDeferredSource))
-      || nested.Else?.Any(ContainsDeferredSource) == true,
-    ForStmt loop => loop.Body.Any(ContainsDeferredSource),
-    DoLoopStmt loop => loop.Body.Any(ContainsDeferredSource),
-    SelectStmt selection => selection.Arms.Any(arm => arm.Body.Any(ContainsDeferredSource)),
-    _ => false,
-  };
+  private static bool ContainsDeferredSource(Statement statement)
+    => AstWalker.BlockPreOrder([statement]).Any(s => s is DeferredSourceStmt);
 
   private void LowerFor(ForStmt f)
     => this.LowerFor((HirForStatement)BoundAstToHir.LowerStatement(this._model, f));
