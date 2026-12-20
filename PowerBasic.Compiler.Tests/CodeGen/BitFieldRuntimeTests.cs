@@ -87,6 +87,9 @@ public sealed class BitFieldRuntimeTests {
   public void Execute_GivenWideBitFieldsUnderDosBox_WhenWrittenAndRead_ThenValuesKeepTheirFullWidth() {
     if (DosBoxRunner.Executable is null)
       Assert.Ignore("DOSBox not available");
+    // x86-16 PRINTs a QUAD through the x87 today, so its digits need the full 80-bit FPU (classic
+    // DOSBox computes in doubles and prints 4294967296 for 2^32+5)
+    FpuAssume.RequireExtendedPrecision();
     var output = DosBoxRunner.Normalize(DosBoxRunner.Run(Compile(_WIDE, Dialect.Pb36, optimize: false)));
     Assert.That(output.Trim(), Is.EqualTo(Expected));
   }
