@@ -2823,9 +2823,10 @@ public sealed partial class Binder {
         if (a.Target is MemberExpr writeTarget)
           this.CheckReadonlyFieldWrite(writeTarget, scope);
         var targetType = this.BindAssignTarget(a.Target, scope);
-        // first-class procedures: assigning a bare procedure name to a delegate/DWORD-pointer target
-        // takes its address implicitly - x = Handler == x = CODEPTR32(Handler)
-        if (targetType is ProcPtrType or ScalarType { Kind: ScalarKind.Dword } && this.TryImplicitCodePtr(a.Value, scope) is { } implicitPtr) {
+        // first-class procedures: assigning a bare procedure name to a delegate-typed target takes its
+        // address implicitly - x = Handler == x = CODEPTR32(Handler). Only a delegate: into a DWORD
+        // (or any other scalar) a parameterless FUNCTION's name is a CALL, as in every PB dialect
+        if (targetType is ProcPtrType && this.TryImplicitCodePtr(a.Value, scope) is { } implicitPtr) {
           var wrapped = new AssignStmt(a.Position, a.Target, implicitPtr);
           this.BindStatement(wrapped, scope);
           this._model.DesugaredStatements[a] = wrapped;
