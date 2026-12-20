@@ -530,6 +530,10 @@ public sealed class PowerBasic35Emitter {
   private Statement? _previousStatement;
 
   private void WriteStatement(Statement statement) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.WriteStatement(statement));
+      return;
+    }
     this.WriteStatementOuter(statement);
     this._previousStatement = statement;
   }
@@ -1364,6 +1368,8 @@ public sealed class PowerBasic35Emitter {
   // ---- expressions ------------------------------------------------------------------------------
 
   private string Expr(Expression e, int parentPrec = 0) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => this.Expr(e, parentPrec));
     // a parenthesized variable argument keeps its parentheses: they are what makes it a copy
     if (e is ParenArgExpr paren)
       return $"({this.Expr(paren.Value)})";
