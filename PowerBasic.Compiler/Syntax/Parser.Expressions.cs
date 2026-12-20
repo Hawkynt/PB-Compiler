@@ -51,7 +51,7 @@ public sealed partial class Parser {
   /// </summary>
   private Expression ParseMembership(SourcePosition pos, Expression value) {
     if (this.Current.Kind is TokenKind.LBrace or TokenKind.LBracket) {
-      var literal = (ArrayLiteralExpr)this.ParseArrayLiteral();
+      var literal = (ArrayLiteralExpr)this.ParseAtom();
       Expression? result = null;
       foreach (var element in literal.Elements) {
         var test = element switch {
@@ -130,9 +130,10 @@ public sealed partial class Parser {
         return new NamedConstantExpr(this.Advance().Position, token.Text);
       case TokenKind.At:
         return this.ParsePtrDeref();
-      case TokenKind.LBrace:    // PB 3.6 array-initializer literal { ... }
-      case TokenKind.LBracket:  // PB 3.6 collection/range literal [ ... ] (Require gates it per dialect)
+      case TokenKind.LBrace:    // PB 3.6 collection literal { ... }
         return this.ParseArrayLiteral();
+      case TokenKind.LBracket when DialectFacts.IsAvailable(LanguageFeature.ArrayInitializer, this._dialect):
+        throw this.Error("'[ ]' collection literals were removed in pb36: write { ... }");
       // PB 3.6 WITH: a leading '.member' binds to the innermost WITH subject
       case TokenKind.Period when this.Peek().Kind == TokenKind.Identifier && this._withSubjects.Count > 0:
         return this.ParseImplicitWithMember();
@@ -304,15 +305,12 @@ public sealed partial class Parser {
     return this.Error($"'({names}) => expression' lambdas were removed in pb36 ('=>' is '>=' again): write FUNCTION({names}) = <expression>");
   }
 
+  /// <summary>PB 3.6 collection literal <c>{ v, lo TO hi, ..arr, ..arr(lo TO hi) }</c>: array initializers, IN sets, spreads.</summary>
   private Expression ParseArrayLiteral() {
-    // '{ ... }' is the array-initializer literal; '[ ... ]' is the (equivalent)
-    // bracketed collection/range literal (PB 3.6), also usable as a FOR EACH source.
-    var bracketed = this.Current.Kind == TokenKind.LBracket;
-    this.Require(bracketed ? LanguageFeature.CollectionLiteral : LanguageFeature.ArrayInitializer);
-    var close = bracketed ? TokenKind.RBracket : TokenKind.RBrace;
-    var pos = this.Advance().Position; // '{' or '['
+    this.Require(LanguageFeature.ArrayInitializer);
+    var pos = this.Advance().Position; // '{'
     var elements = new List<CollectionElement>();
-    if (this.Current.Kind != close)
+    if (this.Current.Kind != TokenKind.RBrace)
       do {
         if (this.Match(TokenKind.DotDot)) { // ..arr / ..arr() spread | ..arr(lo TO hi) slice spread
           var srcName = this.Expect(TokenKind.Identifier, "array name");
@@ -346,7 +344,7 @@ public sealed partial class Parser {
           ? new RangeElement(first.Position, first, this.ParseExpression()) // lo TO hi range
           : new ValueElement(first.Position, first));
       } while (this.Match(TokenKind.Comma));
-    this.Expect(close, bracketed ? "']'" : "'}'");
+    this.Expect(TokenKind.RBrace, "'}'");
     return new ArrayLiteralExpr(pos, elements);
   }
 

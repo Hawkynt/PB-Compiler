@@ -304,10 +304,9 @@ public sealed partial class Parser {
   }
 
   /// <summary>
-  /// PB 3.6 <c>FOR EACH v IN source ... NEXT</c>, desugared to a counted FOR:
-  /// a <c>[lo TO hi]</c> range literal becomes <c>FOR v = lo TO hi</c>; an array
-  /// becomes <c>FOR i = LBOUND(a) TO UBOUND(a) : v = a(i) : ...</c> with a hidden
-  /// index whose name (containing '$') can never collide with a source identifier.
+  /// PB 3.6 <c>FOR EACH v IN source ... NEXT</c> over an array, a slice or a generator; the binder
+  /// lowers it once the source's type is known. A counted range is the classic <c>FOR v = lo TO hi</c>:
+  /// the range sources pb36 once took here are an error that names it.
   /// </summary>
   private Statement ParseForEach(SourcePosition pos, string? label) {
     this.Require(LanguageFeature.ForEach);
@@ -315,24 +314,12 @@ public sealed partial class Parser {
     var variable = this.ParseLValue();
     this.ExpectKeyword("IN");
     var collection = this.WithoutPatternBindings(this.ParseExpression);
-    // a bare range source (FOR EACH v IN lo TO hi [STEP s]) - no brackets needed
-    Expression? rangeHi = null, rangeStep = null;
-    if (this.TryMatchKeyword("TO")) {
-      rangeHi = this.WithoutPatternBindings(this.ParseExpression);
-      if (this.TryMatchKeyword("STEP"))
-        rangeStep = this.WithoutPatternBindings(this.ParseExpression);
+    if (this.IsKeyword(0, "TO") || collection is ArrayLiteralExpr { Elements: [RangeElement] }) {
+      var name = variable is NameExpr n ? n.Name + (n.Suffix == TypeSuffix.Ext ? "##" : n.Suffix.KeyText()) : "v";
+      throw new ParserException($"FOR EACH no longer counts over a range in pb36: write FOR {name} = lo TO hi [STEP s]", pos);
     }
     var (target, body) = this.ParseLoopBody(ExitKind.For, label, variable, "NEXT");
     this.ConsumeNext();
-
-    if (rangeHi != null)
-      return FinishLoop(new ForStmt(pos, variable, collection, rangeHi, rangeStep, body), target);
-
-    // a single [lo TO hi] range -> plain counted loop over the user variable
-    if (collection is ArrayLiteralExpr { Elements: [RangeElement range] })
-      return FinishLoop(new ForStmt(pos, variable, range.Lo, range.Hi, null, body), target);
-
-    // array or generator: the binder lowers it once the collection's type is known
     return FinishLoop(new ForEachStmt(pos, variable, collection, body), target);
   }
 

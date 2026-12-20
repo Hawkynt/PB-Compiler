@@ -307,8 +307,8 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **`DIM` with initializer** — `DIM x = value` (type inferred) or
   `DIM x AS type = value`.
 - **Array initializer literals** — `DIM a%() = {10, 20, 30}`, with inclusive
-  ranges (`lo TO hi`) and spread of a static array (`..arr()`); the same literal in
-  square brackets — `DIM a%() = [99 TO 105]` — doubles as a range/collection literal.
+  ranges (`lo TO hi`) and spread of a static array (`..arr()`). `{ }` is the one
+  collection literal; it also lists the set of an `x IN {a, b, lo TO hi}` test.
 - **Object initializers** — `DIM p = NEW Udt { .field = value, ... }`.
 - **`ENUM` blocks** — named compile-time integer constants in their own
   namespace; the enum name aliases its underlying integer type.
@@ -458,8 +458,8 @@ runs every feature below and shows each program next to the PB 3.5 source
 
 **Memory and control flow**
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
-- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo TO hi]` range, or
-  a generator's yielded sequence.
+- **`FOR EACH v IN source`** — iterate an array's elements, a slice `a(lo TO hi)`, or
+  a generator's yielded sequence (a counted range is `FOR v = lo TO hi`).
 - **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
   enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
   names a loop explicitly.

@@ -1741,7 +1741,7 @@ public sealed partial class Binder {
         _ => ((string?)null, TypeSuffix.None),
       };
       if (name is null) {
-        this.Error(pos, "FOR EACH expects an array, a generator, or a '[lo..hi]' range");
+        this.Error(pos, "FOR EACH expects an array, a slice or a generator");
         return;
       }
       var index = this.DeclareHidden(scope, pos, "foreach" + ++this._foreachCounter, PbType.Long);
@@ -3806,7 +3806,7 @@ public sealed partial class Binder {
   }
 
   /// <summary>
-  /// PB 3.6 array initializer: <c>DIM a(...) = { v, lo..hi, ..arr }</c> (or <c>a()</c> to
+  /// PB 3.6 array initializer: <c>DIM a(...) = { v, lo TO hi, ..arr }</c> (or <c>a()</c> to
   /// auto-size). Expands ranges and static-array spreads into a flat value list, declares
   /// the (static) array sized to the literal, and lowers to one element assignment each.
   /// </summary>

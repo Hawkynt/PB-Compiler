@@ -155,8 +155,8 @@ public sealed record SpreadElement(SourcePosition Position, Expression Source) :
 }
 
 /// <summary>
-/// PB 3.6 array-initializer literal: <c>{ v1, v2, lo..hi, ..arr }</c>, used as a DIM
-/// array initializer. The binder lowers it to per-element assignments.
+/// PB 3.6 collection literal: <c>{ v1, v2, lo TO hi, ..arr }</c>, a DIM array initializer or an IN set.
+/// The binder lowers an initializer to per-element assignments; the parser lowers an IN set to comparisons.
 /// </summary>
 public sealed record ArrayLiteralExpr(SourcePosition Position, IReadOnlyList<CollectionElement> Elements) : Expression(Position);
 

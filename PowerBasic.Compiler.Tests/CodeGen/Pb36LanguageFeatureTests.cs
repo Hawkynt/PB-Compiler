@@ -923,28 +923,13 @@ public sealed class Pb36LanguageFeatureTests {
 
   [Test]
   public void Execute_GivenCollectionLiteralRangeInDim_WhenRun_ThenArrayFilled() {
-    // [lo TO hi] is a bracketed collection/range literal, equivalent to {lo TO hi}.
     const string source = """
-      DIM a%() = [99 TO 102]
+      DIM a%() = {99 TO 102}
       PRINT a%(0)
       PRINT a%(3)
       PRINT UBOUND(a%)
       """;
     Assert.That(Run(source), Is.EqualTo(" 99\n 102\n 3\n"));
-  }
-
-  [Test]
-  public void Execute_GivenForEachOverRange_WhenRun_ThenIteratesInclusive() {
-    // FOR EACH v IN [lo TO hi] desugars to a counted loop over the inclusive range.
-    const string source = """
-      DIM total AS LONG
-      total = 0
-      FOR EACH i& IN [1 TO 5]
-        total = total + i&
-      NEXT
-      PRINT total
-      """;
-    Assert.That(Run(source), Is.EqualTo(" 15\n"));
   }
 
   [Test]
