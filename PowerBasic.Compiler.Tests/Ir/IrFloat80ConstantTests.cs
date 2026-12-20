@@ -78,6 +78,29 @@ public sealed class IrFloat80ConstantTests {
     Assert.That(IrConstFold.TryFold(add), Is.Null);
   }
 
+  [TestCase(9007199254740995L, (ushort)0x4034, 0x8000_0000_0000_0c00UL)]
+  [TestCase(long.MaxValue, (ushort)0x403d, 0xffff_ffff_ffff_fffeUL)]
+  [TestCase(long.MinValue, (ushort)0xc03e, 0x8000_0000_0000_0000UL)]
+  [TestCase(-1L, (ushort)0xbfff, 0x8000_0000_0000_0000UL)]
+  [TestCase(0L, (ushort)0, 0UL)]
+  public void ConstFold_GivenASignedQuadIntoExt_ThenEveryBitSurvives(long value, ushort signExponent, ulong significand) {
+    var folded = IrConstFold.TryFold(new IrCast(IrCastOp.SIToFP, new IrConstantInt(IrType.I64, value), IrType.F80));
+
+    Assert.That(folded, Is.InstanceOf<IrConstantFloat>());
+    Assert.That(((IrConstantFloat)folded!).Float80, Is.EqualTo(new IrFloat80(signExponent, significand)));
+  }
+
+  [Test]
+  public void ConstFold_GivenAnUnsignedQwordIntoExt_ThenEveryBitSurvives() {
+    var folded = (IrConstantFloat)IrConstFold.TryFold(new IrCast(IrCastOp.UIToFP, new IrConstantInt(IrType.U64, -1), IrType.F80))!;
+    var single = (IrConstantFloat)IrConstFold.TryFold(new IrCast(IrCastOp.SIToFP, new IrConstantInt(IrType.I64, 9007199254740995L), IrType.F64))!;
+
+    Assert.Multiple(() => {
+      Assert.That(folded.Float80, Is.EqualTo(new IrFloat80(0x403e, ulong.MaxValue)));
+      Assert.That(single.Value, Is.EqualTo(9007199254740996.0), "a DOUBLE still rounds as FILD into a DOUBLE cell does");
+    });
+  }
+
   [Test]
   public void SCCP_GivenSameExactF80BitsFromBothExecutableEdges_ThenClonePreservesThem() {
     var condition = new IrArgument(IrType.I1, 0, "condition");
