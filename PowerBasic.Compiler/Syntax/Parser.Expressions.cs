@@ -208,6 +208,17 @@ public sealed partial class Parser {
     if (this.IsKeyword(0, "NEW") && (this.Peek().Kind == TokenKind.Identifier && this.Peek(2).Kind == TokenKind.LBrace || this.Peek().Kind == TokenKind.LBrace))
       return this.ParseNewExpr();
 
+    // pb36 Outcome propagation: PROPAGATE(expr) yields the payload, or returns the error code from
+    // the enclosing Outcome FUNCTION. A reserved word in pb36, like NOTHING and NEW.
+    if (this.IsKeyword(0, "PROPAGATE") && this.Peek().Kind == TokenKind.LParen
+        && DialectFacts.IsAvailable(LanguageFeature.OutcomePropagation, this._dialect)) {
+      var propagate = this.Advance().Position;
+      this.Advance(); // '('
+      var operand = this.ParseExpression();
+      this.Expect(TokenKind.RParen, "')'");
+      return this.ParsePostfix(new OutcomePropagationExpr(propagate, operand));
+    }
+
     // PB 3.6 inline lambda: FUNCTION(params) [AS type] = expr (in expression position)
     if (this.IsKeyword(0, "FUNCTION") && this.Peek().Kind == TokenKind.LParen)
       return this.ParseLambda();
@@ -478,10 +489,10 @@ public sealed partial class Parser {
         continue;
       }
 
+      // the retired postfix Outcome propagation 'expr ?' (a glued '?' after a name is a BYTE suffix)
       if (this.Current.Kind == TokenKind.Question) {
         this.Require(LanguageFeature.OutcomePropagation);
-        expr = new OutcomePropagationExpr(this.Advance().Position, expr);
-        continue;
+        throw this.Error("postfix '?' was removed in pb36: write PROPAGATE(<expression>)");
       }
 
       if (this.Current.Kind == TokenKind.Period && this.Peek().Kind == TokenKind.Identifier) {

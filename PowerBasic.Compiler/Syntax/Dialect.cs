@@ -329,7 +329,7 @@ public static class DialectFacts {
     [LanguageFeature.ResourceEmbed] = (Dialect.Pb36, "embedded binary resource ('$RESOURCE name, \"file\"')"),
     [LanguageFeature.Contracts] = (Dialect.Pb36, "contracts ('REQUIRE cond [, \"msg\"]' - checked at run time unless $ERROR CONTRACTS OFF)"),
     [LanguageFeature.CompileTimeReflection] = (Dialect.Pb36, "compile-time reflection (TYPEOF$/FIELDCOUNT/FIELDNAME$/FIELDOFFSET/FIELDSIZE, SIZEOF of a type name)"),
-    [LanguageFeature.OutcomePropagation] = (Dialect.Pb36, "Outcome result propagation ('expression ?')"),
+    [LanguageFeature.OutcomePropagation] = (Dialect.Pb36, "Outcome result propagation ('PROPAGATE(expression)')"),
     [LanguageFeature.NullableTypes] = (Dialect.Pb36, "nullable types ('AS T?', NOTHING, the '??' null-coalescing operator)"),
     [LanguageFeature.WideIntegers] = (Dialect.Pb36, "wide integer types (INT128/256/512, UINT128/256/512 - emulated multi-word)"),
     [LanguageFeature.SizedTypeNames] = (Dialect.Pb36, "sized type names (INT8/INT16/INT32/INT64, UINT8/UINT16/UINT32/UINT64, QWORD - explicit-width spellings of the existing types)"),

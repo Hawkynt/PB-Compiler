@@ -24,11 +24,26 @@ public sealed class OutcomeTests {
     });
   }
 
-  [TestCase("DIM r AS Outcome OF LONG\nPRINT r ?\n")]
-  [TestCase("FUNCTION F() AS Outcome OF LONG\n  F.Value = (1)?\nEND FUNCTION\n")]
-  [TestCase("FUNCTION F() AS LONG\n DIM r AS Outcome OF LONG\n F = r ?\nEND FUNCTION\n")]
+  [TestCase("DIM r AS Outcome OF LONG\nPRINT PROPAGATE(r)\n")]
+  [TestCase("FUNCTION F() AS Outcome OF LONG\n  F.Value = PROPAGATE(1)\nEND FUNCTION\n")]
+  [TestCase("FUNCTION F() AS LONG\n DIM r AS Outcome OF LONG\n F = PROPAGATE(r)\nEND FUNCTION\n")]
   public void Bind_GivenInvalidPropagation_WhenBound_ThenRejected(string source)
     => Assert.That(Bind(source).Errors.Any(e => e.Message.Contains("Outcome")), Is.True);
+
+  [TestCase("FUNCTION F() AS Outcome OF LONG\n  F.Value = F()? + 1\nEND FUNCTION\n")]
+  [TestCase("FUNCTION F() AS Outcome OF LONG\n  DIM r AS Outcome OF LONG\n  F.Value = r ?\nEND FUNCTION\n")]
+  [TestCase("FUNCTION F() AS Outcome OF LONG\n  DIM r AS Outcome OF LONG\n  F.Value = (r)?\nEND FUNCTION\n")]
+  public void Parse_GivenPostfixQuestionMark_WhenPb36_ThenDiagnosticNamesPropagate(string source) {
+    var ex = Assert.Throws<ParserException>(() => Bind(source));
+    Assert.That(ex!.Message, Does.EndWith("postfix '?' was removed in pb36: write PROPAGATE(<expression>)"));
+  }
+
+  [Test]
+  public void Bind_GivenUserProcedureNamedPropagate_WhenPb35_ThenItIsAnOrdinaryCall() {
+    // PROPAGATE is reserved only where Outcome propagation exists
+    var model = Bind("FUNCTION Propagate(BYVAL x AS INTEGER) AS INTEGER\n  Propagate = x + 1\nEND FUNCTION\nPRINT Propagate(1)\n", Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+  }
 
   [Test]
   public void Parse_GivenOutcomeBelowPb36_WhenParsed_ThenRejected()
@@ -44,12 +59,12 @@ public sealed class OutcomeTests {
     END FUNCTION
     FUNCTION Wrap(BYVAL n AS LONG) AS Outcome OF INTEGER
       DIM v AS LONG
-      v = Fetch(n)? + 2
+      v = PROPAGATE(Fetch(n)) + 2
       Wrap.Value = v
       Wrap.ErrorCode = 0
     END FUNCTION
     FUNCTION SkipIt() AS Outcome OF LONG
-      SkipIt.Value = IF(0, Fetch(9)?, 7)
+      SkipIt.Value = IF(0, PROPAGATE(Fetch(9)), 7)
       SkipIt.ErrorCode = 0
     END FUNCTION
     DIM result AS Outcome OF INTEGER
@@ -112,7 +127,7 @@ public sealed class OutcomeTests {
   public void Bind_GivenOutcomeVariable_WhenPropagated_ThenSucceeds() {
     var model = Bind("""
       FUNCTION CopyValue(BYREF input AS Outcome OF LONG) AS Outcome OF LONG
-        CopyValue.Value = input ?
+        CopyValue.Value = PROPAGATE(input)
         CopyValue.ErrorCode = 0
       END FUNCTION
       """);
@@ -134,7 +149,7 @@ public sealed class OutcomeTests {
     FUNCTION Wrap() AS Outcome OF LONG
       DEFER PRINT 1
       TRY
-        Wrap.Value = Fetch()?
+        Wrap.Value = PROPAGATE(Fetch())
         PRINT 99
       FINALLY
         PRINT 2

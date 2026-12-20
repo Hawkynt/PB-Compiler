@@ -189,7 +189,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36OutcomePropagation_ReturnsTheErrorEarly() {
-    var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = P(s)? * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
+    var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = PROPAGATE(P(s)) * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Not.Contain("OutcomePropagationExpr"));
       Assert.That(basic, Does.Contain("EXIT SUB"), "a failed Outcome returns from the enclosing (struct-return) FUNCTION");

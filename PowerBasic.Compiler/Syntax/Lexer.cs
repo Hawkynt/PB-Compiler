@@ -315,12 +315,11 @@ public sealed class Lexer {
   /// <summary>
   /// Lexes a type suffix directly attached to an identifier/literal tail
   /// (maximal munch: <c>??</c> before <c>?</c>, <c>&amp;&amp;</c> before <c>&amp;</c>, ...).
-  /// When <paramref name="allowCoalesce"/> (identifiers only), a glued run of <c>?</c> that is
-  /// followed by an unambiguous operand keeps a trailing <c>??</c> unconsumed so it lexes as the
-  /// null-coalescing operator - so <c>a??15</c> is <c>a ?? 15</c>, <c>a????5</c> is <c>(a AS WORD) ?? 5</c>,
-  /// while terminal <c>a??</c> stays the WORD suffix. (A coalesce default that begins with an
-  /// identifier/keyword/sign needs a space - <c>a ?? other</c> - so a binary keyword like <c>AND</c>
-  /// after a suffixed value is never mistaken for an operand.)
+  /// In pb36 a glued <c>??</c> is always the WORD suffix: the null-coalescing operator takes
+  /// whitespace before it (<c>a ?? 15</c>), and the glued spelling that once coalesced
+  /// (<c>a??15</c>, <c>a????5</c>) is an error naming the spaced form. Without nullable types,
+  /// <paramref name="allowCoalesce"/> (identifiers only) still leaves a trailing <c>??</c> before a
+  /// digit or string unconsumed, so older dialects keep their diagnostics.
   /// </summary>
   private TypeSuffix LexSuffix(SourcePosition position, bool allowCoalesce = false) {
     switch (this.Current) {
@@ -344,6 +343,8 @@ public sealed class Lexer {
         // is the coalescing operator. '(' and '.' are NOT split triggers: they are an array subscript or
         // member on a suffixed variable (w??(i), w??.x); a parenthesised/identifier coalesce default needs a space.
         var coalesceFollows = allowCoalesce && run >= 2 && (char.IsAsciiDigit(next) || next is '"' or '$');
+        if (coalesceFollows && DialectFacts.IsAvailable(LanguageFeature.NullableTypes, this._dialect))
+          throw new LexerException(GluedCoalesceMessage, position);
         var suffixCount = coalesceFollows ? run - 2 : run;
         if (suffixCount > 3)
           throw new LexerException("too many '?' type-suffix marks (use '?' = BYTE, '??' = WORD, '???' = DWORD)", position);
@@ -632,8 +633,9 @@ public sealed class Lexer {
 
       '#' => (TokenKind.Hash, "#"),
       // a standalone '?' (not glued to an identifier/literal - those become a BYTE/WORD suffix
-      // in LexSuffix): pb36 null-coalescing '??' / a nullable type marker '?'
-      '?' => this.Current == '?' ? this.AdvanceTo(TokenKind.QuestionQuestion, "??") : (TokenKind.Question, "?"),
+      // in LexSuffix): pb36 null-coalescing '??' (whitespace before it) / a nullable type marker '?'
+      '?' when this.Current == '?' => this.LexCoalesce(position),
+      '?' => (TokenKind.Question, "?"),
       '&' => (TokenKind.Ampersand, "&"),
       '@' => (TokenKind.At, "@"),
       '[' => (TokenKind.LBracket, "["),
@@ -658,6 +660,21 @@ public sealed class Lexer {
       this._atStatementStart = true;
 
     return new(kind, text, position);
+  }
+
+  private const string GluedCoalesceMessage
+    = "a '??' glued to a value is the WORD suffix in pb36: put a space before '??' to coalesce, e.g. a ?? 15";
+
+  /// <summary>
+  /// pb36 null-coalescing <c>??</c>: an operator only with whitespace before it. Glued to a closing
+  /// bracket or a string (<c>f(x)??5</c>) it could only be read as a suffix, which those cannot carry,
+  /// so it is an error naming the spaced form.
+  /// </summary>
+  private (TokenKind, string) LexCoalesce(SourcePosition position) {
+    var before = this._index >= 2 ? this._source[this._index - 2] : ' ';
+    if (before is ')' or ']' or '}' or '"' && DialectFacts.IsAvailable(LanguageFeature.NullableTypes, this._dialect))
+      throw new LexerException(GluedCoalesceMessage, position);
+    return this.AdvanceTo(TokenKind.QuestionQuestion, "??");
   }
 
   private (TokenKind, string) AdvanceTo(TokenKind kind, string text) {

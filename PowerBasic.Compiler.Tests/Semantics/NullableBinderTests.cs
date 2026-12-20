@@ -134,23 +134,33 @@ public sealed class NullableBinderTests {
     Assert.That(tokens.Any(t => t.Kind == TokenKind.QuestionQuestion), Is.True);
   }
 
-  [Test]
-  public void Lex_GivenGluedDoubleQuestionThenOperand_ThenCoalesceByContext() {
-    // a??15 (no space): context (an operand follows) makes ?? the coalescing operator, not a WORD suffix
-    var tokens = Lexer.Tokenize("a??15\n", "t.bas", Dialect.Pb36).ToList();
+  [TestCase("a??15")]
+  [TestCase("a????5")]
+  [TestCase("a?? \"x\"")]
+  [TestCase("f(1)??5")]
+  public void Lex_GivenGluedCoalesce_WhenPb36_ThenDiagnosticAsksForTheSpace(string source) {
+    // pb36: '??' coalesces only with whitespace before it; the glued spellings that once did are an error
+    var ex = Assert.Throws<LexerException>(() => Lexer.Tokenize(source + "\n", "t.bas", Dialect.Pb36).ToList());
+    Assert.That(ex!.Message, Does.EndWith("a '??' glued to a value is the WORD suffix in pb36: put a space before '??' to coalesce, e.g. a ?? 15"));
+  }
+
+  [TestCase("w??")]
+  [TestCase("w?? + 1")]
+  [TestCase("w??(i%)")]
+  public void Lex_GivenGluedDoubleQuestion_WhenPb36_ThenWordSuffix(string source) {
+    var tokens = Lexer.Tokenize(source + "\n", "t.bas", Dialect.Pb36).ToList();
     Assert.Multiple(() => {
-      Assert.That(tokens[0].Suffix, Is.EqualTo(TypeSuffix.None), "a takes no suffix - the ?? is the operator");
-      Assert.That(tokens.Any(t => t.Kind == TokenKind.QuestionQuestion), Is.True);
+      Assert.That(tokens[0].Suffix, Is.EqualTo(TypeSuffix.Word));
+      Assert.That(tokens.Any(t => t.Kind == TokenKind.QuestionQuestion), Is.False);
     });
   }
 
   [Test]
-  public void Lex_GivenGluedSuffixThenCoalesce_ThenSplitsByContext() {
-    // a????5: the first ?? is the WORD suffix, the trailing ?? the coalescing operator before operand 5
-    var tokens = Lexer.Tokenize("a????5\n", "t.bas", Dialect.Pb36).ToList();
+  public void Lex_GivenSpacedCoalesceAfterSuffix_WhenPb36_ThenSuffixThenOperator() {
+    var tokens = Lexer.Tokenize("a?? ?? 5\n", "t.bas", Dialect.Pb36).ToList();
     Assert.Multiple(() => {
       Assert.That(tokens[0].Suffix, Is.EqualTo(TypeSuffix.Word));
-      Assert.That(tokens.Count(t => t.Kind == TokenKind.QuestionQuestion), Is.EqualTo(1));
+      Assert.That(tokens[1].Kind, Is.EqualTo(TokenKind.QuestionQuestion));
     });
   }
 }

@@ -398,12 +398,12 @@ runs every feature below and shows each program next to the PB 3.5 source
   placement, with gaps or overlapping/union-style views) — for hardware registers and
   file/wire formats. Pure binder layout, so field access and block copies follow the offsets.
 - **Outcome result types** — `Outcome OF T` carries a typed value and LONG error code;
-  `Fetch()?` unwraps success or returns the failure from the enclosing Outcome-returning
+  `PROPAGATE(Fetch())` unwraps success or returns the failure from the enclosing Outcome-returning
   function, unwinding active cleanup scopes. See [the PB36 specification](docs/PB36.md#control-flow--error-handling).
 - **Nullable types** — `DIM x AS LONG?` is a value plus a presence flag; `x = v` sets it,
   `x = NOTHING` empties it, `x ?? d` is null-coalescing (value or fallback), and a nullable
   auto-unwraps to `.Value` in arithmetic / plain assignment (`.HasValue` / `.Value` also
-  explicit). The lexer disambiguates `?`/`??` from the BYTE/WORD suffixes by context (an operand after `??` makes it the coalescing operator).
+  explicit). `??` coalesces only with whitespace before it (`a ?? 15`); glued to a name it is the WORD suffix.
 - **Wide integer types** — `INT128`/`INT256`/`INT512` and unsigned `UINT128/256/512`,
   emulated as multi-word values (8/16/32 little-endian words) so they run on any 8086+ target.
   Covers declaration/sizing, conversions to/from the native scalars (constant and runtime
