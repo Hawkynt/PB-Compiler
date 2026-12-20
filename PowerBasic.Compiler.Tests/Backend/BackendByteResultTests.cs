@@ -38,7 +38,7 @@ public sealed class BackendByteResultTests {
       IF n% > 0 THEN Flag = 1 ELSE Flag = 0
     END FUNCTION
 
-    FUNCTION Signed(BYVAL n%) AS SBYTE NOINLINE
+    FUNCTION Signed(BYVAL n%) AS INT8 NOINLINE
       DIM junk%
       junk% = Dirty%(n%)
       IF n% > 0 THEN Signed = -3 ELSE Signed = 2

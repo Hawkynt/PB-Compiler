@@ -1,13 +1,27 @@
 # Codebase Index
 
-Generated 2026-12-18 10:19 UTC by index_codebase.py.
+Generated 2026-12-20 14:27 UTC by index_codebase.py.
 
 Every symbol is one line ending in `path:line` — grep this file to
 locate anything: `grep -n "symbolName" INDEX.md`. Regenerate after
 adding, renaming, moving, or deleting symbols; line numbers drift
 with unrelated edits, so treat them as anchors, not gospel.
 
-1609 files, 13025 symbols.
+1644 files, 13287 symbols.
+
+## PowerBasic.Compiler/
+
+### GraphComponents.cs  `C#, 83 lines`
+- namespace `PowerBasic.Compiler` — PowerBasic.Compiler/GraphComponents.cs:1
+- class `GraphComponents` — The strongly connected components of a directed graph, in one linear pass. — PowerBasic.Compiler/GraphComponents.cs:13
+- method `if(frame.Successors.MoveNext())` — PowerBasic.Compiler/GraphComponents.cs:34
+- method `if(!index.ContainsKey(successor))` — PowerBasic.Compiler/GraphComponents.cs:36
+- method `Enter(successor)` — PowerBasic.Compiler/GraphComponents.cs:37
+- method `if(onStack.Contains(successor))` — PowerBasic.Compiler/GraphComponents.cs:38
+- method `if(work.TryPeek(out var parent))` — PowerBasic.Compiler/GraphComponents.cs:44
+- method `if(low[frame.Node] != index[frame.Node])` — PowerBasic.Compiler/GraphComponents.cs:46
+- method `if(size > 1 || selfLoop)` — PowerBasic.Compiler/GraphComponents.cs:61
+- method `Enter` — PowerBasic.Compiler/GraphComponents.cs:65
 
 ## PowerBasic.Compiler.Tests/
 
@@ -306,10 +320,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendByteWideningTests.cs:5
 - class `BackendByteWideningTests` — A BYTE widened to an INTEGER or a LONG. — PowerBasic.Compiler.Tests/Backend/BackendByteWideningTests.cs:34
 
-### BackendCallAbiDocumentationTests.cs  `C#, 105 lines`
+### BackendCallAbiDocumentationTests.cs  `C#, 107 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendCallAbiDocumentationTests.cs:4
 - class `BackendCallAbiDocumentationTests` — docs/BACKENDS.md states, per calling convention, which registers carry the leading arguments, — PowerBasic.Compiler.Tests/Backend/BackendCallAbiDocumentationTests.cs:22
-- method `if(actual != expected)` — PowerBasic.Compiler.Tests/Backend/BackendCallAbiDocumentationTests.cs:77
+- method `if(actual != expected)` — PowerBasic.Compiler.Tests/Backend/BackendCallAbiDocumentationTests.cs:79
 
 ### BackendChainTests.cs  `C#, 293 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendChainTests.cs:9
@@ -344,19 +358,19 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `BackendConsoleTests` — The console domain, run and read on the SCREEN rather than on stdout - which is the only way most — PowerBasic.Compiler.Tests/Backend/BackendConsoleTests.cs:23
 - record `Observed` — PowerBasic.Compiler.Tests/Backend/BackendConsoleTests.cs:31
 
-### BackendCorpusDifferentialTests.cs  `C#, 228 lines`
+### BackendCorpusDifferentialTests.cs  `C#, 230 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:6
 - class `BackendCorpusDifferentialTests` — The corpus-wide differential: every battery program compiled with the optimizer ON and OFF, both — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:29
 - record `Behaviour` — What a run can be observed to have done. Screen is the 80x25 text page, and it is a — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:41
 - record `Disagreement` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:42
-- method `if(cpu.FileContent(name) is { } content)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:52
-- method `Bind()` — Preprocessor.Expand, not Lexer.Tokenize: it is its own entry point, and it is what resolves — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:109
-- method `if(Bind().Errors.Count > 0)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:116
-- method `if(optimized.Errors.Count > 0 || unoptimized.Errors.Count > 0)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:123
-- method `if` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:148
-- method `Window(string a, string b, string what)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:202
-- method `Show(string text, int from, int at)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:209
-- method `OneLine(string text, int limit)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:221
+- method `if(cpu.FileContent(name) is { } content)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:54
+- method `Bind()` — Preprocessor.Expand, not Lexer.Tokenize: it is its own entry point, and it is what resolves — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:111
+- method `if(Bind().Errors.Count > 0)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:118
+- method `if(optimized.Errors.Count > 0 || unoptimized.Errors.Count > 0)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:125
+- method `if` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:150
+- method `Window(string a, string b, string what)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:204
+- method `Show(string text, int from, int at)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:211
+- method `OneLine(string text, int limit)` — PowerBasic.Compiler.Tests/Backend/BackendCorpusDifferentialTests.cs:223
 
 ### BackendCoverageTests.cs  `C#, 1075 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendCoverageTests.cs:9
@@ -411,7 +425,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendDesugaredStatementTests.cs:79
 - method `Bump` — PowerBasic.Compiler.Tests/Backend/BackendDesugaredStatementTests.cs:80
 
-### BackendDialectDifferentialTests.cs  `C#, 1979 lines`
+### BackendDialectDifferentialTests.cs  `C#, 2006 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:7
 - class `BackendDialectDifferentialTests` — Executed dialect gate for the IR middle end and x86-16 back end. Parser acceptance is insufficient: — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:15
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:115
@@ -423,46 +437,53 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Observe` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:410
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:430
 - field `source` — The explicit assignments exercise runtime-initialized arrays as well as the search's — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:483
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:520
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:521
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:547
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:620
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:574
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:647
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:691
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:722
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:754
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:788
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:818
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:848
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:882
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:905
-- method `Run` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:915
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:934
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:967
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1061
-- field `program` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1139
-- method `Bump(v%)` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1180
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1236
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1266
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1298
-- method `Execute` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1312
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1375
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1408
-- method `Observe` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1421
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1445
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1476
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1550
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1589
-- method `Run` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1613
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1712
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1749
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1783
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1815
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1848
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1879
-- method `PRINT(T% = 24)` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1882
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1912
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1946
-- method `Execute` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1958
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:674
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:718
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:749
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:781
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:815
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:845
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:875
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:909
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:932
+- method `Run` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:942
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:961
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:994
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1088
+- field `program` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1166
+- method `Bump(v%)` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1207
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1263
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1293
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1325
+- method `Execute` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1339
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1402
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1435
+- method `Observe` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1448
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1472
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1503
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1577
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1616
+- method `Run` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1640
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1739
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1776
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1810
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1842
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1875
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1906
+- method `PRINT(T% = 24)` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1909
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1939
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1973
+- method `Execute` — """; — PowerBasic.Compiler.Tests/Backend/BackendDialectDifferentialTests.cs:1985
+
+### BackendDifferentialFidelityTests.cs  `C#, 62 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendDifferentialFidelityTests.cs:4
+- class `BackendDifferentialFidelityTests` — What the oracle-free corpus differential () observes — PowerBasic.Compiler.Tests/Backend/BackendDifferentialFidelityTests.cs:14
+- field `source` — 2^52 + 0.5 is exact in EXT and not in DOUBLE: a host-double executor prints 0. — PowerBasic.Compiler.Tests/Backend/BackendDifferentialFidelityTests.cs:33
+- field `source` — 1/3 stored to SINGLE and widened back differs from 1/3 by about 1e-8; the difference is — PowerBasic.Compiler.Tests/Backend/BackendDifferentialFidelityTests.cs:50
 
 ### BackendDifferentialTests.cs  `C#, 522 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendDifferentialTests.cs:5
@@ -512,12 +533,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendDynamicDimTests.cs:7
 - class `BackendDynamicDimTests` — DIM a(1 TO n) with a bound that is not a compile-time constant, and no REDIM anywhere — PowerBasic.Compiler.Tests/Backend/BackendDynamicDimTests.cs:30
 
-### BackendEarlyQuickBasicMbfTests.cs  `C#, 323 lines`
+### BackendEarlyQuickBasicMbfTests.cs  `C#, 384 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:7
 - class `BackendEarlyQuickBasicMbfTests` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:9
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:101
-- method `Compile(Render(source, dialect), Dialect.Pb35, optimize)` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:111
-- method `Compile(Render(source, dialect), Dialect.Pb35, optimize)` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:317
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:141
+- method `Compile(Render(source, dialect), Dialect.Pb35, optimize)` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:151
+- method `Compile(Render(source, dialect), Dialect.Pb35, optimize)` — PowerBasic.Compiler.Tests/Backend/BackendEarlyQuickBasicMbfTests.cs:378
 
 ### BackendEndStatementTests.cs  `C#, 92 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendEndStatementTests.cs:5
@@ -700,7 +721,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendFloatingNegationTests.cs:68
 - method `FLIP(A#, B#)` — PowerBasic.Compiler.Tests/Backend/BackendFloatingNegationTests.cs:70
 
-### BackendGeneratedCloneRoutingTests.cs  `C#, 75 lines`
+### BackendGeneratedCloneRoutingTests.cs  `C#, 79 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendGeneratedCloneRoutingTests.cs:5
 - class `BackendGeneratedCloneRoutingTests` — End-to-end O0283 coverage for the case that exposed definition-side ABI loss: specialization makes — PowerBasic.Compiler.Tests/Backend/BackendGeneratedCloneRoutingTests.cs:14
 - method `Hot` — PowerBasic.Compiler.Tests/Backend/BackendGeneratedCloneRoutingTests.cs:31
@@ -979,11 +1000,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `BackendRecordSwapTests` — SWAP of two RECORDS on the x86-16 back end. — PowerBasic.Compiler.Tests/Backend/BackendRecordSwapTests.cs:23
 - method `t(1 TO 3)` — PowerBasic.Compiler.Tests/Backend/BackendRecordSwapTests.cs:101
 
-### BackendRegisterConventionRoutingTests.cs  `C#, 128 lines`
+### BackendRegisterConventionRoutingTests.cs  `C#, 168 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendRegisterConventionRoutingTests.cs:5
 - class `BackendRegisterConventionRoutingTests` — Execution-level gate for the register-argument conventions. FASTCALL takes its leading arguments — PowerBasic.Compiler.Tests/Backend/BackendRegisterConventionRoutingTests.cs:21
-- field `source` — PowerBasic.Compiler.Tests/Backend/BackendRegisterConventionRoutingTests.cs:118
-- method `WATCALL(BYVAL a AS LONG, BYVAL b AS INTEGER)` — PowerBasic.Compiler.Tests/Backend/BackendRegisterConventionRoutingTests.cs:119
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendRegisterConventionRoutingTests.cs:130
+- method `WATCALL(BYVAL a AS LONG, BYVAL b AS INTEGER)` — PowerBasic.Compiler.Tests/Backend/BackendRegisterConventionRoutingTests.cs:131
 
 ### BackendRegisterPressureTests.cs  `C#, 181 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendRegisterPressureTests.cs:8
@@ -1059,6 +1080,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendSharedEpilogueTests.cs:7
 - class `BackendSharedEpilogueTests` — PowerBasic.Compiler.Tests/Backend/BackendSharedEpilogueTests.cs:9
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendSharedEpilogueTests.cs:178
+
+### BackendShiftPointerSemanticsTests.cs  `C#, 91 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:5
+- class `BackendShiftPointerSemanticsTests` — Value semantics the PB 3.6 showcase depends on, executed on the routed x86-16 path in both — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:14
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:34
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:45
+- method `a(0 TO 3)` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:46
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:62
+- field `source` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:75
+- method `Big()` — PowerBasic.Compiler.Tests/Backend/BackendShiftPointerSemanticsTests.cs:76
 
 ### BackendSleepTests.cs  `C#, 96 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendSleepTests.cs:5
@@ -1260,6 +1291,13 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FixedPointForExecutionTests.cs:5
 - class `FixedPointForExecutionTests` — PowerBasic.Compiler.Tests/Backend/FixedPointForExecutionTests.cs:7
 
+### FlatTargetDiffBatteryTests.cs  `C#, 206 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetDiffBatteryTests.cs:5
+- class `FlatTargetDiffBatteryTests` — The differential battery on the flat targets: every tests/diff/**/*.BAS is compiled for — PowerBasic.Compiler.Tests/Backend/FlatTargetDiffBatteryTests.cs:14
+- method `Observe(files, printed.Result)` — PowerBasic.Compiler.Tests/Backend/FlatTargetDiffBatteryTests.cs:115
+- record `Pin` — A program a flat target does not do as DOS does, and why that is the target's nature rather than — PowerBasic.Compiler.Tests/Backend/FlatTargetDiffBatteryTests.cs:128
+- method `On(string platform)` — PowerBasic.Compiler.Tests/Backend/FlatTargetDiffBatteryTests.cs:129
+
 ### FlatTargetIdiomTests.cs  `C#, 288 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetIdiomTests.cs:3
 - class `FlatTargetIdiomTests` — The idiom battery: each program in tests/idioms exercises one family of BASIC idioms, and — PowerBasic.Compiler.Tests/Backend/FlatTargetIdiomTests.cs:13
@@ -1275,6 +1313,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `source` — PowerBasic.Compiler.Tests/Backend/FlatTargetIdiomTests.cs:227
 - field `source` — PowerBasic.Compiler.Tests/Backend/FlatTargetIdiomTests.cs:252
 
+### FlatTargetMbfTests.cs  `C#, 130 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetMbfTests.cs:4
+- class `FlatTargetMbfTests` — Microsoft Binary Format on x86-32, x64 and the 6502: the dialects that store SINGLE and DOUBLE as — PowerBasic.Compiler.Tests/Backend/FlatTargetMbfTests.cs:13
+
 ### FlatTargetNonLocalJumpTests.cs  `C#, 181 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetNonLocalJumpTests.cs:2
 - class `FlatTargetNonLocalJumpTests` — PB's non-local jumps - TRY/CATCH/FINALLY, ON ERROR across a procedure — PowerBasic.Compiler.Tests/Backend/FlatTargetNonLocalJumpTests.cs:12
@@ -1284,9 +1326,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Noisy(BYVAL n%)` — PowerBasic.Compiler.Tests/Backend/FlatTargetNonLocalJumpTests.cs:134
 - method `Counter()` — PowerBasic.Compiler.Tests/Backend/FlatTargetNonLocalJumpTests.cs:150
 
-### FlatTargetRuntimeTests.cs  `C#, 94 lines`
+### FlatTargetRuntimeTests.cs  `C#, 135 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetRuntimeTests.cs:3
 - class `FlatTargetRuntimeTests` — Portable-runtime entries whose answers are the DOS runtime's by definition - RND's sequence, — PowerBasic.Compiler.Tests/Backend/FlatTargetRuntimeTests.cs:11
+- method `LEN(ok$)` — PowerBasic.Compiler.Tests/Backend/FlatTargetRuntimeTests.cs:82
+- method `ABS(x)` — PowerBasic.Compiler.Tests/Backend/FlatTargetRuntimeTests.cs:112
+- method `VARPTR(x)` — PowerBasic.Compiler.Tests/Backend/FlatTargetRuntimeTests.cs:114
 
 ### FlatTargetSharedDivideTests.cs  `C#, 45 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetSharedDivideTests.cs:2
@@ -1298,6 +1343,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetUnitTests.cs:5
 - class `FlatTargetUnitTests` — Units and libraries on every platform: a $COMPILE UNIT source compiled for the platform, a — PowerBasic.Compiler.Tests/Backend/FlatTargetUnitTests.cs:15
 
+### FlatTargetValTests.cs  `C#, 53 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargetValTests.cs:1
+- class `FlatTargetValTests` — VAL of a radix literal on x86-32, x64 and the 6502, held to the DOS build of the same dialect: — PowerBasic.Compiler.Tests/Backend/FlatTargetValTests.cs:9
+- field `source` — PowerBasic.Compiler.Tests/Backend/FlatTargetValTests.cs:40
+
 ### FlatTargets.cs  `C#, 60 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatTargets.cs:8
 - class `FlatTargets` — Runs one pb36 program on a platform and answers what it printed: x86-32 and x64 as a — PowerBasic.Compiler.Tests/Backend/FlatTargets.cs:18
@@ -1306,6 +1356,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FlatX86RegisterAllocationTests.cs:6
 - class `FlatX86RegisterAllocationTests` — PowerBasic.Compiler.Tests/Backend/FlatX86RegisterAllocationTests.cs:8
 - field `source` — PowerBasic.Compiler.Tests/Backend/FlatX86RegisterAllocationTests.cs:156
+
+### FrameSlotPackingTests.cs  `C#, 61 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FrameSlotPackingTests.cs:2
+- class `FrameSlotPackingTests` — The flat back ends' frame-cell first fit, kept sorted for speed, against the rescanning search it — PowerBasic.Compiler.Tests/Backend/FrameSlotPackingTests.cs:9
 
 ### FsmSourceEquivalenceTests.cs  `C#, 96 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/FsmSourceEquivalenceTests.cs:5
@@ -1393,6 +1447,17 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs:8
 - class `MachineColdBlockSplittingTests` — O0105: the cold arm leaves the hot instruction stream without changing the CFG. — PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs:12
 - field `source` — Line-numbered common subset, including the interpreter dialects. — PowerBasic.Compiler.Tests/Backend/MachineColdBlockSplittingTests.cs:171
+
+### MachineCompileTimeScalingTests.cs  `C#, 117 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:4
+- class `MachineCompileTimeScalingTests` — The machine passes on a long chain of IFs, the shape IF x = 1 ... IF x = 3000 leaves after — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:13
+- method `MInstr(MOpcode.Cmp, [new MOperand.Register(_x), new MOperand.Immediate(i)],…` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:27
+- method `MInstr(MOpcode.Add, [new MOperand.Register(_x), new MOperand.Immediate(1)],…` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:35
+- method `if(ReferenceEquals(block, entry) || incoming.Count == 0)` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:63
+- method `foreach(var predecessor in incoming.Skip(1))` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:66
+- method `if(!result[block].SetEquals(next))` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:69
+- method `for(var edges = random.Next(3); edges > 0; --edges)` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:85
+- method `foreach(var block in blocks)` — PowerBasic.Compiler.Tests/Backend/MachineCompileTimeScalingTests.cs:92
 
 ### MachineIrTests.cs  `C#, 57 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/MachineIrTests.cs:3
@@ -1684,6 +1749,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/ProductionBackendRetirementTests.cs:5
 - class `ProductionBackendRetirementTests` — PowerBasic.Compiler.Tests/Backend/ProductionBackendRetirementTests.cs:7
 
+### ReadValueInPlaceExecutionTests.cs  `C#, 97 lines`
+- namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/ReadValueInPlaceExecutionTests.cs:8
+- class `ReadValueInPlaceExecutionTests` — O0286 on the DOS runtime: a numeric READ parses its DATA item through rt_val_mem instead of — PowerBasic.Compiler.Tests/Backend/ReadValueInPlaceExecutionTests.cs:16
+
 ### ReductionTreeDialectTests.cs  `C#, 55 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/ReductionTreeDialectTests.cs:5
 - class `ReductionTreeDialectTests` — PowerBasic.Compiler.Tests/Backend/ReductionTreeDialectTests.cs:7
@@ -1764,7 +1833,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `v` — PowerBasic.Compiler.Tests/Backend/WideIntegerArithmeticTests.cs:116
 - method `v()` — PowerBasic.Compiler.Tests/Backend/WideIntegerArithmeticTests.cs:157
 
-### X86DefinitionAbiTests.cs  `C#, 133 lines`
+### X86DefinitionAbiTests.cs  `C#, 260 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs:4
 - class `X86DefinitionAbiTests` — PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs:6
 - method `IrArgument(IrType.F32, 0)` — PowerBasic.Compiler.Tests/Backend/X86DefinitionAbiTests.cs:98
@@ -1804,6 +1873,14 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### PlatformTests.cs  `C#, 162 lines`
 - namespace `PowerBasic.Compiler.Tests.Cli` — PowerBasic.Compiler.Tests/Cli/PlatformTests.cs:3
 - class `PlatformTests` — pbc --platform x86-32|x64: native Linux ELF executables, objects and archives, emitted by — PowerBasic.Compiler.Tests/Cli/PlatformTests.cs:15
+
+### RuntimeCheckSwitchTests.cs  `C#, 174 lines`
+- namespace `PowerBasic.Compiler.Tests.Cli` — PowerBasic.Compiler.Tests/Cli/RuntimeCheckSwitchTests.cs:3
+- class `RuntimeCheckSwitchTests` — The PBC.EXE runtime-check switches -EB, -EN, -EO and -ES: each one — PowerBasic.Compiler.Tests/Cli/RuntimeCheckSwitchTests.cs:12
+- method `Deep` — PowerBasic.Compiler.Tests/Cli/RuntimeCheckSwitchTests.cs:70
+- field `program` — PowerBasic.Compiler.Tests/Cli/RuntimeCheckSwitchTests.cs:153
+- method `Bump(a AS INTEGER)` — PowerBasic.Compiler.Tests/Cli/RuntimeCheckSwitchTests.cs:154
+- method `Bump` — PowerBasic.Compiler.Tests/Cli/RuntimeCheckSwitchTests.cs:163
 
 ### SampleProfileTests.cs  `C#, 45 lines`
 - namespace `PowerBasic.Compiler.Tests.Cli` — PowerBasic.Compiler.Tests/Cli/SampleProfileTests.cs:3
@@ -1882,7 +1959,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/ByteCounterLimitFoldTests.cs:5
 - class `ByteCounterLimitFoldTests` — O0113 on a BYTE counter: a constant FOR limit folds into the compare as an immediate. — PowerBasic.Compiler.Tests/CodeGen/ByteCounterLimitFoldTests.cs:34
 
-### CInteropTests.cs  `C#, 738 lines`
+### CInteropTests.cs  `C#, 799 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:7
 - class `CInteropTests` — Cross-compiler OMF interop (docs/LINKER.md): prove that our object — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:33
 - record `ForeignCc` — A staged foreign C toolchain and how to drive it under DOSBox (slot mounted as C:, scratch as D:, c… — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:41
@@ -1898,8 +1975,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 - record `ConvCase` — A foreign object exporting sub2(a,b)=a-b under a convention, and how BASIC declares it. — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:447
 - method `ToString()` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:448
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:512
-- field `mangled` — the mangled public must be present exactly as Borland decorates a free int square(int) — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:553
-- field `source` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:603
+- record `VendorRegisterCase` — A genuine object for one vendor register rule, its BASIC declaration (no ALIAS) and the answer. — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:535
+- method `ToString()` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:537
+- field `deref` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:541
+- field `lsub` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:542
+- field `mangled` — the mangled public must be present exactly as Borland decorates a free int square(int) — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:614
+- field `source` — PowerBasic.Compiler.Tests/CodeGen/CInteropTests.cs:664
 
 ### CacheLinePlacementTests.cs  `C#, 150 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/CacheLinePlacementTests.cs:4
@@ -2034,24 +2115,28 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `unitSource` — PowerBasic.Compiler.Tests/CodeGen/DosArtifactPipelineE2ETests.cs:111
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/DosArtifactPipelineE2ETests.cs:156
 
-### DosBoxRunner.cs  `C#, 518 lines`
+### DosBoxRunner.cs  `C#, 538 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:3
 - class `DosBoxRunner` — Runs a generated DOS executable under DOSBox (headless-ish) and captures the — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:11
-- method `Collect(object _, DataReceivedEventArgs e)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:117
-- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:228
-- method `if(finished)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:234
-- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:281
-- method `if(completed)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:287
-- method `if(File.Exists(path))` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:300
-- method `ArgumentException("CHAIN capture needs both the drawing program and its target.", name…` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:326
-- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:356
-- method `if(completed)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:362
-- method `if(File.Exists(path))` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:375
-- method `foreach(var (name, content) in extraFiles)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:415
-- method `LaunchMmx($"-conf \"{conf}\"")` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:443
-- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:451
-- method `if(completed)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:463
-- method `if(File.Exists(path))` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:478
+- method `ScanForRefusal(process.StandardOutput.BaseStream)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:122
+- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:248
+- method `if(finished)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:254
+- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:301
+- method `if(completed)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:307
+- method `if(File.Exists(path))` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:320
+- method `ArgumentException("CHAIN capture needs both the drawing program and its target.", name…` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:346
+- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:376
+- method `if(completed)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:382
+- method `if(File.Exists(path))` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:395
+- method `foreach(var (name, content) in extraFiles)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:435
+- method `LaunchMmx($"-conf \"{conf}\"")` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:463
+- method `if(!minimized)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:471
+- method `if(completed)` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:483
+- method `if(File.Exists(path))` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunner.cs:498
+
+### DosBoxRunnerProbeTests.cs  `C#, 80 lines`
+- namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunnerProbeTests.cs:2
+- class `DosBoxRunnerProbeTests` — The headless probe of against stand-in emulators. An emulator that — PowerBasic.Compiler.Tests/CodeGen/DosBoxRunnerProbeTests.cs:10
 
 ### DrawDecompilationTests.cs  `C#, 119 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/DrawDecompilationTests.cs:5
@@ -2118,6 +2203,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `AssignStmt(_pos, Name("i"), Int(0))` — PowerBasic.Compiler.Tests/CodeGen/ExecutionTests.cs:104
 - method `GosubStmt(_pos, "sr")` — PowerBasic.Compiler.Tests/CodeGen/ExecutionTests.cs:126
 
+### ExternalNameDecorationTests.cs  `C#, 141 lines`
+- namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:8
+- class `ExternalNameDecorationTests` — Automatic per-convention name decoration (docs/LINKER.md, issue #591): a procedure declared with a — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:18
+- method `UseIt(BYVAL n AS INTEGER)` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:49
+- method `STDCALL(a AS LONG, b AS DOUBLE, BYVAL c AS DOUBLE)` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:60
+- method `UseIt(BYVAL n AS INTEGER)` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:74
+- method `Record(0x80, Str("ADDONES"))` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:115
+- field `source` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:128
+- method `STDCALL(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/ExternalNameDecorationTests.cs:129
+
 ### FastVideoTests.cs  `C#, 194 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/FastVideoTests.cs:4
 - class `FastVideoTests` — R1 fast video PRINT ($OPTION VIDEO): console PRINT writes glyphs straight into B800 text — PowerBasic.Compiler.Tests/CodeGen/FastVideoTests.cs:13
@@ -2150,6 +2245,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### FpuAssume.cs  `C#, 14 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/FpuAssume.cs:1
 - class `FpuAssume` — Some fidelity assertions depend on real 80-bit x87 rounding (verified — PowerBasic.Compiler.Tests/CodeGen/FpuAssume.cs:9
+
+### GeneralInductionVariableExecutionTests.cs  `C#, 136 lines`
+- namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/GeneralInductionVariableExecutionTests.cs:7
+- class `GeneralInductionVariableExecutionTests` — O0110 on whole programs: base + i*stride with runtime coefficients that is printed, compared — PowerBasic.Compiler.Tests/CodeGen/GeneralInductionVariableExecutionTests.cs:15
 
 ### GetPutGraphicsTests.cs  `C#, 105 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/GetPutGraphicsTests.cs:5
@@ -2869,15 +2968,13 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `body` — PowerBasic.Compiler.Tests/CodeGen/PaintStatementTests.cs:134
 - method `POINT(0,191)` — PowerBasic.Compiler.Tests/CodeGen/PaintStatementTests.cs:137
 
-### PartialApplicationTests.cs  `C#, 101 lines`
+### PartialApplicationTests.cs  `C#, 92 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:4
-- class `PartialApplicationTests` — pb36 partial application and composition over typed delegates: BIND(f, consts...) — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:13
+- class `PartialApplicationTests` — Partial application and composition in pb36 are written as capturing lambdas. The former — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:13
 - method `Add` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:36
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:51
-- method `FUNCTION(LONG)` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:52
-- method `add5(10)` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:54
-- field `source` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:61
-- method `FUNCTION(LONG)` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:62
+- method `FUNCTION(LONG)` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:55
+- method `add5(10)` — PowerBasic.Compiler.Tests/CodeGen/PartialApplicationTests.cs:59
 
 ### Pb35FidelityTests.cs  `C#, 233 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/Pb35FidelityTests.cs:4
@@ -2888,7 +2985,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `VAL("&HFF")` — PowerBasic.Compiler.Tests/CodeGen/Pb35FidelityTests.cs:119
 - method `PRINT` — PowerBasic.Compiler.Tests/CodeGen/Pb35FidelityTests.cs:203
 
-### Pb36LanguageFeatureTests.cs  `C#, 997 lines`
+### Pb36LanguageFeatureTests.cs  `C#, 1037 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:4
 - class `Pb36LanguageFeatureTests` — End-to-end tests for the PB 3.6 new-syntax surface (docs/PB36.md): source is — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:13
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:30
@@ -2947,38 +3044,39 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `source` — CODEPTR32 of a named FUNCTION yields a far thunk pointer; assigned to a typed — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:666
 - method `FUNCTION(LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:668
 - field `source` — a DECLAREd FUNCTION prototype doubles as a named delegate type: DIM cmp AS — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:682
-- method `Comparator(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:683
+- method `FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:683
 - field `source` — the named delegate is usable as a parameter type, so a procedure can accept a — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:695
-- method `IntOp(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:696
+- method `FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:696
 - field `source` — (a, b) => expr omits FUNCTION, parameter types and the result type; all are — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:712
-- method `Comparator(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:713
+- method `FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:713
 - field `source` — the user's exact shape: a named delegate declared and initialized in one DIM, — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:725
-- method `IntOp(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:726
+- method `FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:726
 - field `source` — a single-parameter lambda may drop the parentheses entirely: x => 2 * x. The — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:737
-- method `DoDouble(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:738
+- method `FUNCTION(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:738
 - field `source` — '>=' remains the comparison operator, distinct from the '=>' lambda arrow. — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:748
 - field `source` — a stage-1 stack closure: the lambda captures the enclosing local 'bonus' by — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:759
 - method `Demo()` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:760
 - field `source` — the closure is passed to another procedure and invoked there; its environment — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:778
-- method `IntFn(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:779
+- method `FUNCTION(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:779
 - field `source` — capture is by reference (stage-1 stack env): the closure mutates the enclosing — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:801
 - method `Demo()` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:802
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:833
-- method `Adder(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:834
+- method `FUNCTION(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:834
 - field `source` — stage-2 ESCAPING closure: MakeAdder builds a capturing lambda and RETURNS it, — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:858
-- method `Adder(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:859
+- method `FUNCTION(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:859
 - field `source` — two escaping closures from the same producer get independent heap snapshots: — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:879
-- method `Adder(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:880
+- method `FUNCTION(BYVAL x AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:880
 - field `source` — [lo TO hi] is a bracketed collection/range literal, equivalent to {lo TO hi}. — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:903
 - method `UBOUND(a%)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:907
 - field `source` — FOR EACH v IN [lo TO hi] desugars to a counted loop over the inclusive range. — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:915
 - field `source` — FOR EACH v IN a() iterates each element (LBOUND..UBOUND), copying it into v. — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:929
-- field `interpolated` — $"a {x} b" desugars to "a " & STR$(x) & " b" - same observable output — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:947
-- field `explicitForm` — """; — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:952
-- field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:963
-- field `interpolated` — {x:###.##} reuses the PRINT USING formatter via USING$ — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:974
-- field `usingForm` — """; — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:979
-- field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:989
+- field `interpolated` — $"a {x} b" desugars to "a " & LTRIM$(STR$(x)) & " b": the digits without STR$'s sign space, — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:948
+- field `explicitForm` — """; — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:954
+- field `source` — an implicit .Value read of an empty nullable is error 5, in arithmetic, a comparison and an — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:968
+- field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:1003
+- field `interpolated` — {x:###.##} reuses the PRINT USING formatter via USING$ — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:1014
+- field `usingForm` — """; — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:1019
+- field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:1029
 
 ### PerfectHashDifferentialTests.cs  `C#, 82 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/PerfectHashDifferentialTests.cs:5
@@ -3233,17 +3331,19 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `SQR(2)` — PowerBasic.Compiler.Tests/CodeGen/Qb45DialectTests.cs:99
 - method `LOG(2.718281828459045#)` — PowerBasic.Compiler.Tests/CodeGen/Qb45DialectTests.cs:100
 
-### ResourceContractTests.cs  `C#, 148 lines`
+### ResourceContractTests.cs  `C#, 180 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:5
 - class `ResourceContractTests` — pb36 $RESOURCE (a file baked into the image as a static BYTE array) and contracts — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:13
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:39
 - method `logo(0)` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:41
 - method `LBOUND(logo)` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:42
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:58
-- method `Compile(string source)` — $OPTIMIZE SPEED is the release mode: the check (and its message literal) vanish — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:82
-- method `HasMarker(byte[] exe)` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:91
-- method `if(exe.AsSpan(i, marker.Length).SequenceEqual(marker))` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:94
-- field `body` — The condition has to be UNKNOWABLE here. Written as a bare `x = 0` over a variable that was — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:103
+- method `Compile(string source)` — $ERROR CONTRACTS OFF compiles the check (and its message literal) out; the optimizer level does not — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:81
+- method `HasMarker(byte[] exe)` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:90
+- method `if(exe.AsSpan(i, marker.Length).SequenceEqual(marker))` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:93
+- field `body` — The condition has to be UNKNOWABLE here. Written as a bare `x = 0` over a variable that was — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:102
+- field `inSub` — a procedure starts from the module's final $ERROR state, as for BOUNDS — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:110
+- field `source` — PowerBasic.Compiler.Tests/CodeGen/ResourceContractTests.cs:129
 
 ### RoundIntrinsicTests.cs  `C#, 87 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/RoundIntrinsicTests.cs:5
@@ -3457,6 +3557,17 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/VectorReductionTests.cs:6
 - class `VectorReductionTests` — PowerBasic.Compiler.Tests/CodeGen/VectorReductionTests.cs:8
 
+### VendorRegisterConventionTests.cs  `C#, 150 lines`
+- namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:8
+- class `VendorRegisterConventionTests` — The vendor register conventions against hand-assembled leaf objects written from the vendors' — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:21
+- method `Record(0x80, Str("LEAF"))` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:33
+- method `deref(value, 7)` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:66
+- method `lsub(70000, 5)` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:85
+- method `stk(1, 500, 8)` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:104
+- method `fl(1.5, 42)` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:123
+- field `source` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:140
+- method `WATCALL(BYVAL a AS INTEGER, BYVAL x AS SINGLE, BYVAL b AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/VendorRegisterConventionTests.cs:141
+
 ### WideArithmetic8086Tests.cs  `C#, 84 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/WideArithmetic8086Tests.cs:7
 - class `WideArithmetic8086Tests` — 64-, 128-, 256- and 512-bit integer arithmetic on the 8086, which has none of it: QUAD through — PowerBasic.Compiler.Tests/CodeGen/WideArithmetic8086Tests.cs:17
@@ -3546,6 +3657,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Dialects` — PowerBasic.Compiler.Tests/Dialects/DialectRuntimeScenarios.cs:2
 - class `DialectRuntimeScenarios` — D8 - what the runtime functions actually do, checked by running the produced executable. — PowerBasic.Compiler.Tests/Dialects/DialectRuntimeScenarios.cs:19
 - record `Scenario` — Stable name for the scenario. — PowerBasic.Compiler.Tests/Dialects/DialectRuntimeScenarios.cs:31
+
+### MicrosoftIntrinsicCatalogTests.cs  `C#, 159 lines`
+- namespace `PowerBasic.Compiler.Tests.Dialects` — PowerBasic.Compiler.Tests/Dialects/MicrosoftIntrinsicCatalogTests.cs:5
+- class `MicrosoftIntrinsicCatalogTests` — The built-in function catalog is PowerBASIC's; the Microsoft lineage has a smaller one. Expected — PowerBasic.Compiler.Tests/Dialects/MicrosoftIntrinsicCatalogTests.cs:13
 
 ## PowerBasic.Compiler.Tests/Emit/
 
@@ -3646,7 +3761,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Compile` — PowerBasic.Compiler.Tests/Emit/InterproceduralBlockPlacementTests.cs:158
 - method `CodeGenerator(model)` — PowerBasic.Compiler.Tests/Emit/InterproceduralBlockPlacementTests.cs:162
 
-### IrBasicWriterCensusTests.cs  `C#, 559 lines`
+### IrBasicWriterCensusTests.cs  `C#, 567 lines`
 - namespace `PowerBasic.Compiler.Tests.Emit` — PowerBasic.Compiler.Tests/Emit/IrBasicWriterCensusTests.cs:7
 - class `IrBasicWriterCensusTests` — How much of the real corpus can render, and - for everything it — PowerBasic.Compiler.Tests/Emit/IrBasicWriterCensusTests.cs:19
 - method `if(model.Errors.Count > 0)` — PowerBasic.Compiler.Tests/Emit/IrBasicWriterCensusTests.cs:44
@@ -3723,6 +3838,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Emit` — PowerBasic.Compiler.Tests/Emit/LinkerTests.cs:2
 - class `LinkerTests` — PowerBasic.Compiler.Tests/Emit/LinkerTests.cs:4
 
+### MultiSegmentLinkTests.cs  `C#, 258 lines`
+- namespace `PowerBasic.Compiler.Tests.Emit` — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:8
+- class `MultiSegmentLinkTests` — Multi-segment images larger than 64 KiB (#587, docs/LINKER.md "Multi-segment images"): a — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:18
+- method `Record(0x80, Str("BIGFAR"))` — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:65
+- method `Record(0x80, Str("GRP"))` — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:95
+- field `farCode` — then: XFAR_TEXT at paragraph 1000h, FARD1 at the next paragraph behind it, FARD2 behind FARD1 — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:160
+- method `Record(0x80, Str("BADFRM"))` — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:206
+- field `source` — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:227
+- method `farsum` — PowerBasic.Compiler.Tests/Emit/MultiSegmentLinkTests.cs:232
+
 ### MzExeWriterTests.cs  `C#, 214 lines`
 - namespace `PowerBasic.Compiler.Tests.Emit` — PowerBasic.Compiler.Tests/Emit/MzExeWriterTests.cs:3
 - class `MzExeWriterTests` — PowerBasic.Compiler.Tests/Emit/MzExeWriterTests.cs:5
@@ -3778,11 +3903,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `source` — Same portable integer program as the backend dialect differential gate. — PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs:541
 - method `Compile` — """; — PowerBasic.Compiler.Tests/Emit/PostLinkLayoutTests.cs:550
 
-### PowerBasic35EmitterTests.cs  `C#, 396 lines`
+### PowerBasic35EmitterTests.cs  `C#, 528 lines`
 - namespace `PowerBasic.Compiler.Tests.Emit` — PowerBasic.Compiler.Tests/Emit/PowerBasic35EmitterTests.cs:5
 - class `PowerBasic35EmitterTests` — The back-emitter (): turns a bound program back into PB 3.5-compatible — PowerBasic.Compiler.Tests/Emit/PowerBasic35EmitterTests.cs:14
-- field `source` — PowerBasic.Compiler.Tests/Emit/PowerBasic35EmitterTests.cs:364
-- method `LINE` — PowerBasic.Compiler.Tests/Emit/PowerBasic35EmitterTests.cs:365
+- field `source` — PowerBasic.Compiler.Tests/Emit/PowerBasic35EmitterTests.cs:496
+- method `LINE` — PowerBasic.Compiler.Tests/Emit/PowerBasic35EmitterTests.cs:497
 
 ### ProfileWeightedTailMergingTests.cs  `C#, 256 lines`
 - namespace `PowerBasic.Compiler.Tests.Emit` — PowerBasic.Compiler.Tests/Emit/ProfileWeightedTailMergingTests.cs:7
@@ -3869,115 +3994,129 @@ with unrelated edits, so treat them as anchors, not gospel.
 - record `SoftwareX87Program` — PowerBasic.Compiler.Tests/Exec/Cpu8086.X87Software.cs:8
 - method `Cpu8086Exception($"software x87 cannot execute D9 {instruction:X2}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.X87Software.cs:71
 
-### Cpu8086.cs  `C#, 2752 lines`
+### Cpu8086.cs  `C#, 2819 lines`
 - namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:3
 - class `Cpu8086` — A real-mode 8086 interpreter, enough of one to run the executables this compiler emits. — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:24
 - class `MemoryFile` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:64
 - class `OpenFile` — One DOS handle onto a file. The POSITION belongs to the handle rather than to the file, which is — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:75
-- record `EmsMapping` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:79
-- record `FindEntry` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:81
-- method `Cpu8086Exception($"EXEC nesting exceeded {_MAX_EXEC_DEPTH} images")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:364
-- method `if(mode == 2)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:480
-- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:683
-- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:687
-- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:694
-- method `if((opcode & 1) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:703
-- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:705
+- record `EmsMapping` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:83
+- record `FindEntry` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:85
+- method `Cpu8086Exception($"EXEC nesting exceeded {_MAX_EXEC_DEPTH} images")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:368
+- method `if(mode == 2)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:484
+- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:687
+- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:691
+- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:698
+- method `if((opcode & 1) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:707
 - method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:709
-- method `for(var reg = 7; reg >= 0; --reg)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:745
-- method `if(reg == _SP)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:746
-- method `if(this.Condition(opcode - 0x70))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:767
-- method `if(opcode == 0x80)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:774
-- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:776
-- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:781
-- method `if(mode == 3)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:801
-- method `Cpu8086Exception("LEA with a register operand")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:802
-- method `if(opcode == 0xC0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:850
-- method `if(this.Fetch() != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:862
-- method `Cpu8086Exception("Only ENTER nesting level zero is supported")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:863
-- method `if(this._cs == _TIMER_STUB_SEGMENT && this._ip == _TIMER_STUB_OFFSET + …` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:873
-- method `if((opcode & 1) == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:881
-- method `if(taken)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:895
-- method `Cpu8086Exception( $"unimplemented opcode {opcode:X2} at {this._cs:X4}:{this._ip - 1:X…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:940
-- method `if(toRegister)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:979
-- method `unchecked((uint)(int)(sbyte)this.Fetch())` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:997
-- method `Cpu8086Exception($"unimplemented dword C7 operation /{operation}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1007
-- method `if(repeat != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1050
-- method `if(this._zf != (repeat == 2))` — this._r[_CX]; — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1052
-- method `Cpu8086Exception($"unimplemented opcode 66 0F {opcode:X2}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1133
-- method `Cpu8086Exception("only register dword SHLD/SHRD is supported")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1137
-- method `if(operand == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1190
-- method `if(quotient > uint.MaxValue)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1194
-- method `if(divisor == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1202
-- method `if(dividend == long.MinValue && divisor == -1)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1205
-- method `if(quotient is < int.MinValue or > int.MaxValue)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1208
-- record `X87Value` — One x87 value. The optional extended representation is populated by exact-mode calculations — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1223
-- method `Exact` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1232
-- method `Floating` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1234
-- method `Floating` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1236
-- method `Extended` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1238
-- method `Abs` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1240
-- method `Negate` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1246
-- method `if(this._exactFloatingPoint)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1335
-- method `Cpu8086Exception($"unimplemented x87 {opcode:X2} /{reg} at {this._cs:X4}:{start:X4}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1358
-- method `if((bits & 1) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1435
-- method `if((bits & 2) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1437
-- method `if((bits & 4) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1439
-- method `if(modrm >= 0xD8)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1470
-- method `if(!intoStack0 && op >= 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1483
-- method `Arithmetic(op, this.St(0), this.St(index))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1486
-- method `if(intoStack0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1488
-- method `if(opcode == 0xDE)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1492
-- method `Cpu8086Exception($"unimplemented x87 {opcode:X2} {modrm:X2} at {this._cs:X4}:{start:X…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1497
-- method `if(ai == bi)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1609
-- method `if(comparison < 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1617
-- method `if(comparison == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1619
-- method `if(this._zf)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1718
-- method `if(this._zf)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1728
-- method `if(this.Condition(opcode - 0x80))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1737
-- method `if(count == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1760
-- method `Cpu8086Exception($"unimplemented 0F {opcode:X2} at {this._cs:X4}:{this._ip - 2:X4}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1774
-- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1933
-- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1947
-- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1960
-- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1973
-- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1992
-- method `if(compares && this._zf != (repeat == 2))` — this._r[_CX]; — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2071
-- method `if(this.Reg8(4) is 0x01 or 0x11)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2110
-- method `if(!this._zf)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2112
-- method `if(this.Reg8(4) is 0x00 or 0x10 && this._keys.TryDequeue(out var key))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2116
-- method `Cpu8086Exception( $"INT 16h AH={this.Reg8(4):X2}h would block: nothing has typed anyt…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2120
-- method `if(subfunction != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2240
-- method `Cpu8086Exception($"unhandled DOS EXEC AL={subfunction:X2}h")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2241
-- method `if(!this._executables.TryGetValue(name, out var image))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2243
-- method `Cpu8086Exception($"unavailable EXEC target {name}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2244
-- method `if(handle is 1 or 2)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2256
-- method `for(var i = 0; i < count; ++i)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2257
-- method `if(handle == 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2261
-- method `if(this._files.TryGetValue(handle, out var open))` — A write lands AT the file position and advances it - it does not append. Appending is what — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2269
-- method `while(bytes.Count < open.Position)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2271
-- method `if(count == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2273
-- method `for(var i = 0; i < count; ++i, ++open.Position)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2276
-- method `if(open.Position < bytes.Count)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2278
-- method `if(name.Contains('\\') || name.Contains('/'))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2291
-- method `if(!this._byName.TryGetValue(name, out var file))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2296
-- method `if(!this._byName.TryGetValue(name, out var file))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2306
-- method `if(!this._byName.Remove(from, out var file) || this._byName.ContainsKey…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2347
-- method `if(!removed)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2362
-- method `if(subfunction != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2368
-- method `Cpu8086Exception($"unhandled DOS IOCTL AL={subfunction:X2}h")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2369
-- method `if(handle <= 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2371
-- method `foreach(var c in "PBC")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2440
-- method `if(DosWildcardMatch(dosName, mask))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2471
-- method `if(this._videoMode == 0x12)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2566
-- method `if(this._videoMode == 0x13)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2568
-- method `for(var column = 0; column < _SCREEN_COLUMNS; ++column)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2649
-- method `while(this._cursorColumn % 8 != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2681
-- class `Cpu8086Exception` — Something the interpreter will not guess at: an unimplemented opcode, an unhandled DOS call, a runa… — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2751
+- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:713
+- method `for(var reg = 7; reg >= 0; --reg)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:749
+- method `if(reg == _SP)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:750
+- method `if(this.Condition(opcode - 0x70))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:771
+- method `if(opcode == 0x80)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:778
+- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:780
+- method `if(op != 7)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:785
+- method `if(mode == 3)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:805
+- method `Cpu8086Exception("LEA with a register operand")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:806
+- method `if(opcode == 0xC0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:854
+- method `if(this.Fetch() != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:866
+- method `Cpu8086Exception("Only ENTER nesting level zero is supported")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:867
+- method `if(this._cs == _TIMER_STUB_SEGMENT && this._ip == _TIMER_STUB_OFFSET + …` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:877
+- method `if((opcode & 1) == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:885
+- method `if(taken)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:899
+- method `Cpu8086Exception( $"unimplemented opcode {opcode:X2} at {this._cs:X4}:{this._ip - 1:X…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:944
+- method `if(toRegister)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:983
+- method `unchecked((uint)(int)(sbyte)this.Fetch())` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1001
+- method `Cpu8086Exception($"unimplemented dword C7 operation /{operation}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1011
+- method `if(repeat != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1054
+- method `if(this._zf != (repeat == 2))` — this._r[_CX]; — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1056
+- method `Cpu8086Exception($"unimplemented opcode 66 0F {opcode:X2}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1137
+- method `Cpu8086Exception("only register dword SHLD/SHRD is supported")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1141
+- method `if(operand == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1194
+- method `if(quotient > uint.MaxValue)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1198
+- method `if(divisor == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1206
+- method `if(dividend == long.MinValue && divisor == -1)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1209
+- method `if(quotient is < int.MinValue or > int.MaxValue)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1212
+- record `X87Value` — One x87 value. The optional extended representation is populated by exact-mode calculations — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1227
+- method `Exact` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1236
+- method `Floating` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1238
+- method `Floating` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1240
+- method `Extended` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1242
+- field `NegativeZero` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1244
+- method `Abs` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1248
+- method `Negate()` — The integer form has no negative zero; the coprocessor's FCHS of +0 is -0. — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1256
+- method `if(this._exactFloatingPoint)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1344
+- method `Cpu8086Exception($"unimplemented x87 {opcode:X2} /{reg} at {this._cs:X4}:{start:X4}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1367
+- method `if((bits & 1) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1445
+- method `if((bits & 2) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1447
+- method `if((bits & 4) != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1449
+- method `if(modrm >= 0xD8)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1480
+- method `if(!intoStack0 && op >= 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1493
+- method `Arithmetic(op, this.St(0), this.St(index))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1496
+- method `if(intoStack0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1498
+- method `if(opcode == 0xDE)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1502
+- method `Cpu8086Exception($"unimplemented x87 {opcode:X2} {modrm:X2} at {this._cs:X4}:{start:X…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1507
+- method `Cpu8086Exception( $"x87 precision control {(this._controlWord >> 8) & 3} (control wor…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1571
+- method `if(ai == bi)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1643
+- method `if(comparison < 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1651
+- method `if(comparison == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1653
+- method `if(this._zf)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1752
+- method `if(this._zf)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1762
+- method `if(this.Condition(opcode - 0x80))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1771
+- method `if(count == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1794
+- method `Cpu8086Exception($"unimplemented 0F {opcode:X2} at {this._cs:X4}:{this._ip - 2:X4}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1808
+- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1967
+- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1981
+- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:1994
+- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2007
+- method `if(wide)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2026
+- method `if(compares && this._zf != (repeat == 2))` — this._r[_CX]; — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2105
+- method `if(this.Reg8(4) is 0x01 or 0x11)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2144
+- method `if(!this._zf)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2146
+- method `if(this.Reg8(4) is 0x00 or 0x10 && this._keys.TryDequeue(out var key))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2150
+- method `Cpu8086Exception( $"INT 16h AH={this.Reg8(4):X2}h would block: nothing has typed anyt…` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2154
+- method `if(subfunction != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2274
+- method `Cpu8086Exception($"unhandled DOS EXEC AL={subfunction:X2}h")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2275
+- method `if(!this._executables.TryGetValue(name, out var image))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2277
+- method `Cpu8086Exception($"unavailable EXEC target {name}")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2278
+- method `if(handle is 1 or 2)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2290
+- method `for(var i = 0; i < count; ++i)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2291
+- method `if(handle == 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2295
+- method `if(!this._files.TryGetValue(handle, out var open))` — A write lands AT the file position and advances it - it does not append. Appending is what — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2303
+- method `while(bytes.Count < open.Position)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2313
+- method `if(count == 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2315
+- method `for(var i = 0; i < count; ++i, ++open.Position)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2318
+- method `if(open.Position < bytes.Count)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2320
+- method `if(name.Contains('\\') || name.Contains('/'))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2333
+- method `if(ah == 0x5B && this._byName.ContainsKey(name))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2338
+- method `if(!this._byName.TryGetValue(name, out var file))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2343
+- method `if(access > 2)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2353
+- method `if(!this._byName.TryGetValue(name, out var file))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2359
+- method `if(this._files.Remove(this._r[_BX]) || this._r[_BX] <= 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2371
+- method `if(!open.CanRead)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2380
+- method `if(origin > 2)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2393
+- method `if(!this._byName.TryGetValue(from, out var file))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2410
+- method `if(this._byName.ContainsKey(to))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2415
+- method `if(!removed)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2429
+- method `if(subfunction != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2435
+- method `Cpu8086Exception($"unhandled DOS IOCTL AL={subfunction:X2}h")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2436
+- method `if(handle <= 4)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2438
+- method `foreach(var c in "PBC")` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2507
+- method `if(DosWildcardMatch(dosName, mask))` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2538
+- method `if(this._videoMode == 0x12)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2633
+- method `if(this._videoMode == 0x13)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2635
+- method `for(var column = 0; column < _SCREEN_COLUMNS; ++column)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2716
+- method `while(this._cursorColumn % 8 != 0)` — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2748
+- class `Cpu8086Exception` — Something the interpreter will not guess at: an unimplemented opcode, an unhandled DOS call, a runa… — PowerBasic.Compiler.Tests/Exec/Cpu8086.cs:2818
 
 ### Cpu8086CgaPixelTests.cs  `C#, 48 lines`
 - namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/Cpu8086CgaPixelTests.cs:3
 - class `Cpu8086CgaPixelTests` — PowerBasic.Compiler.Tests/Exec/Cpu8086CgaPixelTests.cs:5
+
+### Cpu8086DosFileTests.cs  `C#, 200 lines`
+- namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/Cpu8086DosFileTests.cs:3
+- class `Cpu8086DosFileTests` — The INT 21h file calls answer as MS-DOS does, error codes included: a BASIC runtime turns each — PowerBasic.Compiler.Tests/Exec/Cpu8086DosFileTests.cs:11
+- record `Outcome` — PowerBasic.Compiler.Tests/Exec/Cpu8086DosFileTests.cs:13
+- method `params` — PowerBasic.Compiler.Tests/Exec/Cpu8086DosFileTests.cs:22
 
 ### Cpu8086LeaTests.cs  `C#, 42 lines`
 - namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/Cpu8086LeaTests.cs:3
@@ -3986,6 +4125,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### Cpu8086X87PrecisionTests.cs  `C#, 99 lines`
 - namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/Cpu8086X87PrecisionTests.cs:3
 - class `Cpu8086X87PrecisionTests` — PowerBasic.Compiler.Tests/Exec/Cpu8086X87PrecisionTests.cs:5
+
+### Cpu8086X87SignedZeroTests.cs  `C#, 107 lines`
+- namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/Cpu8086X87SignedZeroTests.cs:3
+- class `Cpu8086X87SignedZeroTests` — Where the executor's exact integer shortcut must still behave like an 8087: the sign of a zero — PowerBasic.Compiler.Tests/Exec/Cpu8086X87SignedZeroTests.cs:12
+- record `Data` — PowerBasic.Compiler.Tests/Exec/Cpu8086X87SignedZeroTests.cs:14
 
 ### DosImageCode.cs  `C#, 20 lines`
 - namespace `PowerBasic.Compiler.Tests.Exec` — PowerBasic.Compiler.Tests/Exec/DosImageCode.cs:1
@@ -4179,16 +4323,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `typeof(HirAssignmentStatement)` — PowerBasic.Compiler.Tests/Ir/BoundAstToHirTests.cs:124
 - field `source` — PowerBasic.Compiler.Tests/Ir/BoundAstToHirTests.cs:143
 
-### BoundsCheckLoweringTests.cs  `C#, 98 lines`
+### BoundsCheckLoweringTests.cs  `C#, 97 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/BoundsCheckLoweringTests.cs:6
-- class `BoundsCheckLoweringTests` — $ERROR BOUNDS ON in the IR lowering: every subscript is compared against its dimension and — PowerBasic.Compiler.Tests/Ir/BoundsCheckLoweringTests.cs:18
+- class `BoundsCheckLoweringTests` — $ERROR BOUNDS ON in the IR lowering: every subscript is compared against its dimension and — PowerBasic.Compiler.Tests/Ir/BoundsCheckLoweringTests.cs:17
 
 ### BubbleSortIdiomTests.cs  `C#, 138 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/BubbleSortIdiomTests.cs:3
 - class `BubbleSortIdiomTests` — PowerBasic.Compiler.Tests/Ir/BubbleSortIdiomTests.cs:5
 - field `count` — PowerBasic.Compiler.Tests/Ir/BubbleSortIdiomTests.cs:76
 
-### CBackendTests.cs  `C#, 1004 lines`
+### CBackendTests.cs  `C#, 1052 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:7
 - class `CBackendTests` — The retargeting proof: a program compiled through the IR to C, built by the host C compiler — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:24
 - method `if(string.IsNullOrWhiteSpace(dir))` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:42
@@ -4235,39 +4379,43 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `f()` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:449
 - method `for(unsigned i = 0; i < sizeof(destination); ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:452
 - method `Build` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:473
-- field `source` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:632
-- method `CVBYT(MKBYT$(200))` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:634
-- field `driver` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:669
-- method `body(int64_t counter)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:674
-- method `main(void)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:681
-- method `if(page > 0 && omp_get_num_places() > 1 && omp_get_proc_bind() != omp_p…` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:685
-- method `if((uintptr_t)(values + i) / page == (uintptr_t)(values + i + 1) / page…` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:687
-- field `trips` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:729
-- field `source` — The line-numbered subset also runs in BASICA/GW. XOR has exact integer — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:732
-- method `Execute(bool optimize, bool parallel)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:756
-- field `trips` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:798
-- method `check_scan` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:840
-- method `for(int i = 1; i <= 1025; ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:845
-- method `scan_prefix()` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:849
-- method `for(int i = 1; i <= 1025; ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:850
-- method `main` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:856
-- method `omp_set_dynamic(0)` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:859
-- method `omp_set_num_threads(1)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:860
-- method `omp_set_num_threads(3)` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:864
-- method `rt_parallel_should_run` — include — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:902
-- method `rt_parallel_scan(void *, void *, int64_t, int32_t, int32_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:904
-- method `serial` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:906
-- method `for(int op = 0; op < 5; ++op)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:918
-- method `for(int i = 0; i < trips; ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:922
-- method `main` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:929
-- method `omp_set_dynamic(0)` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:932
-- method `omp_set_num_threads(3)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:933
-- method `omp_set_num_threads(1)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:935
-- method `omp_set_num_threads(3)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:937
-- method `CHECK(uint8_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:942
-- method `CHECK(uint16_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:943
-- method `CHECK(uint32_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:944
-- method `CHECK(uint64_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:945
+- method `main(void)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:542
+- method `omp_set_dynamic(0)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:545
+- method `omp_set_num_threads(WORKERS)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:546
+- method `for(ordinal = 0; ordinal < 4096; ++ordinal)` — pragma omp parallel for schedule(static) reduction(+:result) — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:548
+- field `source` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:680
+- method `CVBYT(MKBYT$(200))` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:682
+- field `driver` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:717
+- method `body(int64_t counter)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:722
+- method `main(void)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:729
+- method `if(page > 0 && omp_get_num_places() > 1 && omp_get_proc_bind() != omp_p…` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:733
+- method `if((uintptr_t)(values + i) / page == (uintptr_t)(values + i + 1) / page…` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:735
+- field `trips` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:777
+- field `source` — The line-numbered subset also runs in BASICA/GW. XOR has exact integer — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:780
+- method `Execute(bool optimize, bool parallel)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:804
+- field `trips` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:846
+- method `check_scan` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:888
+- method `for(int i = 1; i <= 1025; ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:893
+- method `scan_prefix()` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:897
+- method `for(int i = 1; i <= 1025; ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:898
+- method `main` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:904
+- method `omp_set_dynamic(0)` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:907
+- method `omp_set_num_threads(1)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:908
+- method `omp_set_num_threads(3)` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:912
+- method `rt_parallel_should_run` — include — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:950
+- method `rt_parallel_scan(void *, void *, int64_t, int32_t, int32_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:952
+- method `serial` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:954
+- method `for(int op = 0; op < 5; ++op)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:966
+- method `for(int i = 0; i < trips; ++i)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:970
+- method `main` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:977
+- method `omp_set_dynamic(0)` — ifdef _OPENMP — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:980
+- method `omp_set_num_threads(3)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:981
+- method `omp_set_num_threads(1)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:983
+- method `omp_set_num_threads(3)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:985
+- method `CHECK(uint8_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:990
+- method `CHECK(uint16_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:991
+- method `CHECK(uint32_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:992
+- method `CHECK(uint64_t)` — PowerBasic.Compiler.Tests/Ir/CBackendTests.cs:993
 
 ### CEmitterQualityTests.cs  `C#, 116 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/CEmitterQualityTests.cs:5
@@ -4300,6 +4448,20 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### ColdCodeOutliningTests.cs  `C#, 357 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/ColdCodeOutliningTests.cs:3
 - class `ColdCodeOutliningTests` — PowerBasic.Compiler.Tests/Ir/ColdCodeOutliningTests.cs:5
+
+### CompileTimeScalingTests.cs  `C#, 255 lines`
+- namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:5
+- class `CompileTimeScalingTests` — The middle end on shapes ordinary programs grow large: a long chain of IFs, a loop header carrying — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:15
+- method `foreach(var successor in block.Successors)` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:69
+- method `switch(random.Next(3))` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:83
+- method `foreach(var b in blocks)` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:95
+- method `Pick(IrType type, bool fromLatch)` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:122
+- method `Equals(type, IrType.I32)` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:126
+- method `Start` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:137
+- method `foreach(var phi in phis)` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:140
+- method `foreach` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:148
+- field `depth` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:236
+- method `IrBuilder(headers[i])` — PowerBasic.Compiler.Tests/Ir/CompileTimeScalingTests.cs:244
 
 ### ConsoleCommandLoweringTests.cs  `C#, 74 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/ConsoleCommandLoweringTests.cs:4
@@ -4479,6 +4641,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/FactProvenRemainderTests.cs:3
 - class `FactProvenRemainderTests` — PowerBasic.Compiler.Tests/Ir/FactProvenRemainderTests.cs:5
 
+### FalseSharingAvoidanceTests.cs  `C#, 34 lines`
+- namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/FalseSharingAvoidanceTests.cs:2
+- class `FalseSharingAvoidanceTests` — PowerBasic.Compiler.Tests/Ir/FalseSharingAvoidanceTests.cs:4
+
 ### FileIoLoweringTests.cs  `C#, 43 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/FileIoLoweringTests.cs:5
 - class `FileIoLoweringTests` — Sequential file I/O lowering (OPEN/CLOSE/PRINT#/INPUT#) via the runtime-call ABI. — PowerBasic.Compiler.Tests/Ir/FileIoLoweringTests.cs:9
@@ -4565,9 +4731,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `FunctionSummariesTests` — O0161 — per-procedure memory, normal-return and local parameter summaries and their consumers. — PowerBasic.Compiler.Tests/Ir/FunctionSummariesTests.cs:9
 - method `Add(module, "Wrapper", (entry, _) => entry.Append(new IrCall(IrType.I16,…` — PowerBasic.Compiler.Tests/Ir/FunctionSummariesTests.cs:221
 
-### GeneralInductionVariableTests.cs  `C#, 132 lines`
+### GeneralInductionVariableTests.cs  `C#, 248 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/GeneralInductionVariableTests.cs:3
 - class `GeneralInductionVariableTests` — PowerBasic.Compiler.Tests/Ir/GeneralInductionVariableTests.cs:5
+- record `RuntimeLoop` — PowerBasic.Compiler.Tests/Ir/GeneralInductionVariableTests.cs:114
 
 ### GepSimplifyTests.cs  `C#, 39 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/GepSimplifyTests.cs:5
@@ -4701,9 +4868,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/IrCongruenceAnalysisTests.cs:5
 - class `IrCongruenceAnalysisTests` — PowerBasic.Compiler.Tests/Ir/IrCongruenceAnalysisTests.cs:7
 
-### IrDominatorsTests.cs  `C#, 74 lines`
+### IrDominatorsTests.cs  `C#, 118 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/IrDominatorsTests.cs:2
 - class `IrDominatorsTests` — Dominator tree and dominance frontiers over the IR CFG. — PowerBasic.Compiler.Tests/Ir/IrDominatorsTests.cs:6
+- method `Any()` — PowerBasic.Compiler.Tests/Ir/IrDominatorsTests.cs:103
+- method `switch(random.Next(4))` — PowerBasic.Compiler.Tests/Ir/IrDominatorsTests.cs:105
+- method `foreach` — PowerBasic.Compiler.Tests/Ir/IrDominatorsTests.cs:111
 
 ### IrEffectsTests.cs  `C#, 313 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/IrEffectsTests.cs:4
@@ -4749,9 +4919,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/IrLoweringTests.cs:4
 - class `IrLoweringTests` — Bound-AST → IR lowering (alloca/load/store form). Every lowered function must — PowerBasic.Compiler.Tests/Ir/IrLoweringTests.cs:11
 
-### IrModelTests.cs  `C#, 202 lines`
+### IrModelTests.cs  `C#, 299 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/IrModelTests.cs:2
 - class `IrModelTests` — The LLVM-style typed SSA IR data model: types, use-lists, operand rewiring and — PowerBasic.Compiler.Tests/Ir/IrModelTests.cs:10
+- method `switch(random.Next(4))` — PowerBasic.Compiler.Tests/Ir/IrModelTests.cs:219
+- method `foreach` — PowerBasic.Compiler.Tests/Ir/IrModelTests.cs:229
 
 ### IrModuleAnalysesTests.cs  `C#, 137 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/IrModuleAnalysesTests.cs:4
@@ -5077,6 +5249,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### O0286AllocationEliminationTests.cs  `C#, 162 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/O0286AllocationEliminationTests.cs:3
 - class `O0286AllocationEliminationTests` — Regression tests for O0286's length-only string allocation elimination. — PowerBasic.Compiler.Tests/Ir/O0286AllocationEliminationTests.cs:7
+
+### O0286DataValueTests.cs  `C#, 127 lines`
+- namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/O0286DataValueTests.cs:3
+- class `O0286DataValueTests` — O0286: a numeric READ parses its DATA item in place instead of copying it into a string first. — PowerBasic.Compiler.Tests/Ir/O0286DataValueTests.cs:7
+- enum `Between` — PowerBasic.Compiler.Tests/Ir/O0286DataValueTests.cs:9
+- record `Fixture` — PowerBasic.Compiler.Tests/Ir/O0286DataValueTests.cs:11
 
 ### O0286PipelineTests.cs  `C#, 33 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/O0286PipelineTests.cs:3
@@ -5509,6 +5687,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Recover` — PowerBasic.Compiler.Tests/Ir/RemovedBlockUseListTests.cs:90
 - method `if(fn.IsDeclaration)` — PowerBasic.Compiler.Tests/Ir/RemovedBlockUseListTests.cs:110
 
+### RepeatedComparisonEliminationTests.cs  `C#, 66 lines`
+- namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/RepeatedComparisonEliminationTests.cs:5
+- class `RepeatedComparisonEliminationTests` — O0097: inside IF x &lt; 10 THEN a second x &lt; 10 is proven true and x &gt;= 10 — PowerBasic.Compiler.Tests/Ir/RepeatedComparisonEliminationTests.cs:13
+
 ### ReproTests.cs  `C#, 41 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/ReproTests.cs:5
 - class `InlineRegressionTests` — Regression tests for inlining interactions that previously produced invalid IR. — PowerBasic.Compiler.Tests/Ir/ReproTests.cs:9
@@ -5680,7 +5862,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/StringCompareEqualityTests.cs:3
 - class `StringCompareEqualityTests` — O0298: route string compares to the length-guarded equality-only runtime entry when ordering is uno… — PowerBasic.Compiler.Tests/Ir/StringCompareEqualityTests.cs:7
 
-### StringConstantFoldTests.cs  `C#, 44 lines`
+### StringConstantFoldTests.cs  `C#, 69 lines`
 - namespace `PowerBasic.Compiler.Tests.Ir` — PowerBasic.Compiler.Tests/Ir/StringConstantFoldTests.cs:3
 - class `StringConstantFoldTests` — O0299: comparisons between literal handles whose backing pool entry is already canonical. — PowerBasic.Compiler.Tests/Ir/StringConstantFoldTests.cs:7
 
@@ -5915,6 +6097,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ## PowerBasic.Compiler.Tests/Semantics/
 
+### ArrayLiteralInferenceTests.cs  `C#, 64 lines`
+- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/ArrayLiteralInferenceTests.cs:3
+- class `ArrayLiteralInferenceTests` — pb36 DIM a = { ... } with neither AS nor a suffix: the element type follows the scalar — PowerBasic.Compiler.Tests/Semantics/ArrayLiteralInferenceTests.cs:11
+
 ### BinderCorpusTests.cs  `C#, 64 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/BinderCorpusTests.cs:3
 - class `BinderCorpusTests` — Full-pipeline front-end gate: every PB-SvgaLibrary test suite must — PowerBasic.Compiler.Tests/Semantics/BinderCorpusTests.cs:11
@@ -5950,14 +6136,25 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/ConstantFolderTests.cs:4
 - class `ConstantFolderTests` — PowerBasic.Compiler.Tests/Semantics/ConstantFolderTests.cs:6
 
-### CoroutineBinderTests.cs  `C#, 160 lines`
-- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/CoroutineBinderTests.cs:4
-- class `CoroutineBinderTests` — Binding of PB 3.6 generators: a FUNCTION whose body contains YIELD is lowered to a — PowerBasic.Compiler.Tests/Semantics/CoroutineBinderTests.cs:12
-- method `Gen()` — PowerBasic.Compiler.Tests/Semantics/CoroutineBinderTests.cs:118
+### ConstructionTests.cs  `C#, 105 lines`
+- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/ConstructionTests.cs:6
+- class `ConstructionTests` — pb36 construction: DIM p = Type(args) declares p AS Type and runs the constructor — PowerBasic.Compiler.Tests/Semantics/ConstructionTests.cs:14
+- method `Pt` — PowerBasic.Compiler.Tests/Semantics/ConstructionTests.cs:19
+- method `Res` — PowerBasic.Compiler.Tests/Semantics/ConstructionTests.cs:29
+- method `Dispose` — PowerBasic.Compiler.Tests/Semantics/ConstructionTests.cs:33
+
+### DelegateTypeTests.cs  `C#, 100 lines`
+- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/DelegateTypeTests.cs:3
+- class `DelegateTypeTests` — pb36 named delegates are type aliases, TYPE Name AS FUNCTION(...) AS T / AS SUB(...). — PowerBasic.Compiler.Tests/Semantics/DelegateTypeTests.cs:11
 
 ### DialectWaveBinderTests.cs  `C#, 226 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/DialectWaveBinderTests.cs:4
 - class `DialectWaveBinderTests` — Binder semantics of the dialect wave: new suffix typing, QUAD, pointers, ASCIIZ, BCD deferrals. — PowerBasic.Compiler.Tests/Semantics/DialectWaveBinderTests.cs:8
+
+### GeneratorBinderTests.cs  `C#, 189 lines`
+- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/GeneratorBinderTests.cs:4
+- class `GeneratorBinderTests` — Binding of PB 3.6 generators: a FUNCTION whose body contains YIELD is lowered to a — PowerBasic.Compiler.Tests/Semantics/GeneratorBinderTests.cs:12
+- method `Gen()` — PowerBasic.Compiler.Tests/Semantics/GeneratorBinderTests.cs:118
 
 ### GenericsBinderTests.cs  `C#, 183 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/GenericsBinderTests.cs:4
@@ -5989,7 +6186,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/MacroStringValidatorTests.cs:3
 - class `MacroStringValidatorTests` — The compile-time check on PLAY and DRAW strings. — PowerBasic.Compiler.Tests/Semantics/MacroStringValidatorTests.cs:17
 
-### NullableBinderTests.cs  `C#, 140 lines`
+### NullableBinderTests.cs  `C#, 157 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/NullableBinderTests.cs:4
 - class `NullableBinderTests` — pb36 nullable types T?: a synthesized UDT with a Value field of T and an INTEGER — PowerBasic.Compiler.Tests/Semantics/NullableBinderTests.cs:14
 
@@ -6005,11 +6202,15 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/RedimRankBinderTests.cs:3
 - class `RedimRankBinderTests` — REDIM may replace an existing dynamic array's bounds, but its number of dimensions is part of — PowerBasic.Compiler.Tests/Semantics/RedimRankBinderTests.cs:11
 
+### SizedTypeNameTests.cs  `C#, 103 lines`
+- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/SizedTypeNameTests.cs:3
+- class `SizedTypeNameTests` — pb36 sized type names: explicit-width spellings of the existing types (INTn / UINTn, plus QWORD). — PowerBasic.Compiler.Tests/Semantics/SizedTypeNameTests.cs:13
+
 ### StaticAssertReflectionTests.cs  `C#, 143 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/StaticAssertReflectionTests.cs:4
 - class `StaticAssertReflectionTests` — pb36 compile-time checking: $ASSERT cond [, "message"] is evaluated by the binder (emits no — PowerBasic.Compiler.Tests/Semantics/StaticAssertReflectionTests.cs:12
 
-### TupleBinderTests.cs  `C#, 88 lines`
+### TupleBinderTests.cs  `C#, 96 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/TupleBinderTests.cs:4
 - class `TupleBinderTests` — pb36 tuples / multiple return values: a tuple type (T1, T2) is an anonymous UDT with fields — PowerBasic.Compiler.Tests/Semantics/TupleBinderTests.cs:11
 
@@ -6017,23 +6218,29 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/TypeAliasBinderTests.cs:3
 - class `TypeAliasBinderTests` — pb36 type aliases: TYPE Handle AS DWORD (single line, no END TYPE) names an existing — PowerBasic.Compiler.Tests/Semantics/TypeAliasBinderTests.cs:11
 
-### TypeAliasTests.cs  `C#, 82 lines`
-- namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/TypeAliasTests.cs:3
-- class `TypeAliasTests` — pb36 natural type-name aliases: alternative spellings of the existing types so the language reads — PowerBasic.Compiler.Tests/Semantics/TypeAliasTests.cs:13
-
 ### TypeLayoutBinderTests.cs  `C#, 109 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/TypeLayoutBinderTests.cs:3
 - class `TypeLayoutBinderTests` — pb36 TYPE layout control: PACKED (the byte-packed default), ALIGN n (each field on an — PowerBasic.Compiler.Tests/Semantics/TypeLayoutBinderTests.cs:12
 
-### TypeMemberBinderTests.cs  `C#, 220 lines`
+### TypeMemberBinderTests.cs  `C#, 288 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/TypeMemberBinderTests.cs:4
 - class `TypeMemberBinderTests` — Binding of PB 3.6 TYPE members: each lifts to a procedure mangled with the type — PowerBasic.Compiler.Tests/Semantics/TypeMemberBinderTests.cs:12
+- field `source` — RESULT = 2 * x is legal pb35 (an implicit local), so pb36 keeps accepting it but warns — PowerBasic.Compiler.Tests/Semantics/TypeMemberBinderTests.cs:214
 
 ### WideIntegerTests.cs  `C#, 178 lines`
 - namespace `PowerBasic.Compiler.Tests.Semantics` — PowerBasic.Compiler.Tests/Semantics/WideIntegerTests.cs:4
 - class `WideIntegerTests` — pb36 wide integer types INT128/256/512 and the unsigned UINT* forms: fixed-size — PowerBasic.Compiler.Tests/Semantics/WideIntegerTests.cs:14
 - field `source` — PowerBasic.Compiler.Tests/Semantics/WideIntegerTests.cs:99
 - field `source` — PowerBasic.Compiler.Tests/Semantics/WideIntegerTests.cs:134
+
+## PowerBasic.Compiler.Tests/Showcase/
+
+### Pb36ShowcaseTests.cs  `C#, 195 lines`
+- namespace `PowerBasic.Compiler.Tests.Showcase` — PowerBasic.Compiler.Tests/Showcase/Pb36ShowcaseTests.cs:4
+- class `Pb36ShowcaseTests` — The PB 3.6 showcase: one small program per feature group of the README's PB 3.6 section, in — PowerBasic.Compiler.Tests/Showcase/Pb36ShowcaseTests.cs:17
+- record `Program` — PowerBasic.Compiler.Tests/Showcase/Pb36ShowcaseTests.cs:31
+- field `titlePrefix` — PowerBasic.Compiler.Tests/Showcase/Pb36ShowcaseTests.cs:43
+- method `foreach(var (label, output) in outputs)` — PowerBasic.Compiler.Tests/Showcase/Pb36ShowcaseTests.cs:126
 
 ## PowerBasic.Compiler.Tests/Syntax/
 
@@ -6043,7 +6250,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `LINE` — PowerBasic.Compiler.Tests/Syntax/AstWalkerTests.cs:32
 - method `Outer()` — PowerBasic.Compiler.Tests/Syntax/AstWalkerTests.cs:46
 
-### DialectGateTests.cs  `C#, 636 lines`
+### DialectGateTests.cs  `C#, 659 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:3
 - class `DialectGateTests` — Dialect gating (--dialect pb20..pb35): every feature from the — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:11
 - field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:73
@@ -6060,7 +6267,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:312
 - field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:346
 - field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:353
-- method `Cmp(BYVAL a AS LONG)` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:354
+- method `FUNCTION(BYVAL a AS LONG)` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:354
 - field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:363
 - field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:396
 - method `F(BYVAL a AS LONG)` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:397
@@ -6071,15 +6278,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `TryReadSource(string name, string? includedFrom, out string source, out string res…` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:442
 - field `shape` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:454
 - field `source` — Not AssertRejected: that one reads the Borland-side wording ("requires PowerBASIC"), and this — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:523
+- field `source` — PowerBasic.Compiler.Tests/Syntax/DialectGateTests.cs:556
 
-### InterpolatedStringTests.cs  `C#, 199 lines`
+### InterpolatedStringTests.cs  `C#, 200 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:4
 - class `InterpolatedStringTests` — Front-end coverage for the PB 3.6 interpolated string $"text {expr} {expr:fmt}": — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:13
 - method `Walk(child)` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:43
 - method `Walk(a.Value)` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:47
 - method `Walk(b.Left)` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:56
 - method `Walk(b.Right)` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:57
-- field `source` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:191
+- field `source` — PowerBasic.Compiler.Tests/Syntax/InterpolatedStringTests.cs:192
 
 ### InterpreterDialectTests.cs  `C#, 164 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/InterpreterDialectTests.cs:4
@@ -6103,7 +6311,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/LexerTests.cs:4
 - class `LexerTests` — PowerBasic.Compiler.Tests/Syntax/LexerTests.cs:6
 
-### ParserArenaTests.cs  `C#, 48 lines`
+### ParserArenaTests.cs  `C#, 68 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserArenaTests.cs:4
 - class `ParserArenaTests` — PowerBasic.Compiler.Tests/Syntax/ParserArenaTests.cs:6
 
@@ -6115,10 +6323,6 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserControlFlowTests.cs:4
 - class `ParserControlFlowTests` — PowerBasic.Compiler.Tests/Syntax/ParserControlFlowTests.cs:6
 
-### ParserCoroutineTests.cs  `C#, 73 lines`
-- namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserCoroutineTests.cs:4
-- class `ParserCoroutineTests` — Front-end behavior of the PB 3.6 YIELD coroutine statement: it parses into a — PowerBasic.Compiler.Tests/Syntax/ParserCoroutineTests.cs:12
-
 ### ParserCorpusTests.cs  `C#, 94 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserCorpusTests.cs:3
 - class `ParserCorpusTests` — Acceptance gate: the parser must fully parse the real-world PB-SvgaLibrary corpus — PowerBasic.Compiler.Tests/Syntax/ParserCorpusTests.cs:10
@@ -6126,17 +6330,21 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `TryReadSource` — PowerBasic.Compiler.Tests/Syntax/ParserCorpusTests.cs:36
 - method `if(count == 0)` — PowerBasic.Compiler.Tests/Syntax/ParserCorpusTests.cs:62
 
-### ParserDeclarationTests.cs  `C#, 755 lines`
+### ParserDeclarationTests.cs  `C#, 781 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:4
 - class `ParserDeclarationTests` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:6
 - method `NamedTimers(8)` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:207
 - method `slots` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:222
 - method `Plot(BYVAL x AS WORD, SEG buffer AS ANY, paletteV() AS BYTE, c)` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:260
-- method `FNMax(a, b)` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:578
+- method `FNMax(a, b)` — PowerBasic.Compiler.Tests/Syntax/ParserDeclarationTests.cs:604
 
 ### ParserExpressionTests.cs  `C#, 265 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserExpressionTests.cs:4
 - class `ParserExpressionTests` — PowerBasic.Compiler.Tests/Syntax/ParserExpressionTests.cs:6
+
+### ParserGeneratorTests.cs  `C#, 73 lines`
+- namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserGeneratorTests.cs:4
+- class `ParserGeneratorTests` — Front-end behavior of the PB 3.6 YIELD generator statement: it parses into a — PowerBasic.Compiler.Tests/Syntax/ParserGeneratorTests.cs:12
 
 ### ParserIoTests.cs  `C#, 287 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserIoTests.cs:5
@@ -6150,7 +6358,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserTestHelper.cs:3
 - class `ParserTestHelper` — Shared shorthands for the parser test fixtures. — PowerBasic.Compiler.Tests/Syntax/ParserTestHelper.cs:7
 
-### ParserTypeMemberTests.cs  `C#, 138 lines`
+### ParserTypeMemberTests.cs  `C#, 180 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/ParserTypeMemberTests.cs:4
 - class `ParserTypeMemberTests` — Front-end of PB 3.6 TYPE members: a TYPE block parses SUB / FUNCTION / — PowerBasic.Compiler.Tests/Syntax/ParserTypeMemberTests.cs:11
 
@@ -6229,7 +6437,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach` — PowerBasic.Compiler.Tests/Syntax/StatementSurfaceOracleMaterialTests.cs:51
 - method `DirectoryNotFoundException("could not locate PB-Compiler.slnx")` — PowerBasic.Compiler.Tests/Syntax/StatementSurfaceOracleMaterialTests.cs:85
 
-### SuffixAndRadixTests.cs  `C#, 290 lines`
+### StringLengthLimitTests.cs  `C#, 96 lines`
+- namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/StringLengthLimitTests.cs:5
+- class `StringLengthLimitTests` — A PowerBASIC string holds at most 32750 bytes (the default $STRING 32 segment); one byte — PowerBasic.Compiler.Tests/Syntax/StringLengthLimitTests.cs:13
+
+### SuffixAndRadixTests.cs  `C#, 306 lines`
 - namespace `PowerBasic.Compiler.Tests.Syntax` — PowerBasic.Compiler.Tests/Syntax/SuffixAndRadixTests.cs:3
 - class `SuffixAndRadixTests` — Lexer behavior of the PB 3.x suffix system, radix rules and the '&amp;' concat token. — PowerBasic.Compiler.Tests/Syntax/SuffixAndRadixTests.cs:7
 
@@ -6806,14 +7018,18 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(!syntheticEdges.Contains((block, successor)))` — PowerBasic.Compiler/Backend/ExceptionHandlerOutlining.cs:85
 - method `foreach(var target in targets)` — PowerBasic.Compiler/Backend/ExceptionHandlerOutlining.cs:88
 
-### HotPathBlockChaining.cs  `C#, 175 lines`
+### FrameSlotPacking.cs  `C#, 40 lines`
+- namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/FrameSlotPacking.cs:1
+- class `FrameSlotPacking` — The first-fit search the flat back ends use to share frame cells between values whose lives never — PowerBasic.Compiler/Backend/FrameSlotPacking.cs:8
+
+### HotPathBlockChaining.cs  `C#, 179 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:3
 - class `HotPathBlockChaining` — O0364: entry-first weighted CFG chains, realized after register allocation. — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:7
 - method `if(target.ProfileId is { } to && profile.EdgeCounts.TryGetValue(new IrP…` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:63
 - method `if(instruction.Opcode is not (MOpcode.Jmp or MOpcode.Jcc))` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:77
 - method `if(instruction.Operands is not [MOperand.LabelRef target] || !blocks.Co…` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:79
 - method `if(i + 1 == original.Length)` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:84
-- method `if(!seen.Contains(successor))` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:119
+- method `if(!seen.Contains(successor))` — PowerBasic.Compiler/Backend/HotPathBlockChaining.cs:123
 
 ### InstructionSelector.AdjacentStores.cs  `C#, 95 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/InstructionSelector.AdjacentStores.cs:3
@@ -6904,7 +7120,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/InstructionSelector.TailTransfer.cs:3
 - class `InstructionSelector` — PowerBasic.Compiler/Backend/InstructionSelector.TailTransfer.cs:5
 
-### InstructionSelector.cs  `C#, 6543 lines`
+### InstructionSelector.cs  `C#, 6549 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5
 - class `InstructionSelector` — Stage 2 of the x86-16 back end (docs/X86-BACKEND.md): selects the typed-SSA IR into the — PowerBasic.Compiler/Backend/InstructionSelector.cs:18
 - method `UnsupportedQword(IrType type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:149
@@ -6939,212 +7155,213 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Collect(binary.Lhs)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:572
 - method `Collect(binary.Rhs)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:573
 - method `foreach(var incoming in phi.Operands)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:600
-- method `foreach(var phi in block.Phis)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:636
-- method `if(countdown is not null)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:639
-- method `if(ReferenceEquals(predBlock, countdown.Preheader))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:642
-- method `if(phi.Type.IsFloat)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:645
-- method `if(IsWide(phi.Type))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:654
-- method `if(this._vregs[phi].Size == MRegSize.Dword)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:655
-- method `if(!this.TryOperandPair(value, out var lowSource, out var highSource))` — both halves of a 32-bit phi are copied on the edge, low then high — PowerBasic.Compiler/Backend/InstructionSelector.cs:662
-- method `if(!this.TryOperand(value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:668
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [1] : [], …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:683
-- method `if(!stillNeeded)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:740
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: RegReadIndices(lhs, rhs), ReadsFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:830
-- method `if(MapPredicate(predicate) is not { } returnedCondition)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:857
-- method `if(selectedCondition is not { } cc)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:874
-- method `if(!this.TryOperand(valued.Condition, out var condition))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:900
-- method `if(condition is not MOperand.Register)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:902
-- method `if(!this.TryOperand(indirect.Address, out var address))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:924
-- method `if(address is not MOperand.Register)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:926
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:934
-- method `foreach(var target in indirect.Targets)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:936
-- method `AddSuccessor(this._current, target.Label)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:937
-- method `new(unchecked((sbyte)value))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1075
-- method `IsQuad(load.Type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1142
-- method `IsQuad(store.Value.Type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1144
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: rhs is MOperand.Register ? [0, 1] : [0],…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1231
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1269
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1329
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: true, WritesFlags: t…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1332
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1418
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1421
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1431
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1478
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1481
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1484
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1516
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1520
-- method `MInstrEffect` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1528
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1532
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1536
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1540
-- field `words` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1577
-- method `if` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1592
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1606
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1617
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1620
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1627
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1651
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1703
-- method `Combine(digits[i])` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1778
-- method `Combine` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1781
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1801
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [0, 1] : […` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1814
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1942
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: true, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1945
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1969
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2027
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2101
-- method `MInstrEffect([], [0], ReadsFlags: false, WritesFlags: true, ReadsMemory: false, W…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2146
-- method `MInstrEffect([], [1], false, false, false, WritesMemory: true)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2151
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2185
-- method `MInstrEffect([], [], ReadsFlags: false, WritesFlags: false, ReadsMemory: false, W…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2238
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2241
-- method `Capture` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2251
-- method `if(this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2365
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: true, WritesFlags: true, …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2492
-- class `AsmNameKinds` — Answers the effect analysis' questions about identifiers the same way the hosted target machine low… — PowerBasic.Compiler/Backend/InstructionSelector.cs:2608
-- method `TryResolve` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2611
-- method `IndexOf` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2618
-- method `if(names[i].Equals(name, StringComparison.OrdinalIgnoreCase))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2621
-- method `if(this.PointerMemory(store.Pointer, MRegSize.Dword) is not { } target)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2640
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2644
-- method `if(this.PointerMemory(store.Pointer, MRegSize.Dword) is not { } cell)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2649
-- method `MInstrEffect([], native is MOperand.Register ? [1] : [], false, false, false, Wri…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2652
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: value is MOperand.Register ? [1] : [], Re…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2677
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [0, 1] : […` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2714
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2795
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2822
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: RegReadIndices(left, right), ReadsFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2977
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: RegReadIndices(lhs, rhs), ReadsFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3015
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3075
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3078
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3129
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3132
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: true, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3148
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3152
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: true, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3162
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [1], ReadsFlags: false, WritesFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3165
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3168
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3257
-- method `MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, Wr…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3274
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3379
-- method `MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, Wr…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3384
-- method `if(!this.TryOperand(cast.Value, out var same))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3455
-- method `if(!this.TryOperand(cast.Value, out var truthWide))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3473
-- method `if(!this.TryOperand(cast.Value, out var truthByte))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3485
-- method `if(truthByte is MOperand.Register truthWord)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3487
-- method `if(!this.TryOperand(cast.Value, out var truth))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3501
-- method `if(IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3504
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3508
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3518
-- method `if(!this.TryOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3546
-- method `if(!this.TryEmitByteExtension(cast, source, ax))` — Load first: the spiller may rematerialize a far-memory segment through AX. — PowerBasic.Compiler/Backend/InstructionSelector.cs:3558
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3561
-- method `if(IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3564
-- method `if(!this.TryOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3582
-- method `if(!this.TryEmitByteExtension(cast, source, ax))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3587
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3590
-- method `if(IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3593
-- method `if(this.KnownExtensionWord(cast) is { } known)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3599
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3603
-- method `IsWide(to)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3615
-- method `if(this.KnownExtensionWord(cast) is { } known)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3620
-- method `if(!this.TryFloatOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3638
-- method `if(!this.TryOperandPair(cast.Value, out var low, out var high))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3652
-- method `if(!this.TryFloatOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3666
-- method `if(!this.TryQwordSlot(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3676
-- method `IsQuad(to)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3682
-- method `IsQuad(to)` — An INTEGER straight into a QUAD, which `q = q * 3 + n%` asks for. There are arms for 16->32 — PowerBasic.Compiler/Backend/InstructionSelector.cs:3688
-- method `if(!this.TryOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3696
-- method `if(source is MOperand.Register word)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3698
-- method `if(!IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3721
-- method `if(cast.Value is IrBlockAddress blockAddress)` — CODEPTR of a label: a point in this function's own code, which is the one address no — PowerBasic.Compiler/Backend/InstructionSelector.cs:3747
-- method `if(cast.Value is IrFarEntry farEntry)` — The FAR ENTRY of a procedure - its thunk, not its own label. Both are LabelRef and both — PowerBasic.Compiler/Backend/InstructionSelector.cs:3758
-- method `if(cast.Value is IrFunction function)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3766
-- method `if(cast.Value is IrGlobalVariable global)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3774
-- method `if(!this.TryOperand(cast.Value, out var pointer))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3784
-- method `if(pointer is not MOperand.Register held)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3786
-- method `if(!this.TryOperand(cast.Value, out var word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3794
-- method `if(word is not MOperand.Register number)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3796
-- method `IsWide(from)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3801
-- method `if(lo is not MOperand.Register low)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3804
-- method `IsWide(from)` — ...and a dword down to a BYTE is those same two renames composed: the low word holds the low — PowerBasic.Compiler/Backend/InstructionSelector.cs:3813
-- method `if(lo is not MOperand.Register low)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3816
-- method `IsQuad(to)` — ...and when the i64 is a value the program KEEPS - a FIX cell is a scaled int64, so the — PowerBasic.Compiler/Backend/InstructionSelector.cs:3831
-- method `if(IrDefaultSegmentAnalysis.IsPackedVgaPoke(call, segment) || IrDefault…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3948
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: callReadRegs, ReadsFlags: false, WritesFl…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4056
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4064
-- method `new(MReg.Physical_(Reg.AX, MRegSize.Word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4091
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4100
-- method `if(argument is not IrFarPtr || !this.TryRuntimePointer(argument, callee…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4152
-- method `if(!this.TryStageFloatCallArgument(argument, out var slot, out var byte…` — Use the same rounding boundary as the stack ABI before moving the raw little-endian words. — PowerBasic.Compiler/Backend/InstructionSelector.cs:4157
-- method `if(bytes != placement.WordRegisters.Count * 2)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4159
-- method `if(!this.TryWordOperand(argument, $"{calleeName} register argument {pla…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4164
-- method `if(!this.TryOperandPair(argument, out var low, out var high))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4169
-- method `for` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4174
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: source is MOperand.Register ? [1] : [], R…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4295
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4315
-- method `if(call.Args.FirstOrDefault() is not IrBlockAddress unwind)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4324
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4339
-- method `if(call.Args.FirstOrDefault() is not IrBlockAddress eventTarget)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4351
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4358
-- method `if(call.Args.FirstOrDefault() is not IrBlockAddress handler)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4363
-- method `if(call.Args.ToList() is not [IrBlockAddress start, IrBlockAddress next…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4386
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4400
-- method `if(!arg.Type.IsIeeeFloat)` — the print routines take a float on ST(0) and pop it themselves — PowerBasic.Compiler/Backend/InstructionSelector.cs:4527
-- method `if(!this.TryFloatOperand(arg, out var loaded))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4529
-- method `if(arg is IrGep { BasePtr: IrGlobalVariable { Bytes: not null } blob, E…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4538
-- method `if(global is not null)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4544
-- method `if(callee.Name is "rt_print_str" or "rt_fprint_str" && arg is IrGep { B…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4546
-- method `if(IsPackedSelectRoutine(callee.Name) && this.FixedPackedSelectAddress(…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4561
-- method `if(fixedAddress is MOperand.StackSlot)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4563
-- method `if(arg.Type.IsFarPointer || PointerSegmentOf(arg) is not (Reg.DS or Reg…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4572
-- method `if(!this.TryRuntimePointer(arg, callee.Name, out var source, out var se…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4581
-- method `if(arg is not IrConstantInt { Type: { IsInteger: true, Bits: 1 }, Value…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4592
-- method `if(!this.TryWordOperand(arg, $"{callee.Name} takes a 32-bit value in a …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4596
-- method `if(!IsWide(arg.Type))` — the row claims the high half does not matter; see ArgKind.LowWord for what backs the claim — PowerBasic.Compiler/Backend/InstructionSelector.cs:4605
-- method `if(!this.TryOperandPair(arg, out var low, out _))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4607
-- method `if(!IsWide(arg.Type))` — four words into one qword cell - the value's own two, then two zeroes - and FILD it. The — PowerBasic.Compiler/Backend/InstructionSelector.cs:4617
-- method `if(!this.TryOperandPair(arg, out var low, out var high))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4619
-- method `if(IsQuad(arg.Type) && this._qslots.TryGetValue(arg, out var loaded))` — A QUAD read out of storage is already in a qword cell of its own (SelectQwordLoad), so — PowerBasic.Compiler/Backend/InstructionSelector.cs:4635
-- method `if(arg is not IrConstantInt { Type: { IsInteger: true, Bits: 64 }, Valu…` — The machine IR does not yet carry a general four-register i64 value. An optimized QUAD — PowerBasic.Compiler/Backend/InstructionSelector.cs:4642
-- method `if(IsWide(arg.Type))` — the word into the low register, the high one cleared - "XOR DX,DX" in the direct emitter — PowerBasic.Compiler/Backend/InstructionSelector.cs:4654
-- method `if(!this.TryOperand(arg, out var word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4656
-- method `if(!IsWide(arg.Type))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4668
-- method `if(!this.TryOperandPair(arg, out var lo, out var hi))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4670
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4703
-- method `IsAddressableGlobal(global)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4782
-- method `MInstrEffect([], [], ReadsFlags: false, WritesFlags: false, ReadsMemory: false, W…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4935
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5010
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: handle is MOperand.Register ? [1] : [], R…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5065
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5075
-- method `return(c.Value, c.Value)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5219
-- method `IsWide(bin.Type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5225
-- method `if(bin.Op == IrBinaryOp.And)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5230
-- method `MaskedRange(lhs, rhs)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5231
-- method `if(lhs is not { } left || rhs is not { } right)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5232
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5332
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5609
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5638
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5669
-- method `if(from.Signed)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5727
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5808
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5835
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5863
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5913
-- method `new(MReg.Physical_(Reg.AX, MRegSize.Word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6071
-- method `if(value.Type.Signed)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6127
-- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [1], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6134
-- method `MInstrEffect(WrittenRegs: [], ReadRegs: [.. Enumerable.Range(0, registers.Length)…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6169
-- method `IsAddressableGlobal(g)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6301
-- method `if(this._vregs.TryGetValue(value, out var reg))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6308
+- method `foreach(var incoming in phi.IncomingBlocks.Distinct())` — PowerBasic.Compiler/Backend/InstructionSelector.cs:633
+- method `if(phi.IncomingFrom(predBlock) is { } value)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:646
+- method `if(countdown is not null)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:648
+- method `if(ReferenceEquals(predBlock, countdown.Preheader))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:651
+- method `if(phi.Type.IsFloat)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:654
+- method `if(IsWide(phi.Type))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:663
+- method `if(this._vregs[phi].Size == MRegSize.Dword)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:664
+- method `if(!this.TryOperandPair(value, out var lowSource, out var highSource))` — both halves of a 32-bit phi are copied on the edge, low then high — PowerBasic.Compiler/Backend/InstructionSelector.cs:671
+- method `if(!this.TryOperand(value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:677
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [1] : [], …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:692
+- method `if(!stillNeeded)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:749
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: RegReadIndices(lhs, rhs), ReadsFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:839
+- method `if(MapPredicate(predicate) is not { } returnedCondition)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:866
+- method `if(selectedCondition is not { } cc)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:883
+- method `if(!this.TryOperand(valued.Condition, out var condition))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:909
+- method `if(condition is not MOperand.Register)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:911
+- method `if(!this.TryOperand(indirect.Address, out var address))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:933
+- method `if(address is not MOperand.Register)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:935
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:943
+- method `foreach(var target in indirect.Targets)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:945
+- method `AddSuccessor(this._current, target.Label)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:946
+- method `new(unchecked((sbyte)value))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1084
+- method `IsQuad(load.Type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1151
+- method `IsQuad(store.Value.Type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1153
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: rhs is MOperand.Register ? [0, 1] : [0],…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1240
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1278
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1338
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: true, WritesFlags: t…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1341
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1427
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1430
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1440
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1487
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1490
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1493
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1525
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1529
+- method `MInstrEffect` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1537
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1541
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1545
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1549
+- field `words` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1586
+- method `if` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1601
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1615
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1626
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1629
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1636
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1660
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1712
+- method `Combine(digits[i])` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1787
+- method `Combine` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1790
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1810
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [0, 1] : […` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1823
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1951
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: true, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1954
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:1978
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2036
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2110
+- method `MInstrEffect([], [0], ReadsFlags: false, WritesFlags: true, ReadsMemory: false, W…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2155
+- method `MInstrEffect([], [1], false, false, false, WritesMemory: true)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2160
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2194
+- method `MInstrEffect([], [], ReadsFlags: false, WritesFlags: false, ReadsMemory: false, W…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2247
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2250
+- method `Capture` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2260
+- method `if(this.PointerMemory(load.Pointer, MRegSize.Dword) is not { } cell)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2374
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: true, WritesFlags: true, …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2501
+- class `AsmNameKinds` — Answers the effect analysis' questions about identifiers the same way the hosted target machine low… — PowerBasic.Compiler/Backend/InstructionSelector.cs:2617
+- method `TryResolve` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2620
+- method `IndexOf` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2627
+- method `if(names[i].Equals(name, StringComparison.OrdinalIgnoreCase))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2630
+- method `if(this.PointerMemory(store.Pointer, MRegSize.Dword) is not { } target)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2649
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2653
+- method `if(this.PointerMemory(store.Pointer, MRegSize.Dword) is not { } cell)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2658
+- method `MInstrEffect([], native is MOperand.Register ? [1] : [], false, false, false, Wri…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2661
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: value is MOperand.Register ? [1] : [], Re…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2686
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: source is MOperand.Register ? [0, 1] : […` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2723
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2804
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2831
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: RegReadIndices(left, right), ReadsFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:2986
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: RegReadIndices(lhs, rhs), ReadsFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3024
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3084
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3087
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3138
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3141
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: true, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3157
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3161
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: true, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3171
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [1], ReadsFlags: false, WritesFlags: fal…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3174
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3177
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3266
+- method `MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, Wr…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3283
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3388
+- method `MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, Wr…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3393
+- method `if(!this.TryOperand(cast.Value, out var same))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3464
+- method `if(!this.TryOperand(cast.Value, out var truthWide))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3482
+- method `if(!this.TryOperand(cast.Value, out var truthByte))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3494
+- method `if(truthByte is MOperand.Register truthWord)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3496
+- method `if(!this.TryOperand(cast.Value, out var truth))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3510
+- method `if(IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3513
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3517
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3527
+- method `if(!this.TryOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3555
+- method `if(!this.TryEmitByteExtension(cast, source, ax))` — Load first: the spiller may rematerialize a far-memory segment through AX. — PowerBasic.Compiler/Backend/InstructionSelector.cs:3567
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3570
+- method `if(IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3573
+- method `if(!this.TryOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3591
+- method `if(!this.TryEmitByteExtension(cast, source, ax))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3596
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3599
+- method `if(IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3602
+- method `if(this.KnownExtensionWord(cast) is { } known)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3608
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3612
+- method `IsWide(to)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3624
+- method `if(this.KnownExtensionWord(cast) is { } known)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3629
+- method `if(!this.TryFloatOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3647
+- method `if(!this.TryOperandPair(cast.Value, out var low, out var high))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3661
+- method `if(!this.TryFloatOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3675
+- method `if(!this.TryQwordSlot(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3685
+- method `IsQuad(to)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3691
+- method `IsQuad(to)` — An INTEGER straight into a QUAD, which `q = q * 3 + n%` asks for. There are arms for 16->32 — PowerBasic.Compiler/Backend/InstructionSelector.cs:3697
+- method `if(!this.TryOperand(cast.Value, out var source))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3705
+- method `if(source is MOperand.Register word)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3707
+- method `if(!IsWide(to))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3730
+- method `if(cast.Value is IrBlockAddress blockAddress)` — CODEPTR of a label: a point in this function's own code, which is the one address no — PowerBasic.Compiler/Backend/InstructionSelector.cs:3756
+- method `if(cast.Value is IrFarEntry farEntry)` — The FAR ENTRY of a procedure - its thunk, not its own label. Both are LabelRef and both — PowerBasic.Compiler/Backend/InstructionSelector.cs:3767
+- method `if(cast.Value is IrFunction function)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3775
+- method `if(cast.Value is IrGlobalVariable global)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3783
+- method `if(!this.TryOperand(cast.Value, out var pointer))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3793
+- method `if(pointer is not MOperand.Register held)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3795
+- method `if(!this.TryOperand(cast.Value, out var word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3803
+- method `if(word is not MOperand.Register number)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3805
+- method `IsWide(from)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3810
+- method `if(lo is not MOperand.Register low)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3813
+- method `IsWide(from)` — ...and a dword down to a BYTE is those same two renames composed: the low word holds the low — PowerBasic.Compiler/Backend/InstructionSelector.cs:3822
+- method `if(lo is not MOperand.Register low)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3825
+- method `IsQuad(to)` — ...and when the i64 is a value the program KEEPS - a FIX cell is a scaled int64, so the — PowerBasic.Compiler/Backend/InstructionSelector.cs:3840
+- method `if(IrDefaultSegmentAnalysis.IsPackedVgaPoke(call, segment) || IrDefault…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:3957
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: callReadRegs, ReadsFlags: false, WritesFl…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4059
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4067
+- method `new(MReg.Physical_(Reg.AX, MRegSize.Word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4094
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4103
+- method `if(privateFar && argument is not IrFarPtr || !this.TryRuntimePointer(ar…` — A far pointer is a pair whose segment is the HIGH word (Watcom: "The segment value will — PowerBasic.Compiler/Backend/InstructionSelector.cs:4159
+- method `if(!this.TryStageFloatCallArgument(argument, out var slot, out var byte…` — Use the same rounding boundary as the stack ABI before moving the raw little-endian words. — PowerBasic.Compiler/Backend/InstructionSelector.cs:4165
+- method `if(bytes != placement.WordRegisters.Count * 2)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4167
+- method `if(!this.TryWordOperand(argument, $"{calleeName} register argument {pla…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4172
+- method `if(!this.TryOperandPair(argument, out var low, out var high))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4177
+- method `for` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4182
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: source is MOperand.Register ? [1] : [], R…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4301
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4321
+- method `if(call.Args.FirstOrDefault() is not IrBlockAddress unwind)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4330
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4345
+- method `if(call.Args.FirstOrDefault() is not IrBlockAddress eventTarget)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4357
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4364
+- method `if(call.Args.FirstOrDefault() is not IrBlockAddress handler)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4369
+- method `if(call.Args.ToList() is not [IrBlockAddress start, IrBlockAddress next…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4392
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4406
+- method `if(!arg.Type.IsIeeeFloat)` — the print routines take a float on ST(0) and pop it themselves — PowerBasic.Compiler/Backend/InstructionSelector.cs:4533
+- method `if(!this.TryFloatOperand(arg, out var loaded))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4535
+- method `if(arg is IrGep { BasePtr: IrGlobalVariable { Bytes: not null } blob, E…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4544
+- method `if(global is not null)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4550
+- method `if(callee.Name is "rt_print_str" or "rt_fprint_str" && arg is IrGep { B…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4552
+- method `if(IsPackedSelectRoutine(callee.Name) && this.FixedPackedSelectAddress(…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4567
+- method `if(fixedAddress is MOperand.StackSlot)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4569
+- method `if(arg.Type.IsFarPointer || PointerSegmentOf(arg) is not (Reg.DS or Reg…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4578
+- method `if(!this.TryRuntimePointer(arg, callee.Name, out var source, out var se…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4587
+- method `if(arg is not IrConstantInt { Type: { IsInteger: true, Bits: 1 }, Value…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4598
+- method `if(!this.TryWordOperand(arg, $"{callee.Name} takes a 32-bit value in a …` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4602
+- method `if(!IsWide(arg.Type))` — the row claims the high half does not matter; see ArgKind.LowWord for what backs the claim — PowerBasic.Compiler/Backend/InstructionSelector.cs:4611
+- method `if(!this.TryOperandPair(arg, out var low, out _))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4613
+- method `if(!IsWide(arg.Type))` — four words into one qword cell - the value's own two, then two zeroes - and FILD it. The — PowerBasic.Compiler/Backend/InstructionSelector.cs:4623
+- method `if(!this.TryOperandPair(arg, out var low, out var high))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4625
+- method `if(IsQuad(arg.Type) && this._qslots.TryGetValue(arg, out var loaded))` — A QUAD read out of storage is already in a qword cell of its own (SelectQwordLoad), so — PowerBasic.Compiler/Backend/InstructionSelector.cs:4641
+- method `if(arg is not IrConstantInt { Type: { IsInteger: true, Bits: 64 }, Valu…` — The machine IR does not yet carry a general four-register i64 value. An optimized QUAD — PowerBasic.Compiler/Backend/InstructionSelector.cs:4648
+- method `if(IsWide(arg.Type))` — the word into the low register, the high one cleared - "XOR DX,DX" in the direct emitter — PowerBasic.Compiler/Backend/InstructionSelector.cs:4660
+- method `if(!this.TryOperand(arg, out var word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4662
+- method `if(!IsWide(arg.Type))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4674
+- method `if(!this.TryOperandPair(arg, out var lo, out var hi))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4676
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4709
+- method `IsAddressableGlobal(global)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4788
+- method `MInstrEffect([], [], ReadsFlags: false, WritesFlags: false, ReadsMemory: false, W…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:4941
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5016
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: handle is MOperand.Register ? [1] : [], R…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5071
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5081
+- method `return(c.Value, c.Value)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5225
+- method `IsWide(bin.Type)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5231
+- method `if(bin.Op == IrBinaryOp.And)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5236
+- method `MaskedRange(lhs, rhs)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5237
+- method `if(lhs is not { } left || rhs is not { } right)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5238
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5338
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: true…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5615
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5644
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5675
+- method `if(from.Signed)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5733
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5814
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5841
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: true,…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5869
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: fals…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:5919
+- method `new(MReg.Physical_(Reg.AX, MRegSize.Word))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6077
+- method `if(value.Type.Signed)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6133
+- method `MInstrEffect(WrittenRegs: [0], ReadRegs: [1], ReadsFlags: false, WritesFlags: tru…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6140
+- method `MInstrEffect(WrittenRegs: [], ReadRegs: [.. Enumerable.Range(0, registers.Length)…` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6175
+- method `IsAddressableGlobal(g)` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6307
+- method `if(this._vregs.TryGetValue(value, out var reg))` — PowerBasic.Compiler/Backend/InstructionSelector.cs:6314
 
-### IrBackendModule.cs  `C#, 167 lines`
-- namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/IrBackendModule.cs:8
-- class `IrBackendModule` — The single shared compilation product consumed by all target emitters. — PowerBasic.Compiler/Backend/IrBackendModule.cs:12
-- method `if(!function.IsDeclaration && PackedLoopVectorization.RunGather(functio…` — PowerBasic.Compiler/Backend/IrBackendModule.cs:142
-- method `new` — PowerBasic.Compiler/Backend/IrBackendModule.cs:163
+### IrBackendModule.cs  `C#, 180 lines`
+- namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/IrBackendModule.cs:9
+- class `IrBackendModule` — The single shared compilation product consumed by all target emitters. — PowerBasic.Compiler/Backend/IrBackendModule.cs:13
+- method `if(!function.IsDeclaration && PackedLoopVectorization.RunGather(functio…` — PowerBasic.Compiler/Backend/IrBackendModule.cs:155
+- method `new` — PowerBasic.Compiler/Backend/IrBackendModule.cs:176
 
 ### IrBackendOptions.cs  `C#, 41 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/IrBackendOptions.cs:3
@@ -7428,11 +7645,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `X86MachineFunction` — A machine function: its blocks, the number of virtual registers selection minted, and the stack-slo… — PowerBasic.Compiler/Backend/MachineIr.cs:442
 - method `foreach(var instr in block.Instructions)` — PowerBasic.Compiler/Backend/MachineIr.cs:576
 
-### MachineLoopRotation.cs  `C#, 182 lines`
+### MachineLoopRotation.cs  `C#, 196 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/MachineLoopRotation.cs:1
 - class `MachineLoopRotation` — Rotates pre-tested machine loops under the SPEED objective. Keep the entry guard and repeat its — PowerBasic.Compiler/Backend/MachineLoopRotation.cs:7
-- method `EndsWithJumpTo(block, target)` — PowerBasic.Compiler/Backend/MachineLoopRotation.cs:117
-- method `Map` — PowerBasic.Compiler/Backend/MachineLoopRotation.cs:140
+- method `EndsWithJumpTo(block, target)` — PowerBasic.Compiler/Backend/MachineLoopRotation.cs:131
+- method `Map` — PowerBasic.Compiler/Backend/MachineLoopRotation.cs:154
 
 ### MachineOptimizationState.cs  `C#, 44 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/MachineOptimizationState.cs:2
@@ -7558,7 +7775,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/ReturnedConditionPlan.cs:5
 - class `ReturnedConditionPlan` — O0169: a target-local result convention for fully owned word predicates. — PowerBasic.Compiler/Backend/ReturnedConditionPlan.cs:9
 
-### RuntimeAbi.cs  `C#, 1464 lines`
+### RuntimeAbi.cs  `C#, 1468 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:3
 - class `RuntimeAbi` — The bridge between the IR's runtime declarations and the DOS runtime the direct code generator — PowerBasic.Compiler/Backend/RuntimeAbi.cs:21
 - enum `ArgKind` — Where one IR argument goes: registers, the x87 stack, or a target address. — PowerBasic.Compiler/Backend/RuntimeAbi.cs:24
@@ -7569,12 +7786,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `new(ArgKind.Word, Reg.CX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:425
 - method `new(ArgKind.Word, Reg.CX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:510
 - method `new(ArgKind.NearPointer, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:622
-- method `new(ArgKind.Word, Reg.BX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:762
-- method `new(ArgKind.Word, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:817
-- method `new(ArgKind.Offset, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:841
-- method `new(ArgKind.Pointer, Reg.DI, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:930
-- method `new(ArgKind.Word, Reg.CX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:1154
-- method `new(ArgKind.NearPointer, Reg.AX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:1433
+- method `new(ArgKind.Word, Reg.BX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:766
+- method `new(ArgKind.Word, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:821
+- method `new(ArgKind.Offset, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:845
+- method `new(ArgKind.Pointer, Reg.DI, Reg.SI)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:934
+- method `new(ArgKind.Word, Reg.CX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:1158
+- method `new(ArgKind.NearPointer, Reg.AX)` — PowerBasic.Compiler/Backend/RuntimeAbi.cs:1437
 
 ### SelectionTarget.cs  `C#, 57 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/SelectionTarget.cs:1
@@ -7716,7 +7933,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach(var instruction in block.Instructions)` — PowerBasic.Compiler/Backend/TailCallLayout.cs:57
 - method `if(instruction.Opcode == MOpcode.Ret && instruction.Operands is [MOpera…` — PowerBasic.Compiler/Backend/TailCallLayout.cs:59
 
-### ValueLiveRanges.cs  `C#, 107 lines`
+### ValueLiveRanges.cs  `C#, 133 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:2
 - class `ValueLiveRanges` — The lives of a function's SSA values, for a back end that keeps every value in a frame cell and — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:9
 - method `if(instruction is IrPhi phi)` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:42
@@ -7730,35 +7947,36 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(!defined[block].Contains(used))` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:58
 - method `if(tracked.Contains(instruction))` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:61
 - method `Cover(instruction, position[instruction])` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:62
-- method `foreach(var successor in block.Successors)` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:73
-- method `foreach(var value in output)` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:78
-- method `foreach(var phi in block.Phis)` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:81
-- method `if(!output.SetEquals(liveOut[block]) || !input.SetEquals(liveIn[block]))` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:84
-- method `Cover(value, first[block])` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:91
-- method `Cover(value, last[block])` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:93
-- method `Cover(value, position[value])` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:97
+- method `if(tracking.TryGetValue(value, out var i))` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:77
+- method `foreach(var successor in blocks[b].Successors)` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:100
+- method `if(!output.AsSpan().SequenceEqual(liveOut[b]) || !input.AsSpan().Sequen…` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:108
+- method `Cover(value, position[value])` — PowerBasic.Compiler/Backend/ValueLiveRanges.cs:123
 
-### X86CallAbi.cs  `C#, 219 lines`
+### X86CallAbi.cs  `C#, 413 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/X86CallAbi.cs:3
 - enum `X86StackArgumentOrder` — The order in which argument groups are placed on the 16-bit x86 stack. — PowerBasic.Compiler/Backend/X86CallAbi.cs:7
 - enum `X86StackCleanup` — Which side restores SP after a 16-bit x86 stack call. — PowerBasic.Compiler/Backend/X86CallAbi.cs:10
 - enum `X86CallDistance` — The return-address width used by a 16-bit x86 call. — PowerBasic.Compiler/Backend/X86CallAbi.cs:13
 - record `X86DefinitionStackLayout` — The BP-relative incoming-parameter layout of an x86-16 function definition. — PowerBasic.Compiler/Backend/X86CallAbi.cs:16
 - record `X86RegisterArgumentPlacement` — One register-carried argument and its little-endian word registers (low word first). — PowerBasic.Compiler/Backend/X86CallAbi.cs:27
-- record `X86RegisterArgumentLayout` — The register prefix and first stack argument selected for a WATCALL signature. — PowerBasic.Compiler/Backend/X86CallAbi.cs:30
-- record `X86CallAbi` — The concrete x86-16 rules selected from a source-level calling-convention identity. Register — PowerBasic.Compiler/Backend/X86CallAbi.cs:41
-- method `new(placements, i, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:96
-- method `if(register >= 0)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:101
-- method `if(available[0] && available[1])` — PowerBasic.Compiler/Backend/X86CallAbi.cs:104
-- method `if(available[2] && available[3])` — PowerBasic.Compiler/Backend/X86CallAbi.cs:106
-- method `if(available.All(value => value))` — PowerBasic.Compiler/Backend/X86CallAbi.cs:109
-- method `new(placements, i, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:112
-- method `if` — PowerBasic.Compiler/Backend/X86CallAbi.cs:113
-- method `new(placements, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:115
-- method `foreach` — PowerBasic.Compiler/Backend/X86CallAbi.cs:116
-- method `new` — PowerBasic.Compiler/Backend/X86CallAbi.cs:121
+- record `X86RegisterArgumentLayout` — The register arguments and the first stack argument selected for a register-convention signature. — PowerBasic.Compiler/Backend/X86CallAbi.cs:35
+- enum `X86ArgumentClass` — What a register allocator needs to know about one argument: the C type family it belongs to. — PowerBasic.Compiler/Backend/X86CallAbi.cs:52
+- record `X86CallAbi` — The concrete x86-16 rules selected from a source-level calling-convention identity. Register — PowerBasic.Compiler/Backend/X86CallAbi.cs:75
+- method `if(free.Contains(Reg.AX) && free.Contains(Reg.DX))` — PowerBasic.Compiler/Backend/X86CallAbi.cs:230
+- method `new(placements, firstStack ?? i, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:235
+- method `if` — PowerBasic.Compiler/Backend/X86CallAbi.cs:237
+- method `new(placements, i, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:299
+- method `if(register >= 0)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:304
+- method `if(available[0] && available[1])` — PowerBasic.Compiler/Backend/X86CallAbi.cs:307
+- method `if(available[2] && available[3])` — PowerBasic.Compiler/Backend/X86CallAbi.cs:309
+- method `if(available.All(value => value))` — PowerBasic.Compiler/Backend/X86CallAbi.cs:312
+- method `new(placements, i, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:315
+- method `if` — PowerBasic.Compiler/Backend/X86CallAbi.cs:316
+- method `new(placements, i)` — PowerBasic.Compiler/Backend/X86CallAbi.cs:318
+- method `foreach` — PowerBasic.Compiler/Backend/X86CallAbi.cs:319
+- method `new` — PowerBasic.Compiler/Backend/X86CallAbi.cs:324
 
-### X87StackOptimizer.cs  `C#, 739 lines`
+### X87StackOptimizer.cs  `C#, 785 lines`
 - namespace `PowerBasic.Compiler.Backend` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:1
 - class `X87StackOptimizer` — O0348/O0349 — conservative x87 expression-stack scheduling and value retention after instruction — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:31
 - record `X87Effect` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:34
@@ -7798,16 +8016,22 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach(var label in block.SuccessorsWithAsmJumps().Distinct(StringComparer.…` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:679
 - method `FlowGraph(successors, predecessors, reachable, dominators)` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:687
 - method `Dominates` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:689
-- method `ForwardFrom` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:692
-- method `BackwardFrom` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:694
-- method `Traverse` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:696
-- method `if(!result.Add(block))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:702
-- method `foreach(var next in edges[block])` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:704
-- method `Dominators` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:709
-- method `foreach(var block in reachable)` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:719
-- method `if(incoming.Count == 0)` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:723
-- method `foreach(var predecessor in incoming.Skip(1))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:726
-- method `if(result[block].SetEquals(next))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:729
+- method `ForwardFrom` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:693
+- method `BackwardFrom` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:695
+- method `Traverse` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:697
+- method `if(!result.Add(block))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:703
+- method `foreach(var next in edges[block])` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:705
+- method `if(frame.Next < edges.Count)` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:724
+- method `if(visited.Add(edges[frame.Next]))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:726
+- method `for(var i = postorder.Count - 1; i >= 0; --i)` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:739
+- method `if(ReferenceEquals(block, entry))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:741
+- method `foreach(var predecessor in predecessors[block])` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:744
+- method `if(next is not null && (!idom.TryGetValue(block, out var current) || !R…` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:747
+- method `Intersect` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:753
+- method `while(order[b] < order[a])` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:758
+- method `if(!ReferenceEquals(block, parent))` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:766
+- method `if(item.Done)` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:772
+- method `foreach(var child in children.GetValueOrDefault(item.Block) ?? [])` — PowerBasic.Compiler/Backend/X87StackOptimizer.cs:778
 
 ## PowerBasic.Compiler/Backend/Mos6502/
 
@@ -8018,7 +8242,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `for(var k = 0; k < size; ++k)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Function.cs:1152
 - method `if(k < size - 1)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Function.cs:1155
 
-### Mos6502Compiler.Module.cs  `C#, 397 lines`
+### Mos6502Compiler.Module.cs  `C#, 396 lines`
 - namespace `PowerBasic.Compiler.Backend.Mos6502` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:5
 - class `Mos6502Compiler` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:7
 - class `ModuleGenerator` — The whole-program half: what exists, where it lives, what can recurse. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:11
@@ -8050,21 +8274,20 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `RootOf(IrValue value)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:295
 - method `if(value is IrCast { Op: IrCastOp.Trunc or IrCastOp.BitCast or IrCastOp…` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:297
 - method `if(source is IrInstruction held)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:301
-- method `foreach(var slot in active.OrderBy(slot => slot.Offset))` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:313
-- method `while(active.Any(slot => offset + bytes > slot.Offset && slot.Offset + slo…` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:316
-- method `CoalescePhiCells(List<IrInstruction> values, Dictionary<IrInstruction, (int Start, in…` — Coalesces the edge copy only where two conservative intervals touch, never overlap. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:328
-- method `for(var k = 0; k < phi.Operands.Count; ++k)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:331
-- method `if(phi.Operands[k] is not IrInstruction source || source is not (IrBina…` — A single phi use cannot also feed another parallel copy. Exclude address-valued — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:334
-- method `FindRecursion(List<IrFunction> defined)` — Tarjan's strongly connected components over the direct-call graph. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:347
-- method `Callees` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:354
-- method `Visit` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:358
-- method `foreach(var callee in Callees(function))` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:363
-- method `Visit(callee)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:365
-- method `if(low[function] != index[function])` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:371
-- method `if(members.Count > 1 || Callees(function).Contains(function))` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:381
-- method `foreach` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:386
-- method `Visit(function)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:389
-- method `Reenters(IrFunction caller, IrFunction callee)` — Whether a call from to can re-enter the caller. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:393
+- method `foreach(var slot in active)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:313
+- method `CoalescePhiCells(List<IrInstruction> values, Dictionary<IrInstruction, (int Start, in…` — Coalesces the edge copy only where two conservative intervals touch, never overlap. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:327
+- method `for(var k = 0; k < phi.Operands.Count; ++k)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:330
+- method `if(phi.Operands[k] is not IrInstruction source || source is not (IrBina…` — A single phi use cannot also feed another parallel copy. Exclude address-valued — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:333
+- method `FindRecursion(List<IrFunction> defined)` — Tarjan's strongly connected components over the direct-call graph. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:346
+- method `Callees` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:353
+- method `Visit` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:357
+- method `foreach(var callee in Callees(function))` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:362
+- method `Visit(callee)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:364
+- method `if(low[function] != index[function])` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:370
+- method `if(members.Count > 1 || Callees(function).Contains(function))` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:380
+- method `foreach` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:385
+- method `Visit(function)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:388
+- method `Reenters(IrFunction caller, IrFunction callee)` — Whether a call from to can re-enter the caller. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Module.cs:392
 
 ### Mos6502Compiler.Profile.cs  `C#, 119 lines`
 - namespace `PowerBasic.Compiler.Backend.Mos6502` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Profile.cs:6
@@ -8082,21 +8305,20 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(length != 256)` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Profile.cs:83
 - method `EmitProfileFlush` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.Profile.cs:89
 
-### Mos6502Compiler.cs  `C#, 170 lines`
+### Mos6502Compiler.cs  `C#, 171 lines`
 - namespace `PowerBasic.Compiler.Backend.Mos6502` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:5
 - class `Mos6502Compiler` — Compiles an optimized IR module to 6502 machine code: the program's functions, the runtime — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:34
 - method `TryCompile` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:49
 - class `DeclinedException` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:90
-- method `Decline("Microsoft Binary Format floats have no 6502 lowering yet")` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:99
-- record `Operand` — What an IR value is at the machine level. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:119
-- record `ConstantOperand` — A constant: byte k is bits 8k..8k+7. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:122
-- record `MemoryOperand` — A value stored in memory: byte k is at + k. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:125
-- record `AddressOperand` — A value that IS an address known at assembly time: a local, a global, a folded offset of one. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:128
-- class `Frame` — One function's storage: each value's offset and size within the frame, and where the frame — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:135
-- method `Add` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:147
-- method `AddAt(IrValue value, int offset, int bytes)` — A slot at a chosen offset - one a value no longer live has given up - growing the frame to cover it. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:154
-- method `Holds` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:158
-- method `AddressOf` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:160
+- record `Operand` — What an IR value is at the machine level. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:120
+- record `ConstantOperand` — A constant: byte k is bits 8k..8k+7. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:123
+- record `MemoryOperand` — A value stored in memory: byte k is at + k. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:126
+- record `AddressOperand` — A value that IS an address known at assembly time: a local, a global, a folded offset of one. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:129
+- class `Frame` — One function's storage: each value's offset and size within the frame, and where the frame — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:136
+- method `Add` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:148
+- method `AddAt(IrValue value, int offset, int bytes)` — A slot at a chosen offset - one a value no longer live has given up - growing the frame to cover it. — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:155
+- method `Holds` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:159
+- method `AddressOf` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Compiler.cs:161
 
 ### Mos6502Isa.cs  `C#, 132 lines`
 - namespace `PowerBasic.Compiler.Backend.Mos6502` — PowerBasic.Compiler/Backend/Mos6502/Mos6502Isa.cs:1
@@ -8452,7 +8674,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `width` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Gather.cs:63
 - field `avxAndOsxsave` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Gather.cs:71
 
-### X86NativeCompiler.Module.cs  `C#, 317 lines`
+### X86NativeCompiler.Module.cs  `C#, 315 lines`
 - namespace `PowerBasic.Compiler.Backend.X86Native` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:2
 - class `X86NativeCompiler` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:4
 - class `ModuleGenerator` — The whole-program half: sizes, frames, globals, constants and the entry point. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:8
@@ -8475,22 +8697,20 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(code is { } place)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:150
 - method `EmitBsdSystemCall(int number, int argumentCount)` — BSD system call, with portable negative errno and restored i386 stack. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:164
 - method `SizeOf(IrType type)` — The bytes a value of occupies in memory. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:183
-- method `Decline("Microsoft Binary Format floats have no native lowering yet")` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:186
-- method `Decline($"type {type} has no native lowering")` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:202
-- method `FormatOf` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:204
-- method `FloatBytes` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:210
-- method `Float80Bytes` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:216
-- method `Constant(IrConstantFloat constant)` — A float constant, in its format, in the data section - one copy per distinct bit pattern. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:225
-- method `Decline("Microsoft Binary Format floats have no native lowering yet")` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:227
-- method `LayOut(IrFunction function)` — A function's frame: arguments above the frame pointer, in the area the caller filled; every — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:242
-- method `Add(IrValue value, int bytes)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:250
-- method `if(instruction is IrAlloca alloca)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:257
-- method `if(!instruction.Type.IsVoid && (instruction is IrPhi || !instruction.Ha…` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:259
-- method `Add(frame.SavedHandler, 3 * this.WordBytes)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:266
-- method `foreach(var value in values)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:269
-- method `while(active.Any(slot => offset + bytes > slot.Offset && slot.Offset + slo…` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:289
-- method `ArgumentSlot(IrType type)` — The stack bytes an argument of takes: its size, rounded up to a word. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:301
-- class `Frame` — One function's storage, as displacements from the frame pointer. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:307
+- method `Decline($"type {type} has no native lowering")` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:203
+- method `FormatOf` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:205
+- method `FloatBytes` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:211
+- method `Float80Bytes` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:217
+- method `Constant(IrConstantFloat constant)` — A float constant, in its format, in the data section - one copy per distinct bit pattern. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:226
+- method `Decline("Microsoft Binary Format floats have no native lowering yet")` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:228
+- method `LayOut(IrFunction function)` — A function's frame: arguments above the frame pointer, in the area the caller filled; every — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:243
+- method `Add(IrValue value, int bytes)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:251
+- method `if(instruction is IrAlloca alloca)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:258
+- method `if(!instruction.Type.IsVoid && (instruction is IrPhi || !instruction.Ha…` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:260
+- method `Add(frame.SavedHandler, 3 * this.WordBytes)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:267
+- method `foreach(var value in values)` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:270
+- method `ArgumentSlot(IrType type)` — The stack bytes an argument of takes: its size, rounded up to a word. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:299
+- class `Frame` — One function's storage, as displacements from the frame pointer. — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Module.cs:305
 
 ### X86NativeCompiler.Profile.cs  `C#, 106 lines`
 - namespace `PowerBasic.Compiler.Backend.X86Native` — PowerBasic.Compiler/Backend/X86Native/X86NativeCompiler.Profile.cs:4
@@ -8520,7 +8740,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ## PowerBasic.Compiler/CodeGen/
 
-### CodeGenerator.ArtifactSupport.cs  `C#, 420 lines`
+### CodeGenerator.ArtifactSupport.cs  `C#, 438 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:6
 - class `CodeGenerator` — Non-emission support retained by the IR/x86-16 artifact shell after retirement of the syntax — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:13
 - method `if(referenced.Contains(label.Name))` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:93
@@ -8555,30 +8775,30 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `ValidateStatements(body)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:182
 - method `if` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:185
 - method `ValidateStatements(selectedElse)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:187
-- method `foreach(var (_, body) in conditional.ElseIfs)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:358
-- method `if(conditional.Else != null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:360
-- method `foreach(var arm in select.Arms)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:364
-- method `if(@try.Catch != null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:375
-- method `if(@try.Finally != null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:377
-- enum `ValueKind` — Temporary compatibility category for mixed artifact helpers still being reduced. It is not an — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:417
+- method `foreach(var (_, body) in conditional.ElseIfs)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:376
+- method `if(conditional.Else != null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:378
+- method `foreach(var arm in select.Arms)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:382
+- method `if(@try.Catch != null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:393
+- method `if(@try.Finally != null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:395
+- enum `ValueKind` — Temporary compatibility category for mixed artifact helpers still being reduced. It is not an — PowerBasic.Compiler/CodeGen/CodeGenerator.ArtifactSupport.cs:435
 
-### CodeGenerator.Backend.cs  `C#, 1499 lines`
+### CodeGenerator.Backend.cs  `C#, 1502 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:11
 - class `CodeGenerator` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:13
-- method `if(!X86CallAbi.TryDefinitionStackLayout(irFn, out var rewrittenLayout, …` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:434
-- method `if(!proc.IsExternal && proc.Body is not null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:462
-- method `for(var i = set.Count - 1; i >= 0; --i)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:481
-- method `if(CalleeNames(fnOf(set[i])).FirstOrDefault(name => !routable.Contains(…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:482
-- method `if(this._backendProcs.ContainsKey(proc) && CalleeNames(fn).FirstOrDefau…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:525
-- method `if(this._backendMain is null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:885
-- method `if(proc.Body is not { } body || (!ReferencesVariable(body, symbol.Name)…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:898
-- method `if(this._backendProcs.ContainsKey(proc))` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:901
-- method `var(arguments, site)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:953
-- method `if(arguments is null || !model.CallBindings.TryGetValue(site, out var c…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:958
-- method `foreach(var argument in arguments)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:960
-- method `foreach(var symbol in procedure.Variables.Values)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:1172
-- method `if(symbol.Storage == VariableStorage.Static && IrLowering.StaticGlobalN…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:1180
-- method `if(operand is IrFarEntry { Target.IsDeclaration: false } farEntry)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:1357
+- method `if(!X86CallAbi.TryDefinitionStackLayout(irFn, out var rewrittenLayout, …` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:437
+- method `if(!proc.IsExternal && proc.Body is not null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:465
+- method `for(var i = set.Count - 1; i >= 0; --i)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:484
+- method `if(CalleeNames(fnOf(set[i])).FirstOrDefault(name => !routable.Contains(…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:485
+- method `if(this._backendProcs.ContainsKey(proc) && CalleeNames(fn).FirstOrDefau…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:528
+- method `if(this._backendMain is null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:888
+- method `if(proc.Body is not { } body || (!ReferencesVariable(body, symbol.Name)…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:901
+- method `if(this._backendProcs.ContainsKey(proc))` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:904
+- method `var(arguments, site)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:956
+- method `if(arguments is null || !model.CallBindings.TryGetValue(site, out var c…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:961
+- method `foreach(var argument in arguments)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:963
+- method `foreach(var symbol in procedure.Variables.Values)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:1175
+- method `if(symbol.Storage == VariableStorage.Static && IrLowering.StaticGlobalN…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:1183
+- method `if(operand is IrFarEntry { Target.IsDeclaration: false } farEntry)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Backend.cs:1360
 
 ### CodeGenerator.BackendGenerated.cs  `C#, 262 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/CodeGenerator.BackendGenerated.cs:7
@@ -8829,32 +9049,34 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/CodeGenerator.SoftwareX87.cs:3
 - class `CodeGenerator` — PowerBasic.Compiler/CodeGen/CodeGenerator.SoftwareX87.cs:5
 
-### CodeGenerator.Units.cs  `C#, 396 lines`
+### CodeGenerator.Units.cs  `C#, 424 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:6
 - class `CodeGenerator` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:8
-- record `ListingProcedure` — One procedure entry in a . — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:27
-- record `ListingSymbol` — One named offset (a bound runtime label or a module data slot) in a . — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:40
-- record `ListingInfo` — A read-only, post-emission snapshot of the compiled image for the --list — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:47
-- method `SignatureOf` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:77
-- method `CreateLinker` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:247
-- method `if(profile is not null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:254
-- method `if(this.Optimize)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:256
-- method `if(sampled.BlockCounts.Count != 0)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:277
-- method `ImportOf` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:314
-- method `switch` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:330
-- method `if(value < codeLength)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:334
+- record `ListingProcedure` — One procedure entry in a . — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:29
+- record `ListingSymbol` — One named offset (a bound runtime label or a module data slot) in a . — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:42
+- record `ListingInfo` — A read-only, post-emission snapshot of the compiled image for the --list — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:49
+- method `SignatureOf` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:79
+- method `CreateLinker` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:249
+- method `if(profile is not null)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:256
+- method `if(this.Optimize)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:258
+- method `if(sampled.BlockCounts.Count != 0)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:280
+- method `LinkException("the runtime startup has no heap base to move behind the far segment…` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:317
+- method `LinkException($"unexpected heap base {value:X4}")` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:325
+- method `ImportOf` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:342
+- method `switch` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:358
+- method `if(value < codeLength)` — PowerBasic.Compiler/CodeGen/CodeGenerator.Units.cs:362
 
-### CodeGenerator.cs  `C#, 655 lines`
+### CodeGenerator.cs  `C#, 651 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:9
 - class `CodeGenerator` — Translates a bound program into a 16-bit real-mode DOS executable. — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:21
-- method `EmitRuntime(Func<string, bool> include, bool isolateShutdown)` — O0395 clusters the optimized runtime by call affinity; O0372 may still keep the exit section last. — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:388
-- method `if(this.Optimize)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:389
-- method `if` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:396
-- method `EmitRuntime(emitted.Contains, false)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:400
-- method `foreach(var emit in fragments)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:405
-- method `emit()` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:406
-- method `EmitRuntime(trimmedSections.Contains, this.Optimize)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:417
-- method `if(bytes > resource.Length)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:599
+- method `EmitRuntime(Func<string, bool> include, bool isolateShutdown)` — O0395 clusters the optimized runtime by call affinity; O0372 may still keep the exit section last. — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:379
+- method `if(this.Optimize)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:380
+- method `if` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:387
+- method `EmitRuntime(emitted.Contains, false)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:391
+- method `foreach(var emit in fragments)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:396
+- method `emit()` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:397
+- method `EmitRuntime(trimmedSections.Contains, this.Optimize)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:408
+- method `if(bytes > resource.Length)` — PowerBasic.Compiler/CodeGen/CodeGenerator.cs:595
 
 ### DecodePlacement.cs  `C#, 67 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/DecodePlacement.cs:1
@@ -8864,6 +9086,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### DosContainer.cs  `C#, 10 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/DosContainer.cs:1
 - enum `DosContainer` — The DOS file format a program is written in; see . — PowerBasic.Compiler/CodeGen/DosContainer.cs:4
+
+### ExternalNameDecoration.cs  `C#, 57 lines`
+- namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/ExternalNameDecoration.cs:3
+- class `ExternalNameDecoration` — The link-time public a procedure is known by: its ALIAS when it has one, otherwise its name — PowerBasic.Compiler/CodeGen/ExternalNameDecoration.cs:32
 
 ### InlineAsmCanonicalizer.cs  `C#, 46 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/InlineAsmCanonicalizer.cs:2
@@ -9032,7 +9258,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `InvalidDataException( $"COM cannot encode load-time segment relocation at {relocation.Sit…` — PowerBasic.Compiler/Emit/ComWriter.cs:36
 - method `InvalidDataException( $"COM cannot contain unresolved external symbol '{relocation.Symbol…` — PowerBasic.Compiler/Emit/ComWriter.cs:40
 
-### CrossFunctionHotTraceLayout.cs  `C#, 172 lines`
+### CrossFunctionHotTraceLayout.cs  `C#, 173 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:1
 - class `CrossFunctionHotTraceLayout` — O0389: extends O0276 chaining to measured direct calls between routed procedures. — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:4
 - method `RewriteLocal(unit, local)` — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:29
@@ -9041,7 +9267,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `RewriteLocal(unit, local)` — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:58
 - method `RewriteLocal(unit, local)` — No instruction expansion is possible inside a retained opaque body. — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:65
 - method `LinkException($"stale post-link profile edge {edge.Source} -> {edge.Target}")` — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:98
-- method `Target(int blockId)` — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:157
+- method `Target(int blockId)` — PowerBasic.Compiler/Emit/CrossFunctionHotTraceLayout.cs:158
 
 ### DosSampleCapture.cs  `C#, 105 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/DosSampleCapture.cs:4
@@ -9144,38 +9370,43 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `return(tail is [{ Kind: PbuRelativeFixupKind.Conditional }, { Kind: PbuRela…` — PowerBasic.Compiler/Emit/LinkedLayoutMap.cs:49
 - method `return(fragment.Successors.Count == 0, null)` — PowerBasic.Compiler/Emit/LinkedLayoutMap.cs:51
 
-### Linker.cs  `C#, 441 lines`
+### Linker.cs  `C#, 586 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/Linker.cs:3
 - record `LinkedImage` — One linked artifact ready for the MZ writer. — PowerBasic.Compiler/Emit/Linker.cs:6
-- class `LinkException` — Raised when symbol resolution fails or signatures mismatch. — PowerBasic.Compiler/Emit/Linker.cs:21
-- class `Linker` — Resolves a main image's imports against explicitly linked units and — PowerBasic.Compiler/Emit/Linker.cs:29
-- method `LayOut(IReadOnlyList<PbuFile> units, bool allowSplit)` — PowerBasic.Compiler/Emit/Linker.cs:120
-- method `foreach(var unit in units)` — PowerBasic.Compiler/Emit/Linker.cs:123
-- method `if(localProfile is { } profile)` — PowerBasic.Compiler/Emit/Linker.cs:125
-- method `if(FitsSingleSegment(interprocedural))` — A new jump can grow a unit even when its hot working set shrinks. Keep — PowerBasic.Compiler/Emit/Linker.cs:155
-- method `if(headroom >= 0)` — PowerBasic.Compiler/Emit/Linker.cs:170
-- method `for(var index = 0; index < rewritten.Count; ++index)` — PowerBasic.Compiler/Emit/Linker.cs:171
-- method `if(!ReferenceEquals(rewritten[index], beforeAddressing[index]))` — PowerBasic.Compiler/Emit/Linker.cs:195
-- method `for(var index = 0; index < rewritten.Count; ++index)` — PowerBasic.Compiler/Emit/Linker.cs:198
-- method `if(!ReferenceEquals(placed, unit))` — PowerBasic.Compiler/Emit/Linker.cs:201
-- method `foreach(var fragment in unit.Fragments)` — PowerBasic.Compiler/Emit/Linker.cs:203
-- method `if(!successors.SequenceEqual(fragment.Successors))` — PowerBasic.Compiler/Emit/Linker.cs:206
-- method `switch(fixup.Kind)` — PowerBasic.Compiler/Emit/Linker.cs:270
-- method `if(fixup.Target >= unit.Imports.Count)` — PowerBasic.Compiler/Emit/Linker.cs:284
-- method `LinkException($"fixup in {unit.Name} references import #{fixup.Target} of {unit.Im…` — PowerBasic.Compiler/Emit/Linker.cs:285
-- method `if(fixup.Kind == PbuFixupKind.ImportOffset)` — PowerBasic.Compiler/Emit/Linker.cs:289
-- method `LinkException($"unknown fixup kind {fixup.Kind} in {unit.Name}")` — PowerBasic.Compiler/Emit/Linker.cs:299
-- method `LinkException($"linked image is {size} bytes - the single-segment model allows at …` — PowerBasic.Compiler/Emit/Linker.cs:326
-- class `SymbolIndex` — PowerBasic.Compiler/Emit/Linker.cs:344
-- method `Index` — PowerBasic.Compiler/Emit/Linker.cs:348
-- method `if(!unit.Foreign && !this._byInsensitive.TryAdd(export.Name, (unit, exp…` — PowerBasic.Compiler/Emit/Linker.cs:353
-- method `if(symbols.Resolve(import.Name) != null)` — PowerBasic.Compiler/Emit/Linker.cs:382
-- method `if(provider == null)` — foreign OMF .LIBs resolve lazily: convert only the member that defines the symbol — PowerBasic.Compiler/Emit/Linker.cs:387
-- method `if(provider == null && !this._crtSupportPulled && this._omfLibraries.Co…` — last resort: a C-startup-provided symbol a linked CRT routine references but never — PowerBasic.Compiler/Emit/Linker.cs:392
-- method `if(provider == null)` — PowerBasic.Compiler/Emit/Linker.cs:396
-- method `if(symbols.Resolve(import.Name) is not { } found)` — PowerBasic.Compiler/Emit/Linker.cs:407
-- method `if(found.Export.SignatureHash != import.SignatureHash && found.Export.S…` — hash 0 on either side = unchecked (runtime symbols and asm-level references) — PowerBasic.Compiler/Emit/Linker.cs:416
-- method `LinkException($"signature mismatch for {import.Name}: {unit.Name} expects a differ…` — PowerBasic.Compiler/Emit/Linker.cs:417
+- class `LinkException` — Raised when symbol resolution fails or signatures mismatch. — PowerBasic.Compiler/Emit/Linker.cs:49
+- class `Linker` — Resolves a main image's imports against explicitly linked units and — PowerBasic.Compiler/Emit/Linker.cs:57
+- method `LayOut(IReadOnlyList<PbuFile> units, bool allowSplit)` — PowerBasic.Compiler/Emit/Linker.cs:148
+- method `foreach(var unit in units)` — PowerBasic.Compiler/Emit/Linker.cs:151
+- method `if(localProfile is { } profile)` — PowerBasic.Compiler/Emit/Linker.cs:153
+- method `if(FitsSingleSegment(interprocedural))` — A new jump can grow a unit even when its hot working set shrinks. Keep — PowerBasic.Compiler/Emit/Linker.cs:183
+- method `if(headroom >= 0)` — PowerBasic.Compiler/Emit/Linker.cs:198
+- method `for(var index = 0; index < rewritten.Count; ++index)` — PowerBasic.Compiler/Emit/Linker.cs:199
+- method `if(!ReferenceEquals(rewritten[index], beforeAddressing[index]))` — PowerBasic.Compiler/Emit/Linker.cs:223
+- method `for(var index = 0; index < rewritten.Count; ++index)` — PowerBasic.Compiler/Emit/Linker.cs:226
+- method `if(!ReferenceEquals(placed, unit))` — PowerBasic.Compiler/Emit/Linker.cs:229
+- method `foreach(var fragment in unit.Fragments)` — PowerBasic.Compiler/Emit/Linker.cs:231
+- method `if(!successors.SequenceEqual(fragment.Successors))` — PowerBasic.Compiler/Emit/Linker.cs:234
+- method `if(split)` — PowerBasic.Compiler/Emit/Linker.cs:295
+- method `if(LinkedImage.MainSegmentBytes + (ulong)farSize > 0xA0000)` — PowerBasic.Compiler/Emit/Linker.cs:301
+- method `switch(fixup.Kind)` — PowerBasic.Compiler/Emit/Linker.cs:337
+- method `ApplyFar(unit, fixup, Linear, FrameOfSection, Import, code, data, far, segmen…` — PowerBasic.Compiler/Emit/Linker.cs:351
+- method `if(export.FarSegment >= 0 && farFrame[(providerUnit, export.FarSegment)…` — PowerBasic.Compiler/Emit/Linker.cs:356
+- method `LinkException($"{unit.Name} reaches {export.Name} with a near reference, but it li…` — PowerBasic.Compiler/Emit/Linker.cs:357
+- method `if(fixup.Kind == PbuFixupKind.ImportOffset)` — PowerBasic.Compiler/Emit/Linker.cs:361
+- method `LinkException($"unknown fixup kind {fixup.Kind} in {unit.Name}")` — PowerBasic.Compiler/Emit/Linker.cs:371
+- method `LinkException($"fixup in {unit.Name} references import #{fixup.Target} of {unit.Im…` — PowerBasic.Compiler/Emit/Linker.cs:402
+- method `LinkException($"fixup in {unit.Name} cannot reach {targetName}: it lies outside th…` — PowerBasic.Compiler/Emit/Linker.cs:460
+- method `LinkException($"linked image is {size} bytes - the single-segment model allows at …` — PowerBasic.Compiler/Emit/Linker.cs:471
+- class `SymbolIndex` — PowerBasic.Compiler/Emit/Linker.cs:489
+- method `Index` — PowerBasic.Compiler/Emit/Linker.cs:493
+- method `if(!unit.Foreign && !this._byInsensitive.TryAdd(export.Name, (unit, exp…` — PowerBasic.Compiler/Emit/Linker.cs:498
+- method `if(symbols.Resolve(import.Name) != null)` — PowerBasic.Compiler/Emit/Linker.cs:527
+- method `if(provider == null)` — foreign OMF .LIBs resolve lazily: convert only the member that defines the symbol — PowerBasic.Compiler/Emit/Linker.cs:532
+- method `if(provider == null && !this._crtSupportPulled && this._omfLibraries.Co…` — last resort: a C-startup-provided symbol a linked CRT routine references but never — PowerBasic.Compiler/Emit/Linker.cs:537
+- method `if(provider == null)` — PowerBasic.Compiler/Emit/Linker.cs:541
+- method `if(symbols.Resolve(import.Name) is not { } found)` — PowerBasic.Compiler/Emit/Linker.cs:552
+- method `if(found.Export.SignatureHash != import.SignatureHash && found.Export.S…` — hash 0 on either side = unchecked (runtime symbols and asm-level references) — PowerBasic.Compiler/Emit/Linker.cs:561
+- method `LinkException($"signature mismatch for {import.Name}: {unit.Name} expects a differ…` — PowerBasic.Compiler/Emit/Linker.cs:562
 
 ### Listing.cs  `C#, 135 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/Listing.cs:6
@@ -9195,7 +9426,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/Mos6502Executable.cs:4
 - class `Mos6502Executable` — Wraps a 6502 image in its machine's native binary loader format. — PowerBasic.Compiler/Emit/Mos6502Executable.cs:8
 
-### MzExeWriter.cs  `C#, 123 lines`
+### MzExeWriter.cs  `C#, 127 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/MzExeWriter.cs:1
 - record `MzRelocation` — A single MZ relocation: the load-time segment:offset of a word the DOS loader adjusts by the start … — PowerBasic.Compiler/Emit/MzExeWriter.cs:4
 - class `MzExeWriter` — Writes a standard DOS MZ executable: header, relocation table (padded to a — PowerBasic.Compiler/Emit/MzExeWriter.cs:11
@@ -9212,30 +9443,34 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `InvalidDataException("not a PBL1 library file")` — PowerBasic.Compiler/Emit/PblFile.cs:56
 - method `InvalidDataException($"unsupported PBL version {version}")` — PowerBasic.Compiler/Emit/PblFile.cs:59
 
-### PbuFile.cs  `C#, 287 lines`
+### PbuFile.cs  `C#, 332 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/PbuFile.cs:2
 - enum `PbuExportKind` — Export kind inside a compiled unit. — PowerBasic.Compiler/Emit/PbuFile.cs:6
 - enum `PbuFixupKind` — Relocation kinds inside a unit's code image (see docs/FORMATS.md). — PowerBasic.Compiler/Emit/PbuFile.cs:9
-- record `PbuExport` — PowerBasic.Compiler/Emit/PbuFile.cs:21
-- record `PbuImport` — PowerBasic.Compiler/Emit/PbuFile.cs:23
-- record `PbuCommonBlock` — PowerBasic.Compiler/Emit/PbuFile.cs:25
-- record `PbuFixup` — A relocation in a unit's image. is relative to the unit's — PowerBasic.Compiler/Emit/PbuFile.cs:35
-- enum `PbuCpuFlags` — CPU/feature requirement flags of a unit. — PowerBasic.Compiler/Emit/PbuFile.cs:38
-- enum `PbuFragmentControlKind` — The semantic control transfer that closes a relocatable basic-block fragment. — PowerBasic.Compiler/Emit/PbuFile.cs:42
-- record `PbuFragment` — O0360 block metadata carried through PBU. / name — PowerBasic.Compiler/Emit/PbuFile.cs:57
-- enum `PbuRelativeFixupKind` — Semantic kind of one already-resolved internal PC-relative instruction retained in PBU2. — PowerBasic.Compiler/Emit/PbuFile.cs:70
-- record `PbuRelativeFixup` — An internal relative instruction from the assembled unit. Terminal block transfers may be replaced — PowerBasic.Compiler/Emit/PbuFile.cs:77
-- class `PbuFile` — A compiled unit ($COMPILE UNIT) in PB-Compiler's own documented — PowerBasic.Compiler/Emit/PbuFile.cs:89
-- method `InvalidDataException("link-time IR payload exceeds 64 MiB")` — PowerBasic.Compiler/Emit/PbuFile.cs:126
-- method `WriteNonNegative(w, successor, "fragment successor id")` — PowerBasic.Compiler/Emit/PbuFile.cs:177
-- method `InvalidDataException("not a PBU1 unit file")` — PowerBasic.Compiler/Emit/PbuFile.cs:198
-- method `InvalidDataException($"unsupported PBU version {version}")` — PowerBasic.Compiler/Emit/PbuFile.cs:201
-- method `InvalidDataException("invalid link-time IR payload length")` — PowerBasic.Compiler/Emit/PbuFile.cs:249
-- method `InvalidDataException("truncated link-time IR payload")` — PowerBasic.Compiler/Emit/PbuFile.cs:252
-- method `InvalidDataException($"too many {what}: {count}")` — PowerBasic.Compiler/Emit/PbuFile.cs:260
-- method `InvalidDataException($"{what} cannot be negative: {value}")` — PowerBasic.Compiler/Emit/PbuFile.cs:266
-- method `InvalidDataException($"{what} cannot be negative: {value}")` — PowerBasic.Compiler/Emit/PbuFile.cs:273
-- method `InvalidDataException($"name too long: {value}")` — PowerBasic.Compiler/Emit/PbuFile.cs:280
+- class `PbuSection` — Section numbers for : the unit's code or data image, or (0 and up) — PowerBasic.Compiler/Emit/PbuFile.cs:33
+- record `PbuFarRef` — Where a / fixup sits and — PowerBasic.Compiler/Emit/PbuFile.cs:48
+- record `PbuFarSegment` — In-memory only: a foreign segment addressed through its own frame (OMF far data, medium/large — PowerBasic.Compiler/Emit/PbuFile.cs:55
+- record `PbuExport` — PowerBasic.Compiler/Emit/PbuFile.cs:56
+- record `PbuImport` — PowerBasic.Compiler/Emit/PbuFile.cs:61
+- record `PbuCommonBlock` — PowerBasic.Compiler/Emit/PbuFile.cs:63
+- record `PbuFixup` — A relocation in a unit's image. is relative to the unit's — PowerBasic.Compiler/Emit/PbuFile.cs:73
+- enum `PbuCpuFlags` — CPU/feature requirement flags of a unit. — PowerBasic.Compiler/Emit/PbuFile.cs:79
+- enum `PbuFragmentControlKind` — The semantic control transfer that closes a relocatable basic-block fragment. — PowerBasic.Compiler/Emit/PbuFile.cs:83
+- record `PbuFragment` — O0360 block metadata carried through PBU. / name — PowerBasic.Compiler/Emit/PbuFile.cs:98
+- enum `PbuRelativeFixupKind` — Semantic kind of one already-resolved internal PC-relative instruction retained in PBU2. — PowerBasic.Compiler/Emit/PbuFile.cs:111
+- record `PbuRelativeFixup` — An internal relative instruction from the assembled unit. Terminal block transfers may be replaced — PowerBasic.Compiler/Emit/PbuFile.cs:118
+- class `PbuFile` — A compiled unit ($COMPILE UNIT) in PB-Compiler's own documented — PowerBasic.Compiler/Emit/PbuFile.cs:130
+- method `InvalidDataException("far segments of a foreign object are in-memory only and cannot be w…` — PowerBasic.Compiler/Emit/PbuFile.cs:167
+- method `InvalidDataException("link-time IR payload exceeds 64 MiB")` — PowerBasic.Compiler/Emit/PbuFile.cs:171
+- method `WriteNonNegative(w, successor, "fragment successor id")` — PowerBasic.Compiler/Emit/PbuFile.cs:222
+- method `InvalidDataException("not a PBU1 unit file")` — PowerBasic.Compiler/Emit/PbuFile.cs:243
+- method `InvalidDataException($"unsupported PBU version {version}")` — PowerBasic.Compiler/Emit/PbuFile.cs:246
+- method `InvalidDataException("invalid link-time IR payload length")` — PowerBasic.Compiler/Emit/PbuFile.cs:294
+- method `InvalidDataException("truncated link-time IR payload")` — PowerBasic.Compiler/Emit/PbuFile.cs:297
+- method `InvalidDataException($"too many {what}: {count}")` — PowerBasic.Compiler/Emit/PbuFile.cs:305
+- method `InvalidDataException($"{what} cannot be negative: {value}")` — PowerBasic.Compiler/Emit/PbuFile.cs:311
+- method `InvalidDataException($"{what} cannot be negative: {value}")` — PowerBasic.Compiler/Emit/PbuFile.cs:318
+- method `InvalidDataException($"name too long: {value}")` — PowerBasic.Compiler/Emit/PbuFile.cs:325
 
 ### PhaseAwareLayout.cs  `C#, 86 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/PhaseAwareLayout.cs:1
@@ -9281,7 +9516,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(depths[to] >= 0)` — PowerBasic.Compiler/Emit/PostLinkLayout.FunctionClustering.cs:158
 - method `foreach(var successor in fragment.Successors)` — PowerBasic.Compiler/Emit/PostLinkLayout.FunctionClustering.cs:173
 
-### PostLinkLayout.cs  `C#, 1612 lines`
+### PostLinkLayout.cs  `C#, 1613 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1
 - record `PostLinkBlockId` — Stable identity of one linker-visible basic block. — PowerBasic.Compiler/Emit/PostLinkLayout.cs:4
 - record `PostLinkEdgeId` — Stable identity of one directed linker-visible CFG edge. — PowerBasic.Compiler/Emit/PostLinkLayout.cs:9
@@ -9384,37 +9619,37 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `LinkException($"unsupported retained relative fixup {fixup.Kind}/{fixup.EncodedLen…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1423
 - method `LinkException($"post-link order for {region.Name} must contain every block exactly…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1442
 - method `LinkException($"post-link order for {region.Name} must keep entry block #0 first")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1444
-- method `LinkException($"{what} {value:X} does not fit the 16-bit code model")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1464
-- method `LinkException($"16-bit fixup site {site:X4} lies outside its image")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1470
-- method `LinkException($"16-bit fixup site {site:X4} lies outside its image")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1476
-- class `ControlState` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1487
-- method `Create` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1496
-- class `FragmentBuild` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1529
-- method `Opaque` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1535
-- method `Padding(uint length)` — O0377 NOP fill: occupies output space but maps no source bytes. — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1542
-- record `FunctionBuild` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1554
-- record `BodySpan` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1561
-- record `BlockStartMap` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1563
-- record `FunctionRegion` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1564
-- method `Create(string name, PbuFragment[] fragments)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1566
-- method `LinkException($"fragment function {name} is empty")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1568
-- method `if(!ids.Add(fragment.BlockId))` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1573
-- method `LinkException($"fragment function {name} repeats block #{fragment.BlockId}")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1574
-- method `if(fragment.BodyLength > fragment.Length)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1575
-- method `LinkException($"fragment {name}#{fragment.BlockId} body exceeds its byte range")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1576
-- method `if(fragment.Control == PbuFragmentControlKind.Preserve && fragment.Body…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1577
-- method `LinkException($"preserved fragment {name}#{fragment.BlockId} must retain its compl…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1578
-- method `if(index > 0 && ordered[index - 1].Offset + ordered[index - 1].Length !…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1579
-- method `LinkException($"fragment function {name} does not form one contiguous code region")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1580
-- method `new(name, ordered[0].Offset, checked(ordered[^1].Offset + ordered[^1].Le…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1582
-- class `OffsetMap` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1586
-- method `AddSpan` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1591
-- method `AddPoint` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1596
-- method `SetNewEnd(uint value)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1598
-- method `Map` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1599
-- method `if(oldOffset >= span.OldStart && oldOffset < span.OldStart + span.Lengt…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1606
-- method `checked(span.NewStart + oldOffset - span.OldStart)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1607
-- method `LinkException($"{what} points into layout-dependent terminal bytes at {oldOffset:X…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1608
+- method `LinkException($"{what} {value:X} does not fit the 16-bit code model")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1465
+- method `LinkException($"16-bit fixup site {site:X4} lies outside its image")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1471
+- method `LinkException($"16-bit fixup site {site:X4} lies outside its image")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1477
+- class `ControlState` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1488
+- method `Create` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1497
+- class `FragmentBuild` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1530
+- method `Opaque` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1536
+- method `Padding(uint length)` — O0377 NOP fill: occupies output space but maps no source bytes. — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1543
+- record `FunctionBuild` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1555
+- record `BodySpan` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1562
+- record `BlockStartMap` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1564
+- record `FunctionRegion` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1565
+- method `Create(string name, PbuFragment[] fragments)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1567
+- method `LinkException($"fragment function {name} is empty")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1569
+- method `if(!ids.Add(fragment.BlockId))` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1574
+- method `LinkException($"fragment function {name} repeats block #{fragment.BlockId}")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1575
+- method `if(fragment.BodyLength > fragment.Length)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1576
+- method `LinkException($"fragment {name}#{fragment.BlockId} body exceeds its byte range")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1577
+- method `if(fragment.Control == PbuFragmentControlKind.Preserve && fragment.Body…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1578
+- method `LinkException($"preserved fragment {name}#{fragment.BlockId} must retain its compl…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1579
+- method `if(index > 0 && ordered[index - 1].Offset + ordered[index - 1].Length !…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1580
+- method `LinkException($"fragment function {name} does not form one contiguous code region")` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1581
+- method `new(name, ordered[0].Offset, checked(ordered[^1].Offset + ordered[^1].Le…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1583
+- class `OffsetMap` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1587
+- method `AddSpan` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1592
+- method `AddPoint` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1597
+- method `SetNewEnd(uint value)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1599
+- method `Map` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1600
+- method `if(oldOffset >= span.OldStart && oldOffset < span.OldStart + span.Lengt…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1607
+- method `checked(span.NewStart + oldOffset - span.OldStart)` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1608
+- method `LinkException($"{what} points into layout-dependent terminal bytes at {oldOffset:X…` — PowerBasic.Compiler/Emit/PostLinkLayout.cs:1609
 
 ### PostLinkProfileMatcher.cs  `C#, 109 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/PostLinkProfileMatcher.cs:2
@@ -9431,14 +9666,24 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(next is not null && next.Unit == fragment.Unit && next.Function == f…` — PowerBasic.Compiler/Emit/PostLinkWorkingSet.cs:43
 - method `new(unit.Name, fragment.Function, fragment.BlockId, checked(codeBase + f…` — PowerBasic.Compiler/Emit/PostLinkWorkingSet.cs:134
 
-### PowerBasic35Emitter.cs  `C#, 1311 lines`
+### PowerBasic35Emitter.cs  `C#, 1704 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:5
 - class `PowerBasic35Emitter` — Renders a bound program back to readable, PB 3.5-compatible PowerBASIC source - a "back-emitter" — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:24
-- method `for(var i = 0; i < call.Arguments.Count; i++)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:476
-- method `if(!s.ResumeNext)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:588
-- method `Test` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:896
-- method `Paren(parentPrec, 7, $"{this.Expr(x.Left, 7)} * {factor}")` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:1097
-- method `if(proc.Parameters[i].DefaultValue is { } d)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:1146
+- method `for(var i = 0; i < cells.Count; i++)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:110
+- method `Share(enclosing, cells[i])` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:112
+- method `Share(lambda, cells[i])` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:113
+- method `if(!this._stackCells.TryGetValue(outer, out var cell))` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:118
+- method `if(enclosing is not null)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:122
+- method `Share(enclosing, cell)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:125
+- method `Share(lambda, cell)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:126
+- method `foreach(var operand in inner ?? [])` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:634
+- method `for(var i = 0; i < call.Arguments.Count; i++)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:659
+- method `if(!s.ResumeNext)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:868
+- method `if(!this._contractsOn)` — pb36 contract: raises error 5 (message printed first) unless $ERROR CONTRACTS OFF is in — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:896
+- method `if(!arm.PreserveError)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:905
+- method `Test` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:1274
+- method `Paren(parentPrec, 7, $"{this.Expr(x.Left, 7)} * {factor}")` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:1488
+- method `if(proc.Parameters[i].DefaultValue is { } d)` — PowerBasic.Compiler/Emit/PowerBasic35Emitter.cs:1537
 
 ### ProfileWeightedTailMerging.cs  `C#, 188 lines`
 - namespace `PowerBasic.Compiler.Emit` — PowerBasic.Compiler/Emit/ProfileWeightedTailMerging.cs:1
@@ -9544,16 +9789,18 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `OmfException("could not lay out the OMF library dictionary")` — PowerBasic.Compiler/Emit/Omf/OmfLibraryWriter.cs:80
 - method `if(blocks[block][bucket] == 0)` — PowerBasic.Compiler/Emit/Omf/OmfLibraryWriter.cs:97
 
-### OmfModule.cs  `C#, 55 lines`
+### OmfModule.cs  `C#, 82 lines`
 - namespace `PowerBasic.Compiler.Emit.Omf` — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:1
 - class `OmfSegment` — A segment defined by an OMF module (SEGDEF). — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:4
-- record `OmfPublic` — A public symbol the module exports (PUBDEF): segment-relative offset. — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:22
-- enum `OmfTargetKind` — How a fixup's target is named. — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:25
-- enum `OmfLocation` — FIXUPP location type (the LOC field). is a near 16-bit offset; — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:33
-- record `OmfFixup` — A relocation (FIXUPP): patch the location at inside segment — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:43
-- class `OmfModule` — A parsed OMF object module (one .OBJ, or one member of a .LIB). — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:46
+- record `OmfGroup` — A segment group (GRPDEF), e.g. DGROUP: its members share one frame. — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:36
+- record `OmfPublic` — A public symbol the module exports (PUBDEF): segment-relative offset. — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:39
+- enum `OmfTargetKind` — How a fixup's target is named. — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:42
+- enum `OmfLocation` — FIXUPP location type (the LOC field). is a near 16-bit offset; — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:50
+- record `OmfFixup` — A relocation (FIXUPP): patch the location at inside segment — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:63
+- class `OmfFrame` — FIXUPP frame methods (the F field). — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:66
+- class `OmfModule` — A parsed OMF object module (one .OBJ, or one member of a .LIB). — PowerBasic.Compiler/Emit/Omf/OmfModule.cs:71
 
-### OmfReader.cs  `C#, 306 lines`
+### OmfReader.cs  `C#, 324 lines`
 - namespace `PowerBasic.Compiler.Emit.Omf` — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:1
 - class `OmfException` — Raised when an OMF object/library cannot be parsed. — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:4
 - class `OmfReader` — Parser for 16-bit Intel OMF object modules (.OBJ) - the format every DOS-era C, — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:12
@@ -9563,15 +9810,26 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `OmfException($"OMF record 0x{type:X2} overruns the buffer")` — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:126
 - method `switch` — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:129
 - method `while(this._pos < bodyEnd)` — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:144
-- method `OmfException($"LxDATA references segment {segIdx} of {m.Segments.Count}")` — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:294
+- method `OmfException($"LxDATA references segment {segIdx} of {m.Segments.Count}")` — PowerBasic.Compiler/Emit/Omf/OmfReader.cs:312
 
-### OmfToPbu.cs  `C#, 156 lines`
+### OmfToPbu.cs  `C#, 263 lines`
 - namespace `PowerBasic.Compiler.Emit.Omf` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:1
-- class `OmfToPbu` — Lowers a parsed to a synthetic so the — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:16
-- method `EmitOffset(f, blob, site, unitOffset, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:105
-- method `EmitSegment(blob, site, unitOffset, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:108
-- method `EmitOffset(f, blob, site, unitOffset, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:111
-- method `EmitSegment(blob, site + 2, unitOffset + 2, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:112
+- class `OmfToPbu` — Lowers a parsed to a synthetic so the — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:19
+- method `OmfException($"far segment {s.Name} is {s.Length} bytes - a segment holds at most…` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:45
+- method `EmitFar(f)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:123
+- method `EmitOffset(f, blob, site, unitOffset, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:132
+- method `EmitSegment(blob, site, unitOffset, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:135
+- method `EmitOffset(f, blob, site, unitOffset, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:138
+- method `EmitSegment(blob, site + 2, unitOffset + 2, inData)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:139
+- method `ValidSegment(f.FrameDatum)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:156
+- method `if(f.TargetKind == OmfTargetKind.External)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:161
+- method `NeedsFrame` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:168
+- method `OmfException($"module '{pbu.Name}' has a FIXUPP whose frame names a different ext…` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:197
+- method `Offset` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:198
+- method `if(f.SelfRelative && external)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:201
+- method `Segment(int at)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:207
+- method `if(at + 1 < blob.Length)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:208
+- method `Offset(offset)` — PowerBasic.Compiler/Emit/Omf/OmfToPbu.cs:219
 
 ### OmfWriter.cs  `C#, 130 lines`
 - namespace `PowerBasic.Compiler.Emit.Omf` — PowerBasic.Compiler/Emit/Omf/OmfWriter.cs:1
@@ -9691,13 +9949,17 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrArgument.cs:1
 - class `IrArgument` — A formal parameter of an , usable as an operand inside its body. — PowerBasic.Compiler/Ir/IrArgument.cs:4
 
-### IrBasicBlock.cs  `C#, 91 lines`
+### IrBasicBlock.cs  `C#, 115 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrBasicBlock.cs:1
-- class `IrBasicBlock` — A maximal straight-line run of instructions ending in exactly one terminator. — PowerBasic.Compiler/Ir/IrBasicBlock.cs:8
+- class `IrBasicBlock` — A maximal straight-line run of instructions ending in exactly one terminator. — PowerBasic.Compiler/Ir/IrBasicBlock.cs:10
 
 ### IrBuilder.cs  `C#, 89 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrBuilder.cs:1
 - class `IrBuilder` — A cursor that appends instructions to a basic block. It keeps construction — PowerBasic.Compiler/Ir/IrBuilder.cs:8
+
+### IrCfgComponents.cs  `C#, 27 lines`
+- namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrCfgComponents.cs:1
+- class `IrCfgComponents` — The strongly connected components of a function's control-flow graph ( — PowerBasic.Compiler/Ir/IrCfgComponents.cs:7
 
 ### IrCloner.cs  `C#, 182 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrCloner.cs:1
@@ -9740,13 +10002,13 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrDivRem.cs:1
 - class `IrDivRem` — The quotient and remainder of one division (O0079). A divide instruction yields both - x86's — PowerBasic.Compiler/Ir/IrDivRem.cs:10
 
-### IrDominators.cs  `C#, 150 lines`
+### IrDominators.cs  `C#, 198 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrDominators.cs:1
 - class `IrDominators` — Dominator tree and dominance frontiers over an 's CFG, — PowerBasic.Compiler/Ir/IrDominators.cs:9
-- method `if(visited.Add(next))` — PowerBasic.Compiler/Ir/IrDominators.cs:86
-- method `foreach(var pred in block.Predecessors)` — PowerBasic.Compiler/Ir/IrDominators.cs:108
-- method `if(newIdom is not null && (!this._idom.TryGetValue(block, out var cur) …` — PowerBasic.Compiler/Ir/IrDominators.cs:113
-- method `while(!ReferenceEquals(runner, idom))` — PowerBasic.Compiler/Ir/IrDominators.cs:142
+- method `if(visited.Add(next))` — PowerBasic.Compiler/Ir/IrDominators.cs:122
+- method `foreach(var pred in block.Predecessors)` — PowerBasic.Compiler/Ir/IrDominators.cs:144
+- method `if(newIdom is not null && (!this._idom.TryGetValue(block, out var cur) …` — PowerBasic.Compiler/Ir/IrDominators.cs:149
+- method `while(!ReferenceEquals(runner, idom))` — PowerBasic.Compiler/Ir/IrDominators.cs:189
 
 ### IrDrawExpansion.cs  `C#, 108 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrDrawExpansion.cs:2
@@ -9827,13 +10089,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `new(sign, 0)` — PowerBasic.Compiler/Ir/IrFloat80.cs:74
 - method `new` — PowerBasic.Compiler/Ir/IrFloat80.cs:82
 
-### IrFunction.cs  `C#, 367 lines`
+### IrFunction.cs  `C#, 401 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrFunction.cs:1
 - class `IrFunction` — A function: a signature plus a list of basic blocks. The first block is the entry — PowerBasic.Compiler/Ir/IrFunction.cs:9
-- method `InvalidOperationException("cannot remove a parameter that is still used")` — PowerBasic.Compiler/Ir/IrFunction.cs:211
-- method `InvalidOperationException("cannot replace function parameters while old parameters still have …` — PowerBasic.Compiler/Ir/IrFunction.cs:228
-- method `InvalidOperationException("replacement parameter already belongs to a function")` — PowerBasic.Compiler/Ir/IrFunction.cs:234
-- method `if(operand is IrBlockAddress address)` — PowerBasic.Compiler/Ir/IrFunction.cs:342
+- method `InvalidOperationException("cannot remove a parameter that is still used")` — PowerBasic.Compiler/Ir/IrFunction.cs:212
+- method `InvalidOperationException("cannot replace function parameters while old parameters still have …` — PowerBasic.Compiler/Ir/IrFunction.cs:229
+- method `InvalidOperationException("replacement parameter already belongs to a function")` — PowerBasic.Compiler/Ir/IrFunction.cs:235
+- method `if(operand is IrBlockAddress address)` — PowerBasic.Compiler/Ir/IrFunction.cs:347
+- method `if(successor is null)` — PowerBasic.Compiler/Ir/IrFunction.cs:378
+- method `if(!map.TryGetValue(successor, out var predecessors))` — PowerBasic.Compiler/Ir/IrFunction.cs:380
+- method `if(predecessors.Count == 0 || !ReferenceEquals(predecessors[^1], block))` — A block's edges to one successor arrive together, so a repeat is always the last entry. — PowerBasic.Compiler/Ir/IrFunction.cs:383
 
 ### IrGlobalValue.cs  `C#, 110 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrGlobalValue.cs:2
@@ -9848,11 +10113,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `IrIndirectCallProfile` — Value-profile data for one indirect . The total count includes executions of — PowerBasic.Compiler/Ir/IrIndirectCallProfile.cs:12
 - class `IrCallProfileExtensions` — Profile metadata attached to IR calls without making runtime emitters understand profiling data. — PowerBasic.Compiler/Ir/IrIndirectCallProfile.cs:51
 
-### IrInstruction.cs  `C#, 82 lines`
+### IrInstruction.cs  `C#, 85 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrInstruction.cs:1
 - class `IrInstruction` — The base of every IR instruction. An instruction is itself a value (its result), — PowerBasic.Compiler/Ir/IrInstruction.cs:8
 
-### IrInstructions.cs  `C#, 548 lines`
+### IrInstructions.cs  `C#, 593 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrInstructions.cs:1
 - enum `IrBinaryOp` — Binary arithmetic / bitwise opcodes. Signedness is encoded in the opcode (sdiv vs udiv), as in LLVM. — PowerBasic.Compiler/Ir/IrInstructions.cs:4
 - enum `IrCmpPred` — Comparison predicates. Integer predicates carry signedness; float predicates are ordered (the commo… — PowerBasic.Compiler/Ir/IrInstructions.cs:11
@@ -9870,13 +10135,13 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `IrPhi` — An SSA phi: picks an incoming value according to the predecessor control came from. — PowerBasic.Compiler/Ir/IrInstructions.cs:316
 - class `IrSelect` — A branchless choice: result = select cond, ifTrue, ifFalse (cond is i1). — PowerBasic.Compiler/Ir/IrInstructions.cs:358
 - enum `IrCallConvention` — Source-level calling-convention identity carried through target-neutral IR. A target maps this — PowerBasic.Compiler/Ir/IrInstructions.cs:374
-- class `IrCall` — A call: [result =] call callee(args...). The callee is an operand, so indirect calls are — PowerBasic.Compiler/Ir/IrInstructions.cs:395
-- class `IrRet` — A function return: ret value or ret void. — PowerBasic.Compiler/Ir/IrInstructions.cs:427
-- class `IrBr` — An unconditional branch: br target. — PowerBasic.Compiler/Ir/IrInstructions.cs:439
-- class `IrCondBr` — A conditional branch: br cond, ifTrue, ifFalse. — PowerBasic.Compiler/Ir/IrInstructions.cs:446
-- class `IrSwitch` — An integer switch: a default target plus a list of (value, target) cases. — PowerBasic.Compiler/Ir/IrInstructions.cs:461
-- class `IrIndirectBr` — A branch through a code ADDRESS rather than to a named block: indirectbr addr, [targets], — PowerBasic.Compiler/Ir/IrInstructions.cs:521
-- class `IrUnreachable` — Marks an unreachable point (control must never arrive here). — PowerBasic.Compiler/Ir/IrInstructions.cs:545
+- class `IrCall` — A call: [result =] call callee(args...). The callee is an operand, so indirect calls are — PowerBasic.Compiler/Ir/IrInstructions.cs:409
+- class `IrRet` — A function return: ret value or ret void. — PowerBasic.Compiler/Ir/IrInstructions.cs:441
+- class `IrBr` — An unconditional branch: br target. — PowerBasic.Compiler/Ir/IrInstructions.cs:453
+- class `IrCondBr` — A conditional branch: br cond, ifTrue, ifFalse. — PowerBasic.Compiler/Ir/IrInstructions.cs:466
+- class `IrSwitch` — An integer switch: a default target plus a list of (value, target) cases. — PowerBasic.Compiler/Ir/IrInstructions.cs:495
+- class `IrIndirectBr` — A branch through a code ADDRESS rather than to a named block: indirectbr addr, [targets], — PowerBasic.Compiler/Ir/IrInstructions.cs:565
+- class `IrUnreachable` — Marks an unreachable point (control must never arrive here). — PowerBasic.Compiler/Ir/IrInstructions.cs:590
 
 ### IrLinkTimeInlining.cs  `C#, 97 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrLinkTimeInlining.cs:2
@@ -9898,16 +10163,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrLowering.ComTraps.cs:1
 - class `IrLowering` — PowerBasic.Compiler/Ir/IrLowering.ComTraps.cs:2
 
-### IrLowering.Delegates.cs  `C#, 263 lines`
+### IrLowering.Delegates.cs  `C#, 261 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:3
 - class `IrLowering` — pb36 delegates: a procedure pointer that carries an environment with it. — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:25
 - method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:39
-- method `IrLoweringException($"lambda {lifted.Name} has no lowered function")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:96
-- method `IrLoweringException($"lambda {lifted.Name} has no lowered function")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:129
-- method `IrLoweringException($"procedure pointer {call.Name}")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:154
-- method `IrLoweringException($"delegate parameter of type {parameterType}")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:175
-- method `if(valueType is not ScalarType { IsFloat: false } || valueType.Size > 4)` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:214
-- method `IrLoweringException($"CALL DWORD BYVAL argument of type {valueType}")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:215
+- method `IrLoweringException($"lambda {lifted.Name} has no lowered function")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:94
+- method `IrLoweringException($"lambda {lifted.Name} has no lowered function")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:127
+- method `IrLoweringException($"procedure pointer {call.Name}")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:152
+- method `IrLoweringException($"delegate parameter of type {parameterType}")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:173
+- method `if(valueType is not ScalarType { IsFloat: false } || valueType.Size > 4)` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:212
+- method `IrLoweringException($"CALL DWORD BYVAL argument of type {valueType}")` — PowerBasic.Compiler/Ir/IrLowering.Delegates.cs:213
 
 ### IrLowering.EventTraps.cs  `C#, 253 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrLowering.EventTraps.cs:5
@@ -9998,293 +10263,292 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `switch(binary.Op)` — PowerBasic.Compiler/Ir/IrLowering.WideIntegers.cs:178
 - method `IrConstantInt(IrType.I16, wt.Words)` — PowerBasic.Compiler/Ir/IrLowering.WideIntegers.cs:256
 
-### IrLowering.cs  `C#, 8124 lines`
+### IrLowering.cs  `C#, 8175 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrLowering.cs:6
 - class `IrLowering` — Lowers high-level functions into the IR in clang-style alloca/load/store form: every — PowerBasic.Compiler/Ir/IrLowering.cs:20
 - record `DataLayout` — PowerBasic.Compiler/Ir/IrLowering.cs:76
 - record `LoopContext` — PowerBasic.Compiler/Ir/IrLowering.cs:77
-- method `ContainsFre(IReadOnlyList<Statement> body)` — FRE may lower to an advisory constant, but it is a heap query in the source contract. — PowerBasic.Compiler/Ir/IrLowering.cs:155
-- method `IrLowering(model, procMap, module, shared, escapes, unreachableDeferred)` — PowerBasic.Compiler/Ir/IrLowering.cs:229
-- method `IrLowering(model, procMap, module, shared, escapes)` — PowerBasic.Compiler/Ir/IrLowering.cs:246
-- method `if(arguments is null)` — PowerBasic.Compiler/Ir/IrLowering.cs:281
-- method `foreach(var argument in arguments)` — PowerBasic.Compiler/Ir/IrLowering.cs:283
-- method `if(node is Expression e && model.VariableBindings.TryGetValue(e, out va…` — PowerBasic.Compiler/Ir/IrLowering.cs:304
-- method `if(node is RedimStmt redim)` — A REDIM names its array through a VariableDecl rather than an expression, so the walk above — PowerBasic.Compiler/Ir/IrLowering.cs:311
-- method `foreach(var v in dim.Variables)` — PowerBasic.Compiler/Ir/IrLowering.cs:336
-- method `if(symbol is not null && !result.Contains(symbol))` — PowerBasic.Compiler/Ir/IrLowering.cs:340
-- method `foreach(var (_, target) in field.Fields)` — PowerBasic.Compiler/Ir/IrLowering.cs:354
-- method `if(proc.ReturnType is ProcPtrType)` — A DELEGATE result is eight bytes, which the type lattice has no shape for. What crosses the IR — PowerBasic.Compiler/Ir/IrLowering.cs:395
-- method `if(proc.ReturnType is MbfType && !proc.IsExternal)` — PowerBasic.Compiler/Ir/IrLowering.cs:397
-- method `if(proc.ReturnType is BcdType { IsFixedPoint: true })` — PowerBasic.Compiler/Ir/IrLowering.cs:399
-- method `if(proc.ReturnType is null || !IrTypeMapper.TryMap(proc.ReturnType, out…` — PowerBasic.Compiler/Ir/IrLowering.cs:405
-- method `if(!p.ByVal || proc.CallConv is not (CallConvention.Basic or CallConven…` — PowerBasic.Compiler/Ir/IrLowering.cs:441
-- method `if(p.Type is WideIntType wide)` — PowerBasic.Compiler/Ir/IrLowering.cs:485
-- method `if(p.ByVal)` — PowerBasic.Compiler/Ir/IrLowering.cs:491
-- method `if(p.Type is StringType)` — A BYREF string parameter names a cell the CALLER owns, and the caller only ever hands — PowerBasic.Compiler/Ir/IrLowering.cs:510
-- method `if(parameter.Type is ArrayType array && this._addr.ContainsKey(paramete…` — PowerBasic.Compiler/Ir/IrLowering.cs:526
-- method `foreach(var (_, body) in i.ElseIfs)` — PowerBasic.Compiler/Ir/IrLowering.cs:618
-- method `if(i.Else is { } e)` — PowerBasic.Compiler/Ir/IrLowering.cs:620
-- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Ir/IrLowering.cs:630
-- method `foreach(var label in CollectLabels([bound.Source]))` — PowerBasic.Compiler/Ir/IrLowering.cs:640
-- method `foreach(var label in CollectHirLabels(conditional.ThenBody))` — PowerBasic.Compiler/Ir/IrLowering.cs:644
-- method `foreach(var clause in conditional.ElseIfs)` — PowerBasic.Compiler/Ir/IrLowering.cs:646
-- method `if(conditional.ElseBody is { } elseBody)` — PowerBasic.Compiler/Ir/IrLowering.cs:649
-- method `foreach(var label in CollectHirLabels(loop.Body))` — PowerBasic.Compiler/Ir/IrLowering.cs:654
-- method `foreach(var label in CollectHirLabels(loop.Body))` — PowerBasic.Compiler/Ir/IrLowering.cs:658
-- method `foreach(var arm in selection.Arms)` — PowerBasic.Compiler/Ir/IrLowering.cs:662
-- method `ContainsResume(i.Then)` — PowerBasic.Compiler/Ir/IrLowering.cs:679
-- method `ContainsErrorHandling(i.Then)` — PowerBasic.Compiler/Ir/IrLowering.cs:698
-- method `ContainsGosub(i.Then)` — PowerBasic.Compiler/Ir/IrLowering.cs:715
-- method `if(this._labels.TryGetValue(name, out var target))` — PowerBasic.Compiler/Ir/IrLowering.cs:875
-- method `if(Runtime.InlineAsmExports.Canonical(name) is null)` — PowerBasic.Compiler/Ir/IrLowering.cs:877
-- class `AsmNames` — Records every identifier the assembler asks about, answering so that parsing continues. — PowerBasic.Compiler/Ir/IrLowering.cs:919
-- method `TryResolve` — PowerBasic.Compiler/Ir/IrLowering.cs:921
-- method `IrLoweringException("pointer variable with shared storage")` — PowerBasic.Compiler/Ir/IrLowering.cs:974
-- method `IrLoweringException("dynamic array")` — PowerBasic.Compiler/Ir/IrLowering.cs:1006
-- method `IrLoweringException("non-scalar array element")` — PowerBasic.Compiler/Ir/IrLowering.cs:1021
-- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:1032
-- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:1035
-- method `if(gaps.Sum(gap => (long)gap.End - gap.Start) * field.ElementCount > 16)` — PowerBasic.Compiler/Ir/IrLowering.cs:1071
-- method `for(var i = 0; i < field.ElementCount; ++i)` — PowerBasic.Compiler/Ir/IrLowering.cs:1073
-- method `foreach(var gap in gaps)` — PowerBasic.Compiler/Ir/IrLowering.cs:1075
-- method `foreach(var child in children)` — PowerBasic.Compiler/Ir/IrLowering.cs:1122
-- method `StaticGlobalName(this._proc, symbol)` — PowerBasic.Compiler/Ir/IrLowering.cs:1181
-- method `IrLoweringException($"a {element} element of an ABSOLUTE array")` — PowerBasic.Compiler/Ir/IrLowering.cs:1286
-- method `IrLoweringException(error ?? $"unable to build array-element HIR for {expr.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:1293
-- method `IrLoweringException($"static array HIR rank mismatch for {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:1320
-- method `IrConstantInt` — PowerBasic.Compiler/Ir/IrLowering.cs:1334
-- record `DynArr` — A dynamic array is a runtime-allocated buffer plus a bound descriptor: the data — PowerBasic.Compiler/Ir/IrLowering.cs:1402
-- method `IrLoweringException($"array parameter {symbol.Name} has no incoming descriptor pointer")` — PowerBasic.Compiler/Ir/IrLowering.cs:1440
-- record `ErrorChecks` — The $ERROR traps a procedure body is compiled with (see ). — PowerBasic.Compiler/Ir/IrLowering.cs:1468
-- method `IrLoweringException($"array parameter {symbol.Name} has no incoming descriptor pointer")` — PowerBasic.Compiler/Ir/IrLowering.cs:1600
-- method `DynArr(flatData, flatLo, flatSize, FlatParameter: true)` — PowerBasic.Compiler/Ir/IrLowering.cs:1616
-- method `StaticGlobalName(this._proc, symbol)` — PowerBasic.Compiler/Ir/IrLowering.cs:1645
-- method `Cell` — PowerBasic.Compiler/Ir/IrLowering.cs:1647
-- method `IrLoweringException($"descriptor array HIR rank mismatch for {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:1683
-- method `IrLoweringException($"element of {symbol.Name} before its DIM ... AT was lowered")` — PowerBasic.Compiler/Ir/IrLowering.cs:1756
-- method `IrLoweringException("ABSOLUTE array HIR rank mismatch")` — PowerBasic.Compiler/Ir/IrLowering.cs:1758
-- method `foreach(var operation in resize.Operations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1829
-- method `foreach(var operation in erase.Operations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1833
-- method `if(!HirArrayLifetimeBuilder.TryBuild(this._model, rdm, out var resizeOp…` — PowerBasic.Compiler/Ir/IrLowering.cs:1870
-- method `IrLoweringException(resizeError ?? "unable to build REDIM HIR")` — PowerBasic.Compiler/Ir/IrLowering.cs:1871
-- method `foreach(var operation in resizeOperations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1872
-- method `if(!HirArrayLifetimeBuilder.TryBuild(this._model, er, out var eraseOper…` — PowerBasic.Compiler/Ir/IrLowering.cs:1876
-- method `IrLoweringException(eraseError ?? "unable to build ERASE HIR")` — PowerBasic.Compiler/Ir/IrLowering.cs:1877
-- method `foreach(var operation in eraseOperations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1878
-- method `if(screen.Arguments.Count > 4)` — PowerBasic.Compiler/Ir/IrLowering.cs:1941
-- method `IrLoweringException("SCREEN accepts at most four arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:1942
-- method `HasPage(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:1945
-- method `Page(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:1946
-- method `if(mode is not null)` — PowerBasic.Compiler/Ir/IrLowering.cs:1952
-- method `if(screen.Arguments.Count > 2)` — PowerBasic.Compiler/Ir/IrLowering.cs:1958
-- method `if(textView.Arguments.Count == 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:1964
-- method `IrLoweringException("VIEW PRINT requires both row bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:1971
-- method `if(flag != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:1976
-- method `IrLoweringException("WINDOW requires two coordinate pairs")` — PowerBasic.Compiler/Ir/IrLowering.cs:1978
-- method `if(flag != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:1989
-- method `IrLoweringException("VIEW requires two corners and optional fill and border colors")` — PowerBasic.Compiler/Ir/IrLowering.cs:1991
-- method `HasColor(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:1996
-- method `Color(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:1997
-- method `if(line.From is { } lineFrom)` — PowerBasic.Compiler/Ir/IrLowering.cs:2061
-- method `if(line.IsToStep)` — PowerBasic.Compiler/Ir/IrLowering.cs:2063
-- method `if(!defaultAspect && circle.Start is null && circle.End is null && circ…` — PowerBasic.Compiler/Ir/IrLowering.cs:2105
-- method `if(!defaultAspect)` — PowerBasic.Compiler/Ir/IrLowering.cs:2111
-- method `if(graphics.Verb is { } verbName && !verbs.ContainsKey(verbName))` — PowerBasic.Compiler/Ir/IrLowering.cs:2136
-- method `IrLoweringException($"PUT action '{verbName}'")` — PowerBasic.Compiler/Ir/IrLowering.cs:2137
-- method `if(graphics.IsGet && graphics.To is null)` — PowerBasic.Compiler/Ir/IrLowering.cs:2138
-- method `IrLoweringException("GET without both corners of the rectangle")` — PowerBasic.Compiler/Ir/IrLowering.cs:2139
-- method `if(graphics.IsToStep)` — PowerBasic.Compiler/Ir/IrLowering.cs:2143
-- method `if(graphics.To is { } far)` — PowerBasic.Compiler/Ir/IrLowering.cs:2155
-- method `if(graphics.IsGet)` — PowerBasic.Compiler/Ir/IrLowering.cs:2160
-- method `if(hasOffset)` — PowerBasic.Compiler/Ir/IrLowering.cs:2229
-- method `foreach(var tune in playCmd.Arguments)` — PowerBasic.Compiler/Ir/IrLowering.cs:2241
-- method `StringLiteralExpr(files.Position, "*.*")` — PowerBasic.Compiler/Ir/IrLowering.cs:2259
-- method `if(shellCmd.Keyword == "EXECUTE")` — PowerBasic.Compiler/Ir/IrLowering.cs:2274
-- method `for(var i = 0; i < color.Arguments.Count; ++i)` — PowerBasic.Compiler/Ir/IrLowering.cs:2344
-- method `if(color.Arguments[i] is not { } argument)` — PowerBasic.Compiler/Ir/IrLowering.cs:2345
-- method `if(i == 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:2348
-- method `if(presence == 1)` — PowerBasic.Compiler/Ir/IrLowering.cs:2356
-- method `if(presence != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:2358
-- method `if(randomize.Arguments is [{ } seed])` — PowerBasic.Compiler/Ir/IrLowering.cs:2452
-- method `if(randomize.Arguments.Count <= 1)` — PowerBasic.Compiler/Ir/IrLowering.cs:2455
-- method `IrLoweringException` — PowerBasic.Compiler/Ir/IrLowering.cs:2457
-- method `IrLoweringException( $"deferred {this._model.Dialect.DisplayName()} source whose path is…` — PowerBasic.Compiler/Ir/IrLowering.cs:2467
-- method `IrLoweringException("assignment through a pointer to a non-scalar")` — PowerBasic.Compiler/Ir/IrLowering.cs:2500
-- method `if(arrTargetType.Element is UdtType pagedRecord)` — A RECORD element is copied whole and has no value to load, so the ordering argument reads — PowerBasic.Compiler/Ir/IrLowering.cs:2538
-- method `if(field.Type is UdtType fieldRecord)` — PowerBasic.Compiler/Ir/IrLowering.cs:2574
-- method `if(field.Type is FixedStringType ffs)` — PowerBasic.Compiler/Ir/IrLowering.cs:2578
-- method `if(field.Type is AsciizType faz)` — PowerBasic.Compiler/Ir/IrLowering.cs:2583
-- method `IrLoweringException("MID$ statement requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:2648
-- method `IrLoweringException("ASC assignment requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:2678
-- method `IrLoweringException("ASC assignment to a fixed-length or ASCIIZ target")` — PowerBasic.Compiler/Ir/IrLowering.cs:2680
-- method `IrLoweringException($"BIT statement on {targetType}")` — PowerBasic.Compiler/Ir/IrLowering.cs:2713
-- method `IrLoweringException("REPLACE requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:2737
-- method `IrLoweringException("REPLACE into a fixed-length or ASCIIZ target")` — PowerBasic.Compiler/Ir/IrLowering.cs:2739
-- method `IrLoweringException("SWAP of differently-typed operands")` — PowerBasic.Compiler/Ir/IrLowering.cs:2766
-- method `IrAlloca(IrType.I8)` — PowerBasic.Compiler/Ir/IrLowering.cs:2770
-- method `IrLoweringException("SWAP of differently-typed operands")` — PowerBasic.Compiler/Ir/IrLowering.cs:2779
-- method `IrConstantInt(IrType.I32, record.Size)` — PowerBasic.Compiler/Ir/IrLowering.cs:2794
-- method `IrLoweringException("non-scalar dotted variable")` — PowerBasic.Compiler/Ir/IrLowering.cs:2848
-- method `IrLoweringException("non-scalar UDT field")` — PowerBasic.Compiler/Ir/IrLowering.cs:2853
-- method `IrLoweringException( $"unsupported member access: target is {m.Target.GetType().Name} of…` — Name the TARGET's shape, for the reason the lvalue decline beside it does: a count of — PowerBasic.Compiler/Ir/IrLowering.cs:2932
-- method `IrLoweringException("UDT array field")` — PowerBasic.Compiler/Ir/IrLowering.cs:2937
-- method `IrLoweringException($"{ix.Arguments.Count} subscripts on the {bounds.Count}-dimensional …` — PowerBasic.Compiler/Ir/IrLowering.cs:2967
-- method `IrLoweringException` — PowerBasic.Compiler/Ir/IrLowering.cs:3027
-- method `IrLoweringException("unsupported pointer value")` — PowerBasic.Compiler/Ir/IrLowering.cs:3032
-- method `IrLoweringException("GET/PUT requires an ordinary contiguous numeric array")` — PowerBasic.Compiler/Ir/IrLowering.cs:3058
-- method `IrLoweringException($"GET/PUT array rank mismatch for {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:3063
-- method `IrLoweringException("PRINT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3218
-- method `IrLoweringException("LPRINT to a file number")` — PowerBasic.Compiler/Ir/IrLowering.cs:3220
-- method `if(item.Value is { } expr)` — PowerBasic.Compiler/Ir/IrLowering.cs:3230
-- method `if(item.Separator == PrintSeparator.Comma)` — PowerBasic.Compiler/Ir/IrLowering.cs:3232
-- method `if` — PowerBasic.Compiler/Ir/IrLowering.cs:3235
-- method `IrLoweringException("more PRINT USING values than fields")` — PowerBasic.Compiler/Ir/IrLowering.cs:3317
-- method `IrLoweringException("PRINT USING of a non-numeric, non-string value")` — PowerBasic.Compiler/Ir/IrLowering.cs:3330
-- method `IrLoweringException("non-literal USING$ format with multiple values")` — PowerBasic.Compiler/Ir/IrLowering.cs:3373
-- method `IrLoweringException("non-literal USING$ format")` — PowerBasic.Compiler/Ir/IrLowering.cs:3381
-- method `IrLoweringException("WRITE requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3409
-- method `IrLoweringException("WRITE of a non-numeric, non-string value")` — PowerBasic.Compiler/Ir/IrLowering.cs:3447
-- method `IrLoweringException("PRINT of a non-numeric, non-literal item")` — PowerBasic.Compiler/Ir/IrLowering.cs:3599
-- method `IrLoweringException("INPUT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3612
-- method `IrLoweringException("INPUT into a non-scalar target")` — PowerBasic.Compiler/Ir/IrLowering.cs:3644
-- method `IrLoweringException("OPEN requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3652
-- method `IrLoweringException("GET/PUT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3663
-- method `IrLoweringException("GET/PUT of a non-scalar record")` — PowerBasic.Compiler/Ir/IrLowering.cs:3718
-- method `IrLoweringException("CLOSE requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3732
-- method `IrLoweringException("runtime calls require whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3771
-- method `IrLoweringException("strings require whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3783
-- method `when(device.Name + device.Suffix.KeyText())` — ...and a string intrinsic written WITHOUT parentheses. The binder does not turn a bare name — PowerBasic.Compiler/Ir/IrLowering.cs:3869
-- method `IrNullPtr()` — PowerBasic.Compiler/Ir/IrLowering.cs:3870
-- method `NullaryStringIntrinsic(nullary.Name + nullary.Suffix.KeyText())` — PowerBasic.Compiler/Ir/IrLowering.cs:3871
-- method `when(dirNext.Name + dirNext.Suffix.KeyText())` — DIR$ without a mask is the find-NEXT half of the pair, which is the same routine with a null — PowerBasic.Compiler/Ir/IrLowering.cs:3876
-- method `IrLoweringException($"GOTO to unknown label {g.Target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:3925
-- method `IrLoweringException("generator handler restored without a caller snapshot")` — PowerBasic.Compiler/Ir/IrLowering.cs:3958
-- method `IrLoweringException($"generator handler to unknown label {arm.CatchLabel}")` — PowerBasic.Compiler/Ir/IrLowering.cs:3967
-- method `IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:3997
-- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:4038
-- method `Restore` — PowerBasic.Compiler/Ir/IrLowering.cs:4056
-- method `CleanupOnOutcomeReturn` — PowerBasic.Compiler/Ir/IrLowering.cs:4081
-- method `if(!this._labels.TryGetValue(target, out var block))` — PowerBasic.Compiler/Ir/IrLowering.cs:4136
-- method `IrLoweringException($"RESUME to unknown label {target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4137
-- method `IrLoweringException($"EXIT FAR AT unknown label {label}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4181
-- method `IrLoweringException("GOSUB without return-stack setup")` — PowerBasic.Compiler/Ir/IrLowering.cs:4206
-- method `IrLoweringException($"GOSUB to unknown label {g.Target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4208
-- method `IrLoweringException("GOSUB DWORD without return-stack setup")` — PowerBasic.Compiler/Ir/IrLowering.cs:4264
-- method `IrLoweringException("RETURN without a matching GOSUB")` — PowerBasic.Compiler/Ir/IrLowering.cs:4279
-- method `IrLoweringException($"RETURN to unknown label {label}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4282
-- method `IrLoweringException("ON GOTO with a non-integer selector")` — PowerBasic.Compiler/Ir/IrLowering.cs:4295
-- method `IrLoweringException("ON ... GOSUB without return-stack setup")` — PowerBasic.Compiler/Ir/IrLowering.cs:4305
-- method `IrLoweringException("DATA item exceeds 64KB")` — PowerBasic.Compiler/Ir/IrLowering.cs:4368
-- method `IrLoweringException("DATA/READ requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4378
-- method `IrLoweringException($"RESTORE to unknown DATA label {label}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4437
-- method `IrConstantInt(IrType.I16, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:4467
-- method `IrLoweringException($"REDIM of the ABSOLUTE array {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4521
-- method `IrConstantInt(IrType.I32, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:4573
-- method `if` — PowerBasic.Compiler/Ir/IrLowering.cs:4575
-- method `IrLoweringException($"array parameter {symbol.Name} has no incoming descriptor pointer")` — PowerBasic.Compiler/Ir/IrLowering.cs:4642
-- method `IrLoweringException($"ERASE of {symbol.Name} before its DIM ... AT was lowered")` — PowerBasic.Compiler/Ir/IrLowering.cs:4666
-- record `SortArray` — The three things the sort/scan parameter block needs to know about an array: where its elements — PowerBasic.Compiler/Ir/IrLowering.cs:4708
-- method `IrLoweringException("ARRAY SORT/SCAN of a non-array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4718
-- method `IrLoweringException("ARRAY SORT/SCAN of an array parameter")` — PowerBasic.Compiler/Ir/IrLowering.cs:4720
-- method `IrLoweringException("ARRAY SORT/SCAN of a dynamic array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4722
-- method `IrLoweringException("ARRAY SORT/SCAN of a multi-dimensional array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4724
-- method `IrConstantInt` — PowerBasic.Compiler/Ir/IrLowering.cs:4750
-- method `IrLoweringException($"ARRAY SORT/SCAN over {shape.Type.Element} elements")` — PowerBasic.Compiler/Ir/IrLowering.cs:4796
-- method `IrLoweringException("FROM/TO range on a non-string ARRAY SORT/SCAN")` — PowerBasic.Compiler/Ir/IrLowering.cs:4798
-- method `IrLoweringException("ARRAY SORT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4840
-- method `IrLoweringException("COLLATE on an ARRAY SORT")` — PowerBasic.Compiler/Ir/IrLowering.cs:4842
-- method `IrLoweringException("ARRAY SORT TAGARRAY on a string array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4846
-- method `IrLoweringException("ARRAY SCAN requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4863
-- method `IrLoweringException("COLLATE on an ARRAY SCAN")` — PowerBasic.Compiler/Ir/IrLowering.cs:4865
-- method `IrLoweringException("FIELD target that is not a dynamic string")` — PowerBasic.Compiler/Ir/IrLowering.cs:4911
-- method `IrLoweringException("CHAIN requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4990
-- method `IrLoweringException("COMMON array across CHAIN")` — PowerBasic.Compiler/Ir/IrLowering.cs:5047
-- method `IrLoweringException($"COMMON {symbol.Type} across CHAIN")` — PowerBasic.Compiler/Ir/IrLowering.cs:5058
-- method `IrLoweringException("DIM AT without the ABSOLUTE class")` — PowerBasic.Compiler/Ir/IrLowering.cs:5083
-- method `if(this.ArrayVariable(v) is { } stackSymbol && this.NeedsSharedStorage(…` — PowerBasic.Compiler/Ir/IrLowering.cs:5098
-- method `IrLoweringException("a STACK array with shared storage")` — PowerBasic.Compiler/Ir/IrLowering.cs:5099
-- method `IrLoweringException($"DIM {d.Class} array class")` — PowerBasic.Compiler/Ir/IrLowering.cs:5107
-- method `IrLoweringException("DIM rank mismatch")` — PowerBasic.Compiler/Ir/IrLowering.cs:5125
-- method `IrLoweringException("DIM AT a segment that is not a compile-time constant")` — PowerBasic.Compiler/Ir/IrLowering.cs:5161
-- method `IrLoweringException($"DIM {v.Name} AT without array bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:5165
-- method `IrLoweringException($"DIM AT: no array symbol for {v.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:5167
-- method `IrLoweringException("DIM AT rank mismatch")` — PowerBasic.Compiler/Ir/IrLowering.cs:5169
-- method `IrLoweringException("DIM AT over a dynamic-string element type")` — PowerBasic.Compiler/Ir/IrLowering.cs:5173
-- method `IrConstantInt(IrType.I32, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:5179
-- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:5186
-- method `IrLoweringException($"{cmd.Keyword} with {cmd.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:5240
-- method `IrLoweringException($"{cmd.Keyword} of a non-scalar target")` — PowerBasic.Compiler/Ir/IrLowering.cs:5242
-- method `IrLoweringException($"{cmd.Keyword} with {cmd.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:5290
-- method `IrLoweringException($"{cmd.Keyword} of a non-scalar target")` — PowerBasic.Compiler/Ir/IrLowering.cs:5292
-- method `IrLoweringException($"{cmd.Keyword} by a runtime count")` — PowerBasic.Compiler/Ir/IrLowering.cs:5294
-- method `IrLoweringException($"{cmd.Keyword} by {n} over a {width}-bit value")` — PowerBasic.Compiler/Ir/IrLowering.cs:5299
-- method `IrLoweringException($"FOR over a {ty} counter")` — PowerBasic.Compiler/Ir/IrLowering.cs:5401
-- method `IrLoweringException("FOR with a runtime STEP over an unsigned counter")` — PowerBasic.Compiler/Ir/IrLowering.cs:5417
-- method `foreach(var loop in this._loops)` — PowerBasic.Compiler/Ir/IrLowering.cs:5594
-- method `IrLoweringException($"EXIT {e.Kind} outside a matching loop")` — PowerBasic.Compiler/Ir/IrLowering.cs:5601
-- method `IrLoweringException(directError ?? $"call to unsupported procedure {c.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:5666
-- method `IrLoweringException($"call to {call.Target.Name} outside the modelled subset")` — PowerBasic.Compiler/Ir/IrLowering.cs:5680
-- method `IrLoweringException("SELECT CASE on a non-scalar subject")` — PowerBasic.Compiler/Ir/IrLowering.cs:5692
-- method `IrConstantFloat(floatType, resolved)` — PowerBasic.Compiler/Ir/IrLowering.cs:5876
-- method `MapType(this._model.TypeOf(lit))` — a whole-number literal the dialect types as a float - Turbo BASIC's 2147483648 is a DOUBLE - — PowerBasic.Compiler/Ir/IrLowering.cs:5884
-- method `IrConstantFloat(floatType, lit.Value)` — PowerBasic.Compiler/Ir/IrLowering.cs:5885
-- method `if(this._model.EffectiveDialect.HasMbfStorage() && type is ScalarType {…` — PowerBasic.Compiler/Ir/IrLowering.cs:5890
-- method `if(type is BcdType bcd)` — A FIX literal is not a float value with a float type. Its CELL holds the number scaled by — PowerBasic.Compiler/Ir/IrLowering.cs:5910
-- method `IrLoweringException($"unknown equate {nc.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:5991
-- method `IrLoweringException("non-numeric equate")` — PowerBasic.Compiler/Ir/IrLowering.cs:5993
-- method `IrLoweringException($"call to {directCall.Target.Name} outside the modelled subset")` — PowerBasic.Compiler/Ir/IrLowering.cs:6002
-- method `IrLoweringException("SUB used in expression position")` — PowerBasic.Compiler/Ir/IrLowering.cs:6004
-- method `IrLoweringException($"unbound name {name.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:6010
-- method `IrConstantFloat` — PowerBasic.Compiler/Ir/IrLowering.cs:6142
-- method `IrLoweringException($"{name} requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:6149
-- method `IrLoweringException($"{name} of an unknown label {labelName}")` — PowerBasic.Compiler/Ir/IrLowering.cs:6236
-- method `IrConstantInt(IrType.I16, 160)` — PowerBasic.Compiler/Ir/IrLowering.cs:6355
-- method `if(call.Arguments[2] is not IntegerLiteralExpr wantsAttribute)` — PowerBasic.Compiler/Ir/IrLowering.cs:6364
-- method `IrLoweringException("SCREEN with a non-constant attribute selector")` — PowerBasic.Compiler/Ir/IrLowering.cs:6365
-- method `if(wantsAttribute.Value != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6366
-- method `IrLoweringException($"intrinsic {name} with {call.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6394
-- method `IrConstantInt(IrType.I16, Math.Max(this._model.TypeOf(call.Arguments[0]).Size, 1))` — PowerBasic.Compiler/Ir/IrLowering.cs:6432
-- method `IrLoweringException("POS requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:6568
-- method `IrLoweringException("intrinsic PEEK takes one or two arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6587
-- method `IrConstantInt(IrType.I32, 1)` — PowerBasic.Compiler/Ir/IrLowering.cs:6628
-- method `IrLoweringException("LBOUND/UBOUND of a non-array")` — PowerBasic.Compiler/Ir/IrLowering.cs:6663
-- method `IrLoweringException("LBOUND/UBOUND dimension out of range")` — PowerBasic.Compiler/Ir/IrLowering.cs:6668
-- method `IrLoweringException("static array without bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:6674
-- method `IrLoweringException($"INSTR with {call.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6709
-- method `IrLoweringException($"EXTRACT$ with {ci.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6832
-- method `Num(0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6884
-- method `Num(0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6895
-- method `Str(0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6901
-- method `Count(1)` — PowerBasic.Compiler/Ir/IrLowering.cs:6933
-- method `IrLoweringException("STR$ of a non-numeric value")` — PowerBasic.Compiler/Ir/IrLowering.cs:6957
-- method `IrLoweringException($"{fn} on a non-float result")` — PowerBasic.Compiler/Ir/IrLowering.cs:6990
-- method `IrLoweringException("LEN of an ASCIIZ expression that is not storage")` — PowerBasic.Compiler/Ir/IrLowering.cs:7040
-- method `IrLoweringException("LEN of a non-string")` — PowerBasic.Compiler/Ir/IrLowering.cs:7051
-- method `IrLoweringException("UDT comparison of non-UDT")` — PowerBasic.Compiler/Ir/IrLowering.cs:7084
-- method `IrConstantInt(ty, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:7192
-- method `IrLoweringException(directError ?? $"unsupported call/index {call.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:7294
-- method `IrLoweringException($"call to {directCall.Target.Name} outside the modelled subset")` — PowerBasic.Compiler/Ir/IrLowering.cs:7296
-- method `IrLoweringException("SUB used in expression position")` — PowerBasic.Compiler/Ir/IrLowering.cs:7298
-- method `if(!address.Type.IsFarPointer)` — PowerBasic.Compiler/Ir/IrLowering.cs:7317
-- method `IrLoweringException("array argument that is not an array")` — PowerBasic.Compiler/Ir/IrLowering.cs:7402
-- method `IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:7404
-- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:7411
-- method `IrLoweringException($"an argument of the static array {symbol.Name} without bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:7437
-- method `IrLoweringException($"an argument of the static array {symbol.Name} without bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:7499
-- method `if(!resultTy.IsFloat)` — PowerBasic.Compiler/Ir/IrLowering.cs:7650
-- method `IrLoweringException("integer exponentiation")` — PowerBasic.Compiler/Ir/IrLowering.cs:7651
-- method `IrLoweringException( "$ERROR OVERFLOW ON over a 64-bit multiply (there is no wider integ…` — PowerBasic.Compiler/Ir/IrLowering.cs:7781
-- method `if(on && this._module is { } overflowModule)` — PowerBasic.Compiler/Ir/IrLowering.cs:7905
-- method `if(on && this._module is { } allModule)` — PowerBasic.Compiler/Ir/IrLowering.cs:7918
-- method `IrLoweringException($"$ERROR {arm} ON arms a runtime trap the IR lowering does not emit")` — PowerBasic.Compiler/Ir/IrLowering.cs:7924
-- method `IrLoweringException($"metastatement ${meta.Command}")` — PowerBasic.Compiler/Ir/IrLowering.cs:7926
-- method `IrLoweringException("comparison of non-scalar operands")` — PowerBasic.Compiler/Ir/IrLowering.cs:7950
-- method `IrLoweringException("coercion between non-scalar types")` — PowerBasic.Compiler/Ir/IrLowering.cs:8053
+- method `ContainsFre(IReadOnlyList<Statement> body)` — FRE may lower to an advisory constant, but it is a heap query in the source contract. — PowerBasic.Compiler/Ir/IrLowering.cs:166
+- method `IrLowering(model, procMap, module, shared, escapes, unreachableDeferred)` — PowerBasic.Compiler/Ir/IrLowering.cs:244
+- method `IrLowering(model, procMap, module, shared, escapes)` — PowerBasic.Compiler/Ir/IrLowering.cs:261
+- method `if(arguments is null)` — PowerBasic.Compiler/Ir/IrLowering.cs:296
+- method `foreach(var argument in arguments)` — PowerBasic.Compiler/Ir/IrLowering.cs:298
+- method `if(node is Expression e && model.VariableBindings.TryGetValue(e, out va…` — PowerBasic.Compiler/Ir/IrLowering.cs:319
+- method `if(node is RedimStmt redim)` — A REDIM names its array through a VariableDecl rather than an expression, so the walk above — PowerBasic.Compiler/Ir/IrLowering.cs:326
+- method `foreach(var v in dim.Variables)` — PowerBasic.Compiler/Ir/IrLowering.cs:351
+- method `if(symbol is not null && !result.Contains(symbol))` — PowerBasic.Compiler/Ir/IrLowering.cs:355
+- method `foreach(var (_, target) in field.Fields)` — PowerBasic.Compiler/Ir/IrLowering.cs:369
+- method `if(proc.ReturnType is ProcPtrType)` — A DELEGATE result is eight bytes, which the type lattice has no shape for. What crosses the IR — PowerBasic.Compiler/Ir/IrLowering.cs:410
+- method `if(proc.ReturnType is MbfType && !proc.IsExternal)` — PowerBasic.Compiler/Ir/IrLowering.cs:412
+- method `if(proc.ReturnType is BcdType { IsFixedPoint: true })` — PowerBasic.Compiler/Ir/IrLowering.cs:414
+- method `if(proc.ReturnType is null || !IrTypeMapper.TryMap(proc.ReturnType, out…` — PowerBasic.Compiler/Ir/IrLowering.cs:420
+- method `if(!p.ByVal || proc.CallConv is not (CallConvention.Basic or CallConven…` — PowerBasic.Compiler/Ir/IrLowering.cs:456
+- method `if(p.Type is WideIntType wide)` — PowerBasic.Compiler/Ir/IrLowering.cs:501
+- method `if(p.ByVal)` — PowerBasic.Compiler/Ir/IrLowering.cs:507
+- method `if(p.Type is StringType)` — A BYREF string parameter names a cell the CALLER owns, and the caller only ever hands — PowerBasic.Compiler/Ir/IrLowering.cs:526
+- method `if(parameter.Type is ArrayType array && this._addr.ContainsKey(paramete…` — PowerBasic.Compiler/Ir/IrLowering.cs:542
+- method `foreach(var (_, body) in i.ElseIfs)` — PowerBasic.Compiler/Ir/IrLowering.cs:634
+- method `if(i.Else is { } e)` — PowerBasic.Compiler/Ir/IrLowering.cs:636
+- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Ir/IrLowering.cs:646
+- method `foreach(var label in CollectLabels([bound.Source]))` — PowerBasic.Compiler/Ir/IrLowering.cs:656
+- method `foreach(var label in CollectHirLabels(conditional.ThenBody))` — PowerBasic.Compiler/Ir/IrLowering.cs:660
+- method `foreach(var clause in conditional.ElseIfs)` — PowerBasic.Compiler/Ir/IrLowering.cs:662
+- method `if(conditional.ElseBody is { } elseBody)` — PowerBasic.Compiler/Ir/IrLowering.cs:665
+- method `foreach(var label in CollectHirLabels(loop.Body))` — PowerBasic.Compiler/Ir/IrLowering.cs:670
+- method `foreach(var label in CollectHirLabels(loop.Body))` — PowerBasic.Compiler/Ir/IrLowering.cs:674
+- method `foreach(var arm in selection.Arms)` — PowerBasic.Compiler/Ir/IrLowering.cs:678
+- method `ContainsResume(i.Then)` — PowerBasic.Compiler/Ir/IrLowering.cs:695
+- method `ContainsErrorHandling(i.Then)` — PowerBasic.Compiler/Ir/IrLowering.cs:714
+- method `ContainsGosub(i.Then)` — PowerBasic.Compiler/Ir/IrLowering.cs:731
+- method `if(this._labels.TryGetValue(name, out var target))` — PowerBasic.Compiler/Ir/IrLowering.cs:891
+- method `if(Runtime.InlineAsmExports.Canonical(name) is null)` — PowerBasic.Compiler/Ir/IrLowering.cs:893
+- class `AsmNames` — Records every identifier the assembler asks about, answering so that parsing continues. — PowerBasic.Compiler/Ir/IrLowering.cs:935
+- method `TryResolve` — PowerBasic.Compiler/Ir/IrLowering.cs:937
+- method `IrLoweringException("pointer variable with shared storage")` — PowerBasic.Compiler/Ir/IrLowering.cs:990
+- method `IrLoweringException("dynamic array")` — PowerBasic.Compiler/Ir/IrLowering.cs:1022
+- method `IrLoweringException("non-scalar array element")` — PowerBasic.Compiler/Ir/IrLowering.cs:1037
+- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:1048
+- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:1051
+- method `if(gaps.Sum(gap => (long)gap.End - gap.Start) * field.ElementCount > 16)` — PowerBasic.Compiler/Ir/IrLowering.cs:1087
+- method `for(var i = 0; i < field.ElementCount; ++i)` — PowerBasic.Compiler/Ir/IrLowering.cs:1089
+- method `foreach(var gap in gaps)` — PowerBasic.Compiler/Ir/IrLowering.cs:1091
+- method `foreach(var child in children)` — PowerBasic.Compiler/Ir/IrLowering.cs:1138
+- method `StaticGlobalName(this._proc, symbol)` — PowerBasic.Compiler/Ir/IrLowering.cs:1197
+- method `IrLoweringException($"a {element} element of an ABSOLUTE array")` — PowerBasic.Compiler/Ir/IrLowering.cs:1302
+- method `IrLoweringException(error ?? $"unable to build array-element HIR for {expr.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:1309
+- method `IrLoweringException($"static array HIR rank mismatch for {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:1336
+- method `IrConstantInt` — PowerBasic.Compiler/Ir/IrLowering.cs:1350
+- record `DynArr` — A dynamic array is a runtime-allocated buffer plus a bound descriptor: the data — PowerBasic.Compiler/Ir/IrLowering.cs:1418
+- method `IrLoweringException($"array parameter {symbol.Name} has no incoming descriptor pointer")` — PowerBasic.Compiler/Ir/IrLowering.cs:1456
+- method `IrLoweringException($"array parameter {symbol.Name} has no incoming descriptor pointer")` — PowerBasic.Compiler/Ir/IrLowering.cs:1618
+- method `DynArr(flatData, flatLo, flatSize, FlatParameter: true)` — PowerBasic.Compiler/Ir/IrLowering.cs:1634
+- method `StaticGlobalName(this._proc, symbol)` — PowerBasic.Compiler/Ir/IrLowering.cs:1663
+- method `Cell` — PowerBasic.Compiler/Ir/IrLowering.cs:1665
+- method `IrLoweringException($"descriptor array HIR rank mismatch for {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:1701
+- method `IrLoweringException($"element of {symbol.Name} before its DIM ... AT was lowered")` — PowerBasic.Compiler/Ir/IrLowering.cs:1774
+- method `IrLoweringException("ABSOLUTE array HIR rank mismatch")` — PowerBasic.Compiler/Ir/IrLowering.cs:1776
+- method `foreach(var operation in resize.Operations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1847
+- method `foreach(var operation in erase.Operations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1851
+- method `if(!HirArrayLifetimeBuilder.TryBuild(this._model, rdm, out var resizeOp…` — PowerBasic.Compiler/Ir/IrLowering.cs:1888
+- method `IrLoweringException(resizeError ?? "unable to build REDIM HIR")` — PowerBasic.Compiler/Ir/IrLowering.cs:1889
+- method `foreach(var operation in resizeOperations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1890
+- method `if(!HirArrayLifetimeBuilder.TryBuild(this._model, er, out var eraseOper…` — PowerBasic.Compiler/Ir/IrLowering.cs:1894
+- method `IrLoweringException(eraseError ?? "unable to build ERASE HIR")` — PowerBasic.Compiler/Ir/IrLowering.cs:1895
+- method `foreach(var operation in eraseOperations)` — PowerBasic.Compiler/Ir/IrLowering.cs:1896
+- method `if(screen.Arguments.Count > 4)` — PowerBasic.Compiler/Ir/IrLowering.cs:1959
+- method `IrLoweringException("SCREEN accepts at most four arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:1960
+- method `HasPage(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:1963
+- method `Page(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:1964
+- method `if(mode is not null)` — PowerBasic.Compiler/Ir/IrLowering.cs:1970
+- method `if(screen.Arguments.Count > 2)` — PowerBasic.Compiler/Ir/IrLowering.cs:1976
+- method `if(textView.Arguments.Count == 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:1982
+- method `IrLoweringException("VIEW PRINT requires both row bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:1989
+- method `if(flag != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:1994
+- method `IrLoweringException("WINDOW requires two coordinate pairs")` — PowerBasic.Compiler/Ir/IrLowering.cs:1996
+- method `if(flag != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:2007
+- method `IrLoweringException("VIEW requires two corners and optional fill and border colors")` — PowerBasic.Compiler/Ir/IrLowering.cs:2009
+- method `HasColor(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:2014
+- method `Color(int index)` — PowerBasic.Compiler/Ir/IrLowering.cs:2015
+- method `if(line.From is { } lineFrom)` — PowerBasic.Compiler/Ir/IrLowering.cs:2079
+- method `if(line.IsToStep)` — PowerBasic.Compiler/Ir/IrLowering.cs:2081
+- method `if(!defaultAspect && circle.Start is null && circle.End is null && circ…` — PowerBasic.Compiler/Ir/IrLowering.cs:2123
+- method `if(!defaultAspect)` — PowerBasic.Compiler/Ir/IrLowering.cs:2129
+- method `if(graphics.Verb is { } verbName && !verbs.ContainsKey(verbName))` — PowerBasic.Compiler/Ir/IrLowering.cs:2154
+- method `IrLoweringException($"PUT action '{verbName}'")` — PowerBasic.Compiler/Ir/IrLowering.cs:2155
+- method `if(graphics.IsGet && graphics.To is null)` — PowerBasic.Compiler/Ir/IrLowering.cs:2156
+- method `IrLoweringException("GET without both corners of the rectangle")` — PowerBasic.Compiler/Ir/IrLowering.cs:2157
+- method `if(graphics.IsToStep)` — PowerBasic.Compiler/Ir/IrLowering.cs:2161
+- method `if(graphics.To is { } far)` — PowerBasic.Compiler/Ir/IrLowering.cs:2173
+- method `if(graphics.IsGet)` — PowerBasic.Compiler/Ir/IrLowering.cs:2178
+- method `if(hasOffset)` — PowerBasic.Compiler/Ir/IrLowering.cs:2247
+- method `foreach(var tune in playCmd.Arguments)` — PowerBasic.Compiler/Ir/IrLowering.cs:2259
+- method `StringLiteralExpr(files.Position, "*.*")` — PowerBasic.Compiler/Ir/IrLowering.cs:2277
+- method `if(shellCmd.Keyword == "EXECUTE")` — PowerBasic.Compiler/Ir/IrLowering.cs:2292
+- method `for(var i = 0; i < color.Arguments.Count; ++i)` — PowerBasic.Compiler/Ir/IrLowering.cs:2362
+- method `if(color.Arguments[i] is not { } argument)` — PowerBasic.Compiler/Ir/IrLowering.cs:2363
+- method `if(i == 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:2366
+- method `if(presence == 1)` — PowerBasic.Compiler/Ir/IrLowering.cs:2374
+- method `if(presence != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:2376
+- method `if(randomize.Arguments is [{ } seed])` — PowerBasic.Compiler/Ir/IrLowering.cs:2470
+- method `if(randomize.Arguments.Count <= 1)` — PowerBasic.Compiler/Ir/IrLowering.cs:2473
+- method `IrLoweringException` — PowerBasic.Compiler/Ir/IrLowering.cs:2475
+- method `IrLoweringException( $"deferred {this._model.Dialect.DisplayName()} source whose path is…` — PowerBasic.Compiler/Ir/IrLowering.cs:2485
+- method `IrLoweringException("assignment through a pointer to a non-scalar")` — PowerBasic.Compiler/Ir/IrLowering.cs:2518
+- method `if(arrTargetType.Element is UdtType pagedRecord)` — A RECORD element is copied whole and has no value to load, so the ordering argument reads — PowerBasic.Compiler/Ir/IrLowering.cs:2556
+- method `if(field.Type is UdtType fieldRecord)` — PowerBasic.Compiler/Ir/IrLowering.cs:2592
+- method `if(field.Type is FixedStringType ffs)` — PowerBasic.Compiler/Ir/IrLowering.cs:2596
+- method `if(field.Type is AsciizType faz)` — PowerBasic.Compiler/Ir/IrLowering.cs:2601
+- method `IrLoweringException("MID$ statement requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:2666
+- method `IrLoweringException("ASC assignment requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:2696
+- method `IrLoweringException("ASC assignment to a fixed-length or ASCIIZ target")` — PowerBasic.Compiler/Ir/IrLowering.cs:2698
+- method `IrLoweringException($"BIT statement on {targetType}")` — PowerBasic.Compiler/Ir/IrLowering.cs:2731
+- method `IrLoweringException("REPLACE requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:2755
+- method `IrLoweringException("REPLACE into a fixed-length or ASCIIZ target")` — PowerBasic.Compiler/Ir/IrLowering.cs:2757
+- method `IrLoweringException("SWAP of differently-typed operands")` — PowerBasic.Compiler/Ir/IrLowering.cs:2784
+- method `IrAlloca(IrType.I8)` — PowerBasic.Compiler/Ir/IrLowering.cs:2788
+- method `IrLoweringException("SWAP of differently-typed operands")` — PowerBasic.Compiler/Ir/IrLowering.cs:2797
+- method `IrConstantInt(IrType.I32, record.Size)` — PowerBasic.Compiler/Ir/IrLowering.cs:2812
+- method `IrLoweringException("non-scalar dotted variable")` — PowerBasic.Compiler/Ir/IrLowering.cs:2866
+- method `IrLoweringException("non-scalar UDT field")` — PowerBasic.Compiler/Ir/IrLowering.cs:2871
+- method `IrLoweringException( $"unsupported member access: target is {m.Target.GetType().Name} of…` — Name the TARGET's shape, for the reason the lvalue decline beside it does: a count of — PowerBasic.Compiler/Ir/IrLowering.cs:2950
+- method `IrLoweringException("UDT array field")` — PowerBasic.Compiler/Ir/IrLowering.cs:2955
+- method `IrLoweringException($"{ix.Arguments.Count} subscripts on the {bounds.Count}-dimensional …` — PowerBasic.Compiler/Ir/IrLowering.cs:2985
+- method `IrLoweringException` — PowerBasic.Compiler/Ir/IrLowering.cs:3051
+- method `IrLoweringException("unsupported pointer value")` — PowerBasic.Compiler/Ir/IrLowering.cs:3064
+- method `IrLoweringException("GET/PUT requires an ordinary contiguous numeric array")` — PowerBasic.Compiler/Ir/IrLowering.cs:3090
+- method `IrLoweringException($"GET/PUT array rank mismatch for {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:3095
+- method `IrLoweringException("PRINT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3250
+- method `IrLoweringException("LPRINT to a file number")` — PowerBasic.Compiler/Ir/IrLowering.cs:3252
+- method `if(item.Value is { } expr)` — PowerBasic.Compiler/Ir/IrLowering.cs:3262
+- method `if(item.Separator == PrintSeparator.Comma)` — PowerBasic.Compiler/Ir/IrLowering.cs:3264
+- method `if` — PowerBasic.Compiler/Ir/IrLowering.cs:3267
+- method `IrLoweringException("more PRINT USING values than fields")` — PowerBasic.Compiler/Ir/IrLowering.cs:3349
+- method `IrLoweringException("PRINT USING of a non-numeric, non-string value")` — PowerBasic.Compiler/Ir/IrLowering.cs:3362
+- method `IrLoweringException("non-literal USING$ format with multiple values")` — PowerBasic.Compiler/Ir/IrLowering.cs:3405
+- method `IrLoweringException("non-literal USING$ format")` — PowerBasic.Compiler/Ir/IrLowering.cs:3413
+- method `IrLoweringException("WRITE requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3441
+- method `IrLoweringException("WRITE of a non-numeric, non-string value")` — PowerBasic.Compiler/Ir/IrLowering.cs:3479
+- method `IrLoweringException("PRINT of a non-numeric, non-literal item")` — PowerBasic.Compiler/Ir/IrLowering.cs:3631
+- method `IrLoweringException("INPUT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3644
+- method `IrLoweringException("INPUT into a non-scalar target")` — PowerBasic.Compiler/Ir/IrLowering.cs:3676
+- method `IrLoweringException("OPEN requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3684
+- method `IrLoweringException("GET/PUT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3695
+- method `IrLoweringException("GET/PUT of a non-scalar record")` — PowerBasic.Compiler/Ir/IrLowering.cs:3750
+- method `IrLoweringException("CLOSE requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3764
+- method `IrLoweringException("runtime calls require whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3803
+- method `IrLoweringException("strings require whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:3816
+- method `when(device.Name + device.Suffix.KeyText())` — ...and a string intrinsic written WITHOUT parentheses. The binder does not turn a bare name — PowerBasic.Compiler/Ir/IrLowering.cs:3902
+- method `IrNullPtr()` — PowerBasic.Compiler/Ir/IrLowering.cs:3903
+- method `NullaryStringIntrinsic(nullary.Name + nullary.Suffix.KeyText())` — PowerBasic.Compiler/Ir/IrLowering.cs:3904
+- method `when(dirNext.Name + dirNext.Suffix.KeyText())` — DIR$ without a mask is the find-NEXT half of the pair, which is the same routine with a null — PowerBasic.Compiler/Ir/IrLowering.cs:3909
+- method `IrLoweringException($"GOTO to unknown label {g.Target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:3958
+- method `IrLoweringException("generator handler restored without a caller snapshot")` — PowerBasic.Compiler/Ir/IrLowering.cs:3991
+- method `IrLoweringException($"generator handler to unknown label {arm.CatchLabel}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4000
+- method `IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4030
+- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:4071
+- method `Restore` — PowerBasic.Compiler/Ir/IrLowering.cs:4089
+- method `CleanupOnOutcomeReturn` — PowerBasic.Compiler/Ir/IrLowering.cs:4114
+- method `if(!this._labels.TryGetValue(target, out var block))` — PowerBasic.Compiler/Ir/IrLowering.cs:4169
+- method `IrLoweringException($"RESUME to unknown label {target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4170
+- method `IrLoweringException($"EXIT FAR AT unknown label {label}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4214
+- method `IrLoweringException("GOSUB without return-stack setup")` — PowerBasic.Compiler/Ir/IrLowering.cs:4239
+- method `IrLoweringException($"GOSUB to unknown label {g.Target}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4241
+- method `IrLoweringException("GOSUB DWORD without return-stack setup")` — PowerBasic.Compiler/Ir/IrLowering.cs:4297
+- method `IrLoweringException("RETURN without a matching GOSUB")` — PowerBasic.Compiler/Ir/IrLowering.cs:4312
+- method `IrLoweringException($"RETURN to unknown label {label}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4315
+- method `IrLoweringException("ON GOTO with a non-integer selector")` — PowerBasic.Compiler/Ir/IrLowering.cs:4328
+- method `IrLoweringException("ON ... GOSUB without return-stack setup")` — PowerBasic.Compiler/Ir/IrLowering.cs:4338
+- method `IrLoweringException("DATA item exceeds 64KB")` — PowerBasic.Compiler/Ir/IrLowering.cs:4401
+- method `IrLoweringException("DATA/READ requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4411
+- method `IrLoweringException($"RESTORE to unknown DATA label {label}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4470
+- method `IrConstantInt(IrType.I16, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:4500
+- method `IrLoweringException($"REDIM of the ABSOLUTE array {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:4554
+- method `IrConstantInt(IrType.I32, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:4606
+- method `if` — PowerBasic.Compiler/Ir/IrLowering.cs:4608
+- method `IrLoweringException($"array parameter {symbol.Name} has no incoming descriptor pointer")` — PowerBasic.Compiler/Ir/IrLowering.cs:4675
+- method `IrLoweringException($"ERASE of {symbol.Name} before its DIM ... AT was lowered")` — PowerBasic.Compiler/Ir/IrLowering.cs:4699
+- record `SortArray` — The three things the sort/scan parameter block needs to know about an array: where its elements — PowerBasic.Compiler/Ir/IrLowering.cs:4741
+- method `IrLoweringException("ARRAY SORT/SCAN of a non-array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4751
+- method `IrLoweringException("ARRAY SORT/SCAN of an array parameter")` — PowerBasic.Compiler/Ir/IrLowering.cs:4753
+- method `IrLoweringException("ARRAY SORT/SCAN of a dynamic array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4755
+- method `IrLoweringException("ARRAY SORT/SCAN of a multi-dimensional array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4757
+- method `IrConstantInt` — PowerBasic.Compiler/Ir/IrLowering.cs:4783
+- method `IrLoweringException($"ARRAY SORT/SCAN over {shape.Type.Element} elements")` — PowerBasic.Compiler/Ir/IrLowering.cs:4829
+- method `IrLoweringException("FROM/TO range on a non-string ARRAY SORT/SCAN")` — PowerBasic.Compiler/Ir/IrLowering.cs:4831
+- method `IrLoweringException("ARRAY SORT requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4873
+- method `IrLoweringException("COLLATE on an ARRAY SORT")` — PowerBasic.Compiler/Ir/IrLowering.cs:4875
+- method `IrLoweringException("ARRAY SORT TAGARRAY on a string array")` — PowerBasic.Compiler/Ir/IrLowering.cs:4879
+- method `IrLoweringException("ARRAY SCAN requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:4896
+- method `IrLoweringException("COLLATE on an ARRAY SCAN")` — PowerBasic.Compiler/Ir/IrLowering.cs:4898
+- method `IrLoweringException("FIELD target that is not a dynamic string")` — PowerBasic.Compiler/Ir/IrLowering.cs:4944
+- method `IrLoweringException("CHAIN requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:5023
+- method `IrLoweringException("COMMON array across CHAIN")` — PowerBasic.Compiler/Ir/IrLowering.cs:5080
+- method `IrLoweringException($"COMMON {symbol.Type} across CHAIN")` — PowerBasic.Compiler/Ir/IrLowering.cs:5091
+- method `IrLoweringException("DIM AT without the ABSOLUTE class")` — PowerBasic.Compiler/Ir/IrLowering.cs:5116
+- method `if(this.ArrayVariable(v) is { } stackSymbol && this.NeedsSharedStorage(…` — PowerBasic.Compiler/Ir/IrLowering.cs:5131
+- method `IrLoweringException("a STACK array with shared storage")` — PowerBasic.Compiler/Ir/IrLowering.cs:5132
+- method `IrLoweringException($"DIM {d.Class} array class")` — PowerBasic.Compiler/Ir/IrLowering.cs:5140
+- method `IrLoweringException("DIM rank mismatch")` — PowerBasic.Compiler/Ir/IrLowering.cs:5158
+- method `IrLoweringException("DIM AT a segment that is not a compile-time constant")` — PowerBasic.Compiler/Ir/IrLowering.cs:5194
+- method `IrLoweringException($"DIM {v.Name} AT without array bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:5198
+- method `IrLoweringException($"DIM AT: no array symbol for {v.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:5200
+- method `IrLoweringException("DIM AT rank mismatch")` — PowerBasic.Compiler/Ir/IrLowering.cs:5202
+- method `IrLoweringException("DIM AT over a dynamic-string element type")` — PowerBasic.Compiler/Ir/IrLowering.cs:5206
+- method `IrConstantInt(IrType.I32, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:5212
+- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:5219
+- method `IrLoweringException($"{cmd.Keyword} with {cmd.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:5273
+- method `IrLoweringException($"{cmd.Keyword} of a non-scalar target")` — PowerBasic.Compiler/Ir/IrLowering.cs:5275
+- method `IrLoweringException($"{cmd.Keyword} with {cmd.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:5323
+- method `IrLoweringException($"{cmd.Keyword} of a non-scalar target")` — PowerBasic.Compiler/Ir/IrLowering.cs:5325
+- method `IrLoweringException($"{cmd.Keyword} by a runtime count")` — PowerBasic.Compiler/Ir/IrLowering.cs:5327
+- method `IrLoweringException($"{cmd.Keyword} by {n} over a {width}-bit value")` — PowerBasic.Compiler/Ir/IrLowering.cs:5332
+- method `IrLoweringException($"FOR over a {ty} counter")` — PowerBasic.Compiler/Ir/IrLowering.cs:5434
+- method `IrLoweringException("FOR with a runtime STEP over an unsigned counter")` — PowerBasic.Compiler/Ir/IrLowering.cs:5450
+- method `foreach(var loop in this._loops)` — PowerBasic.Compiler/Ir/IrLowering.cs:5627
+- method `IrLoweringException($"EXIT {e.Kind} outside a matching loop")` — PowerBasic.Compiler/Ir/IrLowering.cs:5634
+- method `IrLoweringException(directError ?? $"call to unsupported procedure {c.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:5710
+- method `IrLoweringException($"call to {call.Target.Name} outside the modelled subset")` — PowerBasic.Compiler/Ir/IrLowering.cs:5724
+- method `IrLoweringException("SELECT CASE on a non-scalar subject")` — PowerBasic.Compiler/Ir/IrLowering.cs:5736
+- method `IrConstantFloat(floatType, resolved)` — PowerBasic.Compiler/Ir/IrLowering.cs:5921
+- method `MapType(this._model.TypeOf(lit))` — a whole-number literal the dialect types as a float - Turbo BASIC's 2147483648 is a DOUBLE - — PowerBasic.Compiler/Ir/IrLowering.cs:5929
+- method `IrConstantFloat(floatType, lit.Value)` — PowerBasic.Compiler/Ir/IrLowering.cs:5930
+- method `if(this._model.EffectiveDialect.HasMbfStorage() && type is ScalarType {…` — PowerBasic.Compiler/Ir/IrLowering.cs:5935
+- method `if(type is BcdType bcd)` — A FIX literal is not a float value with a float type. Its CELL holds the number scaled by — PowerBasic.Compiler/Ir/IrLowering.cs:5955
+- method `IrLoweringException($"unknown equate {nc.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:6036
+- method `IrLoweringException("non-numeric equate")` — PowerBasic.Compiler/Ir/IrLowering.cs:6038
+- method `IrLoweringException($"call to {directCall.Target.Name} outside the modelled subset")` — PowerBasic.Compiler/Ir/IrLowering.cs:6047
+- method `IrLoweringException("SUB used in expression position")` — PowerBasic.Compiler/Ir/IrLowering.cs:6049
+- method `IrLoweringException($"unbound name {name.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:6055
+- method `IrConstantFloat` — PowerBasic.Compiler/Ir/IrLowering.cs:6187
+- method `IrLoweringException($"{name} requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:6194
+- method `IrLoweringException($"{name} of an unknown label {labelName}")` — PowerBasic.Compiler/Ir/IrLowering.cs:6281
+- method `IrConstantInt(IrType.I16, 160)` — PowerBasic.Compiler/Ir/IrLowering.cs:6400
+- method `if(call.Arguments[2] is not IntegerLiteralExpr wantsAttribute)` — PowerBasic.Compiler/Ir/IrLowering.cs:6409
+- method `IrLoweringException("SCREEN with a non-constant attribute selector")` — PowerBasic.Compiler/Ir/IrLowering.cs:6410
+- method `if(wantsAttribute.Value != 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6411
+- method `IrLoweringException($"intrinsic {name} with {call.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6439
+- method `IrConstantInt(IrType.I16, Math.Max(this._model.TypeOf(call.Arguments[0]).Size, 1))` — PowerBasic.Compiler/Ir/IrLowering.cs:6477
+- method `IrLoweringException("POS requires whole-module lowering")` — PowerBasic.Compiler/Ir/IrLowering.cs:6613
+- method `IrLoweringException("intrinsic PEEK takes one or two arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6632
+- method `IrConstantInt(IrType.I32, 1)` — PowerBasic.Compiler/Ir/IrLowering.cs:6673
+- method `IrLoweringException("LBOUND/UBOUND of a non-array")` — PowerBasic.Compiler/Ir/IrLowering.cs:6708
+- method `IrLoweringException("LBOUND/UBOUND dimension out of range")` — PowerBasic.Compiler/Ir/IrLowering.cs:6713
+- method `IrLoweringException("static array without bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:6719
+- method `IrLoweringException($"INSTR with {call.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6754
+- method `IrLoweringException($"EXTRACT$ with {ci.Arguments.Count} arguments")` — PowerBasic.Compiler/Ir/IrLowering.cs:6877
+- method `Num(0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6929
+- method `Num(0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6940
+- method `Str(0)` — PowerBasic.Compiler/Ir/IrLowering.cs:6946
+- method `Count(1)` — PowerBasic.Compiler/Ir/IrLowering.cs:6978
+- method `IrLoweringException("STR$ of a non-numeric value")` — PowerBasic.Compiler/Ir/IrLowering.cs:7002
+- method `IrLoweringException($"{fn} on a non-float result")` — PowerBasic.Compiler/Ir/IrLowering.cs:7035
+- method `IrLoweringException("LEN of an ASCIIZ expression that is not storage")` — PowerBasic.Compiler/Ir/IrLowering.cs:7085
+- method `IrLoweringException("LEN of a non-string")` — PowerBasic.Compiler/Ir/IrLowering.cs:7096
+- method `IrLoweringException("UDT comparison of non-UDT")` — PowerBasic.Compiler/Ir/IrLowering.cs:7129
+- method `IrConstantInt(ty, 0)` — PowerBasic.Compiler/Ir/IrLowering.cs:7237
+- method `IrLoweringException(directError ?? $"unsupported call/index {call.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:7339
+- method `IrLoweringException($"call to {directCall.Target.Name} outside the modelled subset")` — PowerBasic.Compiler/Ir/IrLowering.cs:7341
+- method `IrLoweringException("SUB used in expression position")` — PowerBasic.Compiler/Ir/IrLowering.cs:7343
+- method `if(!address.Type.IsFarPointer)` — PowerBasic.Compiler/Ir/IrLowering.cs:7362
+- method `IrLoweringException("array argument that is not an array")` — PowerBasic.Compiler/Ir/IrLowering.cs:7447
+- method `IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}")` — PowerBasic.Compiler/Ir/IrLowering.cs:7449
+- method `IrAlloca(IrType.I16)` — PowerBasic.Compiler/Ir/IrLowering.cs:7456
+- method `IrLoweringException($"an argument of the static array {symbol.Name} without bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:7482
+- method `IrLoweringException($"an argument of the static array {symbol.Name} without bounds")` — PowerBasic.Compiler/Ir/IrLowering.cs:7544
+- method `if(!resultTy.IsFloat)` — PowerBasic.Compiler/Ir/IrLowering.cs:7697
+- method `IrLoweringException("integer exponentiation")` — PowerBasic.Compiler/Ir/IrLowering.cs:7698
+- method `IrLoweringException( "$ERROR OVERFLOW ON over a 64-bit multiply (there is no wider integ…` — PowerBasic.Compiler/Ir/IrLowering.cs:7828
+- method `if(on && this._module is { } overflowModule)` — PowerBasic.Compiler/Ir/IrLowering.cs:7952
+- method `if(on && this._module is { } allModule)` — PowerBasic.Compiler/Ir/IrLowering.cs:7969
+- method `IrLoweringException($"$ERROR {arm} ON arms a runtime trap the IR lowering does not emit")` — PowerBasic.Compiler/Ir/IrLowering.cs:7975
+- method `IrLoweringException($"metastatement ${meta.Command}")` — PowerBasic.Compiler/Ir/IrLowering.cs:7977
+- method `IrLoweringException("comparison of non-scalar operands")` — PowerBasic.Compiler/Ir/IrLowering.cs:8001
+- method `IrLoweringException("coercion between non-scalar types")` — PowerBasic.Compiler/Ir/IrLowering.cs:8104
 
-### IrModule.cs  `C#, 203 lines`
+### IrModule.cs  `C#, 215 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrModule.cs:3
 - class `IrModule` — A translation unit: the globals and functions produced from one HIR program. — PowerBasic.Compiler/Ir/IrModule.cs:10
-- field `prefix` — PowerBasic.Compiler/Ir/IrModule.cs:194
+- field `prefix` — PowerBasic.Compiler/Ir/IrModule.cs:206
 
 ### IrModuleLinker.cs  `C#, 175 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrModuleLinker.cs:1
@@ -10432,7 +10696,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `EndOfStreamException("IR unit: truncated wide literal")` — PowerBasic.Compiler/Ir/IrUnitFile.cs:759
 - method `if(type is { Bits: 80, Format: IrFloatFormat.Ieee })` — PowerBasic.Compiler/Ir/IrUnitFile.cs:768
 
-### IrValue.cs  `C#, 46 lines`
+### IrValue.cs  `C#, 65 lines`
 - namespace `PowerBasic.Compiler.Ir` — PowerBasic.Compiler/Ir/IrValue.cs:1
 - class `IrValue` — The base of everything that can be used as an operand: constants, function — PowerBasic.Compiler/Ir/IrValue.cs:10
 
@@ -10812,8 +11076,6 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `while(work.Count > 0)` — PowerBasic.Compiler/Ir/Analysis/IrLoopAnalysis.cs:123
 - method `if(!body.Add(current))` — PowerBasic.Compiler/Ir/Analysis/IrLoopAnalysis.cs:125
 - method `foreach(var predecessor in current.Predecessors)` — PowerBasic.Compiler/Ir/Analysis/IrLoopAnalysis.cs:127
-- method `if(ReferenceEquals(candidate, loop) || candidate.BlockCount <= loop.Blo…` — PowerBasic.Compiler/Ir/Analysis/IrLoopAnalysis.cs:145
-- method `if(parent is null || candidate.BlockCount < parent.BlockCount)` — PowerBasic.Compiler/Ir/Analysis/IrLoopAnalysis.cs:149
 
 ### IrLoopDependenceAnalysis.cs  `C#, 869 lines`
 - namespace `PowerBasic.Compiler.Ir.Analysis` — PowerBasic.Compiler/Ir/Analysis/IrLoopDependenceAnalysis.cs:2
@@ -11294,7 +11556,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `ReferenceEquals(load.Pointer, pointer)` — PowerBasic.Compiler/Ir/Passes/ArrayBaseAlignment.cs:90
 - method `ReferenceEquals(store.Pointer, pointer)` — PowerBasic.Compiler/Ir/Passes/ArrayBaseAlignment.cs:92
 
-### ArrayZeroFillElision.cs  `C#, 378 lines`
+### ArrayZeroFillElision.cs  `C#, 376 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:2
 - class `ArrayZeroFillElision` — O0068: removes unobservable numeric-array initialization before mem2reg and loop transforms. — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:10
 - method `foreach` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:24
@@ -11305,11 +11567,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(!PointerFromAllocation(store.Pointer, allocation, dataCell))` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:104
 - method `if(elementWrite is not null || ReferenceEquals(block, loop.Latch))` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:106
 - record `Loop` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:147
-- method `foreach(var successor in terminator.Successors)` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:194
-- method `if(lowerCell is not IrAlloca { Count: 1 } || !ReferenceEquals(descripto…` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:240
-- method `if(add.Rhs is IrConstantInt { Value: 1 })` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:280
-- method `AreStableLoads(al, bl, allocation)` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:332
-- method `Equivalent(ac.Value, bc.Value, allocation)` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:336
+- method `foreach(var successor in terminator.Successors)` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:192
+- method `if(lowerCell is not IrAlloca { Count: 1 } || !ReferenceEquals(descripto…` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:238
+- method `if(add.Rhs is IrConstantInt { Value: 1 })` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:278
+- method `AreStableLoads(al, bl, allocation)` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:330
+- method `Equivalent(ac.Value, bc.Value, allocation)` — PowerBasic.Compiler/Ir/Passes/ArrayZeroFillElision.cs:334
 
 ### AutomaticGpuOffload.cs  `C#, 151 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/AutomaticGpuOffload.cs:2
@@ -11322,7 +11584,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `out(IrValue First, IrValue Second, long Program)` — PowerBasic.Compiler/Ir/Passes/AutomaticGpuOffload.cs:93
 - method `IrConstantInt` — PowerBasic.Compiler/Ir/Passes/AutomaticGpuOffload.cs:141
 
-### BasicBlockVersioning.cs  `C#, 675 lines`
+### BasicBlockVersioning.cs  `C#, 673 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:2
 - class `BasicBlockVersioning` — O0305 — static basic-block versioning for profitable path contexts at a reconvergence. — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:28
 - method `Version` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:74
@@ -11348,18 +11610,18 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach(var instruction in block.Instructions)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:186
 - method `if(target.VectorBytes > 1 && pointer is not null && IrAlignmentAnalysis…` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:192
 - method `if(target.NarrowProvenWords && instruction is IrCmp comparison && !Prov…` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:195
-- method `if(inside.Contains(next) || addressed.Contains(next) || !dominators.IsR…` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:255
-- method `if(seen.Add(key))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:261
-- method `if(!inside.Contains(successor) && !seen.Add(successor))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:343
-- method `DecideNullness(branchComparison, comparison, outcome)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:388
-- method `DecidePointerEquality(branchComparison, comparison, outcome)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:389
-- method `Decide(candidate.Pred, pathRange.Value, candidateConstant.Value)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:448
-- method `new(comparison.Lhs, comparison.Pred, right)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:456
-- method `if(!inside.Contains(successor))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:596
-- method `foreach(var phi in successor.Phis.ToList())` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:598
-- method `InvalidOperationException("prechecked boundary phi is missing its source predecessor")` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:600
-- method `if(!inside.Contains(successor))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:625
-- method `InvalidOperationException("prechecked versioning edge is no longer an unconditional branch")` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:640
+- method `if(inside.Contains(next) || addressed.Contains(next) || !dominators.IsR…` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:253
+- method `if(seen.Add(key))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:259
+- method `if(!inside.Contains(successor) && !seen.Add(successor))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:341
+- method `DecideNullness(branchComparison, comparison, outcome)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:386
+- method `DecidePointerEquality(branchComparison, comparison, outcome)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:387
+- method `Decide(candidate.Pred, pathRange.Value, candidateConstant.Value)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:446
+- method `new(comparison.Lhs, comparison.Pred, right)` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:454
+- method `if(!inside.Contains(successor))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:594
+- method `foreach(var phi in successor.Phis.ToList())` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:596
+- method `InvalidOperationException("prechecked boundary phi is missing its source predecessor")` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:598
+- method `if(!inside.Contains(successor))` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:623
+- method `InvalidOperationException("prechecked versioning edge is no longer an unconditional branch")` — PowerBasic.Compiler/Ir/Passes/BasicBlockVersioning.cs:638
 
 ### BitPlaneTransformation.cs  `C#, 457 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/BitPlaneTransformation.cs:2
@@ -11453,7 +11715,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(ReferenceEquals(branch.IfTrue, from))` — PowerBasic.Compiler/Ir/Passes/ColdCodeDeduplication.cs:99
 - method `if(ReferenceEquals(branch.IfFalse, from))` — PowerBasic.Compiler/Ir/Passes/ColdCodeDeduplication.cs:101
 
-### ColdCodeOutlining.cs  `C#, 365 lines`
+### ColdCodeOutlining.cs  `C#, 384 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:1
 - class `ColdCodeOutlining` — O0275: outlines structurally cold terminal side regions into private helper functions. — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:22
 - method `if(!ReferenceEquals(block.Parent, function) || block.Terminator is not …` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:52
@@ -11461,18 +11723,22 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(liveIns is null || liveIns.Count > MaxLiveIns)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:60
 - method `if` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:62
 - method `Outline` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:65
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:224
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:228
-- method `if(instruction.Operands.OfType<IrBlockAddress>().Any(address => !region…` — Block addresses are function-local. Internal ones are remapped by IrCloner; an address of a — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:236
-- method `Region` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:240
-- method `foreach(var operand in instruction.Operands)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:282
-- method `switch(operand)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:283
-- method `ReferenceEquals` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:289
-- method `Add(argument)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:291
-- method `Add(value)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:301
-- method `Add` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:309
-- method `if(inRegion.Contains(successor) && Visit(successor))` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:355
-- record `Region` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:362
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:223
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:227
+- method `if(instruction.Operands.OfType<IrBlockAddress>().Any(address => !region…` — Block addresses are function-local. Internal ones are remapped by IrCloner; an address of a — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:235
+- method `Region` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:239
+- method `if(ReferenceEquals(block, barrier) || theirs.Contains(block))` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:262
+- method `foreach(var successor in block.Successors)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:264
+- method `if(ours.Contains(block))` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:268
+- method `if(!ReferenceEquals(block, barrier))` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:270
+- method `foreach(var operand in instruction.Operands)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:301
+- method `switch(operand)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:302
+- method `ReferenceEquals` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:308
+- method `Add(argument)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:310
+- method `Add(value)` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:320
+- method `Add` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:328
+- method `if(inRegion.Contains(successor) && Visit(successor))` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:374
+- record `Region` — PowerBasic.Compiler/Ir/Passes/ColdCodeOutlining.cs:381
 
 ### ComputedJumpOrdinals.cs  `C#, 53 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/ComputedJumpOrdinals.cs:1
@@ -11537,18 +11803,18 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach` — PowerBasic.Compiler/Ir/Passes/CorrelatedValueProp.cs:60
 - method `if(dom.Dominates(t, ub))` — PowerBasic.Compiler/Ir/Passes/CorrelatedValueProp.cs:64
 
-### CountedLoop.cs  `C#, 299 lines`
+### CountedLoop.cs  `C#, 307 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:2
 - record `CountedLoop` — A loop that runs a known number of times: the blocks it occupies, the counter it turns, and the — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:17
-- method `new` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:102
-- method `foreach(var successor in terminator.Successors)` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:125
-- method `if(body.Add(predecessor))` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:132
-- method `if(!body.Contains(successor) && !(ReferenceEquals(block, this.Header) &…` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:139
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:161
-- method `if(ReferenceEquals(block, this.Latch) && ReferenceEquals(successor, thi…` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:168
-- method `if(!this.Region.Contains(successor) || ReferenceEquals(block, this.Latc…` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:183
-- method `if(--indegree[successor] == 0)` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:186
-- method `if(ReferenceEquals(successor, header))` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:250
+- method `new` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:110
+- method `foreach(var successor in terminator.Successors)` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:133
+- method `if(body.Add(predecessor))` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:140
+- method `if(!body.Contains(successor) && !(ReferenceEquals(block, this.Header) &…` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:147
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:169
+- method `if(ReferenceEquals(block, this.Latch) && ReferenceEquals(successor, thi…` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:176
+- method `if(!this.Region.Contains(successor) || ReferenceEquals(block, this.Latc…` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:191
+- method `if(--indegree[successor] == 0)` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:194
+- method `if(ReferenceEquals(successor, header))` — PowerBasic.Compiler/Ir/Passes/CountedLoop.cs:258
 
 ### DataLayoutTransforms.cs  `C#, 1527 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/DataLayoutTransforms.cs:2
@@ -11782,6 +12048,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Key` — PowerBasic.Compiler/Ir/Passes/EqualitySaturation.cs:261
 - method `Materialize` — PowerBasic.Compiler/Ir/Passes/EqualitySaturation.cs:268
 - method `Insert` — PowerBasic.Compiler/Ir/Passes/EqualitySaturation.cs:275
+
+### FalseSharingAvoidance.cs  `C#, 34 lines`
+- namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/FalseSharingAvoidance.cs:1
+- record `IrWorkerStorageLayout` — Physical layout of one compiler-owned worker payload; never applies to source arrays. — PowerBasic.Compiler/Ir/Passes/FalseSharingAvoidance.cs:4
+- class `FalseSharingAvoidance` — O0317 — cache-line isolation for compiler-owned per-worker state on hosted targets. — PowerBasic.Compiler/Ir/Passes/FalseSharingAvoidance.cs:15
 
 ### FarPointerFlattening.cs  `C#, 48 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/FarPointerFlattening.cs:1
@@ -12677,7 +12948,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - record `Tile` — PowerBasic.Compiler/Ir/Passes/LoopTiling.cs:8
 - method `if((access.Writes || other.Writes) && IrAliasAnalysis.Alias(access.Addr…` — PowerBasic.Compiler/Ir/Passes/LoopTiling.cs:59
 
-### LoopUnroll.cs  `C#, 1017 lines`
+### LoopUnroll.cs  `C#, 1020 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:3
 - class `LoopUnroll` — Loop unrolling in SSA IR. — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:40
 - method `if(factor == 0)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:118
@@ -12689,24 +12960,23 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(FoldPrefixInstruction(inst, operands) is not { } result)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:218
 - record `Loop` — A recognized constant-trip counted loop. — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:331
 - record `RuntimeLoop` — A recognized unit-stride loop eligible for bounded four-copy unrolling. — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:337
-- method `foreach(var successor in outside.Successors)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:399
-- method `foreach(var user in instruction.Users)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:416
-- method `new` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:424
-- method `foreach(var successor in outside.Successors)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:473
-- method `foreach(var user in instruction.Users)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:511
-- method `if(CountedLoop.Match(fn, header) is not { Trips: > _MAX_TRIPS } counted…` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:524
-- method `if(operand is IrInstruction or IrArgument)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:594
-- method `if(previousCopy is not null)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:663
-- method `Retarget(previousLatch, clones[loop.Body[0]])` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:673
-- method `if(!inside.Contains(block))` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:747
-- method `if(ReferenceEquals(instruction.GetOperand(i), phi))` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:750
-- method `if(previousCopy is not null)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:868
-- method `Retarget(previousLatch, clones[loop.Body[0]])` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:876
-- method `if(ReferenceEquals(phi, reduction))` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:882
-- method `if(oddLane)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:884
-- record `FpReduction` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:930
-- field `required` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:939
-- method `new(phi, arithmetic)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:968
+- method `foreach(var user in instruction.Users)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:413
+- method `new` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:421
+- method `if(!ReferenceEquals(predecessor, header) && !bodyBlocks.Contains(predec…` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:429
+- method `foreach(var user in instruction.Users)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:514
+- method `if(CountedLoop.Match(fn, header) is not { Trips: > _MAX_TRIPS } counted…` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:527
+- method `if(operand is IrInstruction or IrArgument)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:597
+- method `if(previousCopy is not null)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:666
+- method `Retarget(previousLatch, clones[loop.Body[0]])` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:676
+- method `if(!inside.Contains(block))` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:750
+- method `if(ReferenceEquals(instruction.GetOperand(i), phi))` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:753
+- method `if(previousCopy is not null)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:871
+- method `Retarget(previousLatch, clones[loop.Body[0]])` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:879
+- method `if(ReferenceEquals(phi, reduction))` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:885
+- method `if(oddLane)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:887
+- record `FpReduction` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:933
+- field `required` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:942
+- method `new(phi, arithmetic)` — PowerBasic.Compiler/Ir/Passes/LoopUnroll.cs:971
 
 ### LoopUnrollAndJam.cs  `C#, 170 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/LoopUnrollAndJam.cs:2
@@ -12793,6 +13063,15 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach(var operand in instruction.Operands)` — PowerBasic.Compiler/Ir/Passes/LoopVersioningMemoryFacts.cs:51
 - method `IsValid` — PowerBasic.Compiler/Ir/Passes/LoopVersioningMemoryFacts.cs:55
 - record `Facts` — PowerBasic.Compiler/Ir/Passes/LoopVersioningMemoryFacts.cs:61
+
+### MbfStorageConversion.cs  `C#, 75 lines`
+- namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:1
+- class `MbfStorageConversion` — Microsoft Binary Format on a machine with no MBF routines of its own: the flat targets (x86-32, — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:18
+- method `foreach(var instruction in block.Instructions.ToList())` — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:24
+- method `switch(instruction)` — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:25
+- method `ConvertLoad(module, block, cast, load)` — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:27
+- method `ConvertStore(module, block, store, cast)` — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:30
+- method `if(instruction is IrCast { Op: IrCastOp.MbfToFP or IrCastOp.FPToMbf } c…` — PowerBasic.Compiler/Ir/Passes/MbfStorageConversion.cs:35
 
 ### Mem2Reg.cs  `C#, 232 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/Mem2Reg.cs:2
@@ -13051,15 +13330,15 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `IrArgument` — PowerBasic.Compiler/Ir/Passes/ParallelLoopVersioning.cs:396
 - method `IrArgument` — PowerBasic.Compiler/Ir/Passes/ParallelLoopVersioning.cs:406
 
-### ParallelPrefixScan.Hosted.cs  `C#, 144 lines`
+### ParallelPrefixScan.Hosted.cs  `C#, 143 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:2
 - class `ParallelPrefixScan` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:4
 - record `HostedScan` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:6
 - method `if(TryHostedScan(fn, header) is not { } scan)` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:17
 - method `ApplyHostedScan(module, scan)` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:19
-- method `AddAddress(operand)` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:94
-- method `IrArgument(IrType.Ptr, 0, "input")` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:123
-- method `IrConstantInt(IrType.I32, scan.Width)` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:138
+- method `AddAddress(operand)` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:93
+- method `IrArgument(IrType.Ptr, 0, "input")` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:122
+- method `IrConstantInt(IrType.I32, scan.Width)` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.Hosted.cs:137
 
 ### ParallelPrefixScan.cs  `C#, 166 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/ParallelPrefixScan.cs:2
@@ -13084,15 +13363,25 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `CreateResidual(module, source, group)` — PowerBasic.Compiler/Ir/Passes/PartialEvaluation.cs:47
 - method `if(ordered.Count >= _MAX_CLONES_PER_SOURCE)` — PowerBasic.Compiler/Ir/Passes/PartialEvaluation.cs:123
 
-### PhiCongruence.cs  `C#, 271 lines`
+### PhiCongruence.cs  `C#, 365 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:3
 - class `PhiCongruence` — O0111 — redundant induction-variable elimination. Equal loop-carried values are merged outright; — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:30
-- method `if(group.Count < 2)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:71
-- method `if(split.Count == 0)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:75
-- method `foreach(var phi in split)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:79
-- method `if(ReferenceEquals(leader, candidate) || candidate.Phi.Parent is null)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:107
-- method `if(TryEliminate(leader, candidate, dominators))` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:109
-- method `IrConstantInt(type, delta)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:148
+- method `if(!ReferenceEquals(blocks[i], first[i]))` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:92
+- method `if(!ids.TryGetValue(signatures[i], out var id))` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:115
+- class `Identity` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:138
+- method `Equals(object? obj)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:141
+- method `GetHashCode()` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:142
+- class `Signature` — A phi's class, type and incoming keys; a missing incoming value (null) never agrees. — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:146
+- method `GetHashCode` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:152
+- method `Equals` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:154
+- method `IncomingEqual` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:158
+- method `if(this._incoming[i] is not { } key || !key.Equals(other._incoming[i]))` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:161
+- method `if(group.Count < 2)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:175
+- method `if(split.Count == 0)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:179
+- method `foreach(var phi in split)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:183
+- method `if(ReferenceEquals(leader, candidate) || candidate.Phi.Parent is null)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:201
+- method `if(TryEliminate(leader, candidate, dominators))` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:203
+- method `IrConstantInt(type, delta)` — PowerBasic.Compiler/Ir/Passes/PhiCongruence.cs:242
 
 ### PipelineParallelization.cs  `C#, 138 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/PipelineParallelization.cs:2
@@ -13531,47 +13820,50 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Integer(plan.Fact.Lo)` — PowerBasic.Compiler/Ir/Passes/SilentFixedPoint.cs:197
 - method `Integer(constant.Value << shift)` — PowerBasic.Compiler/Ir/Passes/SilentFixedPoint.cs:237
 
-### SimplifyCfg.PhiThreading.cs  `C#, 203 lines`
+### SimplifyCfg.PhiThreading.cs  `C#, 242 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:1
 - class `SimplifyCfg` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:2
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:18
-- method `if(!TryThreadEdge(fn, block, branch, pred, ref budget))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:22
-- method `foreach(var copy in copies)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:58
-- method `RetargetThreadEdge(pred.Terminator!, block, edge)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:61
-- method `foreach(var copy in copies)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:63
-- method `RetargetThreadEdge(pred.Terminator!, block, target)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:65
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:67
-- method `foreach(var user in users)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:74
-- method `if(copies[i].Parent is null)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:85
-- method `Map` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:100
-- method `if(copies.Count > _MAX_EDGE_COPIES)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:122
-- method `if(ReferenceEquals(user.Parent, block))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:149
-- method `if(user.Parent is not { } parent || !block.Successors.Contains(parent))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:151
-- method `if(user is IrPhi phi)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:153
-- method `if(parent.Predecessors.Any(p => !ReferenceEquals(p, block)))` — If a successor has only the join as predecessor, a new phi there can preserve its direct — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:162
-- method `if(ReferenceEquals(parent, target))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:164
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:19
+- method `if(!TryThreadEdge(fn, block, branch, pred, ref budget))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:23
+- class `LoopBackQuery` — Whether a successor leads back to its block. A target that loops back to the block being bypassed — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:48
+- method `EdgesChanged` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:51
+- method `LeadsBack` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:53
+- method `Recompute` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:63
+- method `foreach(var copy in copies)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:97
+- method `RetargetThreadEdge(pred.Terminator!, block, edge)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:100
+- method `foreach(var copy in copies)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:102
+- method `RetargetThreadEdge(pred.Terminator!, block, target)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:104
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:106
+- method `foreach(var user in users)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:113
+- method `if(copies[i].Parent is null)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:124
+- method `Map` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:139
+- method `if(copies.Count > _MAX_EDGE_COPIES)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:161
+- method `if(ReferenceEquals(user.Parent, block))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:188
+- method `if(user.Parent is not { } parent || !block.Successors.Contains(parent))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:190
+- method `if(user is IrPhi phi)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:192
+- method `if(parent.Predecessors.Any(p => !ReferenceEquals(p, block)))` — If a successor has only the join as predecessor, a new phi there can preserve its direct — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:201
+- method `if(ReferenceEquals(parent, target))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.PhiThreading.cs:203
 
-### SimplifyCfg.cs  `C#, 296 lines`
+### SimplifyCfg.cs  `C#, 276 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:1
 - class `SimplifyCfg` — Control-flow graph cleanup. Safe, high-value canonicalizations tighten the many trivial blocks — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:10
 - method `ReferenceEquals(cb.IfTrue, cb.IfFalse)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:41
 - method `foreach(var phi in succ.Phis.ToList())` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:63
-- method `foreach(var successor in block.Successors)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:86
-- method `if(reachable.Add(s))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:104
-- method `foreach(var pred in phi.IncomingBlocks.ToList())` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:113
-- method `if(TrivialValue(phi) is { } value)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:130
-- method `if(!ReferenceEquals(only, op))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:147
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:190
-- method `Retarget(pred.Terminator!, block, succ)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:196
+- method `if(reachable.Add(s))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:84
+- method `foreach(var pred in phi.IncomingBlocks.ToList())` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:93
+- method `if(TrivialValue(phi) is { } value)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:110
+- method `if(!ReferenceEquals(only, op))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:127
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:170
+- method `Retarget(pred.Terminator!, block, succ)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:176
+- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:177
 - method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:197
-- method `foreach` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:217
-- method `if(value is IrInstruction { Parent: { } valueBlock } && ReferenceEquals…` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:220
-- method `if(value is IrInstruction { Parent: { } translatedBlock } && ReferenceE…` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:225
-- method `ReferenceEquals(br.Target, from)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:241
-- method `if(ReferenceEquals(cb.IfTrue, from))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:245
-- method `if(ReferenceEquals(cb.IfFalse, from))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:247
-- method `InvalidOperationException("prechecked forwarding edge cannot be retargeted")` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:251
-- method `foreach(var phi in after.Phis)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:286
+- method `if(value is IrInstruction { Parent: { } valueBlock } && ReferenceEquals…` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:200
+- method `if(value is IrInstruction { Parent: { } translatedBlock } && ReferenceE…` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:205
+- method `ReferenceEquals(br.Target, from)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:221
+- method `if(ReferenceEquals(cb.IfTrue, from))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:225
+- method `if(ReferenceEquals(cb.IfFalse, from))` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:227
+- method `InvalidOperationException("prechecked forwarding edge cannot be retargeted")` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:231
+- method `foreach(var phi in after.Phis)` — PowerBasic.Compiler/Ir/Passes/SimplifyCfg.cs:266
 
 ### SoftwarePipelining.cs  `C#, 132 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SoftwarePipelining.cs:3
@@ -13583,34 +13875,34 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SpeculativeDevirtualization.cs:2
 - class `SpeculativeDevirtualization` — O0307 speculative devirtualization. Versions an indirect call around one statically likely target: — PowerBasic.Compiler/Ir/Passes/SpeculativeDevirtualization.cs:9
 
-### SpeculativeIntegerNarrowing.cs  `C#, 490 lines`
+### SpeculativeIntegerNarrowing.cs  `C#, 495 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:2
 - class `SpeculativeIntegerNarrowing` — O0309 — speculative integer narrowing. A cheap loop-invariant scalar range guard versions a — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:10
-- method `Version(fn, plan, ranges)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:27
-- record `Loop` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:36
-- record `Candidate` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:46
-- record `NarrowingPlan` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:48
-- method `ReferenceEquals(branch.Target, header)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:71
-- method `ReferenceEquals` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:76
-- method `if(ReferenceEquals(branch.IfTrue, header) || ReferenceEquals(branch.IfF…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:85
-- method `new` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:121
-- method `if(guardSet.Add(value))` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:145
-- method `new` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:157
-- method `if(RangeUnderGuard(binary.Lhs, binary.Parent!, loop, region, ranges, ca…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:175
-- method `if` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:182
-- method `RangeUnderGuard(cmp.Lhs, cmp.Parent!, loop, region, ranges, candidateGuards, guardSe…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:192
-- method `if(ReferenceEquals(phi.IncomingBlocks[i], loop.Header))` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:312
-- method `InvalidOperationException("speculative narrowing preheader lost its terminator")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:345
-- method `if` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:357
-- method `if` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:361
-- method `InvalidOperationException("speculative narrowing plan has no runtime guard")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:371
-- method `if(binary.Op != IrBinaryOp.Mul || binary.HasNoUsers || !IsNarrowable(bi…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:400
-- method `IndexedFactor(binary.Rhs, binary.Lhs, block, ranges)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:403
-- method `if(load is null)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:404
-- method `GuardIndexedMultiply(fn, block, binary, load, ranges)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:406
-- method `InvalidOperationException("cannot narrow a detached binary instruction")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:460
-- method `IrCast(binary.Type.Signed ? IrCastOp.SExt : IrCastOp.ZExt, narrow, binary.T…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:466
-- method `InvalidOperationException("cannot narrow a detached comparison")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:476
+- method `Version(fn, plan, ranges)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:31
+- record `Loop` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:40
+- record `Candidate` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:50
+- record `NarrowingPlan` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:52
+- method `ReferenceEquals(branch.Target, header)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:76
+- method `ReferenceEquals` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:81
+- method `if(ReferenceEquals(branch.IfTrue, header) || ReferenceEquals(branch.IfF…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:90
+- method `new` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:126
+- method `if(guardSet.Add(value))` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:150
+- method `new` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:162
+- method `if(RangeUnderGuard(binary.Lhs, binary.Parent!, loop, region, ranges, ca…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:180
+- method `if` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:187
+- method `RangeUnderGuard(cmp.Lhs, cmp.Parent!, loop, region, ranges, candidateGuards, guardSe…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:197
+- method `if(ReferenceEquals(phi.IncomingBlocks[i], loop.Header))` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:317
+- method `InvalidOperationException("speculative narrowing preheader lost its terminator")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:350
+- method `if` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:362
+- method `if` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:366
+- method `InvalidOperationException("speculative narrowing plan has no runtime guard")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:376
+- method `if(binary.Op != IrBinaryOp.Mul || binary.HasNoUsers || !IsNarrowable(bi…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:405
+- method `IndexedFactor(binary.Rhs, binary.Lhs, block, ranges)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:408
+- method `if(load is null)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:409
+- method `GuardIndexedMultiply(fn, block, binary, load, ranges)` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:411
+- method `InvalidOperationException("cannot narrow a detached binary instruction")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:465
+- method `IrCast(binary.Type.Signed ? IrCastOp.SExt : IrCastOp.ZExt, narrow, binary.T…` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:471
+- method `InvalidOperationException("cannot narrow a detached comparison")` — PowerBasic.Compiler/Ir/Passes/SpeculativeIntegerNarrowing.cs:481
 
 ### SpeculativeLoadHoisting.cs  `C#, 157 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SpeculativeLoadHoisting.cs:2
@@ -13735,6 +14027,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Candidate(call, borrow, bytes + _BLOCK_HEADER_BYTES, borrowedReplacement, borr…` — PowerBasic.Compiler/Ir/Passes/StringAllocationCoalescing.cs:199
 - method `Candidate` — PowerBasic.Compiler/Ir/Passes/StringAllocationCoalescing.cs:201
 
+### StringAllocationElimination.DataValues.cs  `C#, 111 lines`
+- namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/StringAllocationElimination.DataValues.cs:1
+- class `StringAllocationElimination` — PowerBasic.Compiler/Ir/Passes/StringAllocationElimination.DataValues.cs:2
+- method `if(TryParseInPlace(module, parse))` — PowerBasic.Compiler/Ir/Passes/StringAllocationElimination.DataValues.cs:30
+
 ### StringAllocationElimination.cs  `C#, 495 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/StringAllocationElimination.cs:3
 - class `StringAllocationElimination` — Eliminates single-use string allocations whose contents need not be materialized. — PowerBasic.Compiler/Ir/Passes/StringAllocationElimination.cs:23
@@ -13822,7 +14119,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(operand is IrCall child && IsConcat(child) && child.HasNoUsers)` — PowerBasic.Compiler/Ir/Passes/StringConcatChain.cs:120
 - method `Erase(child)` — PowerBasic.Compiler/Ir/Passes/StringConcatChain.cs:121
 
-### StringConstantFold.cs  `C#, 709 lines`
+### StringConstantFold.cs  `C#, 710 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:3
 - class `StringConstantFold` — Answers at compile time the string operations whose operands are literals, drops the ones whose — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:61
 - method `if(call.GetOperand(1) is IrNullPtr || call.GetOperand(1).Users.Count ==…` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:117
@@ -13830,8 +14127,8 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(FoldAsciiCase(module, call, toUpper))` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:226
 - method `if(module.AsciiOnly)` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:230
 - method `if(!toUpper && value is >= (byte)'A' and <= (byte)'Z')` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:303
-- method `if(owner is not IrNullPtr && !owner.Users.All(user => user is IrCall { …` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:609
-- method `KnownLengthUpperBound(owner, depth - 1)` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:613
+- method `if(owner is not IrNullPtr && !owner.Users.All(user => user is IrCall { …` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:610
+- method `KnownLengthUpperBound(owner, depth - 1)` — PowerBasic.Compiler/Ir/Passes/StringConstantFold.cs:614
 
 ### StringCopyOnWriteElision.cs  `C#, 170 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/StringCopyOnWriteElision.cs:1
@@ -13987,7 +14284,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `new(this._bits, result)` — PowerBasic.Compiler/Ir/Passes/SwitchFormation.cs:354
 - method `if(merged.Count > 0 && lo <= merged[^1].Hi + 1)` — PowerBasic.Compiler/Ir/Passes/SwitchFormation.cs:362
 
-### SymbolicInductionVariableSimplification.cs  `C#, 249 lines`
+### SymbolicInductionVariableSimplification.cs  `C#, 267 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:2
 - class `SymbolicInductionVariableSimplification` — Extends O0062 to invariant SSA coefficients and width-changing affine expressions. — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:6
 - record `Recipe` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:7
@@ -14002,14 +14299,15 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `EraseDead(root, loop)` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:71
 - method `ReferenceEquals(recurrence.Loop, loop)` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:86
 - method `new(loop, phi, start, update.Rhs, update, true)` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:96
-- method `new(new Leaf(counter.Start), counter.Decrements ? Combine(IrBinaryOp.Sub…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:122
-- method `new(Combine(binary.Op, left.First, right.First), Combine(binary.Op, left…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:147
-- method `new(Combine(binary.Op, left.First, right.First), delta, varies, cost, ex…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:153
-- method `new(Combine(IrBinaryOp.Mul, left.First, scale), Combine(IrBinaryOp.Mul, …` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:158
-- method `new(ConvertRecipe(cast.Op, input.First, cast.Type), ConvertRecipe(cast.O…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:167
-- method `new(ConvertRecipe(cast.Op, input.First, cast.Type), Constant(cast.Type, …` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:172
-- method `Constant(left.Type, op switch { IrBinaryOp.Add => unchecked(l.Value + r.Value…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:199
-- method `Constant(target, op == IrCastOp.ZExt ? unchecked((long)c.ZeroExtended) : IrCo…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:217
+- method `ReferenceEquals(store.Value, root)` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:113
+- method `new(new Leaf(counter.Start), counter.Decrements ? Combine(IrBinaryOp.Sub…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:140
+- method `new(Combine(binary.Op, left.First, right.First), Combine(binary.Op, left…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:165
+- method `new(Combine(binary.Op, left.First, right.First), delta, varies, cost, ex…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:171
+- method `new(Combine(IrBinaryOp.Mul, left.First, scale), Combine(IrBinaryOp.Mul, …` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:176
+- method `new(ConvertRecipe(cast.Op, input.First, cast.Type), ConvertRecipe(cast.O…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:185
+- method `new(ConvertRecipe(cast.Op, input.First, cast.Type), Constant(cast.Type, …` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:190
+- method `Constant(left.Type, op switch { IrBinaryOp.Add => unchecked(l.Value + r.Value…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:217
+- method `Constant(target, op == IrCastOp.ZExt ? unchecked((long)c.ZeroExtended) : IrCo…` — PowerBasic.Compiler/Ir/Passes/SymbolicInductionVariableSimplification.cs:235
 
 ### TailRecursion.cs  `C#, 193 lines`
 - namespace `PowerBasic.Compiler.Ir.Passes` — PowerBasic.Compiler/Ir/Passes/TailRecursion.cs:2
@@ -14289,11 +14587,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Runtime` — PowerBasic.Compiler/Runtime/DosRuntime.ConstantInstr.cs:2
 - class `DosRuntime` — PowerBasic.Compiler/Runtime/DosRuntime.ConstantInstr.cs:4
 
-### DosRuntime.Core.cs  `C#, 544 lines`
+### DosRuntime.Core.cs  `C#, 551 lines`
 - namespace `PowerBasic.Compiler.Runtime` — PowerBasic.Compiler/Runtime/DosRuntime.Core.cs:3
 - class `DosRuntime` — Emits the DOS runtime kernel into the program image. Register conventions — PowerBasic.Compiler/Runtime/DosRuntime.Core.cs:26
-- method `InvalidOperationException($"runtime label {property.Name} was never assigned")` — PowerBasic.Compiler/Runtime/DosRuntime.Core.cs:392
-- method `InvalidOperationException($"runtime label {property.Name} was never assigned")` — PowerBasic.Compiler/Runtime/DosRuntime.Core.cs:415
+- method `InvalidOperationException($"runtime label {property.Name} was never assigned")` — PowerBasic.Compiler/Runtime/DosRuntime.Core.cs:399
+- method `InvalidOperationException($"runtime label {property.Name} was never assigned")` — PowerBasic.Compiler/Runtime/DosRuntime.Core.cs:422
 
 ### DosRuntime.CpuState.cs  `C#, 13 lines`
 - namespace `PowerBasic.Compiler.Runtime` — PowerBasic.Compiler/Runtime/DosRuntime.CpuState.cs:2
@@ -14497,9 +14795,9 @@ with unrelated edits, so treat them as anchors, not gospel.
 - namespace `PowerBasic.Compiler.Runtime` — PowerBasic.Compiler/Runtime/DosRuntime.StringViews.cs:2
 - class `DosRuntime` — PowerBasic.Compiler/Runtime/DosRuntime.StringViews.cs:4
 
-### DosRuntime.Strings.cs  `C#, 2552 lines`
+### DosRuntime.Strings.cs  `C#, 2599 lines`
 - namespace `PowerBasic.Compiler.Runtime` — PowerBasic.Compiler/Runtime/DosRuntime.Strings.cs:3
-- class `DosRuntime` — Dynamic string runtime. Representation: a string value is a 2-byte handle, — PowerBasic.Compiler/Runtime/DosRuntime.Strings.cs:51
+- class `DosRuntime` — Dynamic string runtime. Representation: a string value is a 2-byte handle, — PowerBasic.Compiler/Runtime/DosRuntime.Strings.cs:52
 
 ### DosRuntime.Strings2.cs  `C#, 2297 lines`
 - namespace `PowerBasic.Compiler.Runtime` — PowerBasic.Compiler/Runtime/DosRuntime.Strings2.cs:2
@@ -14740,17 +15038,17 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `ForgetAsmHandle` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.AsmHandles.cs:53
 - method `AsmAddress` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.AsmHandles.cs:69
 
-### PortableRuntime.Clock.cs  `C#, 183 lines`
+### PortableRuntime.Clock.cs  `C#, 190 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:2
 - class `PortableRuntime` — The clock and the keyboard: TIMER, TIME$, DATE$, RANDOMIZE with no seed, DELAY and SLEEP, INKEY$, — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:12
 - class `Definer` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:13
 - method `ClockRoutine` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:21
-- method `ReadKey(IrWriter w, bool wait)` — The next key - one INSTAT already took, if it did - or -1 when none is waiting and the caller will … — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:124
-- method `KeyWaiting` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:130
-- method `TwoDigits` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:145
-- method `DateString(IrWriter w)` — DATE$ as MM-DD-YYYY: the civil date of a day count, by Howard Hinnant's days-to-civil algorithm. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:152
-- method `Div(IrValue a, int b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:155
-- method `Div(IrValue a, int b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:168
+- method `ReadKey(IrWriter w, bool wait)` — The next key - one INSTAT already took, if it did - or -1 when none is waiting and the caller will … — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:131
+- method `KeyWaiting` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:137
+- method `TwoDigits` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:152
+- method `DateString(IrWriter w)` — DATE$ as MM-DD-YYYY: the civil date of a day count, by Howard Hinnant's days-to-civil algorithm. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:159
+- method `Div(IrValue a, int b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:162
+- method `Div(IrValue a, int b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Clock.cs:175
 
 ### PortableRuntime.Directory.cs  `C#, 196 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Directory.cs:2
@@ -14820,7 +15118,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `Key()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Interrupts.cs:75
 - method `Out(key)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Interrupts.cs:80
 
-### PortableRuntime.Math.cs  `C#, 338 lines`
+### PortableRuntime.Math.cs  `C#, 350 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:2
 - class `PortableRuntime` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:4
 - class `Definer` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:6
@@ -14835,20 +15133,39 @@ with unrelated edits, so treat them as anchors, not gospel.
 - field `Tan15` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:19
 - field `TwoTo64` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:20
 - method `MathRoutine(string name)` — llvm.sqrt.f64 and its kin, for a target with no floating-point hardware — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:27
-- method `ToExtended` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:53
-- method `MathFunction` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:56
-- method `Ext` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:59
-- method `Add(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:61
-- method `Sub(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:62
-- method `Mul(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:63
-- method `Div(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:64
-- method `Float(IrWriter w, IrValue integer)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:65
-- method `Fail(IrWriter w, int code)` — Raises and answers zero, should an ON ERROR handler resume. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:68
-- method `Repeat(IrWriter w, int times, Action body)` — Repeats times. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:74
-- method `body()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:77
-- method `RequirePositive(IrWriter w, IrValue x, bool allowZero)` — Raises error 5 unless x is positive (or zero, when ). — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:170
-- method `RoundToWhole(IrWriter w, IrValue x)` — The whole number nearest x (|x| &lt; 2^62): EXTENDED's 64-bit significand has — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:265
-- field `shifter` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:266
+- method `ToExtended` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:54
+- method `MathFunction` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:57
+- method `Ext` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:60
+- method `Add(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:62
+- method `Sub(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:63
+- method `Mul(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:64
+- method `Div(IrWriter w, IrValue a, IrValue b)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:65
+- method `Float(IrWriter w, IrValue integer)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:66
+- method `Fail(IrWriter w, int code)` — Raises and answers zero, should an ON ERROR handler resume. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:69
+- method `Repeat(IrWriter w, int times, Action body)` — Repeats times. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:75
+- method `body()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:78
+- method `RequirePositive(IrWriter w, IrValue x, bool allowZero)` — Raises error 5 unless x is positive (or zero, when ). — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:182
+- method `RoundToWhole(IrWriter w, IrValue x)` — The whole number nearest x (|x| &lt; 2^62): EXTENDED's 64-bit significand has — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:277
+- field `shifter` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Math.cs:278
+
+### PortableRuntime.Mbf.cs  `C#, 156 lines`
+- namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:2
+- class `PortableRuntime` — Microsoft Binary Format cells (): the DOS runtime's — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:13
+- class `Definer` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:17
+- method `MbfRoutine` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:19
+- method `Shr` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:28
+- method `Mask` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:31
+- method `FromImage(IrWriter w, IrValue image, IrValue significand, IrValue signExponent)` — An EXTENDED value from its significand and sign-and-exponent word (an i32 here). — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:36
+- method `LoadMbf(IrWriter w, int bits)` — rt_mbf32_load(cell) / rt_mbf64_load(cell): the cell's exact value. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:49
+- method `StoreMbf32(IrWriter w)` — rt_mbf32_store(value, cell): rounded to a SINGLE, whose exponent plus two is MBF's; below — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:67
+- method `Round(IrValue extended)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:73
+- method `Exponent()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:77
+- method `Zero()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:78
+- method `Zero()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:93
+- method `StoreMbf64(IrWriter w)` — rt_mbf64_store(value, cell): the significand rounded to 56 bits, ties to even, the carry — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:105
+- method `Zero()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:109
+- method `Zero()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:125
+- method `NarrowMbf32(IrWriter w)` — rt_mbf32_narrow(value): the BASICA/GW-BASIC DOUBLE-to-SINGLE conversion, 24 significand — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Mbf.cs:138
 
 ### PortableRuntime.Memory.cs  `C#, 69 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Memory.cs:2
@@ -14859,7 +15176,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `MemoryScan(IrWriter w)` — First matching byte's index, or the bounded length when no byte matches. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Memory.cs:28
 - method `MemoryMoveBackward(IrWriter w)` — Reverse traversal of a range proved safe for backward copying. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Memory.cs:41
 
-### PortableRuntime.Numbers.cs  `C#, 528 lines`
+### PortableRuntime.Numbers.cs  `C#, 536 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:4
 - class `PortableRuntime` — Numbers as text, in both directions. The formatters write BASIC's shape into a buffer - a sign slot — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:13
 - class `Definer` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:20
@@ -14883,21 +15200,23 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `SkipBlanks` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:191
 - method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:200
 - method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:220
-- method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:244
-- method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:251
+- method `if(sixteenBits)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:226
+- method `if(!sixteenBits)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:230
+- method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:252
 - method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:259
-- method `PowersOfTen` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:287
-- method `Extended(BigInteger value)` — A positive integer as an 80-bit extended value, rounded to nearest-even. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:299
-- method `if(remainder > half || (remainder == half && !significand.IsEven))` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:309
-- method `if(significand.GetBitLength() > 64)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:311
-- method `Power` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:318
-- method `FormatFloat(int digits)` — BASIC's float: at most significant digits, trailing zeros dropped, — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:333
-- method `SignificantDigits(int digits)` — The significant digits the source dialect's runtime prints for a SINGLE (7) or a DOUBLE (15): — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:348
-- method `FloatText` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:361
-- method `Emit(IrValue character)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:376
-- method `foreach(var character in " 0")` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:382
-- method `CopyDigits` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:459
-- method `foreach(var place in new[] { 1000, 100, 10 })` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:492
+- method `Next()` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:267
+- method `PowersOfTen` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:295
+- method `Extended(BigInteger value)` — A positive integer as an 80-bit extended value, rounded to nearest-even. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:307
+- method `if(remainder > half || (remainder == half && !significand.IsEven))` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:317
+- method `if(significand.GetBitLength() > 64)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:319
+- method `Power` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:326
+- method `FormatFloat(int digits)` — BASIC's float: at most significant digits, trailing zeros dropped, — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:341
+- method `SignificantDigits(int digits)` — The significant digits the source dialect's runtime prints for a SINGLE (7) or a DOUBLE (15): — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:356
+- method `FloatText` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:369
+- method `Emit(IrValue character)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:384
+- method `foreach(var character in " 0")` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:390
+- method `CopyDigits` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:467
+- method `foreach(var place in new[] { 1000, 100, 10 })` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Numbers.cs:500
 
 ### PortableRuntime.Process.cs  `C#, 286 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Process.cs:2
@@ -14954,34 +15273,35 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `return(w.B.Select(w.Cmp(IrCmpPred.Eq, rest, w.Ix(0)), bytes.Get(), w.B.Gep(…` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Sort.cs:182
 - method `SignedField` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Sort.cs:201
 
-### PortableRuntime.Strings.cs  `C#, 558 lines`
+### PortableRuntime.Strings.cs  `C#, 565 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:2
 - class `PortableRuntime` — Strings. A string handle points at a heap block holding a 32-bit length and then the bytes; a null — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:26
 - class `Definer` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:33
 - method `FreeList` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:42
 - method `Length(IrWriter w, IrValue handle)` — The length of a string handle, a null handle being empty. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:91
 - method `Bytes` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:96
-- method `Make` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:115
-- method `StringRoutine` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:142
-- method `Append(IrWriter w, IrValue target, IrValue bytes, IrValue length)` — Append to the last-owned target, borrowing the suffix. The allocator already rounds blocks — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:311
-- method `Concatenate` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:334
-- method `Consume(IrWriter w, params IrValue[] handles)` — Releases handles this routine was given to consume. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:361
-- method `ReturnConsuming(IrWriter w, IrValue result, params IrValue[] handles)` — Releases the consumed handles and returns - an integer answer as the entry's declared type. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:367
-- method `Compare` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:372
-- method `CompareRanges(w, left, right, equalityOnly)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:376
-- method `CompareRanges(IrWriter w, (IrValue Bytes, IrValue Length) left, (IrValue Bytes, Ir…` — Compares borrowed byte ranges; the caller owns any handle release. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:380
-- method `Filled` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:403
-- method `ReuseFilled` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:409
-- method `Refill` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:423
-- method `Refill` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:426
-- method `Repeat` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:434
-- method `MapCase(IrWriter w, IrValue handle, bool upper)` — UCASE$/LCASE$: the handle's own bytes changed in place, and the handle handed back. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:450
-- method `Trim` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:462
-- method `Find(IrWriter w, IrValue start, IrValue haystack, IrValue needle)` — INSTR: the 1-based position of the needle at or after , or 0. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:477
-- method `MidAssign(IrWriter w)` — MID$ as a statement: the source written over the target's bytes in place - never growing it - — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:500
-- method `ToFixed(IrWriter w)` — A string into a fixed-length field: copied, truncated, padded with spaces. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:520
-- method `RewriteConcatenationChains()` — rt_str_concat_n(count, a, b, ...) takes its operands as C varargs, which IR cannot read. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:540
-- method `if(operands.Count == 1)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:548
+- method `LimitLength(IrWriter w, IrValue length)` — A string longer than is error 15, as on DOS. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:118
+- method `Make` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:121
+- method `StringRoutine` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:148
+- method `Append(IrWriter w, IrValue target, IrValue bytes, IrValue length)` — Append to the last-owned target, borrowing the suffix. The allocator already rounds blocks — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:317
+- method `Concatenate` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:341
+- method `Consume(IrWriter w, params IrValue[] handles)` — Releases handles this routine was given to consume. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:368
+- method `ReturnConsuming(IrWriter w, IrValue result, params IrValue[] handles)` — Releases the consumed handles and returns - an integer answer as the entry's declared type. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:374
+- method `Compare` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:379
+- method `CompareRanges(w, left, right, equalityOnly)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:383
+- method `CompareRanges(IrWriter w, (IrValue Bytes, IrValue Length) left, (IrValue Bytes, Ir…` — Compares borrowed byte ranges; the caller owns any handle release. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:387
+- method `Filled` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:410
+- method `ReuseFilled` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:416
+- method `Refill` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:430
+- method `Refill` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:433
+- method `Repeat` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:441
+- method `MapCase(IrWriter w, IrValue handle, bool upper)` — UCASE$/LCASE$: the handle's own bytes changed in place, and the handle handed back. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:457
+- method `Trim` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:469
+- method `Find(IrWriter w, IrValue start, IrValue haystack, IrValue needle)` — INSTR: the 1-based position of the needle at or after , or 0. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:484
+- method `MidAssign(IrWriter w)` — MID$ as a statement: the source written over the target's bytes in place - never growing it - — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:507
+- method `ToFixed(IrWriter w)` — A string into a fixed-length field: copied, truncated, padded with spaces. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:527
+- method `RewriteConcatenationChains()` — rt_str_concat_n(count, a, b, ...) takes its operands as C varargs, which IR cannot read. — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:547
+- method `if(operands.Count == 1)` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Strings.cs:555
 
 ### PortableRuntime.Text.cs  `C#, 281 lines`
 - namespace `PowerBasic.Compiler.Runtime.Portable` — PowerBasic.Compiler/Runtime/Portable/PortableRuntime.Text.cs:2
@@ -15051,7 +15371,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `BuildSequenceMoveNext(pos, operation, callback)` — PowerBasic.Compiler/Semantics/Binder.LazySequences.cs:129
 - method `AssignStmt(pos, iterator, captured)` — PowerBasic.Compiler/Semantics/Binder.LazySequences.cs:250
 
-### Binder.cs  `C#, 5271 lines`
+### Binder.cs  `C#, 5449 lines`
 - namespace `PowerBasic.Compiler.Semantics` — PowerBasic.Compiler/Semantics/Binder.cs:3
 - class `Binder` — Binds a parsed compilation unit: resolves every name to a symbol, types every — PowerBasic.Compiler/Semantics/Binder.cs:11
 - method `foreach(var v in redim.Variables)` — PowerBasic.Compiler/Semantics/Binder.cs:192
@@ -15084,279 +15404,280 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `TypeName(pos, (wide.ByteSize, wide.Signed) switch { (16, true) => BuiltinType…` — PowerBasic.Compiler/Semantics/Binder.cs:881
 - method `if(!this.UnifyTypeName(pattern.TypeArguments[i], concrete.TypeArguments…` — PowerBasic.Compiler/Semantics/Binder.cs:902
 - method `if` — PowerBasic.Compiler/Semantics/Binder.cs:941
-- method `if(m.Parameters.Count > 0)` — the incoming value: the explicit first parameter, or an injected VALUE of the property type — PowerBasic.Compiler/Semantics/Binder.cs:944
-- method `if(m.IsAuto && hasBacking)` — an auto setter just stores the value into its backing field (a trivial body the optimizer inlines) — PowerBasic.Compiler/Semantics/Binder.cs:952
-- method `if(m.Kind == TypeMemberKind.PropertyGet && m.IsAuto && hasBacking)` — an auto getter just yields its backing field (a trivial body the optimizer inlines) — PowerBasic.Compiler/Semantics/Binder.cs:957
-- method `FlushRun` — PowerBasic.Compiler/Semantics/Binder.cs:989
-- method `if(bit + f.BitWidth > 16)` — PowerBasic.Compiler/Semantics/Binder.cs:997
-- method `foreach(var f in container)` — PowerBasic.Compiler/Semantics/Binder.cs:1011
-- method `FlushRun()` — PowerBasic.Compiler/Semantics/Binder.cs:1023
-- method `if(ContainsOnError(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1084
-- method `if(ContainsYieldingTry(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1098
-- class `GenLower` — Mutable state threaded through the generator-body flattening: the linearized output, the SELECT dis… — PowerBasic.Compiler/Semantics/Binder.cs:1105
-- method `Restore()` — PowerBasic.Compiler/Semantics/Binder.cs:1117
-- method `RestoreEnclosing()` — Every flattened dispatcher runs in the same MoveNext frame. The enclosing label is known — PowerBasic.Compiler/Semantics/Binder.cs:1121
-- method `AddPendingErrorField` — PowerBasic.Compiler/Semantics/Binder.cs:1124
-- method `ThisField(this.Pos, name)` — PowerBasic.Compiler/Semantics/Binder.cs:1127
-- method `if(g.TryCatchLabel is not null)` — PowerBasic.Compiler/Semantics/Binder.cs:1151
-- method `if(g.TryCatchLabel is { } rearm)` — PowerBasic.Compiler/Semantics/Binder.cs:1156
-- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1160
-- method `if(ascending is null)` — PowerBasic.Compiler/Semantics/Binder.cs:1163
-- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1178
-- method `if(d.PreTest != LoopTestKind.None)` — PowerBasic.Compiler/Semantics/Binder.cs:1183
-- method `if(d.PostTest != LoopTestKind.None)` — PowerBasic.Compiler/Semantics/Binder.cs:1186
-- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1192
-- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1200
-- method `for(var k = 0; k < arms.Count; ++k)` — PowerBasic.Compiler/Semantics/Binder.cs:1203
-- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1211
-- method `if(sel.Subject is not (NameExpr or MemberExpr or IntegerLiteralExpr or …` — SELECT CASE with a YIELD: fan out to per-arm labels (first match wins, CASE ELSE last), — PowerBasic.Compiler/Semantics/Binder.cs:1216
-- method `if(elseArm != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1227
-- method `for(var k = 0; k < valueArms.Count; ++k)` — PowerBasic.Compiler/Semantics/Binder.cs:1230
-- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1255
-- method `if(tr.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1268
-- method `if(tr.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1275
-- method `if(tr.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1282
-- method `if(pending != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1284
-- method `BinaryExpr(pos, BinaryOp.GreaterEqual, subject, sel.Value!)` — PowerBasic.Compiler/Semantics/Binder.cs:1315
-- method `BuildMoveNextBody(pos, f.Body, GeneratedPrefix + "Current", fields)` — PowerBasic.Compiler/Semantics/Binder.cs:1388
-- method `AssignStmt(pos, fe.Variable, new MemberExpr(pos, enumerator, "Current", TypeSuf…` — PowerBasic.Compiler/Semantics/Binder.cs:1603
-- method `Bound(Expression? bound, bool isLower)` — PowerBasic.Compiler/Semantics/Binder.cs:1613
-- method `BinaryExpr(pos, BinaryOp.Subtract, fe2.Index, new IntegerLiteralExpr(pos, 1, Ty…` — PowerBasic.Compiler/Semantics/Binder.cs:1618
-- method `CallOrIndexExpr(pos, "LBOUND", TypeSuffix.None, [arrayRef])` — PowerBasic.Compiler/Semantics/Binder.cs:1641
-- method `foreach(var block in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:1713
-- method `foreach(var block in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:1729
-- method `CollectAssignedNames(block, names)` — PowerBasic.Compiler/Semantics/Binder.cs:1730
-- method `if(this._generatorNames.Contains(call.Name) && this._generatorParams.Co…` — PowerBasic.Compiler/Semantics/Binder.cs:1739
-- method `return(fe, call)` — PowerBasic.Compiler/Semantics/Binder.cs:1740
-- method `foreach(var inner in this.YieldingForEachOverGenerator(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1745
-- method `if(ContainsYield(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1777
-- method `if(Names(call.Name, call.Suffix))` — PowerBasic.Compiler/Semantics/Binder.cs:1809
-- method `if((call.Name.Equals("UBOUND", StringComparison.OrdinalIgnoreCase) || c…` — PowerBasic.Compiler/Semantics/Binder.cs:1811
-- method `if(Equals(this._model.ExpressionTypes.GetValueOrDefault(args[i]), candi…` — PowerBasic.Compiler/Semantics/Binder.cs:1866
-- method `new` — PowerBasic.Compiler/Semantics/Binder.cs:1882
-- method `VariableDecl(pos, arr, TypeSuffix.None, [(null, new IntegerLiteralExpr(pos, Event…` — PowerBasic.Compiler/Semantics/Binder.cs:1898
-- method `VariableDecl(pos, cnt, TypeSuffix.None, null, new TypeName(pos, BuiltinType.Integ…` — PowerBasic.Compiler/Semantics/Binder.cs:1901
-- method `AssignStmt(pos, Elem(Cnt()), handler)` — PowerBasic.Compiler/Semantics/Binder.cs:1959
-- method `AssignStmt(pos, Elem(j), Elem(new BinaryExpr(pos, BinaryOp.Add, j, Int(1))))` — PowerBasic.Compiler/Semantics/Binder.cs:1971
-- method `AssignStmt` — PowerBasic.Compiler/Semantics/Binder.cs:1974
-- method `IfStmt(pos, new BinaryExpr(pos, BinaryOp.Equal, Elem(i), h), found, [], nul…` — PowerBasic.Compiler/Semantics/Binder.cs:1979
-- method `AssignStmt(pos, h, handler)` — PowerBasic.Compiler/Semantics/Binder.cs:1982
-- method `BinaryExpr(pos, BinaryOp.Subtract, new NameExpr(pos, ev.Count, TypeSuffix.None)…` — PowerBasic.Compiler/Semantics/Binder.cs:2029
-- method `if(!compatible)` — PowerBasic.Compiler/Semantics/Binder.cs:2052
-- method `new(v.Name, elementType, storage)` — PowerBasic.Compiler/Semantics/Binder.cs:2071
-- method `ProcPtrType( [.. (t.ProcParameterTypes ?? []).Select(p => this.ResolveTypeName(p…` — PowerBasic.Compiler/Semantics/Binder.cs:2129
-- method `PointerType(PbType.Integer)` — PowerBasic.Compiler/Semantics/Binder.cs:2137
-- method `PointerType(target)` — PowerBasic.Compiler/Semantics/Binder.cs:2139
-- method `if(!this._aliasResolutionStack.Add(t.UserTypeName!))` — PowerBasic.Compiler/Semantics/Binder.cs:2168
-- method `if(aliased == null)` — PowerBasic.Compiler/Semantics/Binder.cs:2174
-- method `new(t.Position, "Value", inner, null)` — PowerBasic.Compiler/Semantics/Binder.cs:2197
-- method `TypeField(t.Position, "Value", inner, null)` — PowerBasic.Compiler/Semantics/Binder.cs:2221
-- method `MemberExpr(nc.Position, value, m, TypeSuffix.None)` — PowerBasic.Compiler/Semantics/Binder.cs:2241
-- method `StringLiteralExpr(nc.Position, "")` — PowerBasic.Compiler/Semantics/Binder.cs:2245
-- class `Scope` — Per-procedure (or main) binding context. — PowerBasic.Compiler/Semantics/Binder.cs:2356
-- method `if(p.DefaultValue is { } d)` — PowerBasic.Compiler/Semantics/Binder.cs:2376
-- method `foreach(var block in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:2443
-- method `foreach(var (call, args) in sites)` — PowerBasic.Compiler/Semantics/Binder.cs:2487
-- method `foreach(var captured in captures)` — PowerBasic.Compiler/Semantics/Binder.cs:2489
-- method `if(s is LabelStmt l && !labels.Add(l.Name))` — PowerBasic.Compiler/Semantics/Binder.cs:2505
-- method `foreach(var child in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:2507
-- method `Walk(child)` — PowerBasic.Compiler/Semantics/Binder.cs:2508
-- method `foreach(var (_, body) in i.ElseIfs)` — PowerBasic.Compiler/Semantics/Binder.cs:2519
-- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2521
-- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Semantics/Binder.cs:2525
-- method `if(t.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2542
-- method `if(t.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2544
-- method `foreach(var member in group.Body)` — PowerBasic.Compiler/Semantics/Binder.cs:2564
-- method `if(this._deferredSequenceCounts.Contains(a.Value))` — PowerBasic.Compiler/Semantics/Binder.cs:2599
-- method `if(a.Target is NameExpr)` — pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag; — PowerBasic.Compiler/Semantics/Binder.cs:2606
-- method `ValueIsNullableLvalue()` — PowerBasic.Compiler/Semantics/Binder.cs:2608
-- method `if(this.IsNullableType(nullTargetType))` — PowerBasic.Compiler/Semantics/Binder.cs:2609
-- method `if(a.Value is NothingExpr)` — PowerBasic.Compiler/Semantics/Binder.cs:2610
-- method `if(!ValueIsNullableLvalue())` — PowerBasic.Compiler/Semantics/Binder.cs:2616
-- method `if(a.Value is CallOrIndexExpr { Arguments: [RangeArgExpr sliceRange] } …` — pb36 array slice copy: b() = a(lo TO hi) -> REDIM b(0 TO hi-lo) + element copy loop. — PowerBasic.Compiler/Semantics/Binder.cs:2638
-- method `if(srcArray.ArrayClass == ArrayClass.Arena)` — PowerBasic.Compiler/Semantics/Binder.cs:2640
-- method `var(targetName, targetSuffix)` — PowerBasic.Compiler/Semantics/Binder.cs:2644
-- method `if(targetName is null || this.LookupArrayVariable(targetName, targetSuf…` — PowerBasic.Compiler/Semantics/Binder.cs:2649
-- method `Bound(Expression? bound, bool isLower)` — PowerBasic.Compiler/Semantics/Binder.cs:2657
-- method `BinaryExpr(pos, BinaryOp.Subtract, fe.Index, new IntegerLiteralExpr(pos, 1, Typ…` — PowerBasic.Compiler/Semantics/Binder.cs:2662
-- method `AssignStmt(pos, lo, Bound(sliceRange.Lo, isLower: true))` — PowerBasic.Compiler/Semantics/Binder.cs:2670
-- method `if(a.Target is MemberExpr bfTarget && this.BindExpression(bfTarget.Targ…` — pb36 bit-field write: o.bf = v -> o.$storage = (o.$storage AND clearMask) OR ((v AND mask) << offse… — PowerBasic.Compiler/Semantics/Binder.cs:2688
-- method `if(clearMask == 0)` — PowerBasic.Compiler/Semantics/Binder.cs:2695
-- method `if(wbf.Offset > 0)` — PowerBasic.Compiler/Semantics/Binder.cs:2705
-- method `if(a.Value is TupleExpr tupleLit && a.Target is NameExpr or MemberExpr …` — pb36 tuple literal assigned to a tuple variable: t = (a, b) -> set each Item field (via temps, — PowerBasic.Compiler/Semantics/Binder.cs:2717
-- method `foreach(var element in tupleLit.Elements)` — PowerBasic.Compiler/Semantics/Binder.cs:2723
-- method `if(a.Value is CallOrIndexExpr seqCall && this.TryBindSequenceAssignment…` — PowerBasic.Compiler/Semantics/Binder.cs:2735
-- method `if(a is { Target: NameExpr enumTarget, Value: CallOrIndexExpr gen } && …` — pb36 coroutine: e = Gen(args) constructs the enumerator - reset its resume state and seed — PowerBasic.Compiler/Semantics/Binder.cs:2739
-- method `if(this._generatorParams.TryGetValue(gen.Name, out var paramNames))` — PowerBasic.Compiler/Semantics/Binder.cs:2743
-- method `if(a.Value is CallOrIndexExpr ctor && this._typeConstructors.Contains(c…` — pb36 constructor: p = Type(args) runs the type's constructor with the target as BYREF THIS — PowerBasic.Compiler/Semantics/Binder.cs:2752
-- method `if(a.Value is CallOrIndexExpr sretCall)` — pb36 struct return: q = F(args) where F returns a UDT by value passes q as the hidden result — PowerBasic.Compiler/Semantics/Binder.cs:2763
-- method `if(returnsUdt)` — PowerBasic.Compiler/Semantics/Binder.cs:2767
-- method `if(this._model.CallBindings.TryGetValue(call, out var returned) && retu…` — PowerBasic.Compiler/Semantics/Binder.cs:2771
-- method `if(this.IsOutcomeType(resultTargetType) || this.IsOutcomeType(returnTyp…` — PowerBasic.Compiler/Semantics/Binder.cs:2773
-- method `if(a.Value is BinaryExpr opBin && this.UdtOperatorProc(this.BindExpress…` — pb36 operator overloading returning a TYPE: c = a OP b -> CALL Type.op_X(a, b, c) (struct return) — PowerBasic.Compiler/Semantics/Binder.cs:2781
-- method `if(a.Target is NameExpr capTarget && scope.Proc?.CoroutineCaptures is {…` — pb36 coroutine: inside MoveNext, a write to a captured generator parameter/local -> THIS.$name — PowerBasic.Compiler/Semantics/Binder.cs:2789
-- method `if(a.Target is NameExpr { Suffix: TypeSuffix.None } fieldTarget && scop…` — pb36 property accessor: FIELD = expr writes the backing field (THIS.$Prop = expr) — PowerBasic.Compiler/Semantics/Binder.cs:2796
-- method `if(a.Target is MemberExpr propTarget && this.TryBindPropertySet(a, prop…` — PowerBasic.Compiler/Semantics/Binder.cs:2803
-- method `if(a.Target is MemberExpr writeTarget)` — PowerBasic.Compiler/Semantics/Binder.cs:2805
-- method `if(targetType is ProcPtrType or ScalarType { Kind: ScalarKind.Dword } &…` — first-class procedures: assigning a bare procedure name to a delegate/DWORD-pointer target — PowerBasic.Compiler/Semantics/Binder.cs:2810
-- method `if(targetType is ProcPtrType pp && a.Value is LambdaExpr lam && this._m…` — PowerBasic.Compiler/Semantics/Binder.cs:2818
-- method `foreach(var argument in cp.Arguments)` — PowerBasic.Compiler/Semantics/Binder.cs:2829
-- method `if(dim.Class == ArrayClass.Arena)` — PowerBasic.Compiler/Semantics/Binder.cs:2834
-- method `if(dim.Class != ArrayClass.Arena && dim.Variables.Any(v => v.ArrayBound…` — PowerBasic.Compiler/Semantics/Binder.cs:2838
-- method `foreach(var v in redim.Variables)` — PowerBasic.Compiler/Semantics/Binder.cs:2847
-- method `if(symbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:2854
-- method `if(created != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2857
-- method `if(symbol.Type is ArrayType { IsDynamic: false })` — PowerBasic.Compiler/Semantics/Binder.cs:2864
-- method `if(symbol.Type is ArrayType array && (v.ArrayBounds?.Count ?? 0) != arr…` — PowerBasic.Compiler/Semantics/Binder.cs:2866
-- method `foreach(var array in erase.Arrays)` — PowerBasic.Compiler/Semantics/Binder.cs:2874
-- method `if(arraySymbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:2876
-- method `if(arraySymbol.ArrayClass == ArrayClass.Arena)` — PowerBasic.Compiler/Semantics/Binder.cs:2880
-- method `foreach(var (condition, body) in i.ElseIfs)` — PowerBasic.Compiler/Semantics/Binder.cs:2890
-- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2894
-- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Semantics/Binder.cs:2900
-- method `foreach(var selector in arm.Selectors)` — PowerBasic.Compiler/Semantics/Binder.cs:2901
-- method `if(selector.RangeUpper != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2904
-- method `if(NumericValueType(counter) is not ScalarType)` — PowerBasic.Compiler/Semantics/Binder.cs:2913
-- method `if(f.Step != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2917
-- method `if(d.PreCondition != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2924
-- method `if(d.PostCondition != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2926
-- method `foreach(var target in og.Targets)` — PowerBasic.Compiler/Semantics/Binder.cs:2953
-- method `if(t.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2969
-- method `if(t.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2971
-- method `if(ev.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2981
-- method `if(this.EffectiveDialect.Family() == DialectFamily.Microsoft)` — PowerBasic.Compiler/Semantics/Binder.cs:2983
-- method `if(!(ev.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG") && ev.Index…` — PowerBasic.Compiler/Semantics/Binder.cs:2988
-- method `if(ec.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2994
-- method `if(!(ec.EventKind is ("TIMER" or "UEVENT" or "PEN") && ec.Index is null…` — PowerBasic.Compiler/Semantics/Binder.cs:2996
-- method `if(id.Target is NameExpr incrTarget && scope.Proc?.CoroutineCaptures is…` — pb36 coroutine: INCR/DECR of a captured generator parameter/local persists across resumes — PowerBasic.Compiler/Semantics/Binder.cs:3005
-- method `if(id.Amount != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3014
-- method `if(this.BindAssignTarget(replace.Target, scope) is not (StringType or F…` — PowerBasic.Compiler/Semantics/Binder.cs:3027
-- method `if(targetType is not ScalarType { IsFloat: false })` — PowerBasic.Compiler/Semantics/Binder.cs:3034
-- method `if(sort.TagArray != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3049
-- method `if(mid.Length != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3062
-- method `if(targetType is not (StringType or FixedStringType or AsciizType or Fl…` — PowerBasic.Compiler/Semantics/Binder.cs:3069
-- method `if(asc.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3071
-- method `if(so.Value != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3078
-- method `if(si.Count != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3083
-- method `if(this.BindAssignTarget(si.Target, scope) is not (StringType or FlexTy…` — PowerBasic.Compiler/Semantics/Binder.cs:3085
-- method `if(p.FileNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3095
-- method `if(p.UsingFormat != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3097
-- method `foreach(var item in p.Items)` — PowerBasic.Compiler/Semantics/Binder.cs:3099
-- method `if(write.FileNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3105
-- method `foreach(var item in write.Items)` — PowerBasic.Compiler/Semantics/Binder.cs:3107
-- method `if(input.FileNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3120
-- method `foreach(var target in input.Targets)` — PowerBasic.Compiler/Semantics/Binder.cs:3122
-- method `if(open.RecordLength != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3129
-- method `foreach(var n in close.FileNumbers)` — PowerBasic.Compiler/Semantics/Binder.cs:3134
-- method `if(gp.RecordNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3140
-- method `if(gp.Variable != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3142
-- method `foreach(var (width, target) in field.Fields)` — PowerBasic.Compiler/Semantics/Binder.cs:3153
-- method `foreach(var target in read.Targets)` — PowerBasic.Compiler/Semantics/Binder.cs:3160
-- method `if(this.BindExpression(chain.Target, scope) is not (StringType or Fixed…` — PowerBasic.Compiler/Semantics/Binder.cs:3169
-- method `if(seg.Segment != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3182
-- method `foreach(var argument in cmd.Arguments)` — PowerBasic.Compiler/Semantics/Binder.cs:3187
-- method `foreach(var e in new[] { line.From?.X, line.From?.Y, line.To.X, line.To.Y, l…` — PowerBasic.Compiler/Semantics/Binder.cs:3196
-- method `foreach(var e in new[] { circle.Center.X, circle.Center.Y, circle.Radius, ci…` — PowerBasic.Compiler/Semantics/Binder.cs:3202
-- method `if(pset.Color != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3210
-- method `if(gg.To != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3217
-- method `if(gg.Array is NameExpr sprite && this.LookupArrayVariable(sprite.Name,…` — A bare sprite name denotes the array, not the scalar of the same name. — PowerBasic.Compiler/Semantics/Binder.cs:3222
-- method `if(this._dialect == Dialect.Pb30 && !this._warnedAsm30)` — QUIRK 2.21 (FAQ): 3.0 resolved inline-asm variable operands differently — PowerBasic.Compiler/Semantics/Binder.cs:3233
-- method `if(!DialectFacts.IsAvailable(LanguageFeature.NestedProcedures, this._di…` — PowerBasic.Compiler/Semantics/Binder.cs:3252
-- method `if(scope.Proc != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3262
-- method `if(this._folder.TryFold(sa.Condition)?.Integer is not { } truth)` — PowerBasic.Compiler/Semantics/Binder.cs:3269
-- method `if(truth == 0)` — PowerBasic.Compiler/Semantics/Binder.cs:3271
-- method `if(scope.Proc != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3277
-- method `if(lower != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3329
-- method `foreach(var (lower, upper) in v.ArrayBounds ?? [])` — PowerBasic.Compiler/Semantics/Binder.cs:3411
-- method `if(lower != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3423
-- method `if(!this._model.ModuleVariables.TryGetValue(key, out var moduleVar))` — SHARED inside a proc aliases the module-level variable — PowerBasic.Compiler/Semantics/Binder.cs:3436
-- method `if(created == null)` — PowerBasic.Compiler/Semantics/Binder.cs:3438
-- method `if(dim.Class == ArrayClass.Stack)` — PowerBasic.Compiler/Semantics/Binder.cs:3449
-- method `if(symbol != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3452
-- method `if(symbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:3460
-- method `if(dim.Class == ArrayClass.Stack)` — pb36 STACK array: frame-resident, so it needs a real frame (Local, not STATIC) — PowerBasic.Compiler/Semantics/Binder.cs:3464
-- method `if(symbol.Type is not ArrayType { StaticBounds: not null })` — PowerBasic.Compiler/Semantics/Binder.cs:3467
-- method `if(scope.Proc.Variables.TryGetValue(key, out var existing) && !Equals(e…` — PowerBasic.Compiler/Semantics/Binder.cs:3470
-- method `if(this._folder.TryFold(re.Lo)?.Integer is not { } lo || this._folder.T…` — PowerBasic.Compiler/Semantics/Binder.cs:3569
-- method `if(se.Source is not NameExpr src || this.LookupArrayVariable(src.Name, …` — PowerBasic.Compiler/Semantics/Binder.cs:3577
-- method `ResolveBound(Expression? bound, long fallback)` — slice bounds: constant expressions, a from-end ^n (= UBOUND - n + 1), or omitted — PowerBasic.Compiler/Semantics/Binder.cs:3585
-- method `if(bound is FromEndExpr fe)` — PowerBasic.Compiler/Semantics/Binder.cs:3588
-- method `if(sliceLo is not { } lo2 || sliceHi is not { } hi2)` — PowerBasic.Compiler/Semantics/Binder.cs:3594
-- method `if(lo2 < dimBound.Item1 || hi2 > dimBound.Item2 || lo2 > hi2)` — PowerBasic.Compiler/Semantics/Binder.cs:3598
-- method `for(var j = lo2; j <= hi2; ++j)` — PowerBasic.Compiler/Semantics/Binder.cs:3602
-- method `if(this.PbTypeToTypeName(valueType, nu.Position) is not { } tn)` — PowerBasic.Compiler/Semantics/Binder.cs:3651
-- method `if((c.Arguments.Count < proc.RequiredParameters || c.Arguments.Count > …` — PowerBasic.Compiler/Semantics/Binder.cs:3744
-- method `if(sym.Storage == VariableStorage.Captured && ReferenceEquals(lifted.Ca…` — PowerBasic.Compiler/Semantics/Binder.cs:3834
-- method `if(assign.Value is NameExpr src && this._model.VariableBindings.TryGetV…` — PowerBasic.Compiler/Semantics/Binder.cs:3873
-- method `foreach(var nested in AssignmentsIn(block))` — PowerBasic.Compiler/Semantics/Binder.cs:3902
-- method `foreach(var (_, arm) in i.ElseIfs)` — PowerBasic.Compiler/Semantics/Binder.cs:3912
-- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3914
-- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Semantics/Binder.cs:3918
-- method `if(t.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3935
-- method `if(t.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3937
-- method `if(pi < 0)` — PowerBasic.Compiler/Semantics/Binder.cs:3966
-- method `if(slots[pi] != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3970
-- method `if(proc.Parameters[i].DefaultValue is { } d)` — PowerBasic.Compiler/Semantics/Binder.cs:3990
-- method `if(!Equals(lambda.Parameters[i].Type, sig.ParameterTypes[i]))` — PowerBasic.Compiler/Semantics/Binder.cs:4029
-- method `CallStmt(pos, sourceCall.Name, [.. sourceCall.Arguments, temp], UsedCallKeywo…` — PowerBasic.Compiler/Semantics/Binder.cs:4103
-- method `WideIntType(wide.Bits / 8, wide.Signed)` — PowerBasic.Compiler/Semantics/Binder.cs:4125
-- method `if(!this._model.Equates.TryGetValue(c.Name, out var value))` — PowerBasic.Compiler/Semantics/Binder.cs:4159
-- method `if(scope.Proc?.CoroutineCaptures is { } captures && captures.TryGetValu…` — pb36 coroutine: inside MoveNext, a captured generator parameter reads as THIS.$param — PowerBasic.Compiler/Semantics/Binder.cs:4172
-- method `if(n.Suffix == TypeSuffix.None && scope.Proc?.BackingField is { } backi…` — pb36 property accessor: FIELD reads the compiler-generated backing field (THIS.$Prop) — PowerBasic.Compiler/Semantics/Binder.cs:4179
-- method `if(symbol == null && n.Suffix == TypeSuffix.None && this._model.EnumMem…` — a bare name with no matching variable may be a PB 3.6 ENUM member (its own — PowerBasic.Compiler/Semantics/Binder.cs:4190
-- method `if(symbol == null && this._model.Procedures.TryGetValue(n.Name, out var…` — a bare name may be a parameterless FUNCTION call (PB allows omitting "()") — PowerBasic.Compiler/Semantics/Binder.cs:4196
-- method `if(symbol == null)` — ... or a parameterless intrinsic (FREEFILE, TIMER, ERR, INKEY$, ...) — PowerBasic.Compiler/Semantics/Binder.cs:4202
-- method `if((Intrinsics.TryGet(intrinsicName, out var intrinsic) || Intrinsics.T…` — PowerBasic.Compiler/Semantics/Binder.cs:4204
-- method `if(DialectFacts.IntrinsicGate(intrinsic.Name) is { } gate)` — PowerBasic.Compiler/Semantics/Binder.cs:4206
-- method `if(m.PatternUnionName == null && this.TryBindDottedVariable(m, scope) i…` — QB-style dotted variable names: when the chain root is not a UDT-typed — PowerBasic.Compiler/Semantics/Binder.cs:4224
-- method `if(m.PatternUnionName is { } unionName && (targetType is not UdtType ca…` — PowerBasic.Compiler/Semantics/Binder.cs:4228
-- method `if(targetType is not UdtType udt)` — PowerBasic.Compiler/Semantics/Binder.cs:4233
-- method `if(this.BitFieldOf(udt, m.Member) is { } bf)` — pb36 bit-field read: o.bf -> (o.$storage >>> offset) AND ((1 << width) - 1), minimized: no — PowerBasic.Compiler/Semantics/Binder.cs:4240
-- method `if(bf.Offset > 0)` — PowerBasic.Compiler/Semantics/Binder.cs:4242
-- method `if(bf.Offset + bf.Width < bf.ContainerBits)` — PowerBasic.Compiler/Semantics/Binder.cs:4244
-- method `if(field != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4251
-- method `if(member != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4257
-- method `if(inner is not (StringType or FixedStringType or FlexType or AsciizTyp…` — PowerBasic.Compiler/Semantics/Binder.cs:4269
-- method `if(ix.Target is MemberExpr method && this.TryBindMemberCall(ix, method,…` — pb36: o.Method(args) parses as IndexExpr(MemberExpr(o,Method), args); when the — PowerBasic.Compiler/Semantics/Binder.cs:4277
-- method `foreach(var index in ix.Arguments)` — PowerBasic.Compiler/Semantics/Binder.cs:4282
-- method `if(deref.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4289
-- method `if(pointerType is not PointerType ptr)` — PowerBasic.Compiler/Semantics/Binder.cs:4291
-- method `if(operand is WideIntType wideOperand)` — a wide integer negates and inverts at its own width — PowerBasic.Compiler/Semantics/Binder.cs:4304
-- method `if(operand is not ScalarType)` — PowerBasic.Compiler/Semantics/Binder.cs:4306
-- method `if(u.Op == UnaryOp.Not)` — PowerBasic.Compiler/Semantics/Binder.cs:4308
-- method `IntegralOf(operand)` — PowerBasic.Compiler/Semantics/Binder.cs:4309
-- method `if(u.Op == UnaryOp.Negate && this._dialect.IsPbAtLeast(Dialect.Pb20) &&…` — PB computes integral negation in floating point too: with N% = -32768, — PowerBasic.Compiler/Semantics/Binder.cs:4312
-- method `foreach(var element in tup.Elements)` — a tuple literal is only meaningful as an assignment / destructuring right-hand side, which the — PowerBasic.Compiler/Semantics/Binder.cs:4323
-- method `if(coalesce.Value is NullConditionalExpr ncLeft)` — pb36 null-coalescing: v ?? d -> IF(v.HasValue, v.Value, d). A null-conditional access on the — PowerBasic.Compiler/Semantics/Binder.cs:4343
-- method `if(!this.IsNullableType(valueType))` — PowerBasic.Compiler/Semantics/Binder.cs:4350
-- method `MemberExpr(coalesce.Position, coalesce.Value, "HasValue", TypeSuffix.None)` — PowerBasic.Compiler/Semantics/Binder.cs:4353
-- method `Integral(PbType t)` — PowerBasic.Compiler/Semantics/Binder.cs:4479
-- method `IntegerLiteralExpr(pos, dim + 1, TypeSuffix.None)` — PowerBasic.Compiler/Semantics/Binder.cs:4730
-- method `BinaryExpr(pos, BinaryOp.Subtract, ubound, fromEnd.Index)` — PowerBasic.Compiler/Semantics/Binder.cs:4734
-- method `Append` — PowerBasic.Compiler/Semantics/Binder.cs:4751
-- method `ParamsOf` — PowerBasic.Compiler/Semantics/Binder.cs:4806
-- method `if(tn == null)` — PowerBasic.Compiler/Semantics/Binder.cs:4812
-- method `BuildThunk` — PowerBasic.Compiler/Semantics/Binder.cs:4818
-- method `if(bound.Count >= target.VisibleParameterCount)` — PowerBasic.Compiler/Semantics/Binder.cs:4836
-- method `foreach(var b in bound)` — PowerBasic.Compiler/Semantics/Binder.cs:4841
-- method `StringLiteralExpr(b.Position, txt)` — PowerBasic.Compiler/Semantics/Binder.cs:4847
-- method `if(pars == null)` — PowerBasic.Compiler/Semantics/Binder.cs:4852
-- method `if(f.VisibleParameterCount != 1 || g.VisibleParameterCount != 1)` — PowerBasic.Compiler/Semantics/Binder.cs:4864
-- method `if(pars == null)` — PowerBasic.Compiler/Semantics/Binder.cs:4869
-- method `if(this.ReflectedUdt(call.Arguments[0], scope) is { } udt)` — PowerBasic.Compiler/Semantics/Binder.cs:4912
-- method `if(this.ReflectedUdt(call.Arguments[0], scope) is { } udt && this.Refle…` — PowerBasic.Compiler/Semantics/Binder.cs:4922
-- method `if(this.ReflectedUdt(call.Arguments[0], scope) is { } udt && this.Refle…` — PowerBasic.Compiler/Semantics/Binder.cs:4932
-- method `if(this._folder.TryFold(selector)?.Integer is { } i && i >= 1 && i <= u…` — PowerBasic.Compiler/Semantics/Binder.cs:4971
-- method `if(call.Arguments[d] is FromEndExpr fromEnd)` — PowerBasic.Compiler/Semantics/Binder.cs:5020
-- method `if` — PowerBasic.Compiler/Semantics/Binder.cs:5067
-- method `if(arraySymbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:5086
-- method `if(this._model.Procedures.TryGetValue(procRef.Name, out var target))` — PowerBasic.Compiler/Semantics/Binder.cs:5102
-- method `if(this._model.Labels.TryGetValue(scope.LabelKey, out var labels) && la…` — PowerBasic.Compiler/Semantics/Binder.cs:5107
-- method `if(call.Arguments.Count < proc.RequiredParameters || call.Arguments.Cou…` — PowerBasic.Compiler/Semantics/Binder.cs:5157
-- method `if(!(captured.Storage == VariableStorage.Local || (captured.Storage == …` — PowerBasic.Compiler/Semantics/Binder.cs:5237
-- method `VariableSymbol(name, type, VariableStorage.Global)` — PowerBasic.Compiler/Semantics/Binder.cs:5260
+- method `if(valueType is null)` — PowerBasic.Compiler/Semantics/Binder.cs:946
+- method `if(m.IsAuto && hasBacking)` — an auto setter just stores the value into its backing field (a trivial body the optimizer inlines) — PowerBasic.Compiler/Semantics/Binder.cs:950
+- method `if(m.Kind == TypeMemberKind.PropertyGet && m.IsAuto && hasBacking)` — an auto getter just yields its backing field (a trivial body the optimizer inlines) — PowerBasic.Compiler/Semantics/Binder.cs:955
+- method `FlushRun` — PowerBasic.Compiler/Semantics/Binder.cs:988
+- method `if(bit + f.BitWidth > 16)` — PowerBasic.Compiler/Semantics/Binder.cs:996
+- method `foreach(var f in container)` — PowerBasic.Compiler/Semantics/Binder.cs:1010
+- method `FlushRun()` — PowerBasic.Compiler/Semantics/Binder.cs:1022
+- method `if(ContainsOnError(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1083
+- method `if(ContainsYieldingTry(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1097
+- class `GenLower` — Mutable state threaded through the generator-body flattening: the linearized output, the SELECT dis… — PowerBasic.Compiler/Semantics/Binder.cs:1104
+- method `Restore()` — PowerBasic.Compiler/Semantics/Binder.cs:1116
+- method `RestoreEnclosing()` — Every flattened dispatcher runs in the same MoveNext frame. The enclosing label is known — PowerBasic.Compiler/Semantics/Binder.cs:1120
+- method `AddPendingErrorField` — PowerBasic.Compiler/Semantics/Binder.cs:1123
+- method `ThisField(this.Pos, name)` — PowerBasic.Compiler/Semantics/Binder.cs:1126
+- method `if(g.TryCatchLabel is not null)` — PowerBasic.Compiler/Semantics/Binder.cs:1150
+- method `if(g.TryCatchLabel is { } rearm)` — PowerBasic.Compiler/Semantics/Binder.cs:1155
+- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1159
+- method `if(ascending is null)` — PowerBasic.Compiler/Semantics/Binder.cs:1162
+- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1177
+- method `if(d.PreTest != LoopTestKind.None)` — PowerBasic.Compiler/Semantics/Binder.cs:1182
+- method `if(d.PostTest != LoopTestKind.None)` — PowerBasic.Compiler/Semantics/Binder.cs:1185
+- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1191
+- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1199
+- method `for(var k = 0; k < arms.Count; ++k)` — PowerBasic.Compiler/Semantics/Binder.cs:1202
+- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1210
+- method `if(sel.Subject is not (NameExpr or MemberExpr or IntegerLiteralExpr or …` — SELECT CASE with a YIELD: fan out to per-arm labels (first match wins, CASE ELSE last), — PowerBasic.Compiler/Semantics/Binder.cs:1215
+- method `if(elseArm != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1226
+- method `for(var k = 0; k < valueArms.Count; ++k)` — PowerBasic.Compiler/Semantics/Binder.cs:1229
+- method `ContainsYield` — PowerBasic.Compiler/Semantics/Binder.cs:1254
+- method `if(tr.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1267
+- method `if(tr.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1274
+- method `if(tr.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1281
+- method `if(pending != null)` — PowerBasic.Compiler/Semantics/Binder.cs:1283
+- method `BinaryExpr(pos, BinaryOp.GreaterEqual, subject, sel.Value!)` — PowerBasic.Compiler/Semantics/Binder.cs:1314
+- method `if(v is { ArrayBounds: null, Type: { } declaredType })` — PowerBasic.Compiler/Semantics/Binder.cs:1359
+- method `BuildMoveNextBody(pos, f.Body, GeneratedPrefix + "Current", fields)` — PowerBasic.Compiler/Semantics/Binder.cs:1394
+- method `AssignStmt(pos, fe.Variable, new MemberExpr(pos, enumerator, "Current", TypeSuf…` — PowerBasic.Compiler/Semantics/Binder.cs:1636
+- method `Bound(Expression? bound, bool isLower)` — PowerBasic.Compiler/Semantics/Binder.cs:1646
+- method `BinaryExpr(pos, BinaryOp.Subtract, fe2.Index, new IntegerLiteralExpr(pos, 1, Ty…` — PowerBasic.Compiler/Semantics/Binder.cs:1651
+- method `CallOrIndexExpr(pos, "LBOUND", TypeSuffix.None, [arrayRef])` — PowerBasic.Compiler/Semantics/Binder.cs:1674
+- method `foreach(var block in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:1746
+- method `foreach(var block in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:1762
+- method `CollectAssignedNames(block, names)` — PowerBasic.Compiler/Semantics/Binder.cs:1763
+- method `if(this._generatorNames.Contains(call.Name) && this._generatorParams.Co…` — PowerBasic.Compiler/Semantics/Binder.cs:1772
+- method `return(fe, call)` — PowerBasic.Compiler/Semantics/Binder.cs:1773
+- method `foreach(var inner in this.YieldingForEachOverGenerator(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1778
+- method `if(ContainsYield(block))` — PowerBasic.Compiler/Semantics/Binder.cs:1810
+- method `if(Names(call.Name, call.Suffix))` — PowerBasic.Compiler/Semantics/Binder.cs:1842
+- method `if((call.Name.Equals("UBOUND", StringComparison.OrdinalIgnoreCase) || c…` — PowerBasic.Compiler/Semantics/Binder.cs:1844
+- method `if(Equals(this._model.ExpressionTypes.GetValueOrDefault(args[i]), candi…` — PowerBasic.Compiler/Semantics/Binder.cs:1899
+- method `new` — PowerBasic.Compiler/Semantics/Binder.cs:1915
+- method `VariableDecl(pos, arr, TypeSuffix.None, [(null, new IntegerLiteralExpr(pos, Event…` — PowerBasic.Compiler/Semantics/Binder.cs:1931
+- method `VariableDecl(pos, cnt, TypeSuffix.None, null, new TypeName(pos, BuiltinType.Integ…` — PowerBasic.Compiler/Semantics/Binder.cs:1934
+- method `AssignStmt(pos, Elem(Cnt()), handler)` — PowerBasic.Compiler/Semantics/Binder.cs:1995
+- method `AssignStmt(pos, Elem(j), Elem(new BinaryExpr(pos, BinaryOp.Add, j, Int(1))))` — PowerBasic.Compiler/Semantics/Binder.cs:2007
+- method `AssignStmt` — PowerBasic.Compiler/Semantics/Binder.cs:2010
+- method `IfStmt(pos, new BinaryExpr(pos, BinaryOp.Equal, Elem(i), h), found, [], nul…` — PowerBasic.Compiler/Semantics/Binder.cs:2015
+- method `AssignStmt(pos, h, handler)` — PowerBasic.Compiler/Semantics/Binder.cs:2018
+- method `BinaryExpr(pos, BinaryOp.Subtract, new NameExpr(pos, ev.Count, TypeSuffix.None)…` — PowerBasic.Compiler/Semantics/Binder.cs:2065
+- method `if(!compatible)` — PowerBasic.Compiler/Semantics/Binder.cs:2088
+- method `new(v.Name, elementType, storage)` — PowerBasic.Compiler/Semantics/Binder.cs:2107
+- method `ProcPtrType( [.. (t.ProcParameterTypes ?? []).Select(p => this.ResolveTypeName(p…` — PowerBasic.Compiler/Semantics/Binder.cs:2165
+- method `PointerType(PbType.Integer)` — PowerBasic.Compiler/Semantics/Binder.cs:2173
+- method `PointerType(target)` — PowerBasic.Compiler/Semantics/Binder.cs:2175
+- method `if(!this._aliasResolutionStack.Add(t.UserTypeName!))` — PowerBasic.Compiler/Semantics/Binder.cs:2204
+- method `if(aliased == null)` — PowerBasic.Compiler/Semantics/Binder.cs:2210
+- method `MapBuiltin(replacement.Type)` — PowerBasic.Compiler/Semantics/Binder.cs:2219
+- method `new(t.Position, "Value", inner, null)` — PowerBasic.Compiler/Semantics/Binder.cs:2254
+- method `TypeField(t.Position, "Value", inner, null)` — PowerBasic.Compiler/Semantics/Binder.cs:2278
+- method `MemberExpr(nc.Position, value, m, TypeSuffix.None)` — PowerBasic.Compiler/Semantics/Binder.cs:2311
+- method `StringLiteralExpr(nc.Position, "")` — PowerBasic.Compiler/Semantics/Binder.cs:2315
+- class `Scope` — Per-procedure (or main) binding context. — PowerBasic.Compiler/Semantics/Binder.cs:2435
+- method `if(p.DefaultValue is { } d)` — PowerBasic.Compiler/Semantics/Binder.cs:2455
+- method `foreach(var block in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:2523
+- method `foreach(var (call, args) in sites)` — PowerBasic.Compiler/Semantics/Binder.cs:2567
+- method `foreach(var captured in captures)` — PowerBasic.Compiler/Semantics/Binder.cs:2569
+- method `if(s is LabelStmt l && !labels.Add(l.Name))` — PowerBasic.Compiler/Semantics/Binder.cs:2585
+- method `foreach(var child in ChildBlocks(s))` — PowerBasic.Compiler/Semantics/Binder.cs:2587
+- method `Walk(child)` — PowerBasic.Compiler/Semantics/Binder.cs:2588
+- method `foreach(var (_, body) in i.ElseIfs)` — PowerBasic.Compiler/Semantics/Binder.cs:2599
+- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2601
+- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Semantics/Binder.cs:2605
+- method `if(t.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2622
+- method `if(t.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2624
+- method `foreach(var member in group.Body)` — PowerBasic.Compiler/Semantics/Binder.cs:2644
+- method `if(this._deferredSequenceCounts.Contains(a.Value))` — PowerBasic.Compiler/Semantics/Binder.cs:2680
+- method `if(a.Target is NameExpr)` — pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag; — PowerBasic.Compiler/Semantics/Binder.cs:2687
+- method `ValueIsNullableLvalue()` — PowerBasic.Compiler/Semantics/Binder.cs:2689
+- method `if(this.IsNullableType(nullTargetType))` — PowerBasic.Compiler/Semantics/Binder.cs:2690
+- method `if(a.Value is NothingExpr)` — PowerBasic.Compiler/Semantics/Binder.cs:2691
+- method `if(!ValueIsNullableLvalue())` — PowerBasic.Compiler/Semantics/Binder.cs:2697
+- method `if(a.Value is CallOrIndexExpr { Arguments: [RangeArgExpr sliceRange] } …` — pb36 array slice copy: b() = a(lo TO hi) -> REDIM b(0 TO hi-lo) + element copy loop. — PowerBasic.Compiler/Semantics/Binder.cs:2719
+- method `if(srcArray.ArrayClass == ArrayClass.Arena)` — PowerBasic.Compiler/Semantics/Binder.cs:2721
+- method `var(targetName, targetSuffix)` — PowerBasic.Compiler/Semantics/Binder.cs:2725
+- method `if(targetName is null || this.LookupArrayVariable(targetName, targetSuf…` — PowerBasic.Compiler/Semantics/Binder.cs:2730
+- method `Bound(Expression? bound, bool isLower)` — PowerBasic.Compiler/Semantics/Binder.cs:2738
+- method `BinaryExpr(pos, BinaryOp.Subtract, fe.Index, new IntegerLiteralExpr(pos, 1, Typ…` — PowerBasic.Compiler/Semantics/Binder.cs:2743
+- method `AssignStmt(pos, lo, Bound(sliceRange.Lo, isLower: true))` — PowerBasic.Compiler/Semantics/Binder.cs:2751
+- method `if(a.Target is MemberExpr bfTarget && this.BindExpression(bfTarget.Targ…` — pb36 bit-field write: o.bf = v -> o.$storage = (o.$storage AND clearMask) OR ((v AND mask) << offse… — PowerBasic.Compiler/Semantics/Binder.cs:2769
+- method `if(clearMask == 0)` — PowerBasic.Compiler/Semantics/Binder.cs:2776
+- method `if(wbf.Offset > 0)` — PowerBasic.Compiler/Semantics/Binder.cs:2786
+- method `if(a.Value is TupleExpr tupleLit && a.Target is NameExpr or MemberExpr …` — pb36 tuple literal assigned to a tuple variable: t = (a, b) -> set each Item field (via temps, — PowerBasic.Compiler/Semantics/Binder.cs:2798
+- method `foreach(var element in tupleLit.Elements)` — PowerBasic.Compiler/Semantics/Binder.cs:2804
+- method `if(a.Value is CallOrIndexExpr seqCall && this.TryBindSequenceAssignment…` — PowerBasic.Compiler/Semantics/Binder.cs:2816
+- method `if(a is { Target: NameExpr enumTarget, Value: CallOrIndexExpr gen } && …` — pb36 generator: e = Gen(args) constructs the enumerator - reset its resume state and seed — PowerBasic.Compiler/Semantics/Binder.cs:2820
+- method `if(this._generatorParams.TryGetValue(gen.Name, out var paramNames))` — PowerBasic.Compiler/Semantics/Binder.cs:2824
+- method `if(a.Value is CallOrIndexExpr ctor && this._typeConstructors.Contains(c…` — pb36 constructor: p = Type(args) runs the type's constructor with the target as BYREF THIS — PowerBasic.Compiler/Semantics/Binder.cs:2833
+- method `if(a.Value is CallOrIndexExpr sretCall)` — pb36 struct return: q = F(args) where F returns a UDT by value passes q as the hidden result — PowerBasic.Compiler/Semantics/Binder.cs:2844
+- method `if(returnsUdt)` — PowerBasic.Compiler/Semantics/Binder.cs:2848
+- method `if(this._model.CallBindings.TryGetValue(call, out var returned) && retu…` — PowerBasic.Compiler/Semantics/Binder.cs:2852
+- method `if(this.IsOutcomeType(resultTargetType) || this.IsOutcomeType(returnTyp…` — PowerBasic.Compiler/Semantics/Binder.cs:2854
+- method `if(a.Value is BinaryExpr opBin && this.UdtOperatorProc(this.BindExpress…` — pb36 operator overloading returning a TYPE: c = a OP b -> CALL Type.op_X(a, b, c) (struct return) — PowerBasic.Compiler/Semantics/Binder.cs:2862
+- method `if(a.Target is NameExpr capTarget && scope.Proc?.GeneratorCaptures is {…` — pb36 generator: inside MoveNext, a write to a captured generator parameter/local -> THIS.$name — PowerBasic.Compiler/Semantics/Binder.cs:2870
+- method `if(a.Target is NameExpr { Suffix: TypeSuffix.None } unbackedField && th…` — pb36 property accessor: FIELD = expr writes the backing field (THIS.$Prop = expr) — PowerBasic.Compiler/Semantics/Binder.cs:2877
+- method `if(a.Target is NameExpr { Suffix: TypeSuffix.None } fieldTarget && scop…` — PowerBasic.Compiler/Semantics/Binder.cs:2879
+- method `if(a.Target is MemberExpr propTarget && this.TryBindPropertySet(a, prop…` — PowerBasic.Compiler/Semantics/Binder.cs:2886
+- method `if(a.Target is MemberExpr writeTarget)` — PowerBasic.Compiler/Semantics/Binder.cs:2888
+- method `if(targetType is ProcPtrType or ScalarType { Kind: ScalarKind.Dword } &…` — first-class procedures: assigning a bare procedure name to a delegate/DWORD-pointer target — PowerBasic.Compiler/Semantics/Binder.cs:2893
+- method `if(targetType is not ProcPtrType && a.Value is LambdaExpr codeOnly)` — PowerBasic.Compiler/Semantics/Binder.cs:2900
+- method `if(targetType is ProcPtrType pp && a.Value is LambdaExpr lam && this._m…` — PowerBasic.Compiler/Semantics/Binder.cs:2904
+- method `foreach(var argument in cp.Arguments)` — PowerBasic.Compiler/Semantics/Binder.cs:2915
+- method `if(dim.Class == ArrayClass.Arena)` — PowerBasic.Compiler/Semantics/Binder.cs:2920
+- method `if(dim.Class != ArrayClass.Arena && dim.Variables.Any(v => v.ArrayBound…` — PowerBasic.Compiler/Semantics/Binder.cs:2924
+- method `foreach(var v in redim.Variables)` — PowerBasic.Compiler/Semantics/Binder.cs:2933
+- method `if(symbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:2940
+- method `if(created != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2943
+- method `if(symbol.Type is ArrayType { IsDynamic: false })` — PowerBasic.Compiler/Semantics/Binder.cs:2950
+- method `if(symbol.Type is ArrayType array && (v.ArrayBounds?.Count ?? 0) != arr…` — PowerBasic.Compiler/Semantics/Binder.cs:2952
+- method `foreach(var array in erase.Arrays)` — PowerBasic.Compiler/Semantics/Binder.cs:2960
+- method `if(arraySymbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:2962
+- method `if(arraySymbol.ArrayClass == ArrayClass.Arena)` — PowerBasic.Compiler/Semantics/Binder.cs:2966
+- method `foreach(var (condition, body) in i.ElseIfs)` — PowerBasic.Compiler/Semantics/Binder.cs:2976
+- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2980
+- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Semantics/Binder.cs:2986
+- method `foreach(var selector in arm.Selectors)` — PowerBasic.Compiler/Semantics/Binder.cs:2987
+- method `if(selector.RangeUpper != null)` — PowerBasic.Compiler/Semantics/Binder.cs:2990
+- method `if(NumericValueType(counter) is not ScalarType)` — PowerBasic.Compiler/Semantics/Binder.cs:2999
+- method `if(f.Step != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3003
+- method `if(d.PreCondition != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3010
+- method `if(d.PostCondition != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3012
+- method `foreach(var target in og.Targets)` — PowerBasic.Compiler/Semantics/Binder.cs:3039
+- method `if(t.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3055
+- method `if(t.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3057
+- method `if(ev.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3067
+- method `if(this.EffectiveDialect.Family() == DialectFamily.Microsoft)` — PowerBasic.Compiler/Semantics/Binder.cs:3069
+- method `if(!(ev.EventKind is ("TIMER" or "KEY" or "COM" or "STRIG") && ev.Index…` — PowerBasic.Compiler/Semantics/Binder.cs:3074
+- method `if(ec.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3080
+- method `if(!(ec.EventKind is ("TIMER" or "UEVENT" or "PEN") && ec.Index is null…` — PowerBasic.Compiler/Semantics/Binder.cs:3082
+- method `if(id.Target is NameExpr incrTarget && scope.Proc?.GeneratorCaptures is…` — pb36 generator: INCR/DECR of a captured generator parameter/local persists across resumes — PowerBasic.Compiler/Semantics/Binder.cs:3091
+- method `if(id.Amount != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3100
+- method `if(this.BindAssignTarget(replace.Target, scope) is not (StringType or F…` — PowerBasic.Compiler/Semantics/Binder.cs:3113
+- method `if(targetType is not ScalarType { IsFloat: false })` — PowerBasic.Compiler/Semantics/Binder.cs:3120
+- method `if(sort.TagArray != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3135
+- method `if(mid.Length != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3148
+- method `if(targetType is not (StringType or FixedStringType or AsciizType or Fl…` — PowerBasic.Compiler/Semantics/Binder.cs:3155
+- method `if(asc.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3157
+- method `if(so.Value != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3164
+- method `if(si.Count != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3169
+- method `if(this.BindAssignTarget(si.Target, scope) is not (StringType or FlexTy…` — PowerBasic.Compiler/Semantics/Binder.cs:3171
+- method `if(p.FileNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3181
+- method `if(p.UsingFormat != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3183
+- method `foreach(var item in p.Items)` — PowerBasic.Compiler/Semantics/Binder.cs:3185
+- method `if(write.FileNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3191
+- method `foreach(var item in write.Items)` — PowerBasic.Compiler/Semantics/Binder.cs:3193
+- method `if(scope.Proc is not { } yieldProc || !this.IsGeneratorMoveNext(yieldPr…` — PowerBasic.Compiler/Semantics/Binder.cs:3203
+- method `if(input.FileNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3211
+- method `foreach(var target in input.Targets)` — PowerBasic.Compiler/Semantics/Binder.cs:3213
+- method `if(open.RecordLength != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3220
+- method `foreach(var n in close.FileNumbers)` — PowerBasic.Compiler/Semantics/Binder.cs:3225
+- method `if(gp.RecordNumber != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3231
+- method `if(gp.Variable != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3233
+- method `foreach(var (width, target) in field.Fields)` — PowerBasic.Compiler/Semantics/Binder.cs:3244
+- method `foreach(var target in read.Targets)` — PowerBasic.Compiler/Semantics/Binder.cs:3251
+- method `if(this.BindExpression(chain.Target, scope) is not (StringType or Fixed…` — PowerBasic.Compiler/Semantics/Binder.cs:3260
+- method `if(seg.Segment != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3273
+- method `foreach(var argument in cmd.Arguments)` — PowerBasic.Compiler/Semantics/Binder.cs:3278
+- method `foreach(var e in new[] { line.From?.X, line.From?.Y, line.To.X, line.To.Y, l…` — PowerBasic.Compiler/Semantics/Binder.cs:3287
+- method `foreach(var e in new[] { circle.Center.X, circle.Center.Y, circle.Radius, ci…` — PowerBasic.Compiler/Semantics/Binder.cs:3293
+- method `if(pset.Color != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3301
+- method `if(gg.To != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3308
+- method `if(gg.Array is NameExpr sprite && this.LookupArrayVariable(sprite.Name,…` — A bare sprite name denotes the array, not the scalar of the same name. — PowerBasic.Compiler/Semantics/Binder.cs:3313
+- method `if(this._dialect == Dialect.Pb30 && !this._warnedAsm30)` — QUIRK 2.21 (FAQ): 3.0 resolved inline-asm variable operands differently — PowerBasic.Compiler/Semantics/Binder.cs:3324
+- method `if(!DialectFacts.IsAvailable(LanguageFeature.NestedProcedures, this._di…` — PowerBasic.Compiler/Semantics/Binder.cs:3343
+- method `if(scope.Proc != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3353
+- method `if(this._folder.TryFold(sa.Condition)?.Integer is not { } truth)` — PowerBasic.Compiler/Semantics/Binder.cs:3360
+- method `if(truth == 0)` — PowerBasic.Compiler/Semantics/Binder.cs:3362
+- method `if(scope.Proc != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3368
+- method `if(lower != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3420
+- method `foreach(var (lower, upper) in v.ArrayBounds ?? [])` — PowerBasic.Compiler/Semantics/Binder.cs:3502
+- method `if(lower != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3514
+- method `if(!this._model.ModuleVariables.TryGetValue(key, out var moduleVar))` — SHARED inside a proc aliases the module-level variable — PowerBasic.Compiler/Semantics/Binder.cs:3527
+- method `if(created == null)` — PowerBasic.Compiler/Semantics/Binder.cs:3529
+- method `if(dim.Class == ArrayClass.Stack)` — PowerBasic.Compiler/Semantics/Binder.cs:3540
+- method `if(symbol != null)` — PowerBasic.Compiler/Semantics/Binder.cs:3543
+- method `if(symbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:3551
+- method `if(dim.Class == ArrayClass.Stack)` — pb36 STACK array: frame-resident, so it needs a real frame (Local, not STATIC) — PowerBasic.Compiler/Semantics/Binder.cs:3555
+- method `if(symbol.Type is not ArrayType { StaticBounds: not null })` — PowerBasic.Compiler/Semantics/Binder.cs:3558
+- method `if(scope.Proc.Variables.TryGetValue(key, out var existing) && !Equals(e…` — PowerBasic.Compiler/Semantics/Binder.cs:3561
+- method `if(element != t)` — PowerBasic.Compiler/Semantics/Binder.cs:3687
+- method `if(this._folder.TryFold(re.Lo)?.Integer is not { } lo || this._folder.T…` — PowerBasic.Compiler/Semantics/Binder.cs:3722
+- method `for(var k = lo; lo <= hi ? k <= hi : k >= hi; k += lo <= hi ? 1 : -1)` — PowerBasic.Compiler/Semantics/Binder.cs:3726
+- method `if(inferElement)` — PowerBasic.Compiler/Semantics/Binder.cs:3728
+- method `if(se.Source is not NameExpr src || this.LookupArrayVariable(src.Name, …` — PowerBasic.Compiler/Semantics/Binder.cs:3734
+- method `ResolveBound(Expression? bound, long fallback)` — slice bounds: constant expressions, a from-end ^n (= UBOUND - n + 1), or omitted — PowerBasic.Compiler/Semantics/Binder.cs:3742
+- method `if(bound is FromEndExpr fe)` — PowerBasic.Compiler/Semantics/Binder.cs:3745
+- method `if(sliceLo is not { } lo2 || sliceHi is not { } hi2)` — PowerBasic.Compiler/Semantics/Binder.cs:3751
+- method `if(lo2 < dimBound.Item1 || hi2 > dimBound.Item2 || lo2 > hi2)` — PowerBasic.Compiler/Semantics/Binder.cs:3755
+- method `for(var j = lo2; j <= hi2; ++j)` — PowerBasic.Compiler/Semantics/Binder.cs:3759
+- method `if(this.PbTypeToTypeName(valueType, nu.Position) is not { } tn)` — PowerBasic.Compiler/Semantics/Binder.cs:3814
+- method `if((c.Arguments.Count < proc.RequiredParameters || c.Arguments.Count > …` — PowerBasic.Compiler/Semantics/Binder.cs:3908
+- method `if(sym.Storage == VariableStorage.Captured && ReferenceEquals(lifted.Ca…` — PowerBasic.Compiler/Semantics/Binder.cs:4020
+- method `if(assign.Value is NameExpr src && this._model.VariableBindings.TryGetV…` — PowerBasic.Compiler/Semantics/Binder.cs:4059
+- method `foreach(var nested in AssignmentsIn(block))` — PowerBasic.Compiler/Semantics/Binder.cs:4088
+- method `foreach(var (_, arm) in i.ElseIfs)` — PowerBasic.Compiler/Semantics/Binder.cs:4098
+- method `if(i.Else != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4100
+- method `foreach(var arm in sel.Arms)` — PowerBasic.Compiler/Semantics/Binder.cs:4104
+- method `if(t.Catch != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4121
+- method `if(t.Finally != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4123
+- method `if(pi < 0)` — PowerBasic.Compiler/Semantics/Binder.cs:4152
+- method `if(slots[pi] != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4156
+- method `if(proc.Parameters[i].DefaultValue is { } d)` — PowerBasic.Compiler/Semantics/Binder.cs:4176
+- method `if(!Equals(lambda.Parameters[i].Type, sig.ParameterTypes[i]))` — PowerBasic.Compiler/Semantics/Binder.cs:4215
+- method `CallStmt(pos, sourceCall.Name, [.. sourceCall.Arguments, temp], UsedCallKeywo…` — PowerBasic.Compiler/Semantics/Binder.cs:4312
+- method `WideIntType(wide.Bits / 8, wide.Signed)` — PowerBasic.Compiler/Semantics/Binder.cs:4334
+- method `if(!this._model.Equates.TryGetValue(c.Name, out var value))` — PowerBasic.Compiler/Semantics/Binder.cs:4368
+- method `if(scope.Proc?.GeneratorCaptures is { } captures && captures.TryGetValu…` — pb36 generator: inside MoveNext, a captured generator parameter reads as THIS.$param — PowerBasic.Compiler/Semantics/Binder.cs:4381
+- method `if(this.IsFieldWithoutBacking(n, scope))` — PowerBasic.Compiler/Semantics/Binder.cs:4387
+- method `if(n.Suffix == TypeSuffix.None && scope.Proc?.BackingField is { } backi…` — pb36 property accessor: FIELD reads the compiler-generated backing field (THIS.$Prop) — PowerBasic.Compiler/Semantics/Binder.cs:4390
+- method `if(symbol == null && n.Suffix == TypeSuffix.None && this._model.EnumMem…` — a bare name with no matching variable may be a PB 3.6 ENUM member (its own — PowerBasic.Compiler/Semantics/Binder.cs:4401
+- method `if(symbol == null && this._model.Procedures.TryGetValue(n.Name, out var…` — a bare name may be a parameterless FUNCTION call (PB allows omitting "()") — PowerBasic.Compiler/Semantics/Binder.cs:4407
+- method `if(symbol == null)` — ... or a parameterless intrinsic (FREEFILE, TIMER, ERR, INKEY$, ...) — PowerBasic.Compiler/Semantics/Binder.cs:4413
+- method `if((Intrinsics.TryGet(intrinsicName, out var intrinsic) || Intrinsics.T…` — PowerBasic.Compiler/Semantics/Binder.cs:4415
+- method `if(DialectFacts.IntrinsicGate(intrinsic.Name) is { } gate)` — PowerBasic.Compiler/Semantics/Binder.cs:4418
+- method `if(this._dialect.IntrinsicArity(intrinsic.Name, intrinsic.MinArgs, intr…` — POS, FRE and LPOS are reserved words there all the same: a bare one is no variable — PowerBasic.Compiler/Semantics/Binder.cs:4421
+- method `if(m.PatternUnionName == null && this.TryBindDottedVariable(m, scope) i…` — QB-style dotted variable names: when the chain root is not a UDT-typed — PowerBasic.Compiler/Semantics/Binder.cs:4439
+- method `if(m.PatternUnionName is { } unionName && (targetType is not UdtType ca…` — PowerBasic.Compiler/Semantics/Binder.cs:4443
+- method `if(targetType is not UdtType udt)` — PowerBasic.Compiler/Semantics/Binder.cs:4448
+- method `if(this.BitFieldOf(udt, m.Member) is { } bf)` — pb36 bit-field read: o.bf -> (o.$storage >>> offset) AND ((1 << width) - 1), minimized: no — PowerBasic.Compiler/Semantics/Binder.cs:4455
+- method `if(bf.Offset > 0)` — PowerBasic.Compiler/Semantics/Binder.cs:4457
+- method `if(bf.Offset + bf.Width < bf.ContainerBits)` — PowerBasic.Compiler/Semantics/Binder.cs:4459
+- method `if(field != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4466
+- method `if(member != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4472
+- method `if(inner is not (StringType or FixedStringType or FlexType or AsciizTyp…` — PowerBasic.Compiler/Semantics/Binder.cs:4484
+- method `if(ix.Target is MemberExpr method && this.TryBindMemberCall(ix, method,…` — pb36: o.Method(args) parses as IndexExpr(MemberExpr(o,Method), args); when the — PowerBasic.Compiler/Semantics/Binder.cs:4492
+- method `foreach(var index in ix.Arguments)` — PowerBasic.Compiler/Semantics/Binder.cs:4497
+- method `if(deref.Index != null)` — PowerBasic.Compiler/Semantics/Binder.cs:4504
+- method `if(pointerType is not PointerType ptr)` — PowerBasic.Compiler/Semantics/Binder.cs:4506
+- method `if(operand is WideIntType wideOperand)` — a wide integer negates and inverts at its own width — PowerBasic.Compiler/Semantics/Binder.cs:4525
+- method `if(operand is not ScalarType)` — PowerBasic.Compiler/Semantics/Binder.cs:4527
+- method `if(u.Op == UnaryOp.Not)` — PowerBasic.Compiler/Semantics/Binder.cs:4529
+- method `IntegralOf(operand)` — PowerBasic.Compiler/Semantics/Binder.cs:4530
+- method `if(u.Op == UnaryOp.Negate && this._dialect.IsPbAtLeast(Dialect.Pb20) &&…` — PB computes integral negation in floating point too: with N% = -32768, — PowerBasic.Compiler/Semantics/Binder.cs:4533
+- method `foreach(var element in tup.Elements)` — a tuple literal is only meaningful as an assignment / destructuring right-hand side, which the — PowerBasic.Compiler/Semantics/Binder.cs:4544
+- method `if(coalesce.Value is NullConditionalExpr ncLeft)` — pb36 null-coalescing: v ?? d -> IF(v.HasValue, v.Value, d). A null-conditional access on the — PowerBasic.Compiler/Semantics/Binder.cs:4564
+- method `if(!this.IsNullableType(valueType))` — PowerBasic.Compiler/Semantics/Binder.cs:4571
+- method `MemberExpr(coalesce.Position, coalesce.Value, "HasValue", TypeSuffix.None)` — PowerBasic.Compiler/Semantics/Binder.cs:4574
+- method `Integral(PbType t)` — PowerBasic.Compiler/Semantics/Binder.cs:4704
+- method `IntegerLiteralExpr(pos, dim + 1, TypeSuffix.None)` — PowerBasic.Compiler/Semantics/Binder.cs:4955
+- method `BinaryExpr(pos, BinaryOp.Subtract, ubound, fromEnd.Index)` — PowerBasic.Compiler/Semantics/Binder.cs:4959
+- method `Append` — PowerBasic.Compiler/Semantics/Binder.cs:4977
+- method `if(this.ReflectedUdt(call.Arguments[0], scope) is { } udt)` — PowerBasic.Compiler/Semantics/Binder.cs:5074
+- method `if(this.ReflectedUdt(call.Arguments[0], scope) is { } udt && this.Refle…` — PowerBasic.Compiler/Semantics/Binder.cs:5084
+- method `if(this.ReflectedUdt(call.Arguments[0], scope) is { } udt && this.Refle…` — PowerBasic.Compiler/Semantics/Binder.cs:5094
+- method `if(this._folder.TryFold(selector)?.Integer is { } i && i >= 1 && i <= u…` — PowerBasic.Compiler/Semantics/Binder.cs:5133
+- method `if(call.Arguments[d] is FromEndExpr fromEnd)` — PowerBasic.Compiler/Semantics/Binder.cs:5182
+- method `if` — PowerBasic.Compiler/Semantics/Binder.cs:5233
+- method `if(arraySymbol == null)` — PowerBasic.Compiler/Semantics/Binder.cs:5252
+- method `if(this._model.Procedures.TryGetValue(procRef.Name, out var target))` — PowerBasic.Compiler/Semantics/Binder.cs:5268
+- method `if(this._model.Labels.TryGetValue(scope.LabelKey, out var labels) && la…` — PowerBasic.Compiler/Semantics/Binder.cs:5273
+- method `if(call.Arguments.Count < proc.RequiredParameters || call.Arguments.Cou…` — PowerBasic.Compiler/Semantics/Binder.cs:5324
+- method `if(!(captured.Storage == VariableStorage.Local || (captured.Storage == …` — PowerBasic.Compiler/Semantics/Binder.cs:5415
+- method `VariableSymbol(name, type, VariableStorage.Global)` — PowerBasic.Compiler/Semantics/Binder.cs:5438
 
-### ConstantFolder.cs  `C#, 142 lines`
+### ConstantFolder.cs  `C#, 144 lines`
 - namespace `PowerBasic.Compiler.Semantics` — PowerBasic.Compiler/Semantics/ConstantFolder.cs:3
 - record `ConstantValue` — A folded compile-time constant: integral, floating or string. — PowerBasic.Compiler/Semantics/ConstantFolder.cs:7
 - class `ConstantFolder` — Evaluates constant expressions at compile time: equate definitions, array — PowerBasic.Compiler/Semantics/ConstantFolder.cs:21
@@ -15441,7 +15762,11 @@ with unrelated edits, so treat them as anchors, not gospel.
 - record `ArrayType` — Array of ; static arrays have compile-time bounds, dynamic ones a descriptor. — PowerBasic.Compiler/Semantics/PbType.cs:170
 - record `AnyType` — Parameter-only wildcard (AS ANY). — PowerBasic.Compiler/Semantics/PbType.cs:182
 
-### SemanticModel.cs  `C#, 202 lines`
+### RuntimeChecks.cs  `C#, 9 lines`
+- namespace `PowerBasic.Compiler.Semantics` — PowerBasic.Compiler/Semantics/RuntimeChecks.cs:1
+- record `RuntimeChecks` — Which $ERROR runtime traps are armed: BOUNDS (Error 9 on an out-of-range subscript), — PowerBasic.Compiler/Semantics/RuntimeChecks.cs:8
+
+### SemanticModel.cs  `C#, 216 lines`
 - namespace `PowerBasic.Compiler.Semantics` — PowerBasic.Compiler/Semantics/SemanticModel.cs:3
 - class `SemanticModel` — Result of binding a compilation unit: every name resolved to a symbol, every — PowerBasic.Compiler/Semantics/SemanticModel.cs:11
 
@@ -15455,12 +15780,12 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ## PowerBasic.Compiler/Syntax/
 
-### Dialect.cs  `C#, 554 lines`
+### Dialect.cs  `C#, 627 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Dialect.cs:1
 - enum `Dialect` — Compiler dialect selected with --dialect (default ). — PowerBasic.Compiler/Syntax/Dialect.cs:12
 - enum `DialectFamily` — BASIC product family; feature gating and runtime quirks route on it. — PowerBasic.Compiler/Syntax/Dialect.cs:50
 - enum `LanguageFeature` — Version-gated language features (see docs/DIALECTS.md for the researched matrix). — PowerBasic.Compiler/Syntax/Dialect.cs:58
-- class `DialectFacts` — The single data-driven gating table: which dialect introduced which feature, — PowerBasic.Compiler/Syntax/Dialect.cs:257
+- class `DialectFacts` — The single data-driven gating table: which dialect introduced which feature, — PowerBasic.Compiler/Syntax/Dialect.cs:261
 
 ### ISourceProvider.cs  `C#, 71 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/ISourceProvider.cs:2
@@ -15468,40 +15793,40 @@ with unrelated edits, so treat them as anchors, not gospel.
 - class `FileSourceProvider` — Loads sources from the file system, resolving includes relative to the including file. — PowerBasic.Compiler/Syntax/ISourceProvider.cs:16
 - class `SearchPathSourceProvider` — Loads sources from the file system, trying the including file's directory first, — PowerBasic.Compiler/Syntax/ISourceProvider.cs:41
 
-### Lexer.cs  `C#, 694 lines`
+### Lexer.cs  `C#, 707 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Lexer.cs:3
 - class `Lexer` — Tokenizer for PowerBASIC 3.5 source. Keywords are not distinguished from — PowerBasic.Compiler/Syntax/Lexer.cs:11
-- method `while(first < end && source[first] is ' ' or '\t')` — PowerBasic.Compiler/Syntax/Lexer.cs:60
-- method `LexerException( $"{dialect.DisplayName()} requires a numeric line number on every p…` — PowerBasic.Compiler/Syntax/Lexer.cs:64
-- method `if` — PowerBasic.Compiler/Syntax/Lexer.cs:67
-- method `new(TokenKind.EndOfLine, "", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:110
-- method `new(TokenKind.EndOfFile, "", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:112
-- method `new(TokenKind.EndOfLine, "", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:123
-- method `while(look < this._source.Length && this._source[look] is ' ' or '\t')` — PowerBasic.Compiler/Syntax/Lexer.cs:183
-- method `if(look < this._source.Length && this._source[look] == '\'')` — a comment may follow the continuation - `... + _ ' hotX=0, hotY=0` still joins the — PowerBasic.Compiler/Syntax/Lexer.cs:187
-- method `if(look >= this._source.Length || this._source[look] is '\r' or '\n')` — PowerBasic.Compiler/Syntax/Lexer.cs:190
-- method `while(this.Peek(run) == '?')` — PowerBasic.Compiler/Syntax/Lexer.cs:318
-- method `if(allowCoalesce && run == 1 && this.Peek(run) is '.' or '[' && Dialect…` — pb36 null-conditional operator: a single '?' glued before '.' or '[' is the '?.'/'?[' access, — PowerBasic.Compiler/Syntax/Lexer.cs:322
-- method `while(this.Peek(after) is ' ' or '\t')` — PowerBasic.Compiler/Syntax/Lexer.cs:326
-- method `if(suffixCount > 3)` — PowerBasic.Compiler/Syntax/Lexer.cs:334
-- method `if(this.Current != '&')` — PowerBasic.Compiler/Syntax/Lexer.cs:341
-- method `if(this.Current != '#')` — PowerBasic.Compiler/Syntax/Lexer.cs:351
-- method `if(this.Current != '@')` — PowerBasic.Compiler/Syntax/Lexer.cs:363
-- method `if(this.Current != '$')` — PowerBasic.Compiler/Syntax/Lexer.cs:369
-- method `LexerException("wide integer literal exceeds 512 bits", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:400
-- method `while(char.IsAsciiDigit(this.Current))` — PowerBasic.Compiler/Syntax/Lexer.cs:436
-- method `new(TokenKind.IntegerLiteral, text, position, suffix, IntegerValue: valu…` — PowerBasic.Compiler/Syntax/Lexer.cs:451
-- method `LexerException("invalid suffix on radix literal", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:531
-- method `new` — PowerBasic.Compiler/Syntax/Lexer.cs:536
-- method `if(this.Peek() == '{')` — '{{' is a literal brace, not a hole opener — PowerBasic.Compiler/Syntax/Lexer.cs:568
-- method `if(depth == 0 && this.Peek() == '}')` — PowerBasic.Compiler/Syntax/Lexer.cs:574
-- method `if(depth > 0)` — PowerBasic.Compiler/Syntax/Lexer.cs:578
-- method `if(depth == 0)` — PowerBasic.Compiler/Syntax/Lexer.cs:581
-- method `while(!this.AtEnd && this.Current is not ('"' or '\r' or '\n'))` — PowerBasic.Compiler/Syntax/Lexer.cs:585
-- method `new` — PowerBasic.Compiler/Syntax/Lexer.cs:643
-- method `return(TokenKind.Less, "<")` — PowerBasic.Compiler/Syntax/Lexer.cs:669
-- method `return(TokenKind.Greater, ">")` — PowerBasic.Compiler/Syntax/Lexer.cs:685
-- class `LexerException` — Raised when source contains a character sequence the lexer cannot tokenize. — PowerBasic.Compiler/Syntax/Lexer.cs:691
+- method `while(first < end && source[first] is ' ' or '\t')` — PowerBasic.Compiler/Syntax/Lexer.cs:71
+- method `LexerException( $"{dialect.DisplayName()} requires a numeric line number on every p…` — PowerBasic.Compiler/Syntax/Lexer.cs:75
+- method `if` — PowerBasic.Compiler/Syntax/Lexer.cs:78
+- method `new(TokenKind.EndOfLine, "", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:121
+- method `new(TokenKind.EndOfFile, "", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:123
+- method `new(TokenKind.EndOfLine, "", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:134
+- method `while(look < this._source.Length && this._source[look] is ' ' or '\t')` — PowerBasic.Compiler/Syntax/Lexer.cs:194
+- method `if(look < this._source.Length && this._source[look] == '\'')` — a comment may follow the continuation - `... + _ ' hotX=0, hotY=0` still joins the — PowerBasic.Compiler/Syntax/Lexer.cs:198
+- method `if(look >= this._source.Length || this._source[look] is '\r' or '\n')` — PowerBasic.Compiler/Syntax/Lexer.cs:201
+- method `while(this.Peek(run) == '?')` — PowerBasic.Compiler/Syntax/Lexer.cs:329
+- method `if(allowCoalesce && run == 1 && this.Peek(run) is '.' or '[' && Dialect…` — pb36 null-conditional operator: a single '?' glued before '.' or '[' is the '?.'/'?[' access, — PowerBasic.Compiler/Syntax/Lexer.cs:333
+- method `while(this.Peek(after) is ' ' or '\t')` — PowerBasic.Compiler/Syntax/Lexer.cs:337
+- method `if(suffixCount > 3)` — PowerBasic.Compiler/Syntax/Lexer.cs:345
+- method `if(this.Current != '&')` — PowerBasic.Compiler/Syntax/Lexer.cs:352
+- method `if(this.Current != '#')` — PowerBasic.Compiler/Syntax/Lexer.cs:362
+- method `if(this.Current != '@')` — PowerBasic.Compiler/Syntax/Lexer.cs:374
+- method `if(this.Current != '$')` — PowerBasic.Compiler/Syntax/Lexer.cs:380
+- method `LexerException("wide integer literal exceeds 512 bits", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:411
+- method `while(char.IsAsciiDigit(this.Current))` — PowerBasic.Compiler/Syntax/Lexer.cs:447
+- method `new(TokenKind.IntegerLiteral, text, position, suffix, IntegerValue: valu…` — PowerBasic.Compiler/Syntax/Lexer.cs:462
+- method `LexerException("invalid suffix on radix literal", position)` — PowerBasic.Compiler/Syntax/Lexer.cs:542
+- method `new` — PowerBasic.Compiler/Syntax/Lexer.cs:547
+- method `if(this.Peek() == '{')` — '{{' is a literal brace, not a hole opener — PowerBasic.Compiler/Syntax/Lexer.cs:581
+- method `if(depth == 0 && this.Peek() == '}')` — PowerBasic.Compiler/Syntax/Lexer.cs:587
+- method `if(depth > 0)` — PowerBasic.Compiler/Syntax/Lexer.cs:591
+- method `if(depth == 0)` — PowerBasic.Compiler/Syntax/Lexer.cs:594
+- method `while(!this.AtEnd && this.Current is not ('"' or '\r' or '\n'))` — PowerBasic.Compiler/Syntax/Lexer.cs:598
+- method `new` — PowerBasic.Compiler/Syntax/Lexer.cs:656
+- method `return(TokenKind.Less, "<")` — PowerBasic.Compiler/Syntax/Lexer.cs:682
+- method `return(TokenKind.Greater, ">")` — PowerBasic.Compiler/Syntax/Lexer.cs:698
+- class `LexerException` — Raised when source contains a character sequence the lexer cannot tokenize. — PowerBasic.Compiler/Syntax/Lexer.cs:704
 
 ### Parser.Commands.cs  `C#, 473 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Parser.Commands.cs:2
@@ -15551,26 +15876,28 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `ResumeStmt(pos, ResumeKind.SameStatement, null)` — PowerBasic.Compiler/Syntax/Parser.ControlFlow.cs:534
 - method `Err` — PowerBasic.Compiler/Syntax/Parser.ControlFlow.cs:583
 
-### Parser.Declarations.cs  `C#, 994 lines`
+### Parser.Declarations.cs  `C#, 1072 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:2
 - class `Parser` — Declarations: SUB/FUNCTION/DECLARE, TYPE/UNION, DEF FN/DEFtype/DEF SEG, DIM family, equates. — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:6
-- method `FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic,…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:71
-- method `new(typeToken.Position, $"__param{++this._anonymousParameters}", TypeSuf…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:246
-- method `TypeName(tuplePos, BuiltinType.None, TupleElements: elements)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:289
-- method `DimStmt(pos, StorageClass.Dim, false, [new VariableDecl(name.Position, name.…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:494
-- method `if(this.IsKeyword(0, "PACKED"))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:561
-- method `if(n is not (1 or 2 or 4 or 8 or 16))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:569
-- method `TypeMember` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:649
-- method `AssignStmt(pos, new NameExpr(propName.Position, propName.Text, propName.Suffix)…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:663
-- method `if(width is < 1 or > 16)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:706
-- method `if(this.IsKeyword(0, "CASE") || this.IsAtTerminator("END UNION") || thi…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:749
-- method `TypeName(caseName.Position, BuiltinType.None, viewName)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:757
-- method `ParserException($"expected SEG or FN-name after DEF, found '{name.Text}'", name.Posi…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:777
-- method `ParserException($"expected single letter, found '{token.Text}'", token.Position)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:803
-- method `if(this.TryMatchKeyword("SHARED"))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:942
-- method `if(this.TryMatchKeyword("STATIC"))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:947
+- method `FunctionDecl(pos, name.Text, name.Suffix, returnType, parameters ?? [], isStatic,…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:72
+- method `new(typeToken.Position, $"__param{++this._anonymousParameters}", TypeSuf…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:254
+- method `TypeName(tuplePos, BuiltinType.None, TupleElements: elements)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:297
+- method `DimStmt(pos, StorageClass.Dim, false, [decl])` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:529
+- method `if(this.IsKeyword(0, "PACKED"))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:592
+- method `if(n is not (1 or 2 or 4 or 8 or 16))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:600
+- method `TypeMember` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:688
+- method `AssignStmt(eq.Position, new NameExpr(propName.Position, propName.Text, propName…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:721
+- method `if(this.IsKeyword(k, "END") && (this.IsKeyword(k + 1, "PROPERTY") || th…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:755
+- method `if(this.IsKeyword(k, "PROPERTY") || this.IsKeyword(k, "SUB") || this.Is…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:757
+- method `if(width is < 1 or > 16)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:784
+- method `if(this.IsKeyword(0, "CASE") || this.IsAtTerminator("END UNION") || thi…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:827
+- method `TypeName(caseName.Position, BuiltinType.None, viewName)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:835
+- method `ParserException($"expected SEG or FN-name after DEF, found '{name.Text}'", name.Posi…` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:855
+- method `ParserException($"expected single letter, found '{token.Text}'", token.Position)` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:881
+- method `if(this.TryMatchKeyword("SHARED"))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:1020
+- method `if(this.TryMatchKeyword("STATIC"))` — PowerBasic.Compiler/Syntax/Parser.Declarations.cs:1025
 
-### Parser.Expressions.cs  `C#, 991 lines`
+### Parser.Expressions.cs  `C#, 1003 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:2
 - class `Parser` — Expression parsing: PowerBASIC operator precedence, atoms and postfix chains. — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:6
 - method `IfExpr(pos, left, rightTruth, new IntegerLiteralExpr(pos, 0, TypeSuffix.Non…` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:89
@@ -15587,33 +15914,34 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `CallOrIndexExpr(token.Position, token.Text, token.Suffix, this.ParseArgumentList())` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:507
 - method `if(--depth == 0)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:588
 - method `if(this.Match(TokenKind.DotDot))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:607
-- method `if(this.Current.Kind == TokenKind.LParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:610
-- method `ParseSliceBound()` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:612
-- method `if(this.Match(TokenKind.Caret))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:615
-- method `if(this.Current.Kind == TokenKind.DotDot)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:629
-- method `RangeElement(first.Position, first, this.ParseExpression())` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:632
-- method `FlushLiteral` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:651
-- method `if(i + 1 < raw.Length && raw[i + 1] == '{')` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:662
-- method `FlushLiteral()` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:667
-- method `if(i + 1 < raw.Length && raw[i + 1] == '}')` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:672
-- method `for(++i; i < raw.Length && raw[i] != '"'; ++i)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:698
-- method `if(c is ')` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:703
-- method `if(c == '}')` — depth; — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:705
-- method `ParserException("unterminated '{' in interpolated string", position)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:713
-- method `ParserException("empty '{}' hole in interpolated string", position)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:718
-- method `ParserException($"unexpected '{sub.Current.Text}' in interpolated expression", posit…` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:731
-- method `if(this.Match(TokenKind.Period))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:755
-- method `if` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:766
+- method `if(this.Current.Kind == TokenKind.LParen && this.Peek(1).Kind == TokenK…` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:610
+- method `ParseSliceBound()` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:616
+- method `if(this.Match(TokenKind.Caret))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:619
+- method `if(this.Current.Kind == TokenKind.DotDot)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:633
+- method `RangeElement(first.Position, first, this.ParseExpression())` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:636
+- method `FlushLiteral` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:655
+- method `if(i + 1 < raw.Length && raw[i + 1] == '{')` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:668
+- method `FlushLiteral()` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:673
+- method `if(i + 1 < raw.Length && raw[i + 1] == '}')` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:678
+- method `for(++i; i < raw.Length && raw[i] != '"'; ++i)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:704
+- method `if(c is ')` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:709
+- method `if(c == '}')` — depth; — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:711
+- method `ParserException("unterminated '{' in interpolated string", position)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:719
+- method `ParserException("empty '{}' hole in interpolated string", position)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:724
+- method `ParserException($"unexpected '{sub.Current.Text}' in interpolated expression", posit…` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:737
+- method `if(this.Match(TokenKind.Period))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:761
 - method `if` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:772
-- method `if(k == TokenKind.LParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:902
-- method `if(!this.TrySkipBalancedParens(ref i))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:925
-- method `if(kind == TokenKind.RParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:950
-- method `if(kind == TokenKind.Comma && depth == 1)` — depth; — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:952
-- method `if(kind is TokenKind.EndOfLine or TokenKind.EndOfFile)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:954
-- method `if(kind == TokenKind.RParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:979
-- method `if(kind is TokenKind.EndOfLine or TokenKind.EndOfFile)` — depth; — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:981
+- method `if` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:778
+- method `ParenArgExpr(argument.Position, argument)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:861
+- method `if(k == TokenKind.LParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:914
+- method `if(!this.TrySkipBalancedParens(ref i))` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:937
+- method `if(kind == TokenKind.RParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:962
+- method `if(kind == TokenKind.Comma && depth == 1)` — depth; — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:964
+- method `if(kind is TokenKind.EndOfLine or TokenKind.EndOfFile)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:966
+- method `if(kind == TokenKind.RParen)` — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:991
+- method `if(kind is TokenKind.EndOfLine or TokenKind.EndOfFile)` — depth; — PowerBasic.Compiler/Syntax/Parser.Expressions.cs:993
 
-### Parser.Io.cs  `C#, 305 lines`
+### Parser.Io.cs  `C#, 315 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Parser.Io.cs:3
 - class `Parser` — I/O statements: PRINT, INPUT, OPEN/CLOSE, file GET/PUT, SEEK, FIELD, DATA/READ/RESTORE. — PowerBasic.Compiler/Syntax/Parser.Io.cs:7
 - method `if` — PowerBasic.Compiler/Syntax/Parser.Io.cs:30
@@ -15625,6 +15953,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `OpenStmt(pos, first, mode, access, lockSpec, fileNumber, recordLength)` — PowerBasic.Compiler/Syntax/Parser.Io.cs:126
 - method `OpenStmt(pos, first, FileMode.Random, null, null, asNumber, asRecLen)` — PowerBasic.Compiler/Syntax/Parser.Io.cs:137
 - method `ParserException("legacy OPEN requires a literal mode string", pos)` — PowerBasic.Compiler/Syntax/Parser.Io.cs:148
+- method `AddDataItem(items, current, itemPos)` — PowerBasic.Compiler/Syntax/Parser.Io.cs:248
 
 ### Parser.RuntimeTargetMeta.cs  `C#, 115 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Parser.RuntimeTargetMeta.cs:2
@@ -15638,7 +15967,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if` — PowerBasic.Compiler/Syntax/Parser.RuntimeTargetMeta.cs:93
 - method `if` — PowerBasic.Compiler/Syntax/Parser.RuntimeTargetMeta.cs:101
 
-### Parser.cs  `C#, 845 lines`
+### Parser.cs  `C#, 853 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Parser.cs:2
 - class `Parser` — Recursive-descent parser turning a (preprocessor-expanded) token stream into a — PowerBasic.Compiler/Syntax/Parser.cs:11
 - record `StatementGroup` — Parser-only marker: a WITH body whose statements ParseBody splices inline (never reaches the binder… — PowerBasic.Compiler/Syntax/Parser.cs:62
@@ -15652,31 +15981,32 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `LowerDefers(result)` — PowerBasic.Compiler/Syntax/Parser.cs:227
 - method `LowerDefers(result)` — PowerBasic.Compiler/Syntax/Parser.cs:230
 - method `LabelStmt(token.Position, token.Text)` — PowerBasic.Compiler/Syntax/Parser.cs:326
-- method `if(this.Match(TokenKind.Comma))` — PowerBasic.Compiler/Syntax/Parser.cs:424
-- method `StaticAssertStmt(token.Position, condition, message)` — PowerBasic.Compiler/Syntax/Parser.cs:533
-- method `ResourceStmt(token.Position, name.Text, file.StringValue!)` — PowerBasic.Compiler/Syntax/Parser.cs:541
-- method `ParserException($"REM ${command.Text} takes no arguments", command.Position)` — PowerBasic.Compiler/Syntax/Parser.cs:557
-- method `MetaStmt(command.Position, command.Text, [])` — PowerBasic.Compiler/Syntax/Parser.cs:558
-- method `MetaStmt(command.Position, "INCLUDE", [new Token(TokenKind.StringLiteral, fil…` — PowerBasic.Compiler/Syntax/Parser.cs:561
-- method `RequireOneOf(command, arguments, "EXE", "COM", "UNIT", "CHAIN")` — PowerBasic.Compiler/Syntax/Parser.cs:588
-- method `RequirePair(command, arguments, ["BOUNDS", "NUMERIC", "OVERFLOW", "STACK", "ALL"…` — PowerBasic.Compiler/Syntax/Parser.cs:594
-- method `RequireOneOf(command, arguments, "ON", "OFF")` — PowerBasic.Compiler/Syntax/Parser.cs:597
-- method `if(arguments is [{ Kind: TokenKind.Identifier } optimize] && optimize.T…` — PowerBasic.Compiler/Syntax/Parser.cs:600
-- method `RequireOneOf(command, arguments, "SIZE", "SPEED")` — PowerBasic.Compiler/Syntax/Parser.cs:605
-- method `RequireSingleInteger(command, arguments)` — PowerBasic.Compiler/Syntax/Parser.cs:611
-- method `RequireIntegerOneOf(command, arguments, 1, 2, 4, 8, 16, 32)` — PowerBasic.Compiler/Syntax/Parser.cs:614
-- method `RequireOneOf(command, arguments, "ALL", "ARRAY")` — PowerBasic.Compiler/Syntax/Parser.cs:620
-- method `if(arguments is not [{ Kind: TokenKind.Identifier } dialect] || !Dialec…` — PowerBasic.Compiler/Syntax/Parser.cs:631
-- method `ParserException("$COMPAT requires one known dialect name", command.Position)` — PowerBasic.Compiler/Syntax/Parser.cs:633
-- method `ParserException($"unknown or malformed metastatement '${command.Text}'", command.Pos…` — PowerBasic.Compiler/Syntax/Parser.cs:646
-- method `if(!this._dialect.IsPbAtLeast(Dialect.Pb36))` — PowerBasic.Compiler/Syntax/Parser.cs:691
-- method `ParserException( $"$OPTION VRAMPACK requires PowerBASIC 3.6 (current dialect: {this.…` — PowerBasic.Compiler/Syntax/Parser.cs:710
-- method `ParserException("$OPTION VRAMPACK requires ON or OFF", command.Position)` — PowerBasic.Compiler/Syntax/Parser.cs:716
-- method `if(args.Count != duCase.Fields.Count)` — PowerBasic.Compiler/Syntax/Parser.cs:800
-- method `AssignStmt(target.Position, new MemberExpr(target.Position, target, "$tag", Typ…` — PowerBasic.Compiler/Syntax/Parser.cs:803
-- method `MemberExpr(target.Position, new MemberExpr(target.Position, target, "$" + duCas…` — PowerBasic.Compiler/Syntax/Parser.cs:808
-- method `StatementGroup(target.Position, group)` — PowerBasic.Compiler/Syntax/Parser.cs:810
-- class `ParserException` — Raised when the token stream violates PowerBASIC 3.5 grammar. — PowerBasic.Compiler/Syntax/Parser.cs:842
+- method `if(this.Match(TokenKind.Comma))` — PowerBasic.Compiler/Syntax/Parser.cs:427
+- method `RequireStmt(kw.Position, cond, msg)` — PowerBasic.Compiler/Syntax/Parser.cs:429
+- method `StaticAssertStmt(token.Position, condition, message)` — PowerBasic.Compiler/Syntax/Parser.cs:538
+- method `ResourceStmt(token.Position, name.Text, file.StringValue!)` — PowerBasic.Compiler/Syntax/Parser.cs:546
+- method `ParserException($"REM ${command.Text} takes no arguments", command.Position)` — PowerBasic.Compiler/Syntax/Parser.cs:562
+- method `MetaStmt(command.Position, command.Text, [])` — PowerBasic.Compiler/Syntax/Parser.cs:563
+- method `MetaStmt(command.Position, "INCLUDE", [new Token(TokenKind.StringLiteral, fil…` — PowerBasic.Compiler/Syntax/Parser.cs:566
+- method `RequireOneOf(command, arguments, "EXE", "COM", "UNIT", "CHAIN")` — PowerBasic.Compiler/Syntax/Parser.cs:593
+- method `RequirePair(command, arguments, DialectFacts.IsAvailable(LanguageFeature.Contrac…` — pb36 adds CONTRACTS: whether REQUIRE is checked (ON, the default) or compiled out — PowerBasic.Compiler/Syntax/Parser.cs:600
+- method `RequireOneOf(command, arguments, "ON", "OFF")` — PowerBasic.Compiler/Syntax/Parser.cs:605
+- method `if(arguments is [{ Kind: TokenKind.Identifier } optimize] && optimize.T…` — PowerBasic.Compiler/Syntax/Parser.cs:608
+- method `RequireOneOf(command, arguments, "SIZE", "SPEED")` — PowerBasic.Compiler/Syntax/Parser.cs:613
+- method `RequireSingleInteger(command, arguments)` — PowerBasic.Compiler/Syntax/Parser.cs:619
+- method `RequireIntegerOneOf(command, arguments, 1, 2, 4, 8, 16, 32)` — PowerBasic.Compiler/Syntax/Parser.cs:622
+- method `RequireOneOf(command, arguments, "ALL", "ARRAY")` — PowerBasic.Compiler/Syntax/Parser.cs:628
+- method `if(arguments is not [{ Kind: TokenKind.Identifier } dialect] || !Dialec…` — PowerBasic.Compiler/Syntax/Parser.cs:639
+- method `ParserException("$COMPAT requires one known dialect name", command.Position)` — PowerBasic.Compiler/Syntax/Parser.cs:641
+- method `ParserException($"unknown or malformed metastatement '${command.Text}'", command.Pos…` — PowerBasic.Compiler/Syntax/Parser.cs:654
+- method `if(!this._dialect.IsPbAtLeast(Dialect.Pb36))` — PowerBasic.Compiler/Syntax/Parser.cs:699
+- method `ParserException( $"$OPTION VRAMPACK requires PowerBASIC 3.6 (current dialect: {this.…` — PowerBasic.Compiler/Syntax/Parser.cs:718
+- method `ParserException("$OPTION VRAMPACK requires ON or OFF", command.Position)` — PowerBasic.Compiler/Syntax/Parser.cs:724
+- method `if(args.Count != duCase.Fields.Count)` — PowerBasic.Compiler/Syntax/Parser.cs:808
+- method `AssignStmt(target.Position, new MemberExpr(target.Position, target, "$tag", Typ…` — PowerBasic.Compiler/Syntax/Parser.cs:811
+- method `MemberExpr(target.Position, new MemberExpr(target.Position, target, "$" + duCas…` — PowerBasic.Compiler/Syntax/Parser.cs:816
+- method `StatementGroup(target.Position, group)` — PowerBasic.Compiler/Syntax/Parser.cs:818
+- class `ParserException` — Raised when the token stream violates PowerBASIC 3.5 grammar. — PowerBasic.Compiler/Syntax/Parser.cs:850
 
 ### Preprocessor.cs  `C#, 370 lines`
 - namespace `PowerBasic.Compiler.Syntax` — PowerBasic.Compiler/Syntax/Preprocessor.cs:1
@@ -15736,7 +16066,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ## PowerBasic.Compiler/Syntax/Ast/
 
-### AstQuery.cs  `C#, 46 lines`
+### AstQuery.cs  `C#, 47 lines`
 - namespace `PowerBasic.Compiler.Syntax.Ast` — PowerBasic.Compiler/Syntax/Ast/AstQuery.cs:1
 - class `AstQuery` — AST query helpers shared across the binder and code generator. — PowerBasic.Compiler/Syntax/Ast/AstQuery.cs:6
 
@@ -15751,7 +16081,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `foreach(var item in items)` — PowerBasic.Compiler/Syntax/Ast/AstWalker.cs:62
 - method `PushFlattened(stack, item)` — PowerBasic.Compiler/Syntax/Ast/AstWalker.cs:63
 
-### Expressions.cs  `C#, 170 lines`
+### Expressions.cs  `C#, 177 lines`
 - namespace `PowerBasic.Compiler.Syntax.Ast` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:1
 - record `Expression` — Base of all expression nodes. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:4
 - record `IntegerLiteralExpr` — Integer literal, e.g. 42, &amp;H4F05; suffix may force LONG. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:7
@@ -15766,31 +16096,32 @@ with unrelated edits, so treat them as anchors, not gospel.
 - record `IndexExpr` — Indexing of a non-name target, e.g. the array-field access ctx.NamedTimers(i) — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:45
 - record `PtrDerefExpr` — Pointer dereference @p (PB 3.2) or indexed @p[i] (PB 3.5, — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:51
 - record `ByValArgExpr` — Argument-position BYVAL override: passes the pointer target / forces by-value. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:54
-- record `NothingExpr` — pb36 NOTHING: the empty value of a nullable type (clears its presence flag on assignment). — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:57
-- record `CoalesceExpr` — pb36 null-coalescing value ?? fallback: the nullable's value when present, else the fallback. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:60
-- record `NullConditionalExpr` — pb36 null-conditional access on a nullable target: target?.Member ( set) — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:67
-- record `OutcomePropagationExpr` — PB 3.6 postfix result propagation: unwrap success or return the error from the function. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:70
-- enum `BinaryOp` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:71
-- record `BinaryExpr` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:83
-- enum `UnaryOp` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:85
-- record `UnaryExpr` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:87
-- record `FileNumberExpr` — File-number expression, e.g. #1 in I/O statements. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:91
-- record `AnyMatchExpr` — Argument-position ANY match-set prefix, e.g. INSTR(s$, ANY "-/") or — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:97
-- record `IfExpr` — PB 3.6 short-circuit ternary: IF(condition, whenTrue, whenFalse) - evaluates — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:103
-- record `NewExpr` — PB 3.6 object initializer: NEW type { .field = value, ... }. Valid only as a — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:110
-- record `NamedArgExpr` — PB 3.6 named call argument: name := value. The binder reorders these to positional order. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:113
-- record `FromEndExpr` — PB 3.6 from-end array index: arr(^n) = the n-th element from the end (^1 = last). Valid only as an … — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:116
-- record `RangeArgExpr` — pb36 array slice argument a(lo TO hi): either bound may be null (the source's LBOUND/UBOUND) or a .… — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:119
-- record `LambdaExpr` — PB 3.6 inline lambda: FUNCTION(params) [AS type] =&gt; expr, or the statement-bodied SUB form — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:127
-- record `CollectionElement` — One element of a PB 3.6 collection literal: a single value, an inclusive integer range, or a spread… — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:133
-- record `ValueElement` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:134
-- record `RangeElement` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:135
-- record `SpreadElement` — Spread of another array: ..arr (all elements) or the slice form ..arr(lo TO hi) - — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:141
-- record `ArrayLiteralExpr` — PB 3.6 array-initializer literal: { v1, v2, lo..hi, ..arr }, used as a DIM — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:154
-- record `InterpolationPart` — One part of a PB 3.6 interpolated string: a literal text run, or a {expr[:fmt]} — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:160
-- record `InterpolatedStringExpr` — PB 3.6 interpolated string $"text {expr} {expr:fmt}". The binder desugars it to — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:169
+- record `ParenArgExpr` — A call argument that is nothing but a parenthesized variable, e.g. CALL S((X!)). The parentheses — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:61
+- record `NothingExpr` — pb36 NOTHING: the empty value of a nullable type (clears its presence flag on assignment). — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:64
+- record `CoalesceExpr` — pb36 null-coalescing value ?? fallback: the nullable's value when present, else the fallback. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:67
+- record `NullConditionalExpr` — pb36 null-conditional access on a nullable target: target?.Member ( set) — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:74
+- record `OutcomePropagationExpr` — PB 3.6 postfix result propagation: unwrap success or return the error from the function. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:77
+- enum `BinaryOp` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:78
+- record `BinaryExpr` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:90
+- enum `UnaryOp` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:92
+- record `UnaryExpr` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:94
+- record `FileNumberExpr` — File-number expression, e.g. #1 in I/O statements. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:98
+- record `AnyMatchExpr` — Argument-position ANY match-set prefix, e.g. INSTR(s$, ANY "-/") or — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:104
+- record `IfExpr` — PB 3.6 short-circuit ternary: IF(condition, whenTrue, whenFalse) - evaluates — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:110
+- record `NewExpr` — PB 3.6 object initializer: NEW type { .field = value, ... }. Valid only as a — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:117
+- record `NamedArgExpr` — PB 3.6 named call argument: name := value. The binder reorders these to positional order. — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:120
+- record `FromEndExpr` — PB 3.6 from-end array index: arr(^n) = the n-th element from the end (^1 = last). Valid only as an … — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:123
+- record `RangeArgExpr` — pb36 array slice argument a(lo TO hi): either bound may be null (the source's LBOUND/UBOUND) or a .… — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:126
+- record `LambdaExpr` — PB 3.6 inline lambda: FUNCTION(params) [AS type] =&gt; expr, or the statement-bodied SUB form — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:134
+- record `CollectionElement` — One element of a PB 3.6 collection literal: a single value, an inclusive integer range, or a spread… — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:140
+- record `ValueElement` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:141
+- record `RangeElement` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:142
+- record `SpreadElement` — Spread of another array: ..arr (all elements) or the slice form ..arr(lo TO hi) - — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:148
+- record `ArrayLiteralExpr` — PB 3.6 array-initializer literal: { v1, v2, lo..hi, ..arr }, used as a DIM — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:161
+- record `InterpolationPart` — One part of a PB 3.6 interpolated string: a literal text run, or a {expr[:fmt]} — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:167
+- record `InterpolatedStringExpr` — PB 3.6 interpolated string $"text {expr} {expr:fmt}". The binder desugars it to — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:176
 
-### Statements.cs  `C#, 492 lines`
+### Statements.cs  `C#, 498 lines`
 - namespace `PowerBasic.Compiler.Syntax.Ast` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:1
 - record `Statement` — Base of all statement nodes. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:4
 - record `CompilationUnit` — A whole compilation unit (main program, unit, or include-expanded module). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:7
@@ -15800,110 +16131,110 @@ with unrelated edits, so treat them as anchors, not gospel.
 - enum `GenericConstraint` — region declarations — PowerBasic.Compiler/Syntax/Ast/Statements.cs:46
 - enum `Visibility` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:48
 - enum `CallConvention` — Calling convention of a SUB/FUNCTION/DECLARE. is PB's — PowerBasic.Compiler/Syntax/Ast/Statements.cs:58
-- record `Parameter` — Formal parameter: BYVAL/SEG modifiers, optional AS type, optional () — PowerBasic.Compiler/Syntax/Ast/Statements.cs:65
-- record `SubDecl` — SUB definition. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:68
-- record `FunctionDecl` — FUNCTION definition; return type from name suffix or AS clause. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:81
-- record `DeclareStmt` — DECLARE SUB/FUNCTION prototype. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:94
-- record `TypeField` — One field inside TYPE/UNION; array fields carry bounds (lower TO upper | upper). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:100
-- enum `TypeMemberKind` — The four member shapes a PB 3.6 TYPE block can declare alongside its fields. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:103
-- record `TypeMember` — A member declared inside a TYPE block (PB 3.6): a SUB/FUNCTION method or a — PowerBasic.Compiler/Syntax/Ast/Statements.cs:112
-- record `TypeDecl` — TYPE ... END TYPE. is empty unless the block declares methods/properties (pb36). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:115
-- record `UnionDecl` — UNION ... END UNION. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:129
-- record `TypeAliasDecl` — pb36 type alias: TYPE Name AS type (single line, no END TYPE) - a bind-time name for an existing ty… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:132
-- record `StaticAssertStmt` — pb36 $ASSERT cond [, "message"]: a compile-time assertion checked by the binder; emits no code. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:135
-- record `ResourceStmt` — pb36 $RESOURCE name, "file": bakes the file's bytes into the image as a static BYTE array name(0 TO… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:138
-- record `RequireStmt` — pb36 contract check: REQUIRE cond [, "msg"] / ENSURE cond [, "msg"] - raises error 5 when violated;… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:141
-- record `DefFnDecl` — DEF FN single-line or block form. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:144
-- record `DefTypeStmt` — DEFINT/DEFLNG/DEFSNG/DEFDBL/DEFEXT/DEFSTR letter-range default typing. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:147
-- record `EquateStmt` — Named-constant (equate) definition: %NAME = const-expr. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:150
-- record `EnumDecl` — PB 3.6 ENUM Name [AS type] : A [= v], B, ... : END ENUM: a group of named — PowerBasic.Compiler/Syntax/Ast/Statements.cs:157
-- record `EventDeclStmt` — pb36 EVENT name AS delegate: declares a multicast event whose handlers match the delegate — PowerBasic.Compiler/Syntax/Ast/Statements.cs:165
-- record `GroupStmt` — Synthesized statement group: a desugar that expands one surface statement into several. The — PowerBasic.Compiler/Syntax/Ast/Statements.cs:172
-- record `VariableDecl` — One declared entity inside DIM/LOCAL/STATIC/SHARED/PUBLIC: optional bounds (lower TO upper | upper). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:184
-- enum `StorageClass` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:185
-- enum `ArrayClass` — Array allocation class selected on DIM (see docs/DIALECTS.md). PB 3.6 adds Ems/Xms (external-memory… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:189
-- record `DimStmt` — DIM/LOCAL/STATIC/SHARED/PUBLIC/EXT/COMMON declaration; DIM may carry an extra SHARED flag — PowerBasic.Compiler/Syntax/Ast/Statements.cs:198
-- record `RedimStmt` — REDIM (re-dimension a $DYNAMIC array); PRESERVE (3.5) keeps existing contents. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:201
-- record `EraseStmt` — ERASE array, ... — PowerBasic.Compiler/Syntax/Ast/Statements.cs:204
-- record `AssignStmt` — Assignment, incl. LET form. Target is a name, array element or member access. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:211
-- record `IncrDecrStmt` — INCR/DECR x [, amount]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:214
-- record `CallStmt` — SUB invocation: CALL Name(args) or bare Name args. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:217
-- record `MemberCallStmt` — PB 3.6 statement-form member call: receiver.Member(args) / receiver.Member args. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:224
-- record `CallPtrStmt` — Far call through a 32-bit pointer: CALL DWORD ptr [BDECL|CDECL|SDECL] (args). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:227
-- record `MidAssignStmt` — MID$(s$, start [, len]) = value$ statement form. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:230
-- record `AscAssignStmt` — ASC(s$ [, position]) = code statement form (PB 3.5). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:233
-- record `StdOutStmt` — STDOUT [s$] [;] - writes to DOS handle 1 (redirectable); trailing ';' suppresses the newline (PB 3.… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:236
-- record `StdInStmt` — STDIN n, s$ (read n bytes) / STDIN LINE, s$ (read a line) from DOS handle 0 (PB 3.5). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:239
-- record `LsetRsetStmt` — LSET/RSET str-or-field = value. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:242
-- record `SwapStmt` — SWAP a, b. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:245
-- record `ReplaceStmt` — REPLACE find$ WITH with$ IN target$ - replaces every occurrence. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:248
-- enum `BitOp` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:249
-- record `BitStmt` — BIT SET/RESET/TOGGLE var, bit-number (PB 3.0). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:253
-- record `ArraySortStmt` — ARRAY SORT arr([start]) [FOR count] [, FROM x TO y] [, COLLATE c$] [, ASCEND|DESCEND] [, TAGARRAY t… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:259
-- record `ArrayScanStmt` — ARRAY SCAN arr([start]) [FOR count] [, FROM x TO y] [, COLLATE c$], relop expr, TO var - — PowerBasic.Compiler/Syntax/Ast/Statements.cs:265
-- record `IfStmt` — IF in block or single-line form; ElseIfs are (condition, body) pairs. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:272
-- enum `CaseComparison` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:273
-- record `CaseSelector` — One CASE selector: a value, a range (x TO y) or a relation (IS &gt; x). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:277
-- record `CaseArm` — SELECT CASE arm; empty Selectors = CASE ELSE. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:280
-- record `SelectStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:281
-- record `ForStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:283
-- enum `LoopTestKind` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:288
-- record `DoLoopStmt` — DO/LOOP with optional pre- or post-test; also covers WHILE/WEND (pre-test While). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:292
-- record `ForEachStmt` — FOR EACH variable IN collection (PB 3.6): the binder lowers it per the collection's static — PowerBasic.Compiler/Syntax/Ast/Statements.cs:301
-- enum `ExitKind` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:302
-- record `ExitStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:304
-- record `ExitFarStmt` — EXIT FAR AT label records the unwind point (stack mark + target); — PowerBasic.Compiler/Syntax/Ast/Statements.cs:311
-- record `IterateStmt` — ITERATE [FOR|DO|LOOP|WHILE] - continue with the next loop pass. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:314
-- record `LabelStmt` — Label definition (identifier label or numeric line number). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:317
-- record `GotoStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:318
-- record `GosubStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:320
-- record `GotoPtrStmt` — GOTO DWORD ptr32 (PB 3.2): far jump through a 32-bit code pointer. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:324
-- record `GosubPtrStmt` — GOSUB DWORD ptr32 (PB 3.2): far call through a 32-bit code pointer. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:327
-- record `ReturnStmt` — RETURN [label]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:330
-- record `OnGotoStmt` — ON expr GOTO/GOSUB label-list. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:333
-- record `ChainStmt` — CHAIN file$ (COMMON carries over) / RUN file$ (fresh start). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:336
-- record `EndStmt` — END / STOP / SYSTEM program termination (END SUB etc. are structural, not this). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:339
-- record `YieldStmt` — PB 3.6 YIELD &lt;expression&gt;: suspends the enclosing coroutine SUB/FUNCTION, — PowerBasic.Compiler/Syntax/Ast/Statements.cs:346
-- record `OnErrorStmt` — ON ERROR GOTO label|0 / RESUME NEXT-style registration. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:353
-- enum `ResumeKind` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:354
-- record `ResumeStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:356
-- record `ErrorStmt` — ERROR n - raise a runtime error. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:360
-- record `TryStmt` — PB 3.6 structured exception handling: TRY / [CATCH] / [FINALLY] / END TRY. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:368
-- record `ArenaStmt` — PB 3.6 lexical allocation region, preserving the boundary for lifetime analysis. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:371
-- record `HandlerSaveStmt` — Saves the current ON ERROR handler triple (rt_onerr / _bp / _sp) into the enumerator fields, so it … — PowerBasic.Compiler/Syntax/Ast/Statements.cs:379
-- record `HandlerRestoreStmt` — Restores the saved ON ERROR handler triple from the enumerator fields back into rt_onerr / _bp / _s… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:382
-- record `HandlerArmStmt` — Arms the generator's catch dispatcher for the current MoveNext frame: rt_onerr = OFFSET CatchLabel,… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:385
-- record `HandlerReraiseStmt` — Re-raises the still-set ERR to the (now restored) outer handler - the no-CATCH fault edge of a gene… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:388
-- record `DeferStmt` — pb36 DEFER stmt: schedules to run when the enclosing block exits (normally or via a fault). Lowered… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:391
-- record `DestructureStmt` — pb36 tuple destructuring: a, b = expr assigns each tuple element of to the corresponding target. Lo… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:394
-- record `OnEventStmt` — ON KEY(n)/TIMER(n)/COM(n)... GOSUB label event registration. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:397
-- record `EventControlStmt` — KEY(n) ON/OFF/STOP, TIMER ON/... event arming. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:400
-- enum `PrintSeparator` — region I/O — PowerBasic.Compiler/Syntax/Ast/Statements.cs:405
-- record `PrintItem` — One PRINT list item with its trailing separator; SPC(n)/TAB(n) appear as expressions. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:409
-- record `PrintStmt` — PRINT/LPRINT [#n,] [USING fmt;] items. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:412
-- record `InputStmt` — INPUT/LINE INPUT [#n,] ["prompt",|;] var-list. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:415
-- record `WriteStmt` — WRITE [#n,] expr-list - comma-delimited output, strings quoted. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:418
-- enum `FileMode` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:419
-- record `OpenStmt` — OPEN file$ FOR mode [ACCESS ...] [LOCK ...] AS [#]n [LEN = reclen]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:423
-- record `CloseStmt` — CLOSE [[#]n, ...]; empty = close all. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:426
-- record `GetPutFileStmt` — GET/PUT #n [, record [, var]] - file form. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:429
-- record `SeekStmt` — SEEK #n, position. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:432
-- record `FieldStmt` — FIELD #n, width AS strvar, ... — PowerBasic.Compiler/Syntax/Ast/Statements.cs:435
-- record `DataStmt` — region DATA — PowerBasic.Compiler/Syntax/Ast/Statements.cs:440
-- record `ReadStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:442
-- record `RestoreStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:444
-- record `InlineAsmStmt` — One raw inline-assembly statement (the text after !). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:452
-- record `DefSegStmt` — DEF SEG [= expr]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:455
-- record `CommandStmt` — Catch-all for keyword statements taking a plain expression list (BEEP, CLS, POKE, — PowerBasic.Compiler/Syntax/Ast/Statements.cs:462
-- record `LineStmt` — Graphics LINE [(x1,y1)]-(x2,y2) [,[color][,B[F][,style]]]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:467
-- record `CircleStmt` — Graphics CIRCLE (x,y), r [,color [,start [,end [,aspect]]]]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:473
-- record `PsetStmt` — Graphics PSET/PRESET (x,y) [,color]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:478
-- record `GetPutGraphicsStmt` — Graphics GET/PUT (x1,y1)-(x2,y2), array / PUT (x,y), array [,verb]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:483
-- record `MetaStmt` — A metastatement kept for the driver ($CPU, $STACK, $COMPILE, $LINK, $ERROR, ...), arguments as raw … — PowerBasic.Compiler/Syntax/Ast/Statements.cs:489
+- record `Parameter` — Formal parameter: BYVAL/SEG modifiers, optional AS type, optional () — PowerBasic.Compiler/Syntax/Ast/Statements.cs:71
+- record `SubDecl` — SUB definition. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:74
+- record `FunctionDecl` — FUNCTION definition; return type from name suffix or AS clause. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:87
+- record `DeclareStmt` — DECLARE SUB/FUNCTION prototype. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:100
+- record `TypeField` — One field inside TYPE/UNION; array fields carry bounds (lower TO upper | upper). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:106
+- enum `TypeMemberKind` — The four member shapes a PB 3.6 TYPE block can declare alongside its fields. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:109
+- record `TypeMember` — A member declared inside a TYPE block (PB 3.6): a SUB/FUNCTION method or a — PowerBasic.Compiler/Syntax/Ast/Statements.cs:118
+- record `TypeDecl` — TYPE ... END TYPE. is empty unless the block declares methods/properties (pb36). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:121
+- record `UnionDecl` — UNION ... END UNION. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:135
+- record `TypeAliasDecl` — pb36 type alias: TYPE Name AS type (single line, no END TYPE) - a bind-time name for an existing ty… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:138
+- record `StaticAssertStmt` — pb36 $ASSERT cond [, "message"]: a compile-time assertion checked by the binder; emits no code. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:141
+- record `ResourceStmt` — pb36 $RESOURCE name, "file": bakes the file's bytes into the image as a static BYTE array name(0 TO… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:144
+- record `RequireStmt` — pb36 contract check: REQUIRE cond [, "msg"] - raises error 5 when violated; compiled out under $ERR… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:147
+- record `DefFnDecl` — DEF FN single-line or block form. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:150
+- record `DefTypeStmt` — DEFINT/DEFLNG/DEFSNG/DEFDBL/DEFEXT/DEFSTR letter-range default typing. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:153
+- record `EquateStmt` — Named-constant (equate) definition: %NAME = const-expr. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:156
+- record `EnumDecl` — PB 3.6 ENUM Name [AS type] : A [= v], B, ... : END ENUM: a group of named — PowerBasic.Compiler/Syntax/Ast/Statements.cs:163
+- record `EventDeclStmt` — pb36 EVENT name AS delegate: declares a multicast event whose handlers match the delegate — PowerBasic.Compiler/Syntax/Ast/Statements.cs:171
+- record `GroupStmt` — Synthesized statement group: a desugar that expands one surface statement into several. The — PowerBasic.Compiler/Syntax/Ast/Statements.cs:178
+- record `VariableDecl` — One declared entity inside DIM/LOCAL/STATIC/SHARED/PUBLIC: optional bounds (lower TO upper | upper). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:190
+- enum `StorageClass` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:191
+- enum `ArrayClass` — Array allocation class selected on DIM (see docs/DIALECTS.md). PB 3.6 adds Ems/Xms (external-memory… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:195
+- record `DimStmt` — DIM/LOCAL/STATIC/SHARED/PUBLIC/EXT/COMMON declaration; DIM may carry an extra SHARED flag — PowerBasic.Compiler/Syntax/Ast/Statements.cs:204
+- record `RedimStmt` — REDIM (re-dimension a $DYNAMIC array); PRESERVE (3.5) keeps existing contents. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:207
+- record `EraseStmt` — ERASE array, ... — PowerBasic.Compiler/Syntax/Ast/Statements.cs:210
+- record `AssignStmt` — Assignment, incl. LET form. Target is a name, array element or member access. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:217
+- record `IncrDecrStmt` — INCR/DECR x [, amount]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:220
+- record `CallStmt` — SUB invocation: CALL Name(args) or bare Name args. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:223
+- record `MemberCallStmt` — PB 3.6 statement-form member call: receiver.Member(args) / receiver.Member args. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:230
+- record `CallPtrStmt` — Far call through a 32-bit pointer: CALL DWORD ptr [BDECL|CDECL|SDECL] (args). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:233
+- record `MidAssignStmt` — MID$(s$, start [, len]) = value$ statement form. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:236
+- record `AscAssignStmt` — ASC(s$ [, position]) = code statement form (PB 3.5). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:239
+- record `StdOutStmt` — STDOUT [s$] [;] - writes to DOS handle 1 (redirectable); trailing ';' suppresses the newline (PB 3.… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:242
+- record `StdInStmt` — STDIN n, s$ (read n bytes) / STDIN LINE, s$ (read a line) from DOS handle 0 (PB 3.5). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:245
+- record `LsetRsetStmt` — LSET/RSET str-or-field = value. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:248
+- record `SwapStmt` — SWAP a, b. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:251
+- record `ReplaceStmt` — REPLACE find$ WITH with$ IN target$ - replaces every occurrence. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:254
+- enum `BitOp` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:255
+- record `BitStmt` — BIT SET/RESET/TOGGLE var, bit-number (PB 3.0). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:259
+- record `ArraySortStmt` — ARRAY SORT arr([start]) [FOR count] [, FROM x TO y] [, COLLATE c$] [, ASCEND|DESCEND] [, TAGARRAY t… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:265
+- record `ArrayScanStmt` — ARRAY SCAN arr([start]) [FOR count] [, FROM x TO y] [, COLLATE c$], relop expr, TO var - — PowerBasic.Compiler/Syntax/Ast/Statements.cs:271
+- record `IfStmt` — IF in block or single-line form; ElseIfs are (condition, body) pairs. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:278
+- enum `CaseComparison` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:279
+- record `CaseSelector` — One CASE selector: a value, a range (x TO y) or a relation (IS &gt; x). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:283
+- record `CaseArm` — SELECT CASE arm; empty Selectors = CASE ELSE. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:286
+- record `SelectStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:287
+- record `ForStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:289
+- enum `LoopTestKind` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:294
+- record `DoLoopStmt` — DO/LOOP with optional pre- or post-test; also covers WHILE/WEND (pre-test While). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:298
+- record `ForEachStmt` — FOR EACH variable IN collection (PB 3.6): the binder lowers it per the collection's static — PowerBasic.Compiler/Syntax/Ast/Statements.cs:307
+- enum `ExitKind` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:308
+- record `ExitStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:310
+- record `ExitFarStmt` — EXIT FAR AT label records the unwind point (stack mark + target); — PowerBasic.Compiler/Syntax/Ast/Statements.cs:317
+- record `IterateStmt` — ITERATE [FOR|DO|LOOP|WHILE] - continue with the next loop pass. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:320
+- record `LabelStmt` — Label definition (identifier label or numeric line number). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:323
+- record `GotoStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:324
+- record `GosubStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:326
+- record `GotoPtrStmt` — GOTO DWORD ptr32 (PB 3.2): far jump through a 32-bit code pointer. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:330
+- record `GosubPtrStmt` — GOSUB DWORD ptr32 (PB 3.2): far call through a 32-bit code pointer. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:333
+- record `ReturnStmt` — RETURN [label]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:336
+- record `OnGotoStmt` — ON expr GOTO/GOSUB label-list. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:339
+- record `ChainStmt` — CHAIN file$ (COMMON carries over) / RUN file$ (fresh start). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:342
+- record `EndStmt` — END / STOP / SYSTEM program termination (END SUB etc. are structural, not this). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:345
+- record `YieldStmt` — PB 3.6 YIELD &lt;expression&gt;: makes the enclosing FUNCTION a generator. Each YIELD — PowerBasic.Compiler/Syntax/Ast/Statements.cs:352
+- record `OnErrorStmt` — ON ERROR GOTO label|0 / RESUME NEXT-style registration. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:359
+- enum `ResumeKind` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:360
+- record `ResumeStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:362
+- record `ErrorStmt` — ERROR n - raise a runtime error. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:366
+- record `TryStmt` — PB 3.6 structured exception handling: TRY / [CATCH] / [FINALLY] / END TRY. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:374
+- record `ArenaStmt` — PB 3.6 lexical allocation region, preserving the boundary for lifetime analysis. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:377
+- record `HandlerSaveStmt` — Saves the current ON ERROR handler triple (rt_onerr / _bp / _sp) into the enumerator fields, so it … — PowerBasic.Compiler/Syntax/Ast/Statements.cs:385
+- record `HandlerRestoreStmt` — Restores the saved ON ERROR handler triple from the enumerator fields back into rt_onerr / _bp / _s… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:388
+- record `HandlerArmStmt` — Arms the generator's catch dispatcher for the current MoveNext frame: rt_onerr = OFFSET CatchLabel,… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:391
+- record `HandlerReraiseStmt` — Re-raises the still-set ERR to the (now restored) outer handler - the no-CATCH fault edge of a gene… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:394
+- record `DeferStmt` — pb36 DEFER stmt: schedules to run when the enclosing block exits (normally or via a fault). Lowered… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:397
+- record `DestructureStmt` — pb36 tuple destructuring: a, b = expr assigns each tuple element of to the corresponding target. Lo… — PowerBasic.Compiler/Syntax/Ast/Statements.cs:400
+- record `OnEventStmt` — ON KEY(n)/TIMER(n)/COM(n)... GOSUB label event registration. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:403
+- record `EventControlStmt` — KEY(n) ON/OFF/STOP, TIMER ON/... event arming. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:406
+- enum `PrintSeparator` — region I/O — PowerBasic.Compiler/Syntax/Ast/Statements.cs:411
+- record `PrintItem` — One PRINT list item with its trailing separator; SPC(n)/TAB(n) appear as expressions. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:415
+- record `PrintStmt` — PRINT/LPRINT [#n,] [USING fmt;] items. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:418
+- record `InputStmt` — INPUT/LINE INPUT [#n,] ["prompt",|;] var-list. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:421
+- record `WriteStmt` — WRITE [#n,] expr-list - comma-delimited output, strings quoted. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:424
+- enum `FileMode` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:425
+- record `OpenStmt` — OPEN file$ FOR mode [ACCESS ...] [LOCK ...] AS [#]n [LEN = reclen]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:429
+- record `CloseStmt` — CLOSE [[#]n, ...]; empty = close all. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:432
+- record `GetPutFileStmt` — GET/PUT #n [, record [, var]] - file form. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:435
+- record `SeekStmt` — SEEK #n, position. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:438
+- record `FieldStmt` — FIELD #n, width AS strvar, ... — PowerBasic.Compiler/Syntax/Ast/Statements.cs:441
+- record `DataStmt` — region DATA — PowerBasic.Compiler/Syntax/Ast/Statements.cs:446
+- record `ReadStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:448
+- record `RestoreStmt` — PowerBasic.Compiler/Syntax/Ast/Statements.cs:450
+- record `InlineAsmStmt` — One raw inline-assembly statement (the text after !). — PowerBasic.Compiler/Syntax/Ast/Statements.cs:458
+- record `DefSegStmt` — DEF SEG [= expr]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:461
+- record `CommandStmt` — Catch-all for keyword statements taking a plain expression list (BEEP, CLS, POKE, — PowerBasic.Compiler/Syntax/Ast/Statements.cs:468
+- record `LineStmt` — Graphics LINE [(x1,y1)]-(x2,y2) [,[color][,B[F][,style]]]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:473
+- record `CircleStmt` — Graphics CIRCLE (x,y), r [,color [,start [,end [,aspect]]]]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:479
+- record `PsetStmt` — Graphics PSET/PRESET (x,y) [,color]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:484
+- record `GetPutGraphicsStmt` — Graphics GET/PUT (x1,y1)-(x2,y2), array / PUT (x,y), array [,verb]. — PowerBasic.Compiler/Syntax/Ast/Statements.cs:489
+- record `MetaStmt` — A metastatement kept for the driver ($CPU, $STACK, $COMPILE, $LINK, $ERROR, ...), arguments as raw … — PowerBasic.Compiler/Syntax/Ast/Statements.cs:495
 
 ## pbc/
 
-### Driver.cs  `C#, 1084 lines`
+### Driver.cs  `C#, 1095 lines`
 - namespace `PowerBasic.Compiler.Cli` — pbc/Driver.cs:13
 - class `Driver` — Command-line front end for the PowerBASIC 3.5 compiler. — pbc/Driver.cs:17
 - method `RunLib(args[1..], stdout, stderr)` — pbc/Driver.cs:26
@@ -15916,64 +16247,65 @@ with unrelated edits, so treat them as anchors, not gospel.
 - method `if(option == "--sample-use")` — pbc/Driver.cs:138
 - method `if(source != null)` — pbc/Driver.cs:153
 - method `if` — pbc/Driver.cs:231
-- method `foreach(var error in model.Errors)` — pbc/Driver.cs:248
-- method `if` — pbc/Driver.cs:256
-- method `if(optimize ?? (dialect == Dialect.Pb36))` — pbc/Driver.cs:265
-- method `if(output != null)` — pbc/Driver.cs:270
-- method `if` — pbc/Driver.cs:278
-- method `if` — pbc/Driver.cs:287
+- method `Bind(Syntax.Ast.CompilationUnit parsed)` — pbc/Driver.cs:245
+- method `foreach(var error in model.Errors)` — pbc/Driver.cs:255
+- method `if` — pbc/Driver.cs:263
+- method `if(optimize ?? (dialect == Dialect.Pb36))` — pbc/Driver.cs:272
+- method `if(output != null)` — pbc/Driver.cs:277
+- method `if` — pbc/Driver.cs:285
 - method `if` — pbc/Driver.cs:294
-- method `if(!TryEmitHostedSource(model, emittedC, optimize, optimizeSpeed, paral…` — pbc/Driver.cs:297
-- method `if(output != null)` — pbc/Driver.cs:299
-- method `switch` — pbc/Driver.cs:307
-- method `BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimiz…` — pbc/Driver.cs:310
-- method `BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimi…` — pbc/Driver.cs:312
-- method `BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimiz…` — pbc/Driver.cs:314
-- method `BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimi…` — pbc/Driver.cs:316
-- method `BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimiz…` — pbc/Driver.cs:318
-- method `BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimi…` — pbc/Driver.cs:320
-- method `Build6502(model, source, Machine6502(platform), dumpStage, output, optimize, o…` — pbc/Driver.cs:325
-- method `if` — pbc/Driver.cs:328
-- method `if` — pbc/Driver.cs:333
-- method `CreateGenerator` — pbc/Driver.cs:346
-- method `if(optimize is { } opt)` — pbc/Driver.cs:360
-- method `EmitStandalone(bool emitCom)` — pbc/Driver.cs:366
-- method `if` — pbc/Driver.cs:372
-- method `if(generator.Errors.Count > 0)` — pbc/Driver.cs:379
-- method `if` — pbc/Driver.cs:389
-- method `if(generator.Errors.Count > 0)` — pbc/Driver.cs:393
-- method `if` — pbc/Driver.cs:404
-- method `if(IsUnitCompile(model))` — pbc/Driver.cs:407
-- method `if(model.MetaStatements.Any(m => m.Command == "LINK"))` — pbc/Driver.cs:411
-- method `if(image.Length == 0 && generator.Errors.Count == 0)` — pbc/Driver.cs:416
-- method `if(!TryLoadLinkTargets(model, [.. linkPaths, sourceDir], stderr, out va…` — pbc/Driver.cs:419
-- method `if(image.Length == 0 && generator.Errors.Count == 0)` — pbc/Driver.cs:423
-- method `if(generator.Errors.Count > 0)` — pbc/Driver.cs:426
-- method `if(model.MetaStatements.Any(m => m.Command == "LINK"))` — pbc/Driver.cs:447
-- method `if(!TryLoadLinkTargets(model, [.. linkPaths, sourceDir], stderr, out va…` — pbc/Driver.cs:454
-- method `if` — pbc/Driver.cs:465
-- method `if(string.Equals(samplePath, Path.GetFullPath(output), StringComparison…` — pbc/Driver.cs:475
-- method `if(sampleLauncher is not null)` — pbc/Driver.cs:480
-- method `if(string.Equals(launcherPath, Path.GetFullPath(source), StringComparis…` — pbc/Driver.cs:485
-- method `CompileIrUnit(model, source, output, name, library: false, stdout, stderr)` — pbc/Driver.cs:616
-- enum `Platform` — The machines --platform selects. — pbc/Driver.cs:673
-- method `CompileIrUnit(model, source, output, "6502", library: false, stdout, stderr)` — pbc/Driver.cs:721
-- method `CompileIrUnit(model, source, output, "6502", library: true, stdout, stderr)` — pbc/Driver.cs:723
-- method `Overflowed(machine, image, out declined)` — pbc/Driver.cs:768
-- method `if(IrUnitFile.IsIrUnit(bytes))` — pbc/Driver.cs:867
-- method `if(IrUnitFile.IsIrLibrary(bytes))` — pbc/Driver.cs:869
-- method `if(path.EndsWith(".OBJ", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:913
-- method `if(path.EndsWith(".LIB", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:917
-- method `foreach(var module in Emit.Omf.OmfReader.ReadLibrary(File.ReadAllBytes(path)…` — pbc/Driver.cs:919
-- method `if(path.EndsWith(".PBL", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:925
-- method `foreach(var file in unitFiles)` — pbc/Driver.cs:946
-- method `if(!IrUnitFile.IsIrUnit(bytes))` — pbc/Driver.cs:948
-- method `foreach(var file in unitFiles)` — pbc/Driver.cs:961
-- method `if(output.EndsWith(".LIB", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:969
-- method `foreach(var (name, unit) in members)` — pbc/Driver.cs:986
-- method `if(file.EndsWith(".PBU", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:993
-- method `foreach(var unit in PblFile.Read(stream).Units)` — pbc/Driver.cs:997
-- method `DescribeUnit(unit, stdout)` — pbc/Driver.cs:998
+- method `if` — pbc/Driver.cs:301
+- method `if(!TryEmitHostedSource(model, emittedC, optimize, optimizeSpeed, paral…` — pbc/Driver.cs:304
+- method `if(output != null)` — pbc/Driver.cs:306
+- method `switch` — pbc/Driver.cs:314
+- method `BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimiz…` — pbc/Driver.cs:317
+- method `BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimi…` — pbc/Driver.cs:319
+- method `BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimiz…` — pbc/Driver.cs:321
+- method `BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimi…` — pbc/Driver.cs:323
+- method `BuildNative(model, source, X86Machine.I386, dumpStage, output, optimize, optimiz…` — pbc/Driver.cs:325
+- method `BuildNative(model, source, X86Machine.Amd64, dumpStage, output, optimize, optimi…` — pbc/Driver.cs:327
+- method `Build6502(model, source, Machine6502(platform), dumpStage, output, optimize, o…` — pbc/Driver.cs:332
+- method `if` — pbc/Driver.cs:335
+- method `if` — pbc/Driver.cs:340
+- method `CreateGenerator` — pbc/Driver.cs:353
+- method `if(optimize is { } opt)` — pbc/Driver.cs:363
+- method `EmitStandalone(bool emitCom)` — pbc/Driver.cs:369
+- method `if` — pbc/Driver.cs:375
+- method `if(generator.Errors.Count > 0)` — pbc/Driver.cs:382
+- method `if` — pbc/Driver.cs:392
+- method `if(generator.Errors.Count > 0)` — pbc/Driver.cs:396
+- method `if` — pbc/Driver.cs:407
+- method `if(IsUnitCompile(model))` — pbc/Driver.cs:410
+- method `if(model.MetaStatements.Any(m => m.Command == "LINK"))` — pbc/Driver.cs:414
+- method `if(image.Length == 0 && generator.Errors.Count == 0)` — pbc/Driver.cs:419
+- method `if(!TryLoadLinkTargets(model, [.. linkPaths, sourceDir], stderr, out va…` — pbc/Driver.cs:422
+- method `if(image.Length == 0 && generator.Errors.Count == 0)` — pbc/Driver.cs:426
+- method `if(generator.Errors.Count > 0)` — pbc/Driver.cs:429
+- method `if(model.MetaStatements.Any(m => m.Command == "LINK"))` — pbc/Driver.cs:450
+- method `if(!TryLoadLinkTargets(model, [.. linkPaths, sourceDir], stderr, out va…` — pbc/Driver.cs:457
+- method `if` — pbc/Driver.cs:468
+- method `if(string.Equals(samplePath, Path.GetFullPath(output), StringComparison…` — pbc/Driver.cs:478
+- method `if(sampleLauncher is not null)` — pbc/Driver.cs:483
+- method `if(string.Equals(launcherPath, Path.GetFullPath(source), StringComparis…` — pbc/Driver.cs:488
+- method `CompileIrUnit(model, source, output, name, library: false, stdout, stderr)` — pbc/Driver.cs:619
+- enum `Platform` — The machines --platform selects. — pbc/Driver.cs:676
+- method `CompileIrUnit(model, source, output, "6502", library: false, stdout, stderr)` — pbc/Driver.cs:724
+- method `CompileIrUnit(model, source, output, "6502", library: true, stdout, stderr)` — pbc/Driver.cs:726
+- method `Overflowed(machine, image, out declined)` — pbc/Driver.cs:771
+- method `if(IrUnitFile.IsIrUnit(bytes))` — pbc/Driver.cs:870
+- method `if(IrUnitFile.IsIrLibrary(bytes))` — pbc/Driver.cs:872
+- method `if(path.EndsWith(".OBJ", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:916
+- method `if(path.EndsWith(".LIB", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:920
+- method `foreach(var module in Emit.Omf.OmfReader.ReadLibrary(File.ReadAllBytes(path)…` — pbc/Driver.cs:922
+- method `if(path.EndsWith(".PBL", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:928
+- method `foreach(var file in unitFiles)` — pbc/Driver.cs:949
+- method `if(!IrUnitFile.IsIrUnit(bytes))` — pbc/Driver.cs:951
+- method `foreach(var file in unitFiles)` — pbc/Driver.cs:964
+- method `if(output.EndsWith(".LIB", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:972
+- method `foreach(var (name, unit) in members)` — pbc/Driver.cs:989
+- method `if(file.EndsWith(".PBU", StringComparison.OrdinalIgnoreCase))` — pbc/Driver.cs:996
+- method `foreach(var unit in PblFile.Read(stream).Units)` — pbc/Driver.cs:1000
+- method `DescribeUnit(unit, stdout)` — pbc/Driver.cs:1001
 
 ### Program.cs  `C#, 4 lines`
 - (no top-level symbols found)
@@ -16282,16 +16614,16 @@ with unrelated edits, so treat them as anchors, not gospel.
 - function `run()` — scripts/roundtrip-check.sh:17
 - function `check()` — scripts/roundtrip-check.sh:20
 
-### run-diff-tests.sh  `Shell, 542 lines`
+### run-diff-tests.sh  `Shell, 578 lines`
 > =============================================================================
-- function `run_dosbox` — scripts/run-diff-tests.sh:115
-- function `winpath` — scripts/run-diff-tests.sh:134
-- function `u16_at` — scripts/run-diff-tests.sh:147
-- function `u8_at()` — scripts/run-diff-tests.sh:149
-- function `exe_blocker()` — Why one staged oracle executable cannot run, or nothing when it can. Two cases — scripts/run-diff-tests.sh:159
-- function `conf_exes()` — Oracle executables a command template names, resolved from the D: mount. — scripts/run-diff-tests.sh:192
-- function `battery_blocker()` — Why a whole battery cannot run here, or nothing when it can. — scripts/run-diff-tests.sh:202
-- function `run_battery` — scripts/run-diff-tests.sh:230
+- function `run_dosbox` — scripts/run-diff-tests.sh:119
+- function `winpath` — scripts/run-diff-tests.sh:140
+- function `u16_at` — scripts/run-diff-tests.sh:153
+- function `u8_at()` — scripts/run-diff-tests.sh:155
+- function `exe_blocker()` — Why one staged oracle executable cannot run, or nothing when it can. Two cases — scripts/run-diff-tests.sh:165
+- function `conf_exes()` — Oracle executables a command template names, resolved from the D: mount. — scripts/run-diff-tests.sh:198
+- function `battery_blocker()` — Why a whole battery cannot run here, or nothing when it can. — scripts/run-diff-tests.sh:208
+- function `run_battery` — scripts/run-diff-tests.sh:236
 
 ### run-dos-tests.ps1  `PowerShell, 135 lines`
 > =============================================================================
@@ -16322,9 +16654,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ## scripts/lib/
 
-### diff-diagnostics.sh  `Shell, 28 lines`
-> Preserve text evidence before the next differential case reuses its directory.
-- function `diff_capture_failure()` — scripts/lib/diff-diagnostics.sh:3
+### diff-diagnostics.sh  `Shell, 46 lines`
+> Copy an emulator log as evidence, whole up to DIFF_LOG_LIMIT bytes (default 1 MiB). A longer
+- function `diff_capture_log()` — scripts/lib/diff-diagnostics.sh:5
+- function `diff_capture_failure()` — Preserve text evidence before the next differential case reuses its directory. — scripts/lib/diff-diagnostics.sh:21
 
 ### diff-sidecar.sh  `Shell, 161 lines`
 > Per-program options for scripts/run-diff-tests.sh.
@@ -16357,8 +16690,10 @@ with unrelated edits, so treat them as anchors, not gospel.
 ### ci-result-gate-test.sh  `Shell, 35 lines`
 - function `expectStatus` — scripts/tests/ci-result-gate-test.sh:7
 
-### diff-diagnostics-test.sh  `Shell, 106 lines`
-- (no top-level symbols found)
+### diff-diagnostics-test.sh  `Shell, 202 lines`
+- function `run_harness()` — scripts/tests/diff-diagnostics-test.sh:112
+- function `expect()` — scripts/tests/diff-diagnostics-test.sh:119
+- function `reject()` — scripts/tests/diff-diagnostics-test.sh:120
 
 ### diff-sidecar-test.sh  `Shell, 149 lines`
 > Exercises the differential sidecars (scripts/lib/diff-sidecar.sh) in the real

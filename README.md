@@ -352,9 +352,10 @@ runs every feature below and shows each program next to the PB 3.5 source
   reference (a stack closure: the environment travels with the delegate value).
 - **Typed procedure pointers (delegates)** — `DIM f AS FUNCTION(types) AS type`,
   assignable from a lambda or `CODEPTR32` and **callable directly** (`PRINT f(7)`).
-- **Named delegate types** — a `DECLARE`d SUB/FUNCTION name doubles as a
-  procedure-pointer type, usable as a variable type or a parameter type for
-  statically-checked higher-order procedures.
+- **Named delegate types** — `TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG`
+  (or `AS SUB(...)`) names a delegate type, usable as a variable type or a parameter type for
+  statically-checked higher-order procedures. A capturing lambda must go into a delegate:
+  storing it in a DWORD, which has no room for its environment, is an error.
 - **`FORCEINLINE`** — overrides the inlining size/profile heuristic for eligible direct calls (pb36).
 - **`NOINLINE`** — a procedure modifier (next to `STATIC`/`PUBLIC`/`CDECL`) that
   keeps the optimizer from substituting the body at call sites, so the procedure
@@ -366,10 +367,12 @@ runs every feature below and shows each program next to the PB 3.5 source
   Each lifts to a plain procedure with the instance passed BYREF, fully resolved
   at compile time (no inheritance, no late binding). `o.Method(a)`, `o.Prop`, and
   `o.Prop = x` desugar to those calls.
-- **Auto-implemented properties** — a `PROPERTY GET`/`SET` with no body gets a
-  hidden backing field; inside a body, **`FIELD`** is that backing field and
-  **`VALUE`** is the setter's incoming value. Expression bodies use `=>`:
-  `PROPERTY GET Area AS LONG => THIS.W * THIS.H`, `PROPERTY SET Size() => FIELD = 2 * VALUE`.
+- **Auto-implemented properties** — accessors are `PROPERTY GET Name AS T` /
+  `PROPERTY SET Name AS T` (no parentheses); a bodiless one gets a hidden backing field,
+  a block one ends with `END PROPERTY`. **`VALUE`** is always the setter's incoming value
+  and, inside a block, **`FIELD`** is the backing field. One-liners use `=`:
+  `PROPERTY GET Area AS LONG = THIS.W * THIS.H`, `PROPERTY SET Size AS LONG = 2 * VALUE`
+  (the expression is what gets stored).
 - **Anonymous full properties** — `PROPERTY Count AS LONG` (no `GET`/`SET`)
   synthesizes *both* a trivial getter and setter over one backing field.
 - **Trivial methods inline** — the optimizer inlines *any* trivial method body
@@ -378,15 +381,17 @@ runs every feature below and shows each program next to the PB 3.5 source
   `o.Count` (an anonymous property) is as cheap as a field, and a hand-written
   `FUNCTION Sum() = THIS.x + THIS.y` inlines the same way — no property-specific path.
 - **Constructors** — a `SUB` named like the `TYPE` is its constructor (with `THIS`
-  access); `p = Point(3, 4)` runs it with the target as the BYREF receiver.
+  access); `DIM p = Point(3, 4)` declares `p` and runs it, and `p = Point(3, 4)` runs it
+  with the target as the BYREF receiver.
 - **`READONLY` types** — `TYPE Point READONLY … END TYPE` makes every field
   write-once: assignable only inside the type's own constructor, rejected
   elsewhere at compile time.
-- **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..16 bits) packs
-  consecutive bit-fields into a hidden storage cell (a BYTE when the run fits in 8 bits,
-  else a WORD); a read becomes a shift-and-mask and a write a read-modify-write that
-  preserves the neighbouring fields — pure binder desugar over integer arithmetic, ideal
-  for register/hardware structs.
+- **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..64 bits) packs
+  consecutive bit-fields densely into hidden storage cells (a BYTE or WORD for fields of up to
+  16 bits, a DWORD or QUAD for wider ones; a field never straddles two cells, and a constant
+  outside the field's range is a compile error); a read becomes a shift-and-mask and a write a
+  read-modify-write that preserves the neighbouring fields — pure binder desugar over integer
+  arithmetic, ideal for register/hardware structs.
 - **Layout control** — `TYPE T PACKED` (the byte-packed default), `TYPE T ALIGN n`
   (each field on an n-byte boundary capped at its natural alignment, total rounded to n),
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit
@@ -406,7 +411,7 @@ runs every feature below and shows each program next to the PB 3.5 source
   ADC/SBB chains (carry/borrow propagates across all words); compare, multiply and decimal print
   are follow-ups.
 - **`OPERATOR` overloading** — define `OPERATOR + (other AS Vec) AS Vec` (and `=`, `<`,
-  `MOD`, …) inside a `TYPE`; `THIS` is the left operand, the body sets the `RESULT`. `a + b`
+  `MOD`, …) inside a `TYPE`; `THIS` is the left operand, the body sets its result with `FUNCTION = …`. `a + b`
   resolves to the overload at compile time (a value-type feature, no dispatch). A
   TYPE-returning operator writes through struct return (`c = a + b`); a scalar-returning
   one (`a = b`) works in any expression.
@@ -419,9 +424,10 @@ runs every feature below and shows each program next to the PB 3.5 source
   compile time, no runtime type info or boxing), so methods, properties and the
   trivial-method inliner all apply per instantiation.
 
-**Generators (`YIELD` coroutines)**
-- **First-class generators** — any `SUB`/`FUNCTION` whose body contains `YIELD` is
-  automatically a generator; calling it returns a synthesized **enumerator** value
+**Generators (`YIELD`)**
+- **First-class generators** — any `FUNCTION` whose body contains `YIELD` is
+  automatically a generator (its `AS` type is the element type; `YIELD` in a `SUB` is an
+  error). Calling it does not run its body: it returns a synthesized **enumerator** value
   (a UDT named after it) you can store in a variable and drive with
   `.MoveNext` / `.Current` / `.Reset`, or consume with `FOR EACH`. Parameters and
   locals persist across suspensions as enumerator fields.
@@ -441,7 +447,7 @@ runs every feature below and shows each program next to the PB 3.5 source
   ON ERROR trap; `FINALLY` runs on every exit path.
 - **`DEFER <statement>`** — scope guard: runs the statement when the enclosing block
   exits, on normal completion or while a fault unwinds; nested DEFERs run last-in-first-out.
-- **`WITH ARENA ... END ARENA`** — scoped scratch arrays (`DIM ARENA a(1 TO n) AS INTEGER`),
+- **`ARENA ... END ARENA`** — scoped scratch arrays (`DIM ARENA a(1 TO n) AS INTEGER`),
   with a saved bump boundary restored on normal or fault exit. See the [arena contract](docs/PB36.md#arena-regions-622)
   for supported types, lifetime restrictions and limits.
 - **Filtered / typed `CATCH`** — `CATCH <errnum>`, `CATCH WHEN <cond>`, or
@@ -1080,7 +1086,7 @@ DOSBox · retrocomputing · vintage programming languages · BASIC dialects ·
 transpiler / decompiler back to BASIC · optimizing compiler (SSA, GVN, LICM, SCCP,
 peephole, instruction scheduling) · written in C# / .NET · cross-platform DOS
 toolchain · OMF object files · PBU units · PBL libraries · EMS/XMS memory ·
-coroutines, generics and pattern matching for BASIC (the pb3.6 dialect).
+generators, generics and pattern matching for BASIC (the pb3.6 dialect).
 
 ## 🛠️ Building
 

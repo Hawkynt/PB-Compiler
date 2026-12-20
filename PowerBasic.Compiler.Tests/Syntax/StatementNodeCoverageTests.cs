@@ -152,7 +152,7 @@ public sealed class StatementNodeCoverageTests {
   /// written for MID$ assignment, EQUATE, ARRAY SORT, BIT SET, FOR EACH and ITERATE, and 13 once ten
   /// more followed - ASC assignment, CHAIN, REPLACE, ARRAY SCAN, EXIT FAR, inline assembly,
   /// destructuring, $ASSERT, a metastatement and REQUIRE, then 8 with the code-pointer trio, the
-  /// single-line type alias and a coroutine YIELD. MID$ assignment is as common a statement as BASIC
+  /// single-line type alias and a generator YIELD. MID$ assignment is as common a statement as BASIC
   /// has and none of the twenty-one had a form.
   ///
   /// The list is not all holes, and the companion test splits it by reading the parser's own source:

@@ -192,7 +192,7 @@ internal static class StatementSurface {
     new("meta.compat", "$COMPAT qb45", Dialect.Pb35, _noMicrosoft, OwnExtension: true),
     new("require", "CALL S8(1)\nEND\nSUB S8(BYVAL n%)\n  REQUIRE n% > 0, \"positive\"\nEND SUB", Dialect.Pb36, _noMicrosoft),
     // and six more: the code-pointer trio, the single-line type alias (TYPE Name AS type - no
-    // ALIAS keyword, which a guess would put there), DEFER and a coroutine YIELD
+    // ALIAS keyword, which a guess would put there), DEFER and a generator YIELD
     new("call.dword", "DIM cp AS DWORD\ncp = CODEPTR32(S7)\nCALL DWORD cp\nEND\nSUB S7()\nEND SUB", Dialect.Pb32, _noMicrosoft),
     new("goto.dword", "DIM gp AS DWORD\ngp = CODEPTR32(S6)\nGOTO DWORD gp\nEND\nSUB S6()\nEND SUB", Dialect.Pb32, _noMicrosoft),
     new("gosub.dword", "DIM sp AS DWORD\nsp = CODEPTR32(S5)\nGOSUB DWORD sp\nEND\nSUB S5()\nEND SUB", Dialect.Pb32, _noMicrosoft),
@@ -503,7 +503,7 @@ internal static class StatementSurface {
     new("union.decl", "UNION U\n  I AS INTEGER\n  L AS LONG\nEND UNION\nDIM u AS U\nu.I = 1", Dialect.Pb30, _noMicrosoft),
     new("enum.decl", "ENUM Colour\n  Red\n  Green\nEND ENUM\nc% = Red", Dialect.Pb36, _noMicrosoft),
     new("with.block", "TYPE Pt2\n  X AS INTEGER\nEND TYPE\nDIM q AS Pt2\nWITH q\n  .X = 1\nEND WITH", Dialect.Pb36, _noMicrosoft),
-    new("with.arena", "WITH ARENA\n  DIM ARENA scratch(1 TO 4) AS INTEGER\n  scratch(1) = 42\n  PRINT scratch(1)\nEND ARENA", Dialect.Pb36, _noMicrosoft, OwnExtension: true),
+    new("arena.block", "ARENA\n  DIM ARENA scratch(1 TO 4) AS INTEGER\n  scratch(1) = 42\n  PRINT scratch(1)\nEND ARENA", Dialect.Pb36, _noMicrosoft, OwnExtension: true),
     new("try.catch", "TRY\n  ERROR 5\nCATCH\n  PRINT \"caught\"\nEND TRY", Dialect.Pb36, _noMicrosoft),
     // USING calls Dispose on the way out, so the type has to have one - that IS the contract
     new("using.block", "TYPE Res\n  H AS INTEGER\n  SUB Dispose()\n  END SUB\nEND TYPE\nUSING r AS Res\n  r.H = 1\nEND USING", Dialect.Pb36, _noMicrosoft),
@@ -838,7 +838,7 @@ internal static class StatementSurface {
     "for.each",
     "enum.decl",
     "with.block",
-    "with.arena",
+    "arena.block",
     "try.catch",
     "using.block",
     "event.decl",

@@ -107,21 +107,22 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   scaled pointer arithmetic (`+*`/`-*`), from-end index `arr(^1)`.
 - Procedures: expression-bodied `FUNCTION F() AS T = expr`, overloading, default &
   named parameters, nested local SUB/FUNCTION, lambdas/closures (`(a,b) => a+b`),
-  typed procedure pointers / named delegate types.
+  typed procedure pointers / named delegate types (`TYPE Cmp AS FUNCTION(...) AS T`).
 - **Object model** (compile-time, no inheritance/vtables): `SUB`/`FUNCTION`/`PROPERTY
   GET`/`PROPERTY SET` members declared inside the `TYPE` block with the **`THIS`**
   receiver, lifted to procedures that take the instance BYREF. Auto-implemented
-  properties (no body → hidden backing field; `FIELD`/`VALUE` keywords; `=>`
-  expression bodies). **Anonymous full properties** `PROPERTY Count AS LONG` →
+  properties (`PROPERTY GET/SET Name AS T`, no body → hidden backing field; `FIELD`/`VALUE`
+  keywords; `= expr` one-liners). **Anonymous full properties** `PROPERTY Count AS LONG` →
   trivial getter + setter over one field. The optimizer **inlines any trivial method
   body** (accessor or hand-written) through the BYREF `THIS` receiver, purging it when
   every call inlines — no property-specific path. **Constructors**: a `SUB` named like the `TYPE`,
   invoked `p = Point(3, 4)`. **`READONLY` types** (`TYPE Point READONLY …`): fields
   settable only inside the constructor. **`OPERATOR` overloading** (`OPERATOR + (o AS Vec)
-  AS Vec` with `THIS` the left operand and `RESULT` the result; resolved at compile time).
-  **Bit-field members** (`Mode AS BIT * 3`, 1..16 bits): consecutive bit-fields pack into a
-  hidden 16-bit word; reads desugar to shift-and-mask, writes to a neighbour-preserving
-  read-modify-write — no new codegen. **Layout control**: `TYPE T PACKED` / `ALIGN n` /
+  AS Vec` with `THIS` the left operand and `FUNCTION = …` the result; resolved at compile time).
+  **Bit-field members** (`Mode AS BIT * 3`, 1..64 bits): consecutive bit-fields pack densely
+  into hidden containers (the smallest BYTE/WORD for fields of up to 16 bits, a DWORD or QUAD for
+  wider ones, never straddling); reads desugar to shift-and-mask, writes to a neighbour-preserving
+  read-modify-write, an out-of-range constant is a bind error — no new codegen. **Layout control**: `TYPE T PACKED` / `ALIGN n` /
   `SIZE n` and per-field `field AS T AT offset` (explicit field alignment, total size and
   byte-offset placement, with gaps/overlap) — pure binder layout, pb36-only.
 - **Nullable types** (pb36): `DIM x AS T?` is a synthesized value + INTEGER `HasValue` flag;

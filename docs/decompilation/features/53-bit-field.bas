@@ -1,5 +1,5 @@
 ' @title: TYPE bit-field members
-' @desc:  AS BIT * n packs fields into a hidden $bits BYTE or WORD; each write is a mask-preserving read-modify-write.
+' @desc:  AS BIT * n packs fields densely into hidden $bits containers (BYTE/WORD up to 16 bits, DWORD/QUAD for wider fields); each write is a mask-preserving read-modify-write.
 TYPE StatusReg
   Mode    AS BIT * 3
   Enabled AS BIT
@@ -10,3 +10,11 @@ r.Mode = 5
 r.Level = 12
 PRINT r.Mode
 PRINT r.Level
+TYPE Stamp
+  Ticks AS BIT * 33
+  Flag  AS BIT
+END TYPE
+DIM s AS Stamp
+s.Ticks = 4294967301
+s.Flag = 1
+PRINT s.Ticks

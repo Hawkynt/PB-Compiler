@@ -25,6 +25,9 @@ public sealed class PowerBasic35Emitter {
 
   private readonly StringBuilder _sb = new();
   private readonly SemanticModel _model;
+  /// <summary>Whether REQUIRE is written (checked) at this point: $ERROR CONTRACTS, in source order.</summary>
+  private bool _contractsOn = true;
+  private readonly bool _contractsOnInProcedures;
   private readonly bool _singleFloatRuntime;
   private int _indent;
   private IReadOnlyDictionary<string, VariableSymbol>? _scopeVars;   // current scope's locals (a proc) for inferred-type lookup
@@ -57,6 +60,7 @@ public sealed class PowerBasic35Emitter {
 
   private PowerBasic35Emitter(SemanticModel model, IReadOnlyDictionary<CallOrIndexExpr, ConstantValue>? folds) {
     this._model = model;
+    this._contractsOnInProcedures = Ir.IrLowering.ContractsArmedForProcedures(model);
     this._folds = folds;
     // The QB/PDS/TB families evaluate SINGLE-typed float expressions in single precision throughout;
     // pb35 keeps double/extended intermediates. When transpiling those dialects, narrow SINGLE-typed
@@ -143,7 +147,7 @@ public sealed class PowerBasic35Emitter {
       switch (statement) {
         case TypeDecl { TypeParameters.Count: > 0 }: break;   // generic template - the monomorphized instances are emitted from model.Udts below
         // A layout-transformed TYPE (bit-fields, ALIGN, SIZE, explicit AT) does not match its surface
-        // fields under pb35: emit the resolved layout (packed $bits words, padding for the offsets)
+        // fields under pb35: emit the resolved layout (packed $bits containers, padding for the offsets)
         // so member access binds and LEN() agrees. Falls back to the surface form if it cannot be
         // expressed sequentially (overlapping AT offsets need union semantics).
         case TypeDecl t when IsLayoutTransformed(t) && this._model.Udts.TryGetValue(t.Name, out var rt) && this.WriteUdtTypeWithLayout(rt): emittedTypes.Add(t.Name); break;
@@ -159,7 +163,7 @@ public sealed class PowerBasic35Emitter {
         default: break;   // executable / DIM / meta come from model.MainBody below
       }
 
-    // Types the binder synthesized (monomorphized generics, coroutine enumerators, nullable/tuple
+    // Types the binder synthesized (monomorphized generics, generator enumerators, nullable/tuple
     // UDTs) have no surface declaration; emit them from the resolved type table so DIMs and lifted
     // bodies that reference them compile. Their fields include compiler backing fields ($state, ...).
     foreach (var (name, udt) in this._model.Udts)
@@ -425,6 +429,7 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteProcedure(ProcedureSymbol proc, Statement? decl) {
+    this._contractsOn = this._contractsOnInProcedures;   // a procedure starts from the module's final $ERROR state
     this._sb.Append('\n');
     var name = this.OverloadName(proc);   // overloaded definitions get distinct pb35 names
 
@@ -605,6 +610,13 @@ public sealed class PowerBasic35Emitter {
         this._exprSubst[node] = this.Expr(value);
         return;
       }
+      if (this._model.NullableUnwrapChecks.TryGetValue(node, out var hasValue)) {
+        // pb36 nullable auto-unwrap: an empty nullable is error 5, checked before the statement reads it
+        var read = this.Expr(node);
+        this.Line($"IF NOT ({this.Expr(hasValue)}) THEN ERROR 5");
+        this._exprSubst[node] = read;
+        return;
+      }
       if (node is LambdaExpr lambda) {
         // escaping closure creation: snapshot each captured value into the lambda's cells
         var lifted = this._model.LambdaProcs[lambda];
@@ -626,11 +638,19 @@ public sealed class PowerBasic35Emitter {
       }
       var temp = "pbtmp" + (++this._tempCounter);
       if (IsSegmentedPeek(node)) {
-        // PEEK(seg:offset) has no inline pb35 form: set DEF SEG = seg before the statement and render
-        // the read as a plain PEEK(offset). Substitutes in place (no result temp needed).
+        // PEEK(seg:offset) has no inline pb35 form: the read runs into a result temp between a switch
+        // to the segment and a switch back to the program's DEF SEG (see WriteInSegment)
         var peek = (CallOrIndexExpr)node;
-        this.Line($"DEF SEG = {this.Expr(peek.Arguments[0])}");
-        this._exprSubst[node] = $"{peek.Name}{Suffix(peek.Suffix)}({this.Expr(peek.Arguments[1])})";
+        List<Expression>? inner = null;
+        foreach (var argument in peek.Arguments)
+          this.CollectHoistable(argument, ref inner);
+        foreach (var operand in inner ?? [])
+          this.HoistNode(operand, hoisted);
+        this.WriteInSegment(peek.Arguments, operands => {
+          this.Line($"DIM {temp} AS {TypeText(this.LoweredType(peek))}");
+          this.Line($"{temp} = {peek.Name}{Suffix(peek.Suffix)}({operands[1]})");
+        });
+        this._exprSubst[node] = temp;
         return;
       }
       if (node is IfExpr ife) {
@@ -756,6 +776,7 @@ public sealed class PowerBasic35Emitter {
     if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
         || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
         || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
+        || this._model.NullableUnwrapChecks.ContainsKey(r)
         || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
       (acc ??= []).Add(r);
       return;   // a leaf to hoist; its branches/args are emitted at hoist time
@@ -764,7 +785,45 @@ public sealed class PowerBasic35Emitter {
       this.CollectHoistable(c, ref acc);
   }
 
-  /// <summary>A segmented PEEK[I|L](seg, offset) call, which the back-emitter hoists to DEF SEG = seg + PEEK(offset).</summary>
+  /// <summary>
+  /// A pb36 segmented access - <c>PEEK(seg:offset)</c> or <c>POKE seg:offset, value</c> - as pb35:
+  /// <c>pbvDefSeg</c> saved, <c>DEF SEG = seg</c>, the plain access, and the saved segment put back, so
+  /// the program's DEF SEG is what it was before. <paramref name="operands"/> is [seg, offset, ...];
+  /// <paramref name="access"/> receives their rendered text. An offset or value that is not a literal
+  /// or a plain variable is computed into a temp BEFORE the switch - it may itself PEEK, and must read
+  /// the program's segment - and then the segment is too, so the operands keep their left-to-right
+  /// evaluation order.
+  /// </summary>
+  private void WriteInSegment(IReadOnlyList<Expression> operands, Action<string[]> access) {
+    var materialize = operands.Skip(1).Any(o => !this.IsPlainOperand(o));
+    var text = new string[operands.Count];
+    for (var i = 0; i < operands.Count; i++) {
+      if (!materialize || this.IsPlainOperand(operands[i])) {
+        text[i] = this.Expr(operands[i]);
+        continue;
+      }
+      var operand = "pbtmp" + (++this._tempCounter);
+      this.Line($"DIM {operand} AS {TypeText(this.LoweredType(operands[i]))}");
+      this.Line($"{operand} = {this.Expr(operands[i])}");
+      text[i] = operand;
+    }
+    var saved = "pbtmp" + (++this._tempCounter);
+    this.Line($"DIM {saved} AS WORD");
+    this.Line($"{saved} = pbvDefSeg");
+    this.Line($"DEF SEG = {text[0]}");
+    access(text);
+    this.Line($"DEF SEG = {saved}");
+  }
+
+  /// <summary>A literal, a plain variable or an already hoisted temp: nothing a DEF SEG switch or another operand can change.</summary>
+  private bool IsPlainOperand(Expression e)
+    => this._exprSubst.ContainsKey(e) || !this._model.Desugared.ContainsKey(e) && e switch {
+      IntegerLiteralExpr or FloatLiteralExpr => true,
+      NameExpr => !this._model.CallBindings.ContainsKey(e) && !this._model.IntrinsicBindings.ContainsKey(e),
+      _ => false,
+    };
+
+  /// <summary>A segmented PEEK[I|L](seg, offset) call, which the back-emitter hoists into a temp read under a scoped DEF SEG (WriteInSegment).</summary>
   private static bool IsSegmentedPeek(Expression e)
     => e is CallOrIndexExpr { Arguments.Count: 2 } c && c.Name.ToUpperInvariant() is "PEEK" or "PEEKI" or "PEEKL";
 
@@ -878,8 +937,10 @@ public sealed class PowerBasic35Emitter {
       case MetaStmt s: this.WriteMeta(s); break;
       case StaticAssertStmt: break;   // checked at bind time - nothing to emit, pb35 never sees it
       case RequireStmt rq:
-        // pb36 contract: checked builds raise error 5 (message printed first); the codegen
-        // compiles the check out under $OPTIMIZE SPEED, the decompile always shows it
+        // pb36 contract: raises error 5 (message printed first) unless $ERROR CONTRACTS OFF is in
+        // force here, exactly when the codegen checks it
+        if (!this._contractsOn)
+          break;
         this.Line(rq.Message is { Length: > 0 } cmsg
           ? $"IF NOT ({this.Expr(rq.Condition)}) THEN PRINT {Quote(cmsg)} : ERROR 5"
           : $"IF NOT ({this.Expr(rq.Condition)}) THEN ERROR 5");
@@ -892,7 +953,7 @@ public sealed class PowerBasic35Emitter {
         this.Line($"ON ERROR GOTO {Id(arm.CatchLabel)}");
         break;
       case HandlerRestoreStmt: this.Line("ON ERROR GOTO 0"); break;   // pb35 restores the caller's handler on return
-      case HandlerSaveStmt or HandlerReraiseStmt: break;            // synthesized coroutine plumbing
+      case HandlerSaveStmt or HandlerReraiseStmt: break;            // synthesized generator plumbing
       default: this.Line($"' [unsupported: {statement.GetType().Name}]"); break;
     }
   }
@@ -1113,11 +1174,10 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteCommand(CommandStmt s) {
-    // Segmented POKE (3-arg [seg, offset, value]) lowers to the classic DEF SEG = seg : POKE off, val
-    // pair - exactly its runtime semantics - so it round-trips to pb35.
+    // Segmented POKE (3-arg [seg, offset, value]) is the classic DEF SEG = seg : POKE off, val pair
+    // with the program's DEF SEG saved before it and restored after it
     if (s.Keyword is "POKE" or "POKEI" or "POKEL" && s.Arguments is [{ } seg, { } off, { } val]) {
-      this.Line($"DEF SEG = {this.Expr(seg)}");
-      this.Line($"{s.Keyword} {this.Expr(off)}, {this.Expr(val)}");
+      this.WriteInSegment([seg, off, val], operands => this.Line($"{s.Keyword} {operands[1]}, {operands[2]}"));
       return;
     }
     // NAME old$ AS new$ - the one command whose two operands are not separated by a comma
@@ -1161,6 +1221,14 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteMeta(MetaStmt s) {
+    // $ERROR CONTRACTS is pb36's REQUIRE switch: pb35 has no such directive, so it is applied here
+    // (REQUIRE lines are written or not) instead of being written out. $ERROR ALL covers it too.
+    if (s.Command.Equals("ERROR", StringComparison.OrdinalIgnoreCase) && s.Arguments is [{ } arm, { } state, ..]
+        && arm.Text.ToUpperInvariant() is "CONTRACTS" or "ALL") {
+      this._contractsOn = state.Text.Equals("ON", StringComparison.OrdinalIgnoreCase);
+      if (arm.Text.Equals("CONTRACTS", StringComparison.OrdinalIgnoreCase))
+        return;
+    }
     var args = string.Join(" ", s.Arguments.Select(t => t.Text));
     this.Line($"${s.Command}{(args.Length > 0 ? " " + args : "")}");
   }
@@ -1341,14 +1409,14 @@ public sealed class PowerBasic35Emitter {
   }
 
   /// <summary>
-  /// WITH ARENA: its scratch arrays become ordinary dynamic arrays (REDIM, emitted where their DIM
+  /// ARENA: its scratch arrays become ordinary dynamic arrays (REDIM, emitted where their DIM
   /// ARENA stood) and the region's group release becomes an ERASE that runs on every exit - the
   /// normal one and a fault, which is then re-raised - exactly the TRY/FINALLY shape.
   /// </summary>
   private void WriteArena(ArenaStmt arena) {
     var arrays = arena.Body.OfType<DimStmt>().Where(d => d.Class == ArrayClass.Arena)
       .SelectMany(d => d.Variables).Select(v => new NameExpr(v.Position, v.Name, v.Suffix)).ToList();
-    this.Line("' WITH ARENA: scratch arrays, released on every exit");
+    this.Line("' ARENA: scratch arrays, released on every exit");
     this.WriteTry(new TryStmt(arena.Position, arena.Body, null, arrays.Count > 0 ? [new EraseStmt(arena.Position, arrays)] : []));
   }
 

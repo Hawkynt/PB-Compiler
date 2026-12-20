@@ -24,7 +24,7 @@ public sealed partial class Binder {
   private readonly Dictionary<char, PbType> _defaultTypes = [];
   private readonly HashSet<string> _redimmedArrays = new(StringComparer.OrdinalIgnoreCase);
 
-  /// <summary>pb36 generators (SUB/FUNCTION with YIELD): names whose call constructs an enumerator instance rather than calling a procedure.</summary>
+  /// <summary>pb36 generators (FUNCTION with YIELD): names whose call constructs an enumerator instance rather than calling a procedure.</summary>
   private readonly HashSet<string> _generatorNames = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>Each generator's parameter names (in order), so a construction call seeds the enumerator's captured-parameter fields.</summary>
@@ -43,7 +43,7 @@ public sealed partial class Binder {
   private int _sliceCounter;
   private readonly HashSet<string> _aliasResolutionStack = new(StringComparer.OrdinalIgnoreCase);
 
-  /// <summary>pb36 bit-fields: "Udt.field" (case-insensitive) -> the hidden storage word it lives in, its bit offset and width. Member access desugars to shift/mask on the storage word.</summary>
+  /// <summary>pb36 bit-fields: "Udt.field" (case-insensitive) -> the hidden container it lives in, its bit offset, width and container size in bits. Member access desugars to shift/mask on the container.</summary>
   private readonly Dictionary<string, (string Storage, int Offset, int Width, int ContainerBits)> _bitFields = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>pb36 generic procedures: name -> the template declaration (SUB/FUNCTION ... OF T). A call infers the type arguments and instantiates a concrete procedure named with the mangle.</summary>
@@ -408,8 +408,9 @@ public sealed partial class Binder {
               && this._genericTypeTemplates.TryGetValue(origin.Template, out var template))
             this.CheckGenericConstraints(origin.Template, template.TypeParameters, template.TypeConstraints,
               origin.Args, t.Position);
-          // pb36 bit-fields: pack runs of AS BIT * n fields into hidden $bits<k> WORD storage, recording
-          // each field's (storage, offset, width) so member access desugars to shift/mask on the word
+          // pb36 bit-fields: pack runs of AS BIT * n fields densely into hidden $bits<k> containers
+          // (BYTE/WORD/DWORD/QUAD, see PackBitFields), recording each field's (storage, offset,
+          // width, container bits) so member access desugars to shift/mask on its container
           var packed = this.PackBitFields(t);
           // pb36: each property gets a hidden backing field ($Prop) so FIELD / auto accessors have storage
           var backing = PropertyBackingFields(t);
@@ -494,7 +495,7 @@ public sealed partial class Binder {
 
         case FunctionDecl f:
           if (ContainsYield(f.Body))
-            this.SynthesizeGenerator(f);   // pb36 coroutine: lower to an enumerator TYPE, not a callable function
+            this.SynthesizeGenerator(f);   // pb36 generator: lower to an enumerator TYPE, not a callable function
           else
             this.DefineProcedure(f.Name, isFunction: true, f.Suffix, f.ReturnType, f.Parameters, f.IsStatic, f.Body, f.Position, f.Convention, f.NoInline, f.Alias, f.ForceInline);
           break;
@@ -567,7 +568,7 @@ public sealed partial class Binder {
   /// Module-level declarations remain global inside control-flow blocks. In particular,
   /// a nested union pattern hoists a payload DIM into its enclosing arm, not to the
   /// compilation unit. Register it before pass 2 can implicitly type the binding.
-  /// A WITH ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
+  /// An ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
   /// </summary>
   private void DeclareNestedModuleVariables(Statement statement) {
     foreach (var block in ChildBlocks(statement))
@@ -940,14 +941,12 @@ public sealed partial class Binder {
       string? valueParam = null;
 
       if (m.Kind == TypeMemberKind.PropertySet) {
-        // the incoming value: the explicit first parameter, or an injected VALUE of the property type
-        if (m.Parameters.Count > 0) {
-          parameters.AddRange(m.Parameters);
-          valueParam = m.Parameters[0].Name;
-        } else {
-          valueParam = "VALUE";
-          parameters.Add(new Parameter(m.Position, "VALUE", TypeSuffix.None, hasBacking ? bk.Type : null, ByVal: true, Seg: false, IsArray: false));
-        }
+        // the incoming value is always VALUE, typed as the property (SET AS T, else its GET's AS T)
+        valueParam = "VALUE";
+        var valueType = PropertyType(t, m.Name);
+        if (valueType is null)
+          this.Error(m.Position, $"PROPERTY SET {m.Name} has no type: write PROPERTY SET {m.Name} AS <type> (or give its PROPERTY GET an AS type)");
+        parameters.Add(new Parameter(m.Position, "VALUE", TypeSuffix.None, valueType, ByVal: true, Seg: false, IsArray: false));
         // an auto setter just stores the value into its backing field (a trivial body the optimizer inlines)
         if (m.IsAuto && hasBacking)
           body = [new AssignStmt(m.Position, ThisField(m.Position, bk.Field), new NameExpr(m.Position, valueParam, TypeSuffix.None))];
@@ -960,9 +959,10 @@ public sealed partial class Binder {
 
       var returnType = m.Kind == TypeMemberKind.PropertySet ? null : m.ReturnType;
       var proc = this.DefineProcedure(MemberProcName(t.Name, m), isFunction, m.Suffix, returnType, parameters, isStatic: false, body, m.Position);
-      if (isFunction)
-        // an operator body assigns its result via the RESULT keyword; other members use the member name
-        proc.ResultName = m.Kind == TypeMemberKind.Operator ? "RESULT" : m.Name;
+      if (isFunction && m.Kind != TypeMemberKind.Operator)
+        // a member body may assign its result through its simple name (Pop = ...); an OPERATOR has no
+        // usable name, so it writes FUNCTION = ... like every other FUNCTION
+        proc.ResultName = m.Name;
       if (hasBacking)
         proc.BackingField = bk.Field;   // the FIELD keyword resolves to THIS.<backing> in this accessor
       proc.ValueParamName = valueParam; // the VALUE keyword aliases the set value parameter
@@ -975,10 +975,23 @@ public sealed partial class Binder {
   /// <summary>
   /// pb36 bit-fields: replaces each run of consecutive <c>AS BIT * n</c> fields with hidden storage
   /// fields (<c>$bits0</c>, ...) and records each bit-field's (storage, bit offset, width, container
-  /// bits) in <see cref="_bitFields"/>. Packing is DENSE: fields fill a container greedily (a field
-  /// never straddles containers), and each container takes the smallest size holding its bits - up to
-  /// 8 used bits a BYTE, else a WORD. So one flag costs 1 byte, 17 bits cost a WORD plus a BYTE.
-  /// Ordinary fields pass through unchanged and break the current run.
+  /// bits) in <see cref="_bitFields"/>. Packing is DENSE and in declaration order, and a field never
+  /// straddles containers:
+  /// <list type="bullet">
+  /// <item>A container opens with the field that does not fit the open one, and takes the capacity
+  /// that field's width needs: 16 bits for a field of 1..16, 32 for 17..32, 64 for 33..64.</item>
+  /// <item>Later fields join it while they fit in its remaining bits.</item>
+  /// <item>A 16-bit container shrinks to the smallest of BYTE/WORD holding its used bits (one flag
+  /// costs 1 byte, 17 bits a WORD plus a BYTE); a 32-bit one is a DWORD; a 64-bit one a QUAD.</item>
+  /// </list>
+  /// A run of fields of at most 16 bits each therefore packs exactly as it always has. Ordinary fields
+  /// pass through unchanged and break the current run.
+  /// <para>
+  /// A field reads as its container's type when that is a DWORD or QUAD, so 17..32 bits read as a
+  /// DWORD and 33..63 as a QUAD, each holding 0..2^n-1. A BIT * 64 is a QUAD of its own and reads as
+  /// one: QWORD would hold 2^64-1, but the x86-16 back end cannot yet load a QWORD field and no native
+  /// back end can PRINT one. Its constant range is therefore the QUAD's 0..2^63-1.
+  /// </para>
   /// </summary>
   private IReadOnlyList<TypeField> PackBitFields(TypeDecl t) {
     if (!t.Fields.Any(f => f.BitWidth > 0))
@@ -990,23 +1003,27 @@ public sealed partial class Binder {
     void FlushRun() {
       if (run.Count == 0)
         return;
-      // assign fields to containers greedily (capacity 16 bits, no straddling)
-      var containers = new List<List<TypeField>>();
-      var bit = 17;   // force a new container for the first field
+      // assign fields to containers greedily (no straddling); a container's capacity is set by its first field
+      var containers = new List<(List<TypeField> Fields, int Capacity)>();
+      var bit = 0;
       foreach (var f in run) {
-        if (bit + f.BitWidth > 16) {
-          containers.Add([]);
+        if (containers.Count == 0 || bit + f.BitWidth > containers[^1].Capacity) {
+          containers.Add(([], f.BitWidth <= 16 ? 16 : f.BitWidth <= 32 ? 32 : 64));
           bit = 0;
         }
-        containers[^1].Add(f);
+        containers[^1].Fields.Add(f);
         bit += f.BitWidth;
       }
-      // size each container by its used bits and record every member's placement
-      foreach (var container in containers) {
+      // size each container and record every member's placement
+      foreach (var (container, capacity) in containers) {
         var used = container.Sum(f => f.BitWidth);
-        var containerBits = used <= 8 ? 8 : 16;
+        var (containerBits, builtin) = capacity switch {
+          16 => used <= 8 ? (8, BuiltinType.Byte) : (16, BuiltinType.Word),
+          32 => (32, BuiltinType.Dword),
+          _ => (64, BuiltinType.Quad),
+        };
         var storage = GeneratedPrefix + "bits" + storageIndex++;
-        result.Add(new TypeField(container[0].Position, storage, new TypeName(container[0].Position, containerBits == 8 ? BuiltinType.Byte : BuiltinType.Word), null));
+        result.Add(new TypeField(container[0].Position, storage, new TypeName(container[0].Position, builtin), null));
         var offset = 0;
         foreach (var f in container) {
           this._bitFields[t.Name + "." + f.Name] = (storage, offset, f.BitWidth, containerBits);
@@ -1025,6 +1042,40 @@ public sealed partial class Binder {
       }
     FlushRun();
     return result;
+  }
+
+  /// <summary>The bits <paramref name="width"/> covers from bit 0 (all 64 for a full-width field).</summary>
+  private static long LowBits(int width) => width >= 64 ? -1L : (1L << width) - 1;
+
+  /// <summary>
+  /// A mask/value literal inside a bit-field access. A DWORD or QUAD container's literals carry the
+  /// container's suffix, so the arithmetic stays in the container's own unsigned/64-bit type rather
+  /// than drifting through LONG; a BYTE/WORD container's literals stay unsuffixed as they always were.
+  /// </summary>
+  private static IntegerLiteralExpr BitFieldLiteral(SourcePosition pos, long value, int containerBits)
+    => new(pos, value, containerBits switch { 32 => TypeSuffix.Dword, 64 => TypeSuffix.Quad, _ => TypeSuffix.None });
+
+  /// <summary>
+  /// Reports a compile-time constant that a bit-field cannot hold: a <c>BIT * n</c> field stores
+  /// 0..2^n-1, and a constant outside that range would be silently masked to something else. A value
+  /// computed at run time is masked to the field's width instead (documented behaviour). A BIT * 64
+  /// reads as a QUAD, so its constants stop at 2^63-1 (see <see cref="PackBitFields"/>).
+  /// </summary>
+  private void CheckBitFieldConstant(SourcePosition pos, string udt, string field, int width, Expression value, ConstantValue? folded) {
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var max = width >= 64 ? long.MaxValue : (1UL << width) - 1;
+    var text = value switch {
+      // beyond QUAD: no bit-field holds it (a BIT * 64 stops at 2^63-1)
+      WideIntegerLiteralExpr wide => wide.Value.ToString(inv),
+      UnaryExpr { Op: UnaryOp.Negate, Operand: WideIntegerLiteralExpr wide } => (-wide.Value).ToString(inv),
+      _ when folded?.Integer is { } i && (i < 0 || (ulong)i > max) => i.ToString(inv),
+      // a float stores rounded (half to even, as every PB integer conversion), so 7.4 is a 7
+      _ when folded?.Float is { } d && Math.Round(d, MidpointRounding.ToEven) is var r && (r < 0 || r > max)
+        => d.ToString("R", inv),
+      _ => null,
+    };
+    if (text != null)
+      this.Error(pos, $"value {text} is out of range for bit-field {udt}.{field} (BIT * {width} holds 0..{max})");
   }
 
   /// <summary>The hidden storage cell / bit offset / width / container size of a UDT bit-field <c>o.field</c>, or null when it is not a bit-field.</summary>
@@ -1322,13 +1373,13 @@ public sealed partial class Binder {
   }
 
   /// <summary>
-  /// pb36 coroutine: lowers a generator FUNCTION (a body containing YIELD) to a first-class
+  /// pb36 generator: lowers a generator FUNCTION (a body containing YIELD) to a first-class
   /// enumerator TYPE named after the generator. The enumerator holds the resume state ($state)
   /// and the captured parameters ($param), exposes a Current auto-property (its $Current backing
   /// holds the last yielded value), and a MoveNext / Reset built on the TYPE-member machinery.
-  /// Calling the generator (e = Gen(args)) constructs an instance (see the AssignStmt path); the
-  /// MoveNext body is the YIELD state machine (currently a stub - empty sequence - pending the
-  /// state-machine transform).
+  /// Calling the generator (e = Gen(args)) only constructs an instance (see the AssignStmt path) -
+  /// the body does not run until the first MoveNext. MoveNext is the YIELD state machine
+  /// (<see cref="BuildMoveNextBody"/>): it resumes after the last YIELD and runs to the next one.
   /// </summary>
   private void SynthesizeGenerator(FunctionDecl f) {
     this._generatorNames.Add(f.Name);
@@ -1409,12 +1460,17 @@ public sealed partial class Binder {
     // a construction call seeds the parameter fields from its arguments (parameters only, in order)
     this._generatorParams[f.Name] = seededParams;
     if (this._model.Procedures.TryGetValue(f.Name + ".MoveNext", out var moveNext))
-      moveNext.CoroutineCaptures = captures;
+      moveNext.GeneratorCaptures = captures;
   }
+
+  /// <summary>True for the synthesized MoveNext of a generator's enumerator TYPE (<c>Gen.MoveNext</c>).</summary>
+  private bool IsGeneratorMoveNext(ProcedureSymbol proc)
+    => proc.Name.EndsWith(".MoveNext", StringComparison.OrdinalIgnoreCase)
+      && this._generatorNames.Contains(proc.Name[..^".MoveNext".Length]);
 
   /// <summary>
   /// Prefix for every compiler-synthesized name that shares the user's variable / field
-  /// namespace (property backing fields, coroutine state-machine fields, ...). A user
+  /// namespace (property backing fields, generator state-machine fields, ...). A user
   /// identifier must START with an ASCII letter (see <c>Lexer.IsIdentifierStart</c>), so a
   /// leading <c>$</c> can never be typed in source - these names cannot clash with user code.
   /// Procedure names use a different guard (an embedded '.', also non-typeable).
@@ -1445,16 +1501,27 @@ public sealed partial class Binder {
       && (m.IsAuto || AstWalker.DescendantNodes(m.Body).Any(n => n is NameExpr { Suffix: TypeSuffix.None } name
         && name.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase))));
 
-  /// <summary>The declared type of a property: a GET result type, a SET value type (AS), or a SET first parameter type.</summary>
-  private static TypeName? PropertyType(TypeDecl t, string prop) {
-    foreach (var m in t.Members.Where(m => m.Name.Equals(prop, StringComparison.OrdinalIgnoreCase))) {
-      if (m.ReturnType is { } rt)
-        return rt;
-      if (m.Kind == TypeMemberKind.PropertySet && m.Parameters is [{ Type: { } pt }, ..])
-        return pt;
-    }
-    return null;
+  /// <summary>The declared type of a property: a GET result type or a SET value type (AS).</summary>
+  private static TypeName? PropertyType(TypeDecl t, string prop)
+    => t.Members.Where(m => m.Kind is TypeMemberKind.PropertyGet or TypeMemberKind.PropertySet
+        && m.Name.Equals(prop, StringComparison.OrdinalIgnoreCase))
+      .Select(m => m.ReturnType).FirstOrDefault(rt => rt is not null);
+
+  /// <summary>
+  /// FIELD inside a PROPERTY accessor names the property's backing field. A property without a
+  /// declared type has none, and FIELD would silently become an implicit variable (which also lifts
+  /// to an invalid pb35 <c>FIELD = ...</c> line), so that use is reported. True when reported.
+  /// </summary>
+  private bool IsFieldWithoutBacking(NameExpr name, Scope scope) {
+    if (name.Suffix != TypeSuffix.None || !name.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase)
+        || scope.Proc is not { BackingField: null } proc || !IsPropertyAccessor(proc.Name))
+      return false;
+    this.Error(name.Position, "FIELD names the property's backing field, and this property has none: give the property an AS type");
+    return true;
   }
+
+  private static bool IsPropertyAccessor(string procName)
+    => procName.Contains(".get_", StringComparison.OrdinalIgnoreCase) || procName.Contains(".set_", StringComparison.OrdinalIgnoreCase);
 
   /// <summary>The lifted-procedure name of a TYPE member: <c>Type.M</c>, <c>Type.get_P</c>, <c>Type.set_P</c>.</summary>
   private static string MemberProcName(string typeName, TypeMember m) => m.Kind switch {
@@ -1922,10 +1989,13 @@ public sealed partial class Binder {
     this.DeclareModuleVariables(cntDim);
     this._model.MainBody.Add(arrDim);
     this._model.MainBody.Add(cntDim);
-    // the delegate's parameters (types + BYVAL flags) drive how RAISE passes each argument
-    var dparams = ev.Delegate.UserTypeName is { } dn && this._model.Procedures.TryGetValue(dn, out var dproc)
-      ? dproc.Parameters.ToList()
-      : new List<VariableSymbol>();
+    // the delegate type's parameters drive how RAISE passes each argument: BYVAL at the declared
+    // width, as every delegate call does
+    var dparams = new List<VariableSymbol>();
+    if (this.ResolveTypeName(ev.Delegate) is ProcPtrType { ReturnType: null } sig)
+      dparams.AddRange(sig.ParameterTypes.Select((type, k) => new VariableSymbol($"p{k + 1}", type, VariableStorage.Parameter) { ByVal = true }));
+    else
+      this.Error(ev.Delegate.Position, $"EVENT {ev.Name} needs a SUB delegate type: TYPE <Name> AS SUB(...), or EVENT {ev.Name} AS SUB(...)");
     this._events[ev.Name] = (arr, cnt, dparams);
   }
 
@@ -2193,13 +2263,34 @@ public sealed partial class Binder {
           this.Error(aliasTarget.Position, $"type alias '{t.UserTypeName}' names unknown type");
         return aliased ?? PbType.Integer;
       }
-      if (this._model.Overloads.TryGetValue(t.UserTypeName!, out var overloads) && overloads.Count > 0) // PB 3.6: a DECLAREd SUB/FUNCTION name doubles as a named delegate type
-        return this.NamedDelegateType(t, overloads);
+      if (this._model.Overloads.TryGetValue(t.UserTypeName!, out var overloads) && overloads.Count > 0)
+        return this.ReportProcedureAsDelegateType(t, overloads);
+      if (DialectFacts.IsAvailable(LanguageFeature.SizedTypeNames, this._dialect)
+          && _removedTypeNames.TryGetValue(t.UserTypeName!, out var replacement)) {
+        this.Error(t.Position, $"{t.UserTypeName!.ToUpperInvariant()} was removed in pb36: write {replacement.Name}");
+        return MapBuiltin(replacement.Type);
+      }
       return null;
     }
 
     return this.AsMbfIfInterpreter(MapBuiltin(t.Builtin));
   }
+
+  /// <summary>
+  /// Friendly type names pb36 once accepted next to the sized ones. They duplicated INTn/UINTn (and
+  /// OWORD meant 512 bits here but 128 in MASM usage), so they were removed; an unresolved type of
+  /// one of these names reports its replacement. A user TYPE of the same name still wins.
+  /// </summary>
+  private static readonly Dictionary<string, (string Name, BuiltinType Type)> _removedTypeNames = new(StringComparer.OrdinalIgnoreCase) {
+    ["SBYTE"] = ("INT8", BuiltinType.SByte),
+    ["SHORT"] = ("INT16 (or INTEGER)", BuiltinType.Integer),
+    ["DQUAD"] = ("INT128", BuiltinType.Int128),
+    ["QQUAD"] = ("INT256", BuiltinType.Int256),
+    ["OQUAD"] = ("INT512", BuiltinType.Int512),
+    ["DQWORD"] = ("UINT128", BuiltinType.UInt128),
+    ["QQWORD"] = ("UINT256", BuiltinType.UInt256),
+    ["OWORD"] = ("UINT512", BuiltinType.UInt512),
+  };
 
   /// <summary>pb36 nullable type <c>T?</c>: synthesizes (once) a UDT with a <c>Value</c> field of T and an INTEGER <c>HasValue</c> presence flag, recorded in the model's nullable set, and returns it.</summary>
   private PbType ResolveNullableType(TypeName t) {
@@ -2247,6 +2338,19 @@ public sealed partial class Binder {
 
   /// <summary>True when <paramref name="type"/> is a synthesized nullable UDT (<c>T?</c>).</summary>
   private bool IsNullableType(PbType? type) => type is UdtType u && this._model.NullableUnderlying.ContainsKey(u.Name);
+
+  /// <summary>
+  /// The implicit <c>nullable.Value</c> read of an auto-unwrap, registered with its <c>.HasValue</c>
+  /// test so codegen raises error 5 when the nullable is empty instead of reading a silent 0 or "".
+  /// <c>??</c> is the way to read an empty nullable with a default; an explicit <c>.Value</c> stays unchecked.
+  /// </summary>
+  private MemberExpr CheckedNullableValue(Expression nullable, Scope scope) {
+    var value = new MemberExpr(nullable.Position, nullable, "Value", TypeSuffix.None);
+    var hasValue = new MemberExpr(nullable.Position, nullable, "HasValue", TypeSuffix.None);
+    this.BindExpression(hasValue, scope);
+    this._model.NullableUnwrapChecks[value] = hasValue;
+    return value;
+  }
 
   /// <summary>
   /// Desugars a null-conditional access <c>target?.member</c> / <c>target?[i]</c> to
@@ -2325,15 +2429,24 @@ public sealed partial class Binder {
   /// pointer carrying that prototype's signature - a statically-checked delegate.
   /// Requires a single (non-overloaded) signature.
   /// </summary>
-  private PbType NamedDelegateType(TypeName t, List<ProcedureSymbol> overloads) {
-    if (!this.Require(LanguageFeature.NamedDelegates, t.Position))
-      return PbType.Long;
-    if (overloads.Count > 1) {
-      this.Error(t.Position, $"{t.UserTypeName} is overloaded; a delegate type needs a single signature");
-      return PbType.Long;
-    }
+  /// <summary>
+  /// A procedure name in type position. pb36 once read it as a delegate type with the procedure's
+  /// signature, which made a generator's name (its enumerator TYPE) and an ordinary FUNCTION's name
+  /// mean different things. A named delegate is now a type alias, <c>TYPE Name AS FUNCTION(...)</c>;
+  /// the error spells that alias out from the procedure's signature. Older dialects never had the
+  /// form and keep the unknown-type error.
+  /// </summary>
+  private PbType? ReportProcedureAsDelegateType(TypeName t, List<ProcedureSymbol> overloads) {
+    if (!DialectFacts.IsAvailable(LanguageFeature.ProcPointers, this._dialect))
+      return null;
     var sig = overloads[0];
-    return new ProcPtrType([.. sig.Parameters.Select(p => p.Type)], sig.IsFunction ? sig.ReturnType : null);
+    var parameters = string.Join(", ", sig.Parameters.Take(sig.VisibleParameterCount)
+      .Select(p => $"BYVAL {p.Name} AS {TypeDisplayName(p.Type)}"));
+    var alias = sig.IsFunction
+      ? $"FUNCTION({parameters}) AS {TypeDisplayName(sig.ReturnType ?? PbType.Integer)}"
+      : $"SUB({parameters})";
+    this.Error(t.Position, $"{t.UserTypeName} is a procedure, not a type: declare a delegate type with TYPE <Name> AS {alias}");
+    return new ProcPtrType([.. sig.Parameters.Take(sig.VisibleParameterCount).Select(p => p.Type)], sig.IsFunction ? sig.ReturnType : null);
   }
 
   private PbType TypeFromSuffixOrDefault(string name, TypeSuffix suffix) => this.AsMbfIfInterpreter(suffix switch {
@@ -2406,6 +2519,7 @@ public sealed partial class Binder {
 
     this.BindNestedProcedures();
     this.BindLambdaBodies();
+    this.CheckCodeOnlyLambdas();
 
     // pb36 generics: bind every monomorphized procedure body (each may itself call further generics)
     while (this._genericBindQueue.Count > 0)
@@ -2614,6 +2728,7 @@ public sealed partial class Binder {
         break;
 
       case AssignStmt a: {
+        this.CheckRemovedResultKeyword(a.Target, scope);
         if (this._deferredSequenceCounts.Contains(a.Value))
           this.ValidateSequenceCount(a.Value, scope);
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;
@@ -2643,8 +2758,8 @@ public sealed partial class Binder {
             }
             // value is also a nullable -> a plain struct copy of both fields (handled by the normal path)
           } else if (ValueIsNullableLvalue()) {
-            // pb36 auto-unwrap: assigning a nullable to a plain target reads its .Value
-            var unwrap = new AssignStmt(a.Position, a.Target, new MemberExpr(a.Position, a.Value, "Value", TypeSuffix.None));
+            // pb36 auto-unwrap: assigning a nullable to a plain target reads its .Value (error 5 when empty)
+            var unwrap = new AssignStmt(a.Position, a.Target, this.CheckedNullableValue(a.Value, scope));
             this.BindStatement(unwrap, scope);
             this._model.DesugaredStatements[a] = unwrap;
             break;
@@ -2706,23 +2821,29 @@ public sealed partial class Binder {
         if (a.Target is MemberExpr bfTarget && this.BindExpression(bfTarget.Target, scope) is UdtType bfUdt
             && this.BitFieldOf(bfUdt, bfTarget.Member) is { } wbf) {
           var word = new MemberExpr(a.Position, bfTarget.Target, wbf.Storage, TypeSuffix.None);
-          var fieldMask = (1L << wbf.Width) - 1;
-          var clearMask = ~(fieldMask << wbf.Offset) & ((1L << wbf.ContainerBits) - 1);   // mask to the container's size (BYTE or WORD)
+          var fieldMask = LowBits(wbf.Width);
+          var clearMask = ~(fieldMask << wbf.Offset) & LowBits(wbf.ContainerBits);   // mask to the container's size
+          var constant = this._folder.TryFold(a.Value);
+          this.CheckBitFieldConstant(a.Value.Position, bfUdt.Name, bfTarget.Member, wbf.Width, a.Value, constant);
+          IntegerLiteralExpr Literal(long value) => BitFieldLiteral(a.Position, value, wbf.ContainerBits);
 
           Expression rhs;
           if (clearMask == 0) {
-            // the field IS the container: plain store (the BYTE/WORD member truncates the value itself)
+            // the field IS the container: plain store (the container member truncates the value itself)
             rhs = a.Value;
-          } else if (this._folder.TryFold(a.Value)?.Integer is { } constVal) {
+          } else if (constant?.Integer is { } constVal) {
             // constant value: (v AND mask) << offset folds to a single literal; 0 drops the OR entirely
             var folded = (constVal & fieldMask) << wbf.Offset;
-            Expression cleared = new BinaryExpr(a.Position, BinaryOp.And, word, new IntegerLiteralExpr(a.Position, clearMask, TypeSuffix.None));
-            rhs = folded == 0 ? cleared : new BinaryExpr(a.Position, BinaryOp.Or, cleared, new IntegerLiteralExpr(a.Position, folded, TypeSuffix.None));
+            Expression cleared = new BinaryExpr(a.Position, BinaryOp.And, word, Literal(clearMask));
+            rhs = folded == 0 ? cleared : new BinaryExpr(a.Position, BinaryOp.Or, cleared, Literal(folded));
           } else {
-            Expression masked = new BinaryExpr(a.Position, BinaryOp.And, a.Value, new IntegerLiteralExpr(a.Position, fieldMask, TypeSuffix.None));
+            // a DWORD/QUAD container masks the value as a QUAD: AND with a float operand would answer
+            // a LONG, and the shift that follows needs every one of the container's bits
+            var value = wbf.ContainerBits > 16 ? new CallOrIndexExpr(a.Position, "CQUD", TypeSuffix.None, [a.Value]) : a.Value;
+            Expression masked = new BinaryExpr(a.Position, BinaryOp.And, value, Literal(fieldMask));
             if (wbf.Offset > 0)
               masked = new BinaryExpr(a.Position, BinaryOp.ShiftLeft, masked, new IntegerLiteralExpr(a.Position, wbf.Offset, TypeSuffix.None));
-            var cleared = new BinaryExpr(a.Position, BinaryOp.And, word, new IntegerLiteralExpr(a.Position, clearMask, TypeSuffix.None));
+            var cleared = new BinaryExpr(a.Position, BinaryOp.And, word, Literal(clearMask));
             rhs = new BinaryExpr(a.Position, BinaryOp.Or, cleared, masked);
           }
           var store = new AssignStmt(a.Position, word, rhs);
@@ -2752,7 +2873,7 @@ public sealed partial class Binder {
         }
         if (a.Value is CallOrIndexExpr seqCall && this.TryBindSequenceAssignment(a, seqCall, scope))
           break;
-        // pb36 coroutine: e = Gen(args) constructs the enumerator - reset its resume state and seed
+        // pb36 generator: e = Gen(args) constructs the enumerator - reset its resume state and seed
         // the captured-parameter fields from the arguments (instead of calling a function)
         if (a is { Target: NameExpr enumTarget, Value: CallOrIndexExpr gen } && this._generatorNames.Contains(gen.Name)) {
           var inits = new List<Statement> {
@@ -2803,14 +2924,16 @@ public sealed partial class Binder {
           this._model.DesugaredStatements[a] = call;
           break;
         }
-        // pb36 coroutine: inside MoveNext, a write to a captured generator parameter/local -> THIS.$name
-        if (a.Target is NameExpr capTarget && scope.Proc?.CoroutineCaptures is { } caps && caps.TryGetValue(capTarget.Name, out var capWrite)) {
+        // pb36 generator: inside MoveNext, a write to a captured generator parameter/local -> THIS.$name
+        if (a.Target is NameExpr capTarget && scope.Proc?.GeneratorCaptures is { } caps && caps.TryGetValue(capTarget.Name, out var capWrite)) {
           var lowered = new AssignStmt(a.Position, ThisField(a.Position, capWrite), a.Value);
           this.BindStatement(lowered, scope);
           this._model.DesugaredStatements[a] = lowered;
           break;
         }
         // pb36 property accessor: FIELD = expr writes the backing field (THIS.$Prop = expr)
+        if (a.Target is NameExpr { Suffix: TypeSuffix.None } unbackedField && this.IsFieldWithoutBacking(unbackedField, scope))
+          break;
         if (a.Target is NameExpr { Suffix: TypeSuffix.None } fieldTarget && scope.Proc?.BackingField is { } backingWrite
             && fieldTarget.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase)) {
           var lowered = new AssignStmt(a.Position, ThisField(a.Position, backingWrite), a.Value);
@@ -2833,6 +2956,9 @@ public sealed partial class Binder {
           break;
         }
         var valueType = this.BindWithExpected(a.Value, targetType as ProcPtrType, scope);
+        if (targetType is not ProcPtrType && a.Value is LambdaExpr codeOnly)
+          this._codeOnlyLambdas.Add((codeOnly, a.Target is CallOrIndexExpr { Name: var evh } && evh.EndsWith("__evh", StringComparison.Ordinal)
+            ? "an EVENT handler list (which holds DWORD code pointers)" : "a DWORD"));
         this.CheckAssignable(targetType, valueType, a.Position);
         if (targetType is ProcPtrType pp && a.Value is LambdaExpr lam && this._model.LambdaProcs.TryGetValue(lam, out var lifted))
           this.CheckProcPtrCompatible(pp, lifted, a.Position);
@@ -2851,7 +2977,7 @@ public sealed partial class Binder {
 
       case DimStmt dim:
         if (dim.Class == ArrayClass.Arena) {
-          this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of WITH ARENA");
+          this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of an ARENA block");
           break;
         }
         if (dim.Class != ArrayClass.Arena && dim.Variables.Any(v =>
@@ -3019,9 +3145,9 @@ public sealed partial class Binder {
         break;
 
       case IncrDecrStmt id: {
-        // pb36 coroutine: INCR/DECR of a captured generator parameter/local persists across resumes
+        // pb36 generator: INCR/DECR of a captured generator parameter/local persists across resumes
         // as the enumerator field (THIS.$name = THIS.$name +/- amount), so lower it like a write.
-        if (id.Target is NameExpr incrTarget && scope.Proc?.CoroutineCaptures is { } incrCaps && incrCaps.TryGetValue(incrTarget.Name, out var incrField)) {
+        if (id.Target is NameExpr incrTarget && scope.Proc?.GeneratorCaptures is { } incrCaps && incrCaps.TryGetValue(incrTarget.Name, out var incrField)) {
           var amount = id.Amount ?? new IntegerLiteralExpr(id.Position, 1, TypeSuffix.None);
           var lowered = new AssignStmt(id.Position, ThisField(id.Position, incrField),
             new BinaryExpr(id.Position, id.Increment ? BinaryOp.Add : BinaryOp.Subtract, ThisField(id.Position, incrField), amount));
@@ -3130,8 +3256,13 @@ public sealed partial class Binder {
       case IterateStmt:
         break;
 
-      // PB 3.6 coroutines: type-check the surfaced value; suspend/resume codegen is future work.
+      // a YIELD that reaches binding was not rewritten by a generator's MoveNext lowering, so it
+      // sits outside a generator FUNCTION (an unsupported position inside one is reported there)
       case YieldStmt y:
+        if (scope.Proc is not { } yieldProc || !this.IsGeneratorMoveNext(yieldProc))
+          this.Error(y.Position, scope.Proc is { IsFunction: false }
+            ? "YIELD is allowed only in a FUNCTION: a generator's AS type is its element type and a SUB has none - write FUNCTION Name(...) AS <element type>"
+            : "YIELD is allowed only in a generator FUNCTION (a module-level FUNCTION whose body contains YIELD)");
         this.BindExpression(y.Value, scope);
         break;
 
@@ -3313,7 +3444,7 @@ public sealed partial class Binder {
       if (statement is LabelStmt or GotoStmt or GotoPtrStmt or GosubStmt or GosubPtrStmt
           or OnGotoStmt or ReturnStmt or ExitStmt or IterateStmt or ExitFarStmt or EndStmt
           or ChainStmt or YieldStmt or OnErrorStmt or ResumeStmt or OnEventStmt or InlineAsmStmt)
-        this.Error(statement.Position, "non-local control transfer is not supported in WITH ARENA");
+        this.Error(statement.Position, "non-local control transfer is not supported in an ARENA block");
 
     var declarations = true;
     foreach (var statement in arena.Body) {
@@ -3364,7 +3495,7 @@ public sealed partial class Binder {
     // skip cleanup across a call. Neither has a lexical target that proves the boundary is safe.
     foreach (var statement in all.OfType<Statement>())
       if (statement is OnErrorStmt or ResumeStmt or ExitFarStmt or GotoPtrStmt or GosubPtrStmt)
-        this.Error(statement.Position, "WITH ARENA requires structured error handling and control transfers");
+        this.Error(statement.Position, "an ARENA block requires structured error handling and control transfers");
     var allowed = this._arenaOwners.Values.Distinct<ArenaStmt>(ReferenceEqualityComparer.Instance)
       .ToDictionary(a => a, a => AstWalker.DescendantNodes(a.Body).OfType<Expression>()
         .ToHashSet<Expression>(ReferenceEqualityComparer.Instance), (IEqualityComparer<ArenaStmt>)ReferenceEqualityComparer.Instance);
@@ -3524,6 +3655,27 @@ public sealed partial class Binder {
       return;
     }
 
+    // pb36 constructor: DIM p = Type(args) declares p AS Type and runs its constructor, exactly as
+    // the assignment p = Type(args) does. Only a TYPE name with no procedure, variable or generic of
+    // the same name is a constructor call here.
+    if (v.Initializer is CallOrIndexExpr { TypeArguments: null } ctor && this._model.Udts.TryGetValue(ctor.Name, out var ctorType)
+        && !this._model.Overloads.ContainsKey(ctor.Name) && !this._genericProcs.ContainsKey(ctor.Name)
+        && this.LookupArrayVariable(ctor.Name, ctor.Suffix, scope) is null) {
+      if (!this._typeConstructors.Contains(ctor.Name)) {
+        this.Error(v.Position, $"TYPE {ctor.Name} has no constructor (a member SUB {ctor.Name}): write DIM {v.Name} AS {ctor.Name}");
+        return;
+      }
+      if (v.Type != null && this.ResolveTypeName(v.Type) != ctorType) {
+        this.Error(v.Position, $"{ctor.Name}(...) constructs a {ctor.Name}, but {v.Name}'s AS clause names another type: write DIM {v.Name} = {ctor.Name}(...)");
+        return;
+      }
+      this.DeclareInitializedVariable(dim, v, ctorType, scope);
+      var construct = new AssignStmt(v.Position, new NameExpr(v.Position, v.Name, v.Suffix), ctor);
+      this.BindStatement(construct, scope);
+      this.InitListOf(dim).Add(construct);
+      return;
+    }
+
     if (v.Initializer is CallOrIndexExpr sequence && this.PrepareSequence(sequence, scope) is { } prepared) {
       var inferred = this._model.Udts[prepared.Name];
       var declared = v.Type == null ? inferred : this.ResolveTypeName(v.Type);
@@ -3570,13 +3722,50 @@ public sealed partial class Binder {
   /// field (unlisted fields keep their zero-initialized value).
   /// </summary>
   /// <summary>
+  /// The element type of an untyped <c>DIM a = { ... }</c>: each value is typed as the scalar
+  /// <c>DIM x = value</c> would be (<c>1</c> is INTEGER, <c>100000</c> LONG, <c>1.5</c> SINGLE), and the
+  /// array takes the widest of them by the rule arithmetic uses - so <c>{1, 2, 3}</c> is INTEGER,
+  /// <c>{1, 100000}</c> LONG, <c>{1.5, 2.5}</c> SINGLE and <c>{1, 2.5}</c> DOUBLE (as <c>1 + 2.5</c> is). All-string values make a STRING array; strings mixed with numbers are an error.
+  /// </summary>
+  private PbType? InferArrayLiteralElement(VariableDecl v, IReadOnlyList<Expression> values) {
+    PbType? element = null;
+    foreach (var value in values) {
+      var t = this._model.ExpressionTypes.GetValueOrDefault(value);
+      if (t is null)
+        continue;
+      if (element == null) {
+        element = t;
+        continue;
+      }
+      if (element is StringType != t is StringType) {
+        this.Error(v.Position, $"array literal for {v.Name} mixes strings and numbers: give it a type (DIM {v.Name}() AS <type> = {{...}})");
+        return null;
+      }
+      if (element is ScalarType && t is ScalarType)
+        element = Widest(element, t);
+      else if (element != t) {
+        this.Error(v.Position, $"cannot infer one element type for {v.Name}: give it a type (DIM {v.Name}() AS <type> = {{...}})");
+        return null;
+      }
+    }
+    if (element is null or ArrayType) {
+      this.Error(v.Position, $"unknown element type for array {v.Name}");
+      return null;
+    }
+    return element;
+  }
+
+  /// <summary>
   /// PB 3.6 array initializer: <c>DIM a(...) = { v, lo..hi, ..arr }</c> (or <c>a()</c> to
   /// auto-size). Expands ranges and static-array spreads into a flat value list, declares
   /// the (static) array sized to the literal, and lowers to one element assignment each.
   /// </summary>
   private void BindArrayInitializer(DimStmt dim, VariableDecl v, ArrayLiteralExpr lit, Scope scope) {
-    var element = v.Type != null ? this.ResolveTypeName(v.Type) : this.TypeFromSuffixOrDefault(v.Name, v.Suffix);
-    if (element is null or ArrayType) {
+    // with neither AS nor a suffix the element type is inferred from the values exactly as DIM x = 42
+    // infers a scalar (INTEGER here, not the DEF-type default SINGLE): see InferArrayLiteralElement
+    var inferElement = v.Type == null && v.Suffix == TypeSuffix.None;
+    var element = v.Type != null ? this.ResolveTypeName(v.Type) : inferElement ? null : this.TypeFromSuffixOrDefault(v.Name, v.Suffix);
+    if (!inferElement && element is null or ArrayType) {
       this.Error(v.Position, $"unknown element type for array {v.Name}");
       return;
     }
@@ -3593,8 +3782,12 @@ public sealed partial class Binder {
             this.Error(re.Position, "array-literal range bounds must be compile-time constants");
             return;
           }
-          for (var k = lo; lo <= hi ? k <= hi : k >= hi; k += lo <= hi ? 1 : -1)
-            values.Add(new IntegerLiteralExpr(re.Position, k, TypeSuffix.None));
+          for (var k = lo; lo <= hi ? k <= hi : k >= hi; k += lo <= hi ? 1 : -1) {
+            var value = new IntegerLiteralExpr(re.Position, k, TypeSuffix.None);
+            if (inferElement)
+              this.BindExpression(value, scope);
+            values.Add(value);
+          }
           break;
         case SpreadElement se: {
           if (se.Source is not NameExpr src
@@ -3631,6 +3824,12 @@ public sealed partial class Binder {
         }
       }
 
+    if (inferElement) {
+      element = this.InferArrayLiteralElement(v, values);
+      if (element == null)
+        return;
+    }
+
     // explicit DIM size (a(n)) or auto-size (a()) from the element count
     var lower = this.ArrayOptionBase(v);
     int upper;
@@ -3642,7 +3841,7 @@ public sealed partial class Binder {
       upper = lower + values.Count - 1;
     }
 
-    var arrayType = new ArrayType(element, [(lower, upper)], 1);
+    var arrayType = new ArrayType(element!, [(lower, upper)], 1);
     var storage = scope.Proc == null ? VariableStorage.Global
       : scope.Proc.IsStatic || dim.StaticFlag ? VariableStorage.Static
       : VariableStorage.Local;
@@ -3762,6 +3961,7 @@ public sealed partial class Binder {
     // PB allows CALL on a FUNCTION too - the result is discarded
     if (this.ResolveOverload(c.Name, c.Arguments) is { } proc) {
       this._model.CallBindings[c] = proc;
+      this.RecordCodeOnlyLambdaArguments(proc, c.Arguments);
       if (c.Arguments.Any(a => a is NamedArgExpr))
         this.ReorderNamedArguments(c, proc, c.Arguments, c.Position);
       else if ((c.Arguments.Count < proc.RequiredParameters || c.Arguments.Count > proc.Parameters.Count) && !proc.Parameters.Any(p => Equals(p.Type, PbType.Any)))
@@ -3809,6 +4009,28 @@ public sealed partial class Binder {
     this._model.LambdaProcs[lambda] = lifted;
     this._pendingLambdas.Add((lifted, scope.Proc, lambda.Position)); // added to ProcedureList + bound in BindLambdaBodies
     return PbType.Dword; // the lambda value is a (far) code pointer
+  }
+
+  /// <summary>Lambdas stored where only a code pointer fits (a DWORD, a DWORD parameter, an EVENT's handler list), with that place.</summary>
+  private readonly List<(LambdaExpr Lambda, string Place)> _codeOnlyLambdas = [];
+
+  /// <summary>
+  /// A capturing lambda keeps its captured variables in the environment half of its 8-byte delegate
+  /// value. A DWORD has room for the code half only, so storing one there used to drop the
+  /// environment silently and leave the lambda reading garbage. Captures are known once the lambda
+  /// bodies are bound, so the check runs then.
+  /// </summary>
+  private void CheckCodeOnlyLambdas() {
+    foreach (var (lambda, place) in this._codeOnlyLambdas)
+      if (this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && lifted.Captures.Count > 0)
+        this.Error(lambda.Position, $"a capturing lambda cannot be stored in {place}: it would lose its captured variables - store it in a delegate (AS FUNCTION(...) AS T / AS SUB(...))");
+  }
+
+  /// <summary>Records each lambda argument whose parameter is not a delegate (see <see cref="CheckCodeOnlyLambdas"/>).</summary>
+  private void RecordCodeOnlyLambdaArguments(ProcedureSymbol proc, IReadOnlyList<Expression> arguments) {
+    for (var k = 0; k < arguments.Count && k < proc.Parameters.Count; ++k)
+      if (arguments[k] is LambdaExpr lambda && proc.Parameters[k].Type is not ProcPtrType)
+        this._codeOnlyLambdas.Add((lambda, $"the {TypeDisplayName(proc.Parameters[k].Type)} parameter {proc.Parameters[k].Name} of {proc.Name}"));
   }
 
   /// <summary>
@@ -4097,6 +4319,29 @@ public sealed partial class Binder {
     return this.BindExpression(target, scope);
   }
 
+  /// <summary>
+  /// pb36 spells a function result one way, <c>FUNCTION = ...</c> / <c>FUNCTION.field = ...</c>. An
+  /// assignment to an undeclared RESULT inside a FUNCTION would create an implicit local and leave the
+  /// result 0: inside a TYPE member (pb36-only code, where RESULT once named an OPERATOR's result)
+  /// that is an error; in an ordinary FUNCTION, which pb35 accepts as is, it is a warning.
+  /// </summary>
+  private void CheckRemovedResultKeyword(Expression target, Scope scope) {
+    var name = target switch {
+      NameExpr n => n,
+      MemberExpr { Target: NameExpr m } => m,
+      _ => null,
+    };
+    if (name is not { Name: var text } || !text.Equals("RESULT", StringComparison.OrdinalIgnoreCase)
+        || scope.Proc is not { IsFunction: true } proc
+        || !DialectFacts.IsAvailable(LanguageFeature.TypeMethods, this._dialect)
+        || this.LookupVariable(VariableKey(name.Name, name.Suffix), scope) != null)
+      return;
+    if (proc.Name.Contains('.'))
+      this.Error(name.Position, "RESULT was removed in pb36: assign the result with FUNCTION = ... (or FUNCTION.field = ...)");
+    else
+      this.Warn(name.Position, $"RESULT is an implicit local here, not the result of {proc.Name}: write FUNCTION = ... to return a value");
+  }
+
   private int _outcomeCounter;
 
   private PbType BindOutcomePropagation(OutcomePropagationExpr propagation, Scope scope) {
@@ -4191,13 +4436,15 @@ public sealed partial class Binder {
       }
 
       case NameExpr n: {
-        // pb36 coroutine: inside MoveNext, a captured generator parameter reads as THIS.$param
-        if (scope.Proc?.CoroutineCaptures is { } captures && captures.TryGetValue(n.Name, out var capRead)) {
+        // pb36 generator: inside MoveNext, a captured generator parameter reads as THIS.$param
+        if (scope.Proc?.GeneratorCaptures is { } captures && captures.TryGetValue(n.Name, out var capRead)) {
           var capAccess = ThisField(n.Position, capRead);
           var capType = this.BindExpression(capAccess, scope);
           this._model.Desugared[n] = capAccess;
           return capType;
         }
+        if (this.IsFieldWithoutBacking(n, scope))
+          return PbType.Integer;
         // pb36 property accessor: FIELD reads the compiler-generated backing field (THIS.$Prop)
         if (n.Suffix == TypeSuffix.None && scope.Proc?.BackingField is { } backingRead && n.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase)) {
           var access = ThisField(n.Position, backingRead);
@@ -4269,7 +4516,7 @@ public sealed partial class Binder {
           if (bf.Offset > 0)
             read = new BinaryExpr(m.Position, BinaryOp.ShiftRightLogical, read, new IntegerLiteralExpr(m.Position, bf.Offset, TypeSuffix.None));
           if (bf.Offset + bf.Width < bf.ContainerBits)   // mask only when bits remain above the field
-            read = new BinaryExpr(m.Position, BinaryOp.And, read, new IntegerLiteralExpr(m.Position, (1L << bf.Width) - 1, TypeSuffix.None));
+            read = new BinaryExpr(m.Position, BinaryOp.And, read, BitFieldLiteral(m.Position, LowBits(bf.Width), bf.ContainerBits));
           var bfType = this.BindExpression(read, scope);
           this._model.Desugared[m] = read;
           return bfType;
@@ -4550,8 +4797,8 @@ public sealed partial class Binder {
     // pb36 nullable auto-unwrap: a nullable operand in arithmetic/comparison reads its .Value
     // (the whole binary is rewritten so the .Value member's target is the original operand - no recursion)
     if (this.IsNullableType(left) || this.IsNullableType(right)) {
-      var unwrappedLeft = this.IsNullableType(left) ? new MemberExpr(b.Position, b.Left, "Value", TypeSuffix.None) : b.Left;
-      var unwrappedRight = this.IsNullableType(right) ? new MemberExpr(b.Position, b.Right, "Value", TypeSuffix.None) : b.Right;
+      var unwrappedLeft = this.IsNullableType(left) ? this.CheckedNullableValue(b.Left, scope) : b.Left;
+      var unwrappedRight = this.IsNullableType(right) ? this.CheckedNullableValue(b.Right, scope) : b.Right;
       var lowered = new BinaryExpr(b.Position, b.Op, unwrappedLeft, unwrappedRight);
       var loweredType = this.BindExpression(lowered, scope);
       this._model.Desugared[b] = lowered;
@@ -4778,7 +5025,8 @@ public sealed partial class Binder {
   /// <summary>
   /// PB 3.6 interpolated string <c>$"text {expr} {expr:fmt}"</c>: desugars to a string
   /// concatenation reusing the existing runtime - literal parts become string literals, a
-  /// STRING hole stays as-is, a numeric hole becomes <c>STR$(expr)</c>, and a
+  /// STRING hole stays as-is, a numeric hole becomes <c>LTRIM$(STR$(expr))</c> (the number with no
+  /// sign-position space, so <c>$"[{n}]"</c> is "[42]" and a negative keeps its "-"), and a
   /// <c>{expr:fmt}</c> hole becomes <c>USING$(fmt, expr)</c> (the PRINT USING formatter). The
   /// bound concatenation is recorded for codegen; a non-string/non-numeric hole is an error.
   /// </summary>
@@ -4805,8 +5053,9 @@ public sealed partial class Binder {
       } else if (IsStringType(holeType)) {
         piece = hole; // a STRING hole concatenates directly
       } else if (holeType is ScalarType or BcdType) {
-        // a numeric hole -> STR$(expr): exactly the text PRINT/STR$ produces
-        piece = new CallOrIndexExpr(part.Position, "STR$", TypeSuffix.None, [hole]);
+        // a numeric hole -> LTRIM$(STR$(expr)): STR$'s digits without its leading sign space
+        piece = new CallOrIndexExpr(part.Position, "LTRIM$", TypeSuffix.None,
+          [new CallOrIndexExpr(part.Position, "STR$", TypeSuffix.None, [hole])]);
       } else {
         this.Error(part.Position, "interpolated '{ }' hole must be a STRING or numeric expression");
         piece = new StringLiteralExpr(part.Position, "");
@@ -4825,94 +5074,29 @@ public sealed partial class Binder {
 
   #region pb36 compile-time reflection
 
-  private int _bindThunkCounter;
-
   /// <summary>
-  /// pb36 partial application and composition, lowered to synthesized top-level thunk FUNCTIONs
-  /// (delegates by CODEPTR32, exactly like lambdas): <c>BIND(f, c1, ...)</c> pre-fills f's leading
-  /// parameters with compile-time constants and yields a delegate over the remaining ones;
-  /// <c>COMPOSE(f, g)</c> yields <c>h</c> with <c>h(x) = g(f(x))</c> (apply f first). Both names
-  /// stay available as ordinary identifiers - the forms only fire when no user procedure or
-  /// variable shadows them.
+  /// BIND(f, ...) and COMPOSE(f, g) were pb36 forms that synthesized delegate thunks. A capturing
+  /// lambda says the same thing with no restrictions (runtime arguments, any arity, lambdas and
+  /// delegate variables as operands), so pb36 removed them; the call reports the lambda to write.
+  /// The names stay ordinary identifiers - a user procedure or variable called BIND still wins -
+  /// and older dialects never had the forms, so they keep the plain unknown-function error.
   /// </summary>
-  private PbType? TryBindPartialApplication(CallOrIndexExpr call, Scope scope) {
-    if (call.Suffix != TypeSuffix.None || this._model.Procedures.ContainsKey(call.Name)
+  private bool ReportRemovedPartialApplication(CallOrIndexExpr call, Scope scope) {
+    if (call.Suffix != TypeSuffix.None || call.Arguments.Count == 0
+        || !DialectFacts.IsAvailable(LanguageFeature.Lambdas, this._dialect)
+        || this._model.Procedures.ContainsKey(call.Name)
         || this.ResolveVariable(call.Name, call.Suffix, scope, create: false) != null)
-      return null;
-    var pos = call.Position;
-
-    Parameter[]? ParamsOf(ProcedureSymbol target, int skip) {
-      var result = new List<Parameter>();
-      for (var k = skip; k < target.VisibleParameterCount; ++k) {
-        var p = target.Parameters[k];
-        var tn = this.TypeNameOf(p.Type, pos);
-        if (tn == null)
-          return null;
-        result.Add(new Parameter(pos, p.Name, TypeSuffix.None, tn, ByVal: true, Seg: false, IsArray: false));
-      }
-      return [.. result];
-    }
-
-    PbType BuildThunk(string kind, ProcedureSymbol target, Parameter[] pars, Expression resultValue) {
-      var thunkName = $"${kind}{++this._bindThunkCounter}@{target.Name}";
-      var returnTn = target.ReturnType is { } rt ? this.TypeNameOf(rt, pos) : null;
-      var body = new List<Statement> { new AssignStmt(pos, new NameExpr(pos, thunkName, TypeSuffix.None), resultValue) };
-      var proc = this.DefineProcedure(thunkName, isFunction: true, TypeSuffix.None, returnTn, pars, isStatic: false, body, pos);
-      this._genericBindQueue.Enqueue(proc);
-      var pointer = new CallOrIndexExpr(pos, "CODEPTR32", TypeSuffix.None, [new NameExpr(pos, thunkName, TypeSuffix.None)]);
-      this.BindExpression(pointer, scope);
-      this._model.Desugared[call] = pointer;
-      return new ProcPtrType([.. pars.Select(p => this.ResolveTypeName(p.Type!) ?? PbType.Integer)], target.ReturnType);
-    }
-
+      return false;
+    string ArgName(int i, string fallback) => call.Arguments.Count > i && call.Arguments[i] is NameExpr n ? n.Name : fallback;
     switch (call.Name.ToUpperInvariant()) {
-      case "BIND" when call.Arguments.Count >= 2 && call.Arguments[0] is NameExpr bt
-          && this._model.Procedures.TryGetValue(bt.Name, out var target) && target.IsFunction: {
-        this.Require(LanguageFeature.PartialApplication, pos);
-        var bound = call.Arguments.Skip(1).ToList();
-        if (bound.Count >= target.VisibleParameterCount) {
-          this.Error(pos, $"BIND pre-fills fewer arguments than {bt.Name} takes ({target.VisibleParameterCount})");
-          return PbType.Dword;
-        }
-        var boundLiterals = new List<Expression>();
-        foreach (var b in bound) {
-          if (this._folder.TryFold(b) is not { } cv) {
-            this.Error(b.Position, "BIND arguments must be compile-time constants (the delegate snapshots them)");
-            return PbType.Dword;
-          }
-          boundLiterals.Add(cv.Text is { } txt
-            ? new StringLiteralExpr(b.Position, txt)
-            : cv.Integer is { } iv ? new IntegerLiteralExpr(b.Position, iv, TypeSuffix.None)
-            : new FloatLiteralExpr(b.Position, cv.AsFloat, TypeSuffix.None));
-        }
-        var pars = ParamsOf(target, bound.Count);
-        if (pars == null) {
-          this.Error(pos, $"BIND cannot forward {bt.Name}'s parameter types");
-          return PbType.Dword;
-        }
-        var forwarded = boundLiterals.Concat(pars.Select(Expression (p) => new NameExpr(pos, p.Name, TypeSuffix.None))).ToList();
-        return BuildThunk("bind", target, pars, new CallOrIndexExpr(pos, bt.Name, TypeSuffix.None, forwarded));
-      }
-
-      case "COMPOSE" when call.Arguments is [NameExpr fe, NameExpr ge]
-          && this._model.Procedures.TryGetValue(fe.Name, out var f) && f.IsFunction
-          && this._model.Procedures.TryGetValue(ge.Name, out var g) && g.IsFunction: {
-        this.Require(LanguageFeature.PartialApplication, pos);
-        if (f.VisibleParameterCount != 1 || g.VisibleParameterCount != 1) {
-          this.Error(pos, "COMPOSE takes two single-parameter FUNCTIONs");
-          return PbType.Dword;
-        }
-        var pars = ParamsOf(f, 0);
-        if (pars == null) {
-          this.Error(pos, $"COMPOSE cannot forward {fe.Name}'s parameter type");
-          return PbType.Dword;
-        }
-        var inner = new CallOrIndexExpr(pos, fe.Name, TypeSuffix.None, [new NameExpr(pos, pars[0].Name, TypeSuffix.None)]);
-        return BuildThunk("compose", g, pars, new CallOrIndexExpr(pos, ge.Name, TypeSuffix.None, [inner]));
-      }
-
+      case "BIND":
+        this.Error(call.Position, $"BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => {ArgName(0, "f")}(5, x)");
+        return true;
+      case "COMPOSE":
+        this.Error(call.Position, $"COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => {ArgName(1, "g")}({ArgName(0, "f")}(x))");
+        return true;
       default:
-        return null;
+        return false;
     }
   }
 
@@ -5015,7 +5199,7 @@ public sealed partial class Binder {
   /// <summary>The PB spelling of a type, as TYPEOF$ reports it.</summary>
   private static string TypeDisplayName(PbType t) => t switch {
     ScalarType s => s.Kind switch {
-      ScalarKind.SByte => "SBYTE", ScalarKind.QWord => "QWORD",
+      ScalarKind.SByte => "INT8", ScalarKind.QWord => "QWORD",
       _ => s.Kind.ToString().ToUpperInvariant(),
     },
     StringType => "STRING",
@@ -5078,10 +5262,12 @@ public sealed partial class Binder {
     if (this.TryBindReflection(call, scope) is { } reflected)
       return reflected;
 
-    // pb36 partial application / composition: BIND(f, consts...) / COMPOSE(f, g) synthesize a
-    // delegate thunk FUNCTION (bound through the late-proc queue, like generic instances)
-    if (this.TryBindPartialApplication(call, scope) is { } partial)
-      return partial;
+    // the removed pb36 BIND / COMPOSE forms name the lambda that replaces them
+    if (this.ReportRemovedPartialApplication(call, scope)) {
+      foreach (var argument in call.Arguments.Skip(1))
+        this.BindExpression(argument, scope);
+      return PbType.Dword;
+    }
 
     if (this.TryBindReduce(call, scope) is { } reduction)
       return reduction;
@@ -5191,6 +5377,7 @@ public sealed partial class Binder {
         return proc.ReturnType ?? PbType.Integer;
       }
       this._model.CallBindings[call] = proc;
+      this.RecordCodeOnlyLambdaArguments(proc, call.Arguments);
       if (call.Arguments.Any(a => a is NamedArgExpr))
         this.ReorderNamedArguments(call, proc, call.Arguments, call.Position);
       else if (call.Arguments.Count < proc.RequiredParameters || call.Arguments.Count > proc.VisibleParameterCount)

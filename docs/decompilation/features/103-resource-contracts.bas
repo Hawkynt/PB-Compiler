@@ -1,5 +1,5 @@
 ' @title: $RESOURCE + contracts
-' @desc:  $RESOURCE bakes file bytes into the image as a BYTE array (DATA+READ under pb35); REQUIRE/ENSURE raise error 5 on violation, compiled out under $OPTIMIZE SPEED.
+' @desc:  $RESOURCE bakes file bytes into the image as a BYTE array (DATA+READ under pb35); REQUIRE raises error 5 on violation, compiled out under $ERROR CONTRACTS OFF.
 $RESOURCE blob, "103-blob.bin"
 DIM n AS INTEGER
 n = 1

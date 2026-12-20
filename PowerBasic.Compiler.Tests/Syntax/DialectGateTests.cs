@@ -351,7 +351,7 @@ public sealed class DialectGateTests {
   [Test]
   public void Gate_GivenNamedDelegateType_WhenPb35_ThenRejectedButPb36Accepts() {
     const string source = """
-      DECLARE FUNCTION Cmp(BYVAL a AS LONG) AS LONG
+      TYPE Cmp AS FUNCTION(BYVAL a AS LONG) AS LONG
       DIM f AS Cmp
       """;
     AssertRejected(source, Dialect.Pb35, "3.6");

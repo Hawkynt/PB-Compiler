@@ -57,7 +57,7 @@ public sealed class ProcedureSymbol(string name, bool isFunction) {
   /// mangled <c>Stack.Pop</c>); null for ordinary procedures, where the result is the name.
   /// </summary>
   public string? ResultName { get; set; }
-  /// <summary>pb36 coroutine: true when the body contains a YIELD, so this procedure is a generator whose call yields an enumerator (its body lowers to a MoveNext state machine).</summary>
+  /// <summary>pb36 generator: true when the body contains a YIELD, so this procedure is a generator whose call yields an enumerator (its body lowers to a MoveNext state machine).</summary>
   public bool IsGenerator { get; set; }
   /// <summary>For a PROPERTY accessor, the name of the compiler-generated backing field the <c>FIELD</c> keyword refers to (THIS.&lt;backing&gt;); null otherwise.</summary>
   public string? BackingField { get; set; }
@@ -65,8 +65,8 @@ public sealed class ProcedureSymbol(string name, bool isFunction) {
   public string? ValueParamName { get; set; }
   /// <summary>pb36: a FUNCTION returning a UDT by value carries a hidden trailing BYREF result-buffer parameter (struct return). The result variable aliases it, and a call site passes the assignment target as that buffer; this hidden parameter is excluded from the user-visible argument count.</summary>
   public bool HasSretParam { get; set; }
-  /// <summary>For a coroutine MoveNext: generator parameter/local names mapped to the enumerator backing field (THIS.$name) they read/write, so the state preserved across resumes lives in the enumerator.</summary>
-  public Dictionary<string, string>? CoroutineCaptures { get; set; }
+  /// <summary>For a generator MoveNext: generator parameter/local names mapped to the enumerator backing field (THIS.$name) they read/write, so the state preserved across resumes lives in the enumerator.</summary>
+  public Dictionary<string, string>? GeneratorCaptures { get; set; }
   public List<VariableSymbol> Parameters { get; } = [];
   /// <summary>Locals & statics by name (case-insensitive), including the implicit function-result variable.</summary>
   public Dictionary<string, VariableSymbol> Variables { get; } = new(StringComparer.OrdinalIgnoreCase);

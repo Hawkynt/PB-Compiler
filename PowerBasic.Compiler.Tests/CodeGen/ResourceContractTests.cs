@@ -7,8 +7,8 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 
 /// <summary>
 /// pb36 $RESOURCE (a file baked into the image as a static BYTE array) and contracts
-/// (REQUIRE/ENSURE - checked in debug builds, raising error 5 with an optional message;
-/// compiled out by the optimizer). Behavioral tests run under DOSBox.
+/// (REQUIRE - checked by default, raising error 5 with an optional message; compiled out by
+/// $ERROR CONTRACTS OFF). Behavioral tests run under DOSBox.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -70,15 +70,14 @@ public sealed class ResourceContractTests {
       FUNCTION Half%(BYVAL n AS INTEGER)
         REQUIRE n MOD 2 = 0, "n must be even"
         Half% = n \ 2
-        ENSURE Half% * 2 = n
       END FUNCTION
       """;
     Assert.That(Run(source), Is.EqualTo(" 5\nn must be even\nerr 5\ndone\n"));
   }
 
   [Test]
-  public void Emit_GivenOptimizeSpeed_WhenCompiled_ThenContractsCompiledOut() {
-    // $OPTIMIZE SPEED is the release mode: the check (and its message literal) vanish
+  public void Emit_GivenErrorContractsOff_WhenCompiled_ThenContractsCompiledOut() {
+    // $ERROR CONTRACTS OFF compiles the check (and its message literal) out; the optimizer level does not
     static byte[] Compile(string source) {
       var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
       var model = Binder.Bind(unit, Dialect.Pb36);
@@ -103,7 +102,40 @@ public sealed class ResourceContractTests {
     const string body = "DIM x AS INTEGER\nx = LEN(COMMAND$)\nREQUIRE x = 0, \"XMARKX\"\nPRINT x\n";
     Assert.Multiple(() => {
       Assert.That(HasMarker(Compile(body)), Is.True, "default builds keep the check (message literal present)");
-      Assert.That(HasMarker(Compile("$OPTIMIZE SPEED\n" + body)), Is.False, "SPEED compiles the contract out");
+      Assert.That(HasMarker(Compile("$OPTIMIZE SPEED\n" + body)), Is.True, "SPEED no longer decides contracts");
+      Assert.That(HasMarker(Compile("$ERROR CONTRACTS OFF\n" + body)), Is.False, "CONTRACTS OFF compiles the contract out");
+      Assert.That(HasMarker(Compile("$ERROR CONTRACTS OFF\n$ERROR CONTRACTS ON\n" + body)), Is.True, "a later ON re-arms it");
+      Assert.That(HasMarker(Compile("$ERROR ALL OFF\n" + body)), Is.False, "$ERROR ALL covers contracts");
+      // a procedure starts from the module's final $ERROR state, as for BOUNDS
+      const string inSub = "S\nSUB S\n  DIM x AS INTEGER\n  x = LEN(COMMAND$)\n  REQUIRE x = 0, \"XMARKX\"\n  PRINT x\nEND SUB\n";
+      Assert.That(HasMarker(Compile(inSub)), Is.True, "default: the SUB keeps its check");
+      Assert.That(HasMarker(Compile("$ERROR CONTRACTS OFF\n" + inSub)), Is.False, "the module's OFF reaches the SUB");
+    });
+  }
+
+  [Test]
+  public void Parse_GivenEnsure_WhenPb36_ThenRemovedNamingRequire() {
+    var ex = Assert.Throws<ParserException>(() => Parser.Parse(Lexer.Tokenize("ENSURE 1 = 1\n", "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36));
+    Assert.That(ex!.Message, Does.Contain("ENSURE was removed in pb36: write REQUIRE cond"));
+  }
+
+  [Test]
+  public void Parse_GivenErrorContractsBelowPb36_WhenParsed_ThenMalformed() {
+    Assert.Throws<ParserException>(() => Parser.Parse(Lexer.Tokenize("$ERROR CONTRACTS OFF\n", "t.bas", Dialect.Pb35), "t.bas", Dialect.Pb35));
+  }
+
+  [Test]
+  public void Render_GivenErrorContractsOff_WhenDecompiled_ThenRequireOmittedAndDirectiveDropped() {
+    const string source = "DIM n AS INTEGER\nREQUIRE n = 0, \"first\"\n$ERROR CONTRACTS OFF\nREQUIRE n = 1, \"second\"\nS\nSUB S\n  REQUIRE n = 2, \"third\"\nEND SUB\n";
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var basic = PowerBasic.Compiler.Emit.PowerBasic35Emitter.Render(model, unit);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain("\"first\""), "checked before the directive");
+      Assert.That(basic, Does.Not.Contain("\"second\""), "compiled out after it");
+      Assert.That(basic, Does.Not.Contain("\"third\""), "a procedure starts from the module's final state");
+      Assert.That(basic, Does.Not.Contain("CONTRACTS"), "pb35 has no such directive");
     });
   }
 

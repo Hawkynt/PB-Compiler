@@ -145,13 +145,14 @@ public sealed class InterpolatedStringTests {
   #region binder desugaring
 
   [Test]
-  public void Bind_GivenNumericHole_WhenBound_ThenWrappedInStrDollar() {
+  public void Bind_GivenNumericHole_WhenBound_ThenWrappedInLtrimStrDollar() {
     var (_, desugared) = BindInterp("x% = 5\ny$ = $\"n={x%}\"", "$\"n={x%}\"");
     var leaves = ConcatLeaves(desugared);
     Assert.That(leaves[0], Is.InstanceOf<StringLiteralExpr>());
     Assert.That(((StringLiteralExpr)leaves[0]).Value, Is.EqualTo("n="));
-    Assert.That(leaves[1], Is.InstanceOf<CallOrIndexExpr>());
-    Assert.That(((CallOrIndexExpr)leaves[1]).Name, Is.EqualTo("STR$"));
+    var ltrim = (CallOrIndexExpr)leaves[1];
+    Assert.That(ltrim.Name, Is.EqualTo("LTRIM$"), "no STR$ sign space: $\"n={5}\" is \"n=5\"");
+    Assert.That(((CallOrIndexExpr)ltrim.Arguments.Single()).Name, Is.EqualTo("STR$"));
   }
 
   [Test]

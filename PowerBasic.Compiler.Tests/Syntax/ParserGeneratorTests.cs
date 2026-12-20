@@ -5,12 +5,12 @@ using static PowerBasic.Compiler.Tests.Syntax.ParserTestHelper;
 namespace PowerBasic.Compiler.Tests.Syntax;
 
 /// <summary>
-/// Front-end behavior of the PB 3.6 <c>YIELD</c> coroutine statement: it parses into a
+/// Front-end behavior of the PB 3.6 <c>YIELD</c> generator statement: it parses into a
 /// <see cref="YieldStmt"/> under pb36, is rejected under older dialects, and leaves the
 /// historic uses of the bare word <c>YIELD</c> (variable, SUB call) untouched.
 /// </summary>
 [TestFixture]
-public sealed class ParserCoroutineTests {
+public sealed class ParserGeneratorTests {
 
   private static YieldStmt ParseYield(string source) {
     var unit = Parse(source, Dialect.Pb36);
@@ -57,7 +57,7 @@ public sealed class ParserCoroutineTests {
 
   [Test]
   public void Parse_GivenYieldAssignment_WhenPb35_ThenStillAPlainAssignment() {
-    // 'YIELD = 5' assigns to a variable named YIELD; the coroutine gate must not fire
+    // 'YIELD = 5' assigns to a variable named YIELD; the generator gate must not fire
     var stmt = ParseSingle<AssignStmt>("YIELD = 5");
     Assert.That(((NameExpr)stmt.Target).Name, Is.EqualTo("YIELD"));
   }
