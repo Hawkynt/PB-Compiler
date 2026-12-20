@@ -26,6 +26,8 @@ public sealed class ConstantFolder(IReadOnlyDictionary<string, ConstantValue> eq
 
   /// <summary>Folds <paramref name="expression"/>; null when it is not compile-time constant.</summary>
   public ConstantValue? TryFold(Expression expression) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => this.TryFold(expression));
     switch (expression) {
       case IntegerLiteralExpr i:
         return ConstantValue.Of(i.Value);

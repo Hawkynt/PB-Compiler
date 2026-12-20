@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PowerBasic.Compiler.Cli;
+using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Syntax.Ast;
 using PowerBasic.Compiler.Tests.Backend;
@@ -103,6 +104,34 @@ public sealed class NestingLimitTests {
       Assert.That(StackGuard.HopsFromThisThread, Is.Zero);
     });
   }
+
+  /// <summary>
+  /// Long equate chains fold on a 128 KiB thread: plain ones, and the leading minus PB 3.0-3.2 binds to
+  /// the whole chain (<c>-1 - 1 - ... - 1</c> is <c>-(1 - 1 - ... - 1)</c>).
+  /// </summary>
+  [TestCase(Dialect.Pb36, "%X = 1{0}", " + 1", 5_001)]
+  [TestCase(Dialect.Pb30, "%X = -1{0}", " - 1", 4_999)]
+  public void Bind_GivenALongEquateChainOnASmallStack_ThenItFolds(Dialect dialect, string equate, string term, int value)
+    => OnStack(_TINY_STACK, () => {
+      var model = Bind(string.Format(equate, string.Concat(Enumerable.Repeat(term, 5_000))), dialect);
+      Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+      Assert.That(model.Equates["X"].Integer, Is.EqualTo(value));
+    });
+
+  /// <summary>
+  /// A generic TYPE makes the binder search the whole program and copy the template, methods included,
+  /// by walks of its own.
+  /// </summary>
+  [Test]
+  public void Bind_GivenAGenericTypeAndDeepNestingOnASmallStack_ThenItBinds() => OnStack(_TINY_STACK, () => {
+    var deep = Nested("IF y THEN", "END IF", 2_000, "x = y" + string.Concat(Enumerable.Repeat(" + y", 5_000)));
+    var model = Bind("TYPE Box OF T\r\n  item AS T\r\n  SUB Put(BYVAL y AS T)\r\n" + deep + "  END SUB\r\nEND TYPE\r\n"
+      + "DIM b AS Box OF LONG\r\nb.Put(1)\r\n" + deep, Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+  });
+
+  private static SemanticModel Bind(string source, Dialect dialect)
+    => Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", dialect), "TEST.BAS", dialect), dialect);
 
   /// <summary>
   /// An array literal starts an expression of its own inside each level, so that nesting does recurse,

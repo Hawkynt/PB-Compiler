@@ -644,17 +644,21 @@ public sealed partial class Binder {
   }
 
   private static bool TryStripLeadingNegate(Expression e, out Expression stripped) {
-    switch (e) {
-      case UnaryExpr { Op: UnaryOp.Negate } u:
-        stripped = u.Operand;
-        return true;
-      case BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract } b when TryStripLeadingNegate(b.Left, out var left):
-        stripped = b with { Left = left };
-        return true;
-      default:
-        stripped = e;
-        return false;
+    // down the left spine of the additive chain and back up without recursing: a chain has any length
+    var spine = new Stack<BinaryExpr>();
+    var leftmost = e;
+    while (leftmost is BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract } b) {
+      spine.Push(b);
+      leftmost = b.Left;
     }
+    if (leftmost is not UnaryExpr { Op: UnaryOp.Negate } u) {
+      stripped = e;
+      return false;
+    }
+    stripped = u.Operand;
+    while (spine.Count > 0)
+      stripped = spine.Pop() with { Left = stripped };
+    return true;
   }
 
   private void DefineUdt(string name, IReadOnlyList<TypeField> fields, bool isUnion, SourcePosition position, int alignment = 0, Expression? explicitSize = null) {
