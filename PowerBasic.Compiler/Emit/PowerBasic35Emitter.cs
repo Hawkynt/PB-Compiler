@@ -25,6 +25,9 @@ public sealed class PowerBasic35Emitter {
 
   private readonly StringBuilder _sb = new();
   private readonly SemanticModel _model;
+  /// <summary>Whether REQUIRE is written (checked) at this point: $ERROR CONTRACTS, in source order.</summary>
+  private bool _contractsOn = true;
+  private readonly bool _contractsOnInProcedures;
   private readonly bool _singleFloatRuntime;
   private int _indent;
   private IReadOnlyDictionary<string, VariableSymbol>? _scopeVars;   // current scope's locals (a proc) for inferred-type lookup
@@ -57,6 +60,7 @@ public sealed class PowerBasic35Emitter {
 
   private PowerBasic35Emitter(SemanticModel model, IReadOnlyDictionary<CallOrIndexExpr, ConstantValue>? folds) {
     this._model = model;
+    this._contractsOnInProcedures = Ir.IrLowering.ContractsArmedForProcedures(model);
     this._folds = folds;
     // The QB/PDS/TB families evaluate SINGLE-typed float expressions in single precision throughout;
     // pb35 keeps double/extended intermediates. When transpiling those dialects, narrow SINGLE-typed
@@ -425,6 +429,7 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteProcedure(ProcedureSymbol proc, Statement? decl) {
+    this._contractsOn = this._contractsOnInProcedures;   // a procedure starts from the module's final $ERROR state
     this._sb.Append('\n');
     var name = this.OverloadName(proc);   // overloaded definitions get distinct pb35 names
 
@@ -878,8 +883,10 @@ public sealed class PowerBasic35Emitter {
       case MetaStmt s: this.WriteMeta(s); break;
       case StaticAssertStmt: break;   // checked at bind time - nothing to emit, pb35 never sees it
       case RequireStmt rq:
-        // pb36 contract: checked builds raise error 5 (message printed first); the codegen
-        // compiles the check out under $OPTIMIZE SPEED, the decompile always shows it
+        // pb36 contract: raises error 5 (message printed first) unless $ERROR CONTRACTS OFF is in
+        // force here, exactly when the codegen checks it
+        if (!this._contractsOn)
+          break;
         this.Line(rq.Message is { Length: > 0 } cmsg
           ? $"IF NOT ({this.Expr(rq.Condition)}) THEN PRINT {Quote(cmsg)} : ERROR 5"
           : $"IF NOT ({this.Expr(rq.Condition)}) THEN ERROR 5");
@@ -1161,6 +1168,14 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteMeta(MetaStmt s) {
+    // $ERROR CONTRACTS is pb36's REQUIRE switch: pb35 has no such directive, so it is applied here
+    // (REQUIRE lines are written or not) instead of being written out. $ERROR ALL covers it too.
+    if (s.Command.Equals("ERROR", StringComparison.OrdinalIgnoreCase) && s.Arguments is [{ } arm, { } state, ..]
+        && arm.Text.ToUpperInvariant() is "CONTRACTS" or "ALL") {
+      this._contractsOn = state.Text.Equals("ON", StringComparison.OrdinalIgnoreCase);
+      if (arm.Text.Equals("CONTRACTS", StringComparison.OrdinalIgnoreCase))
+        return;
+    }
     var args = string.Join(" ", s.Arguments.Select(t => t.Text));
     this.Line($"${s.Command}{(args.Length > 0 ? " " + args : "")}");
   }

@@ -330,7 +330,7 @@ public static class DialectFacts {
     [LanguageFeature.LazySequenceOperators] = (Dialect.Pb36, "lazy sequence operators (MAP/FILTER/TAKE/REDUCE)"),
     [LanguageFeature.DiscriminatedUnions] = (Dialect.Pb36, "discriminated unions ('UNION Name / CASE Tag / fields... / END UNION' with IS pattern tests)"),
     [LanguageFeature.ResourceEmbed] = (Dialect.Pb36, "embedded binary resource ('$RESOURCE name, \"file\"')"),
-    [LanguageFeature.Contracts] = (Dialect.Pb36, "contracts ('REQUIRE cond [, \"msg\"]' / 'ENSURE ...' - checked at run time, compiled out under $OPTIMIZE SPEED)"),
+    [LanguageFeature.Contracts] = (Dialect.Pb36, "contracts ('REQUIRE cond [, \"msg\"]' - checked at run time unless $ERROR CONTRACTS OFF)"),
     [LanguageFeature.CompileTimeReflection] = (Dialect.Pb36, "compile-time reflection (TYPEOF$/FIELDCOUNT/FIELDNAME$/FIELDOFFSET/FIELDSIZE, SIZEOF of a type name)"),
     [LanguageFeature.OutcomePropagation] = (Dialect.Pb36, "Outcome result propagation ('expression ?')"),
     [LanguageFeature.NullableTypes] = (Dialect.Pb36, "nullable types ('AS T?', NOTHING, the '??' null-coalescing operator)"),

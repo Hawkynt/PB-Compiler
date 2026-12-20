@@ -96,6 +96,7 @@ public sealed partial class IrLowering {
     (this._checkBounds, this._checkOverflow, this._checkNumeric)
       = (preset.Bounds, preset.Overflow, preset.Numeric);
     this._armed = ArmedForProcedures(model);
+    this._armedContracts = ContractsArmedForProcedures(model);
     if (module is not null && (this._armed.Overflow || preset.Overflow))
       module.HasOverflowChecking = true;
     this._checkStack = this._armed.Stack;
@@ -476,6 +477,7 @@ public sealed partial class IrLowering {
     // procedure. A directive INSIDE the body still toggles it from here as the statements go by.
     (this._checkBounds, this._checkOverflow, this._checkNumeric)
       = (this._armed.Bounds, this._armed.Overflow, this._armed.Numeric);
+    this._checkContracts = this._armedContracts;
     this.LowerBodyInto(fn, hirFunction.Body, proc);
   }
 
@@ -1459,6 +1461,9 @@ public sealed partial class IrLowering {
 
   /// <summary>$ERROR BOUNDS ON: subscripts are checked and Error 9 raised when one is out of range.</summary>
   private bool _checkBounds;
+  /// <summary>$ERROR CONTRACTS ON (the default): REQUIRE is checked. See <see cref="LowerRequire"/>.</summary>
+  private bool _checkContracts = true;
+  private bool _armedContracts = true;
 
   /// <summary>$ERROR OVERFLOW ON: integer +, - and * are checked and Error 6 raised when they wrap.</summary>
   private bool _checkOverflow;
@@ -5639,18 +5644,14 @@ public sealed partial class IrLowering {
   }
 
   /// <summary>
-  /// A pb36 contract - <c>REQUIRE</c> / <c>ENSURE</c>. A violation prints the message, when one was
-  /// written, and raises Error 5.
-  ///
-  /// <para>
-  /// <c>$OPTIMIZE SPEED</c> is the release mode and compiles the check out entirely, which is not an
-  /// optimization this path may decide for itself: the direct emitter drops it on exactly that flag,
-  /// and a contract that survived in one build and not the other would be a program that stops in one
-  /// and not the other.
-  /// </para>
+  /// pb36 <c>REQUIRE cond [, "msg"]</c>: when the condition fails, prints the message (if any) and
+  /// raises error 5. <c>$ERROR CONTRACTS OFF</c> compiles the check out; it is a runtime-check switch
+  /// like <c>$ERROR BOUNDS</c>, toggled in source order in the module body and seeded into every
+  /// procedure from the module's directives. The optimizer level never decides it, so a contract
+  /// behaves the same in an optimized and an unoptimized build.
   /// </summary>
   private void LowerRequire(RequireStmt rq) {
-    if (CompilesContractsOut(this._model))
+    if (!this._checkContracts)
       return;
     var violated = this.NewBlock("contract.violated");
     var ok = this.NewBlock("contract.ok");
@@ -5667,16 +5668,16 @@ public sealed partial class IrLowering {
     this._b.Position(ok);
   }
 
-  /// <summary>
-  /// Whether <c>$OPTIMIZE SPEED</c> is in force for this module, which is the release mode contracts
-  /// disappear in. It is read from the METASTATEMENT rather than taken as a flag because that is the
-  /// only form the question has by the time the lowering runs: the code generator resolves SPEED from
-  /// the directive after its Tier 1 pre-passes, and one of those pre-passes is what first asks whether
-  /// a procedure routes - so the flag it would hand over is not yet set.
-  /// </summary>
-  private static bool CompilesContractsOut(SemanticModel model)
-    => model.MetaStatements.Any(m => m.Command.Equals("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
-      && m.Arguments is [{ } mode, ..] && mode.Text.Equals("SPEED", StringComparison.OrdinalIgnoreCase));
+  /// <summary>Whether contracts are checked after all of the module's <c>$ERROR CONTRACTS</c> / <c>$ERROR ALL</c> directives (the state a procedure starts from); on by default.</summary>
+  internal static bool ContractsArmedForProcedures(SemanticModel model) {
+    var on = true;
+    foreach (var meta in model.MetaStatements)
+      if (meta.Command.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+          && meta.Arguments is [{ } arm, { } state, ..]
+          && arm.Text.ToUpperInvariant() is "CONTRACTS" or "ALL")
+        on = state.Text.Equals("ON", StringComparison.OrdinalIgnoreCase);
+    return on;
+  }
 
   private void LowerCallStatement(CallStmt c) {
     // a delegate invoked as a statement - `x 15`, `CALL x(15)`. The binder synthesized the invocation
@@ -7942,8 +7943,12 @@ public sealed partial class IrLowering {
       // from the directives rather than set here, because this handler never runs for a procedure
       case "ERROR" when arm.Equals("STACK", StringComparison.OrdinalIgnoreCase):
         return;
+      // $ERROR CONTRACTS ON|OFF (pb36): whether REQUIRE is checked - see LowerRequire
+      case "ERROR" when arm.Equals("CONTRACTS", StringComparison.OrdinalIgnoreCase):
+        this._checkContracts = on;
+        return;
       case "ERROR" when arm.Equals("ALL", StringComparison.OrdinalIgnoreCase):
-        this._checkBounds = this._checkOverflow = this._checkNumeric = on;
+        this._checkBounds = this._checkOverflow = this._checkNumeric = this._checkContracts = on;
         if (on && this._module is { } allModule)
           allModule.HasOverflowChecking = true;
         return;
