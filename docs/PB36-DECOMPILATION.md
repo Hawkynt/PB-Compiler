@@ -2280,7 +2280,7 @@ END TYPE
 DIM age AS S_nul_Integer
 age.Value = 30
 age.HasValue = -1
-DIM pbtmp1 AS DOUBLE
+DIM pbtmp1 AS INTEGER
 IF age.HasValue THEN
   pbtmp1 = age.Value
 ELSE
@@ -2288,7 +2288,7 @@ ELSE
 END IF
 PRINT pbtmp1
 age.HasValue = 0
-DIM pbtmp2 AS DOUBLE
+DIM pbtmp2 AS INTEGER
 IF age.HasValue THEN
   pbtmp2 = age.Value
 ELSE
@@ -2438,7 +2438,7 @@ DIM p AS S_nul_Point
 p.HasValue = -1
 p.Value.Y = 7
 DIM r AS LONG
-DIM pbtmp1 AS DOUBLE
+DIM pbtmp1 AS LONG
 IF p.HasValue THEN
   pbtmp1 = p.Value.Y
 ELSE
