@@ -779,6 +779,8 @@ internal static class RuntimeAbi {
     // STR$ of a QUAD: a capture-mode wrapper around rt_print_i64, which takes ST0 integral and pops.
     ["rt_str_from_i64"] = new("rt_str_i64",
       [new(ArgKind.SignedQwordSt0, default)], _callerSaved, Result: Reg.AX),
+    ["rt_str_from_u64"] = new("rt_str_u64",
+      [new(ArgKind.SignedQwordSt0, default)], _callerSaved, Result: Reg.AX),
 
     // "StrUpr/StrLwr: AX=handle -> AX (transforms in place)"
     ["rt_str_ucase"] = new("rt_strupr", [new(ArgKind.Word, Reg.AX)], _callerSaved, Result: Reg.AX),
@@ -1418,6 +1420,11 @@ internal static class RuntimeAbi {
     // values still decline until the machine IR has a general 64-bit representation.
     ["rt_print_i64"] = new("rt_print_f64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved),
     ["rt_fprint_i64"] = new("rt_print_f64",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedQwordSt0, default)], _callerSaved, FileSelect: true),
+    // A QWORD prints all twenty digits exactly: FILD/FISTP carries its eight bytes through unchanged
+    // and the unsigned entry reads them back without a sign. pb36 only - pb35 has no QWORD.
+    ["rt_print_u64"] = new("rt_print_u64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved),
+    ["rt_fprint_u64"] = new("rt_print_u64",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedQwordSt0, default)], _callerSaved, FileSelect: true),
 
     // nothing else in the print family is listed

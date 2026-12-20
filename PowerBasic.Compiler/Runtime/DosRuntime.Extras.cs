@@ -7,6 +7,7 @@ namespace PowerBasic.Compiler.Runtime;
 /// (registers not listed as outputs are preserved):
 ///   PrintInt64:  ST0 = integral value (popped) - prints PB-style "[ |-]digits[ ]"
 ///   StrI64:      ST0 = integral value (popped) -> AX=STR$ text
+///   rt_print_u64, rt_str_u64: the same, reading the eight bytes as unsigned (QWORD)
 ///   AsciizLoad:  DX=segment, SI=offset, CX=capacity -> AX=string handle (chars before NUL)
 ///   AsciizStore: AX=handle (consumed), DX=segment, DI=offset, CX=capacity
 ///                (copies min(len, capacity-1) bytes, always NUL-terminates)
@@ -31,6 +32,7 @@ public sealed partial class DosRuntime {
   private void EmitExtraProcedures(Assembler asm) {
     this.EmitPrintInt64(asm);
     this.EmitStrI64(asm);
+    this.EmitStrU64(asm);
     this.EmitAsciizProcedures(asm);
     this.EmitAscSet(asm);
     this.EmitStringCoalescingProcedures(asm);
@@ -112,6 +114,22 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Ret();
+
+    // QWORD: the same digits, with the eight bytes read as unsigned. FILD/FISTP carries any 64-bit
+    // pattern through unchanged, so the caller loads the cell as it would a QUAD and the sign step
+    // is skipped.
+    asm.MarkLabel("rt_print_u64");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.BX);
+    asm.Push(Reg.CX);
+    asm.Push(Reg.DX);
+    asm.Push(Reg.SI);
+    asm.Push(Reg.DI);
+    asm.Fistp(Mem.Qword(this._scratch));
+    asm.Mov(Reg.SI, Imm.OffsetOf(this._numBuffer, 31));
+    asm.Mov(Mem.Byte(Reg.SI), ' ');
+    asm.Xor(Reg.DI, Reg.DI);
+    asm.Jmp(positive);
   }
 
   /// <summary>STR$ of a QUAD: capture-mode wrapper around <see cref="PrintInt64"/>.</summary>
@@ -121,6 +139,15 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
     asm.Call(this.PrintInt64);
     asm.Jmp(asm.Lbl("rt_str_cap")); // strips the trailing space, returns the handle in AX
+  }
+
+  /// <summary>STR$ of a QWORD: the same wrapper around the unsigned entry.</summary>
+  private void EmitStrU64(Assembler asm) {
+    asm.MarkLabel("rt_str_u64");
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
+    asm.Call(asm.Lbl("rt_print_u64"));
+    asm.Jmp(asm.Lbl("rt_str_cap"));
   }
 
   private void EmitAsciizProcedures(Assembler asm) {
