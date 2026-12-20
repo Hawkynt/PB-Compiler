@@ -8027,7 +8027,11 @@ public sealed partial class IrLowering {
     //
     // Getting this wrong does not fail loudly - it silently answers the other way for exactly the
     // values above the signed maximum, which is where DIFF61 lives.
+    //   * a QWORD is the DWORD case one size up: no signed type holds it, so any comparison with one
+    //     runs UNSIGNED at 64 bits (18446744073709551615 > 1 is TRUE, as is > -1 read unsigned).
     var width = Math.Max(sa.ByteSize, sb.ByteSize);
+    if ((!sa.Signed && sa.ByteSize == 8) || (!sb.Signed && sb.ByteSize == 8))
+      return (new ScalarType(ScalarKind.QWord, 8, false, false), false, false);
     var dwordOperand = (!sa.Signed && sa.ByteSize == 4) || (!sb.Signed && sb.ByteSize == 4);
     if (dwordOperand && width <= 4)
       return (new ScalarType(ScalarKind.Long, 4, false, false), false, false);
