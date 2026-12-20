@@ -350,11 +350,25 @@ public sealed partial class DosRuntime {
     ("using_dyn", this.EmitUsingDyn),
     ("capture", this.EmitCaptureProcedures),
     ("quad", this.EmitQuadProcedures),
+    ("qword", this.EmitQwordProcedures),
+    ("print_u64", this.EmitQwordPrint),
     ("ems", this.EmitEmsProcedures),
     ("pagedcopy", this.EmitPagedCopyProcedures),
     ("fields", this.EmitFieldProcedures),
     ("chain", this.EmitChainProcedures),
   ];
+
+  /// <summary>
+  /// Sections the untrimmed layout leaves out of its whole-runtime block and emits after the user
+  /// code only when something calls them, by the entry labels a caller can name. They were added
+  /// after that layout was settled; emitting them unconditionally would move every byte behind
+  /// them in every unoptimized program for routines almost none of them use.
+  /// </summary>
+  internal static readonly IReadOnlyDictionary<string, string[]> OnDemandSections =
+    new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
+      ["qword"] = ["rt_qmul", "rt_qudiv", "rt_qumod"],
+      ["print_u64"] = ["rt_print_u64", "rt_str_u64"],
+    };
 
   public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,
       bool isolateShutdown = false)

@@ -137,6 +137,13 @@ internal static class RuntimeAbi {
     /// 32-bit one instead, which is exactly this.
     /// </summary>
     ZeroPair,
+
+    /// <summary>
+    /// A SIGNED byte (INT8) sign-extended into the word <see cref="RuntimeArg.Register"/>. A plain
+    /// <see cref="Word"/> zero-extends an 8-bit value, which is right for BYTE and renders an INT8's
+    /// -5 as 251.
+    /// </summary>
+    SignedByteWord,
   }
 
   internal sealed record RuntimeArg(ArgKind Kind, Reg Register, Reg High = default);
@@ -1321,6 +1328,12 @@ internal static class RuntimeAbi {
     ["rt_fprint_u8"] = new("rt_print_i16",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.AX)], _callerSaved, FileSelect: true),
 
+    // an INT8 is -128..127, which the signed 16-bit printer renders once the byte is sign-extended
+    ["rt_print_i8"] = new("rt_print_i16", [new(ArgKind.SignedByteWord, Reg.AX)], _callerSaved),
+    ["rt_fprint_i8"] = new("rt_print_i16",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedByteWord, Reg.AX)], _callerSaved, FileSelect: true),
+    ["rt_str_from_i8"] = new("rt_str_i16", [new(ArgKind.SignedByteWord, Reg.AX)], _callerSaved, Result: Reg.AX),
+
     // a WORD needs the zero-extension: "XOR DX,DX / CALL PrintInt32", or 65535 prints as -1
     ["rt_print_u16"] = new("rt_print_i32", [new(ArgKind.ZeroPair, Reg.AX, Reg.DX)], _callerSaved),
     ["rt_fprint_u16"] = new("rt_print_i32",
@@ -1419,6 +1432,13 @@ internal static class RuntimeAbi {
     ["rt_print_i64"] = new("rt_print_f64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved),
     ["rt_fprint_i64"] = new("rt_print_f64",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedQwordSt0, default)], _callerSaved, FileSelect: true),
+
+    // A QWORD prints every digit of its 0..2^64-1 range: rt_print_u64 is rt_print_i64's digit loop
+    // without the sign, and FILD/FISTP carry the eight bytes through the x87 unchanged.
+    ["rt_print_u64"] = new("rt_print_u64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved),
+    ["rt_fprint_u64"] = new("rt_print_u64",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedQwordSt0, default)], _callerSaved, FileSelect: true),
+    ["rt_str_from_u64"] = new("rt_str_u64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved, Result: Reg.AX),
 
     // nothing else in the print family is listed
 
