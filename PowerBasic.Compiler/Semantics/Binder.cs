@@ -4045,6 +4045,7 @@ public sealed partial class Binder {
     if (this.ResolveOverload(c.Name, c.Arguments) is { } proc) {
       this._model.CallBindings[c] = proc;
       this.RecordCodeOnlyLambdaArguments(proc, c.Arguments);
+      this.NarrowArguments(proc, c.Arguments);
       if (c.Arguments.Any(a => a is NamedArgExpr))
         this.ReorderNamedArguments(c, proc, c.Arguments, c.Position);
       else if ((c.Arguments.Count < proc.RequiredParameters || c.Arguments.Count > proc.Parameters.Count) && !proc.Parameters.Any(p => Equals(p.Type, PbType.Any)))
@@ -4687,8 +4688,8 @@ public sealed partial class Binder {
             return literal.Suffix != TypeSuffix.None && Holds(negated, value) ? negated : IntegerTypeHolding(value, value);
           }
           if (negated.ByteSize <= 4) {
-            var (low, high) = IntegerRange(u.Operand, negated);
-            return IntegerTypeHolding(-high, -low);
+            var (low, high) = this.IntegerRange(u.Operand, negated);
+            return this.RecordRange(u, -high, -low);
           }
         }
         // PB computes integral negation in floating point too: with N% = -32768,
@@ -5055,7 +5056,7 @@ public sealed partial class Binder {
     if (this.IsExactIntegerArithmetic && !pointerOperand && b.Op is BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply
         && left is ScalarType { IsFloat: false, ByteSize: <= 4 } exactLeft
         && right is ScalarType { IsFloat: false, ByteSize: <= 4 } exactRight)
-      return ExactIntegerType(b.Op, IntegerRange(b.Left, exactLeft), IntegerRange(b.Right, exactRight));
+      return this.ExactIntegerType(b, this.IntegerRange(b.Left, exactLeft), this.IntegerRange(b.Right, exactRight));
     // EffectiveDialect: the PB 2.0+ float-promotion of integer +/-/* (32767+1 = 32768, not a 16-bit
     // wrap to -32768) is a runtime semantic, so a $COMPAT override makes a transpiled-to-pb35 program
     // wrap in-place the way its source dialect (TB / Microsoft / pb20) did.
@@ -5097,19 +5098,31 @@ public sealed partial class Binder {
     return PbType.Quad;
   }
 
+  /// <summary>The value range worked out for each exact integer operation, so its parent can use it.</summary>
+  private readonly Dictionary<Expression, (Int128 Low, Int128 High)> _integerRanges = new(ReferenceEqualityComparer.Instance);
+
   /// <summary>
   /// The values an integer operand of at most 32 bits can take: a literal's own value (so
-  /// <c>b? + 1</c> stays an INTEGER), otherwise the whole range of its type.
+  /// <c>b? + 1</c> stays an INTEGER), the range an exact operation below it worked out (so
+  /// <c>i% * 1234 - 32000</c> stays a LONG), otherwise the whole range of its type.
   /// </summary>
-  private static (Int128 Low, Int128 High) IntegerRange(Expression operand, ScalarType type) {
+  private (Int128 Low, Int128 High) IntegerRange(Expression operand, ScalarType type) {
     switch (operand) {
       case IntegerLiteralExpr literal:
         return (literal.Value, literal.Value);
       case UnaryExpr { Op: UnaryOp.Negate, Operand: IntegerLiteralExpr negated }:
         return (-(Int128)negated.Value, -(Int128)negated.Value);
       default:
-        return IntegerRange(type);
+        return this._integerRanges.TryGetValue(operand, out var known) && Equals(this._model.TypeOf(operand), type)
+          ? known
+          : IntegerRange(type);
     }
+  }
+
+  /// <summary>Records the range of an exact operation and answers the narrowest type holding it.</summary>
+  private ScalarType RecordRange(Expression operation, Int128 low, Int128 high) {
+    this._integerRanges[operation] = (low, high);
+    return IntegerTypeHolding(low, high);
   }
 
   /// <summary>
@@ -5148,6 +5161,20 @@ public sealed partial class Binder {
     }
   }
 
+  /// <summary>Intrinsics whose integer arguments are all addresses, positions, counts or channel numbers, never numeric values.</summary>
+  private static bool IsPositionalIntrinsic(string name) => name.ToUpperInvariant() is
+    "PEEK" or "PEEKI" or "PEEKL" or "PEEK$" or "INP" or "LEFT$" or "RIGHT$" or "MID$" or "STRING$" or "SPACE$"
+    or "INSTR" or "VERIFY" or "ASC" or "ASCII" or "SCREEN" or "BIT" or "INPUT$" or "EXTRACT$" or "SPC" or "TAB"
+    or "CVI" or "CVL" or "CVS" or "CVD" or "CVE" or "CVWRD" or "CVDWD" or "CVBYT" or "EOF" or "LOF" or "LOC" or "SEEK"
+    or "FILEATTR" or "POS" or "LPOS" or "REG" or "FRE" or "SETMEM";
+
+  /// <summary>A positional argument converts to its parameter's type exactly as a store does (see <see cref="NarrowStoredArithmetic"/>).</summary>
+  private void NarrowArguments(ProcedureSymbol proc, IReadOnlyList<Expression> arguments) {
+    for (var k = 0; k < arguments.Count && k < proc.Parameters.Count; ++k)
+      if (arguments[k] is not (NamedArgExpr or ByValArgExpr))
+        this.NarrowStoredArithmetic(arguments[k], proc.Parameters[k].Type);
+  }
+
   /// <summary>Whether integer <paramref name="type"/> holds <paramref name="value"/>.</summary>
   private static bool Holds(ScalarType type, Int128 value) {
     var (low, high) = IntegerRange(type);
@@ -5163,15 +5190,15 @@ public sealed partial class Binder {
   }
 
   /// <summary>The narrowest type holding every exact result of <c>l op r</c> for <c>+ - *</c>.</summary>
-  private static ScalarType ExactIntegerType(BinaryOp op, (Int128 Low, Int128 High) l, (Int128 Low, Int128 High) r) {
-    switch (op) {
+  private ScalarType ExactIntegerType(BinaryExpr b, (Int128 Low, Int128 High) l, (Int128 Low, Int128 High) r) {
+    switch (b.Op) {
       case BinaryOp.Add:
-        return IntegerTypeHolding(l.Low + r.Low, l.High + r.High);
+        return this.RecordRange(b, l.Low + r.Low, l.High + r.High);
       case BinaryOp.Subtract:
-        return IntegerTypeHolding(l.Low - r.High, l.High - r.Low);
+        return this.RecordRange(b, l.Low - r.High, l.High - r.Low);
       default:
         Int128[] corners = [l.Low * r.Low, l.Low * r.High, l.High * r.Low, l.High * r.High];
-        return IntegerTypeHolding(corners.Min(), corners.Max());
+        return this.RecordRange(b, corners.Min(), corners.Max());
     }
   }
 
@@ -5490,8 +5517,11 @@ public sealed partial class Binder {
       for (var d = 0; d < call.Arguments.Count; ++d)
         if (call.Arguments[d] is FromEndExpr fromEnd)
           this.BindFromEndIndex(call, array, fromEnd, d, scope);
-        else
+        else {
           this.BindExpression(call.Arguments[d], scope);
+          // a subscript is an index into at most 2^31 elements: exact arithmetic need not go wider
+          this.NarrowStoredArithmetic(call.Arguments[d], PbType.Long);
+        }
       return array.Element;
     }
 
@@ -5591,6 +5621,10 @@ public sealed partial class Binder {
         var t = this.BindExpression(argument, scope);
         firstArg ??= t;
       }
+      // an address, position, count or channel converts to LONG as a store does; a numeric value keeps its exact result
+      if (IsPositionalIntrinsic(intrinsic.Name))
+        foreach (var argument in call.Arguments)
+          this.NarrowStoredArithmetic(argument, PbType.Long);
       if (this._optionSigned && intrinsic.Name is "VARPTR" or "VARSEG" or "STRPTR" or "STRSEG" or "CODEPTR" or "CODESEG")
         return PbType.Integer;   // $OPTION SIGNED
       return intrinsic.Name switch {
@@ -5628,6 +5662,7 @@ public sealed partial class Binder {
       }
       this._model.CallBindings[call] = proc;
       this.RecordCodeOnlyLambdaArguments(proc, call.Arguments);
+      this.NarrowArguments(proc, call.Arguments);
       if (call.Arguments.Any(a => a is NamedArgExpr))
         this.ReorderNamedArguments(call, proc, call.Arguments, call.Position);
       else if (call.Arguments.Count < proc.RequiredParameters || call.Arguments.Count > proc.VisibleParameterCount)

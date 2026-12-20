@@ -691,7 +691,10 @@ wraps never raises error 6.
   `CASE` values against it stay scalar.
 - **Stores.** Assigned straight to an integer, the expression is computed at the store's width
   (at least 16 bits): `c& = a& + b&` is a 32-bit addition. The low bits of `+ - *` and of the
-  bitwise operators do not depend on the width, so the stored value is the same.
+  bitwise operators do not depend on the width, so the stored value is the same. Arguments passed to a
+  parameter take the parameter's width the same way. Array subscripts, and the address, position,
+  count and channel arguments of intrinsics (`PEEK`, `MID$`, `LEFT$`, `INSTR`, `SEEK`, ...), take
+  LONG width.
 - **Unchanged.** `/` and `^` are floating-point as before. `$ERROR OVERFLOW ON` keeps PB's typing,
   so the error 6 traps still fire at the operand's own width. Pointer arithmetic keeps its typing.
 - **Equates** are exact too: a constant expression whose value leaves QUAD's range becomes a wide
