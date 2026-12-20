@@ -48,10 +48,10 @@ internal static class DialectRuntimeScenarios {
     new("instr.absent", "PRINT INSTR(\"hello\", \"z\")", " 0", "absent is 0 - the value that cannot be a position"),
 
     // --- case and trimming -----------------------------------------------------------------------
-    new("ucase", "PRINT UCASE$(\"aBc\")", "ABC", "UCASE$ raises every letter"),
-    new("lcase", "PRINT LCASE$(\"AbC\")", "abc", "LCASE$ lowers every letter"),
-    new("ltrim", "PRINT LTRIM$(\"   x\") + \"|\"", "x|", "LTRIM$ removes LEADING blanks only"),
-    new("rtrim", "PRINT RTRIM$(\"x   \") + \"|\"", "x|", "RTRIM$ removes TRAILING blanks only"),
+    new("ucase", "PRINT UCASE$(\"aBc\")", "ABC", "UCASE$ raises every letter", d => d.HasIntrinsic("UCASE$")),
+    new("lcase", "PRINT LCASE$(\"AbC\")", "abc", "LCASE$ lowers every letter", d => d.HasIntrinsic("LCASE$")),
+    new("ltrim", "PRINT LTRIM$(\"   x\") + \"|\"", "x|", "LTRIM$ removes LEADING blanks only", d => d.HasIntrinsic("LTRIM$")),
+    new("rtrim", "PRINT RTRIM$(\"x   \") + \"|\"", "x|", "RTRIM$ removes TRAILING blanks only", d => d.HasIntrinsic("RTRIM$")),
 
     // --- character codes --------------------------------------------------------------------------
     new("chr", "PRINT CHR$(65)", "A", "CHR$ maps a code to its character"),

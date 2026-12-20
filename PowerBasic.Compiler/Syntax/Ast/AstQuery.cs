@@ -21,6 +21,7 @@ public static class AstQuery {
     IndexExpr i => [i.Target, .. i.Arguments],
     PtrDerefExpr p => p.Index == null ? [p.Pointer] : [p.Pointer, p.Index],
     ByValArgExpr v => [v.Value],
+    ParenArgExpr p => [p.Value],
     BinaryExpr b => [b.Left, b.Right],
     UnaryExpr u => [u.Operand],
     FileNumberExpr f => [f.Number],

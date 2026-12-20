@@ -887,6 +887,7 @@ public sealed partial class Parser {
       return new NamedArgExpr(nameToken.Position, nameToken.Text, this.ParseExpression());
     }
     if (this.IsKeyword(0, "BYVAL")) {
+      this.Require(LanguageFeature.ByValArgument);
       var pos = this.Advance().Position;
       return new ByValArgExpr(pos, this.ParseExpression());
     }
@@ -894,6 +895,8 @@ public sealed partial class Parser {
       var pos = this.Advance().Position;
       return new AnyMatchExpr(pos, this.ParseExpression());
     }
+    var parenEnd = this._pos;
+    var parenthesized = this.Current.Kind == TokenKind.LParen && this.TrySkipBalancedParens(ref parenEnd);
     var argument = this.ParseExpression();
     // pb36 slice: a(lo TO hi) / a(lo TO) - the binder validates the context
     if (this.IsKeyword(0, "TO")) {
@@ -901,7 +904,10 @@ public sealed partial class Parser {
       this.Advance();
       return new RangeArgExpr(argument.Position, argument, this.ParseSliceUpperBound());
     }
-    return argument;
+    // (X!) as a whole argument is a value, not the variable: keep the parentheses the inner parse drops
+    return parenthesized && parenEnd == this._pos && argument is NameExpr or CallOrIndexExpr or MemberExpr or PtrDerefExpr
+      ? new ParenArgExpr(argument.Position, argument)
+      : argument;
   }
 
   /// <summary>A slice's upper bound: omitted (UBOUND), a from-end ^n, or an expression.</summary>
