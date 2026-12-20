@@ -21,7 +21,7 @@ rendered in the nearest readable PB 3.5 form; their full machine lowering lives 
 > The optimizer column reflects the AST-level passes the back-emitter can see (dead-code
 > elimination, `DEF SEG` coalescing). Tier-2/3 optimizations (constant folding, CSE, the
 > peephole, the instruction scheduler, loop unrolling, inlining) operate below the source
-> level and are documented in docs/PIPELINE.md and docs/PB36.md.
+> level and are documented in docs/PIPELINE.md and docs/PB36-OPTIMIZER.md.
 
 ### Language features
 
@@ -1329,6 +1329,55 @@ PRINT P.X; P.Y
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
 
+#### Labelled ITERATE / EXIT
+
+ITERATE FOR i% / EXIT DO outer name the loop they leave; the decompilation uses ordinary labels and GOTOs.
+
+> **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
+
+**pb3.6 source:**
+
+```basic
+DIM i%, j%
+FOR i% = 1 TO 3
+  FOR j% = 1 TO 3
+    IF j% = 2 THEN ITERATE FOR i%
+    PRINT i%; j%
+  NEXT
+NEXT
+outer: DO
+  DO
+    EXIT DO outer
+  LOOP
+LOOP
+PRINT "done"
+```
+
+**Decompiled (lowered to PB 3.5):**
+
+```basic
+DIM i%, j%
+FOR i% = 1 TO 3
+  FOR j% = 1 TO 3
+    IF j% = 2 THEN
+      GOTO S_loopcontinue1
+    END IF
+    PRINT i%; j%
+  NEXT
+S_loopcontinue1:
+NEXT
+outer:
+DO
+  DO
+    GOTO S_loopexit3
+  LOOP
+LOOP
+S_loopexit3:
+PRINT "done"
+```
+
+_With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
+
 #### Sized type names
 
 Explicit-width spellings (uint8/int16/uint32) name the classic scalar types.
@@ -1668,6 +1717,85 @@ END SUB
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
 
+#### READONLY TYPE
+
+Fields of a READONLY TYPE are set only by its constructor; the check is compile-time, so the decompilation is the plain TYPE.
+
+> **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
+
+**pb3.6 source:**
+
+```basic
+TYPE Vec2 READONLY
+  x AS LONG
+  y AS LONG
+  SUB Vec2(BYVAL ax AS LONG, BYVAL ay AS LONG)
+    THIS.x = ax
+    THIS.y = ay
+  END SUB
+END TYPE
+DIM v = Vec2(1, 2)
+PRINT v.x; v.y
+```
+
+**Decompiled (lowered to PB 3.5):**
+
+```basic
+
+TYPE Vec2
+  x AS LONG
+  y AS LONG
+END TYPE
+DIM v AS Vec2
+Vec2_Vec2 v, 1, 2
+PRINT v.x; v.y
+
+SUB Vec2_Vec2(BYREF THIS AS Vec2, BYVAL ax AS LONG, BYVAL ay AS LONG)
+  THIS.x = ax
+  THIS.y = ay
+END SUB
+```
+
+_With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
+
+#### NOINLINE / FORCEINLINE
+
+Inlining hints for the optimizer, which inlines below the source level; the decompilation drops both modifiers.
+
+> **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
+
+**pb3.6 source:**
+
+```basic
+FUNCTION Keep(BYVAL x AS INTEGER) AS INTEGER NOINLINE
+  Keep = x + 1
+END FUNCTION
+FUNCTION Hot(BYVAL x AS INTEGER) AS INTEGER FORCEINLINE
+  Hot = x * 2
+END FUNCTION
+DIM n AS INTEGER
+n = 5
+PRINT Keep(n); Hot(n)
+```
+
+**Decompiled (lowered to PB 3.5):**
+
+```basic
+DIM n AS INTEGER
+n = 5
+PRINT Keep(n); Hot(n)
+
+FUNCTION Keep(BYVAL x AS INTEGER) AS INTEGER
+  Keep = x + 1
+END FUNCTION
+
+FUNCTION Hot(BYVAL x AS INTEGER) AS INTEGER
+  Hot = x * 2
+END FUNCTION
+```
+
+_With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
+
 #### Generic TYPE
 
 TYPE Box OF T monomorphizes to a concrete TYPE per concrete instantiation.
@@ -1708,7 +1836,7 @@ _With the optimizer: identical — this feature lowers entirely in the binder; t
 
 #### Generic procedure (type inferred from arguments)
 
-FUNCTION Max OF T monomorphizes to a concrete Max@Long; T is inferred from the LONG arguments at the call.
+FUNCTION Max OF T monomorphizes to a concrete instance (Max@Long, written Max_Long in the decompilation); T is inferred from the LONG arguments at the call.
 
 > **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
 
@@ -1915,6 +2043,216 @@ END SUB
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
 
+#### Lazy sequences (MAP / FILTER / TAKE / REDUCE)
+
+Each sequence operator becomes an enumerator TYPE with its own MoveNext that pulls from its source on demand; REDUCE is a loop.
+
+> **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
+
+**pb3.6 source:**
+
+```basic
+FUNCTION Numbers() AS INTEGER
+  DIM i AS INTEGER
+  FOR i = 1 TO 10
+    YIELD i
+  NEXT
+END FUNCTION
+FUNCTION DoubleIt(BYVAL x AS INTEGER) AS INTEGER
+  DoubleIt = x * 2
+END FUNCTION
+FUNCTION IsBig(BYVAL x AS INTEGER) AS INTEGER
+  IsBig = x > 6
+END FUNCTION
+FUNCTION Add(BYVAL acc AS LONG, BYVAL x AS INTEGER) AS LONG
+  Add = acc + x
+END FUNCTION
+DIM x AS INTEGER
+FOR EACH x IN TAKE(FILTER(MAP(Numbers(), DoubleIt), IsBig), 3)
+  PRINT x;
+NEXT
+PRINT REDUCE(Numbers(), Add, 0&)
+```
+
+**Decompiled (lowered to PB 3.5):**
+
+```basic
+
+TYPE Numbers
+  S_state AS INTEGER
+  S_i AS INTEGER
+  S_Current AS INTEGER
+END TYPE
+
+TYPE S_seq1
+  S_state AS INTEGER
+  S_source AS Numbers
+  S_Current AS INTEGER
+END TYPE
+
+TYPE S_seq2
+  S_state AS INTEGER
+  S_source AS S_seq1
+  S_Current AS INTEGER
+END TYPE
+
+TYPE S_seq3
+  S_state AS INTEGER
+  S_source AS S_seq2
+  S_Current AS INTEGER
+  S_limit AS LONG
+  S_remaining AS LONG
+END TYPE
+DIM S_foreach1 AS S_seq3
+DIM x AS INTEGER
+S_foreach1.S_state = 0
+S_foreach1.S_source.S_state = 0
+S_foreach1.S_source.S_source.S_state = 0
+S_foreach1.S_source.S_source.S_source.S_state = 0
+S_foreach1.S_limit = 3
+DO WHILE S_seq3_MoveNext(S_foreach1)
+  x = S_seq3_get_Current(S_foreach1)
+  PRINT x;
+LOOP
+PRINT S_reduce4(0&)
+
+FUNCTION Numbers_get_Current(BYREF THIS AS Numbers) AS INTEGER
+  Numbers_get_Current = THIS.S_Current
+END FUNCTION
+
+FUNCTION Numbers_MoveNext(BYREF THIS AS Numbers) AS INTEGER
+  SELECT CASE THIS.S_state
+    CASE 0
+      GOTO S_start
+    CASE 1
+      GOTO S_r1
+    CASE ELSE
+      GOTO S_done
+  END SELECT
+S_start:
+  DIM i AS INTEGER
+  THIS.S_i = 1
+S_L1:
+  IF THIS.S_i > 10 THEN
+    GOTO S_L2
+  END IF
+  THIS.S_Current = THIS.S_i
+  THIS.S_state = 1
+  Numbers_MoveNext = -1
+  EXIT FUNCTION
+S_r1:
+  THIS.S_i = THIS.S_i + 1
+  GOTO S_L1
+S_L2:
+S_done:
+  THIS.S_state = -1
+  Numbers_MoveNext = 0
+END FUNCTION
+
+SUB Numbers_Reset(BYREF THIS AS Numbers)
+  THIS.S_state = 0
+END SUB
+
+FUNCTION DoubleIt(BYVAL x AS INTEGER) AS INTEGER
+  DoubleIt = x * 2
+END FUNCTION
+
+FUNCTION IsBig(BYVAL x AS INTEGER) AS INTEGER
+  IsBig = x > 6
+END FUNCTION
+
+FUNCTION Add(BYVAL acc AS LONG, BYVAL x AS INTEGER) AS LONG
+  Add = acc + x
+END FUNCTION
+
+FUNCTION S_seq1_get_Current(BYREF THIS AS S_seq1) AS INTEGER
+  S_seq1_get_Current = THIS.S_Current
+END FUNCTION
+
+FUNCTION S_seq1_MoveNext(BYREF THIS AS S_seq1) AS INTEGER
+  S_seq1_MoveNext = 0
+  IF THIS.S_state < 0 THEN
+    EXIT FUNCTION
+  END IF
+  DO WHILE Numbers_MoveNext(THIS.S_source)
+    THIS.S_Current = DoubleIt(Numbers_get_Current(THIS.S_source))
+    S_seq1_MoveNext = -1
+    EXIT FUNCTION
+  LOOP
+  THIS.S_state = -1
+END FUNCTION
+
+SUB S_seq1_Reset(BYREF THIS AS S_seq1)
+  Numbers_Reset THIS.S_source
+  THIS.S_state = 0
+END SUB
+
+FUNCTION S_seq2_get_Current(BYREF THIS AS S_seq2) AS INTEGER
+  S_seq2_get_Current = THIS.S_Current
+END FUNCTION
+
+FUNCTION S_seq2_MoveNext(BYREF THIS AS S_seq2) AS INTEGER
+  S_seq2_MoveNext = 0
+  IF THIS.S_state < 0 THEN
+    EXIT FUNCTION
+  END IF
+  DO WHILE S_seq1_MoveNext(THIS.S_source)
+    IF IsBig(S_seq1_get_Current(THIS.S_source)) THEN
+      THIS.S_Current = S_seq1_get_Current(THIS.S_source)
+      S_seq2_MoveNext = -1
+      EXIT FUNCTION
+    END IF
+  LOOP
+  THIS.S_state = -1
+END FUNCTION
+
+SUB S_seq2_Reset(BYREF THIS AS S_seq2)
+  S_seq1_Reset THIS.S_source
+  THIS.S_state = 0
+END SUB
+
+FUNCTION S_seq3_get_Current(BYREF THIS AS S_seq3) AS INTEGER
+  S_seq3_get_Current = THIS.S_Current
+END FUNCTION
+
+FUNCTION S_seq3_MoveNext(BYREF THIS AS S_seq3) AS INTEGER
+  S_seq3_MoveNext = 0
+  IF THIS.S_state < 0 THEN
+    EXIT FUNCTION
+  END IF
+  IF THIS.S_state = 0 THEN
+    THIS.S_remaining = THIS.S_limit
+    THIS.S_state = 1
+  END IF
+  IF THIS.S_remaining <= 0 THEN
+    EXIT FUNCTION
+  END IF
+  DO WHILE S_seq2_MoveNext(THIS.S_source)
+    THIS.S_Current = S_seq2_get_Current(THIS.S_source)
+    THIS.S_remaining = THIS.S_remaining - 1
+    S_seq3_MoveNext = -1
+    EXIT FUNCTION
+  LOOP
+  THIS.S_state = -1
+END FUNCTION
+
+SUB S_seq3_Reset(BYREF THIS AS S_seq3)
+  S_seq2_Reset THIS.S_source
+  THIS.S_state = 0
+END SUB
+
+FUNCTION S_reduce4(BYVAL S_arg0 AS LONG) AS LONG
+  DIM S_iterator AS Numbers
+  S_iterator.S_state = 0
+  S_reduce4 = S_arg0
+  DO WHILE Numbers_MoveNext(S_iterator)
+    S_reduce4 = Add(S_reduce4, Numbers_get_Current(S_iterator))
+  LOOP
+END FUNCTION
+```
+
+_With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
+
 #### Nullable type
 
 T? holds a value or NOTHING; ?? coalesces to a default when empty.
@@ -1961,6 +2299,67 @@ PRINT pbtmp2
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
 
+#### Outcome and PROPAGATE
+
+Outcome OF T is a TYPE with Value and ErrorCode; PROPAGATE(expr) reads the Value or copies the ErrorCode into the caller's result and returns.
+
+> **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
+
+**pb3.6 source:**
+
+```basic
+FUNCTION Fetch(BYVAL k AS LONG) AS Outcome OF LONG
+  IF k < 0 THEN
+    Fetch.ErrorCode = 5
+  ELSE
+    Fetch.Value = k * 2
+  END IF
+END FUNCTION
+FUNCTION Twice(BYVAL k AS LONG) AS Outcome OF LONG
+  Twice.Value = PROPAGATE(Fetch(k)) + 1
+END FUNCTION
+DIM o AS Outcome OF LONG
+o = Twice(4)
+PRINT o.Value; o.ErrorCode
+o = Twice(-1)
+PRINT o.ErrorCode
+```
+
+**Decompiled (lowered to PB 3.5):**
+
+```basic
+
+TYPE S_outcome_Long
+  Value AS LONG
+  ErrorCode AS LONG
+END TYPE
+DIM o AS S_outcome_Long
+Twice 4, o
+PRINT o.Value; o.ErrorCode
+Twice -1, o
+PRINT o.ErrorCode
+
+SUB Fetch(BYVAL k AS LONG, BYREF S_sret AS S_outcome_Long)
+  IF k < 0 THEN
+    S_sret.ErrorCode = 5
+  ELSE
+    S_sret.Value = k * 2
+  END IF
+END SUB
+
+SUB Twice(BYVAL k AS LONG, BYREF S_sret AS S_outcome_Long)
+  DIM S_outcome1 AS S_outcome_Long
+  Fetch k, S_outcome1
+  IF S_outcome1.ErrorCode <> 0 THEN
+    S_sret.ErrorCode = S_outcome1.ErrorCode
+    EXIT SUB
+  END IF
+  S_sret.Value = S_outcome1.Value + 1
+END SUB
+```
+
+_With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
+
 #### Segmented PEEK / POKE
 
 POKE seg:offset / PEEK(seg:offset) use their segment for that access only: the DEF SEG is saved (pbvDefSeg), switched for the plain PEEK/POKE and restored, so the later POKE 0 still writes B800:0000.
@@ -2003,7 +2402,7 @@ _With the optimizer: identical — this feature lowers entirely in the binder; t
 
 #### Null-conditional access ?. and ??
 
-obj?.field ?? fallback lowers to IIF(obj.HasValue, obj.Value.field, fallback).
+obj?.field ?? fallback lowers to IF(obj.HasValue, obj.Value.field, fallback).
 
 > **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
 
@@ -2495,7 +2894,7 @@ END FUNCTION
 
 The bulk of the optimizer rewrites the *generated machine code*, not the AST, so it does not surface
 in a source decompilation. For completeness, these passes run during code generation (see
-docs/PIPELINE.md for the tier model and docs/PB36.md for the per-pass detail):
+docs/PIPELINE.md for the tier model and docs/PB36-OPTIMIZER.md for the per-pass detail):
 
 | Pass | Tier | What it does |
 |------|------|--------------|

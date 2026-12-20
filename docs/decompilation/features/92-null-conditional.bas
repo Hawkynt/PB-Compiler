@@ -1,5 +1,5 @@
 ' @title: Null-conditional access ?. and ??
-' @desc:  obj?.field ?? fallback lowers to IIF(obj.HasValue, obj.Value.field, fallback).
+' @desc:  obj?.field ?? fallback lowers to IF(obj.HasValue, obj.Value.field, fallback).
 TYPE Point
   X AS LONG
   Y AS LONG
