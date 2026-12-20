@@ -95,6 +95,15 @@ public sealed class NestingLimitTests {
       Assert.DoesNotThrow(() => Parse("x = 0\r\n" + build(2_000), Dialect.Pb36), shape);
   });
 
+  [Test]
+  public void BlockPreOrder_GivenDeeplyNestedStatementsOnASmallStack_ThenItVisitsThemWithoutRecursing() {
+    var unit = Parse(Nested("IF x THEN", "END IF", _DEEP, "x = 1"), Dialect.Pb36);
+    OnStack(_TINY_STACK, () => {
+      Assert.That(AstWalker.BlockPreOrder(unit.Statements).Count(), Is.EqualTo(_DEEP + 1));
+      Assert.That(StackGuard.HopsFromThisThread, Is.Zero);
+    });
+  }
+
   /// <summary>
   /// An array literal starts an expression of its own inside each level, so that nesting does recurse,
   /// hopping stacks.
