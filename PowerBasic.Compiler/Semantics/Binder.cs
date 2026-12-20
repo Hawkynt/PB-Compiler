@@ -4872,9 +4872,11 @@ public sealed partial class Binder {
     right = NumericValueType(right);
     if (b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical
         or BinaryOp.RotateLeft or BinaryOp.RotateRight) {
-      if (left is not WideIntType shifted || right is not ScalarType { IsFloat: false })
+      var rotate = b.Op is BinaryOp.RotateLeft or BinaryOp.RotateRight;
+      if (left is not WideIntType shifted || !(right is ScalarType { IsFloat: false } || rotate && right is WideIntType))
         return this.ErrorType(b.Position, "a wide-integer shift or rotate takes the wide value on the left and an integer count on the right");
-      return shifted;
+      // a rotate counted by a wide value takes the wider type, as the other integer operators do
+      return right is WideIntType count && count.ByteSize > shifted.ByteSize ? count : shifted;
     }
     var leftFloat = left is ScalarType { IsFloat: true };
     var rightFloat = right is ScalarType { IsFloat: true };
@@ -4886,20 +4888,17 @@ public sealed partial class Binder {
       (_, WideIntType r) => r,
       _ => throw new InvalidOperationException("one side is wide"),
     };
-    var floatOperand = leftFloat ? left : rightFloat ? right : null;
     switch (b.Op) {
-      case BinaryOp.Power:
+      case BinaryOp.Equal or BinaryOp.NotEqual or BinaryOp.Less or BinaryOp.Greater or BinaryOp.LessEqual or BinaryOp.GreaterEqual:
+        return PbType.Integer;
+      // only EXT's 64-bit mantissa comes near a wide value, so '/', '^' and any floating operand compute in EXT
+      case BinaryOp.Power or BinaryOp.Divide:
         return PbType.Ext;
-      // the integer operand adopts the floating operand's precision, as D!/3 is SINGLE
-      case BinaryOp.Divide:
-        return floatOperand ?? PbType.Ext;
-      case BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply when floatOperand != null:
-        return floatOperand is ScalarType { Kind: ScalarKind.Ext } ? PbType.Ext : PbType.Double;
+      case var _ when leftFloat || rightFloat:
+        return PbType.Ext;
       case BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply or BinaryOp.IntegerDivide or BinaryOp.Modulo
           or BinaryOp.And or BinaryOp.Or or BinaryOp.Xor or BinaryOp.Eqv or BinaryOp.Imp:
         return wide;
-      case BinaryOp.Equal or BinaryOp.NotEqual or BinaryOp.Less or BinaryOp.Greater or BinaryOp.LessEqual or BinaryOp.GreaterEqual:
-        return PbType.Integer;
       default:
         return this.ErrorType(b.Position, $"'{b.Op}' is not defined for wide integers");
     }

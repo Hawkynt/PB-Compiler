@@ -113,6 +113,7 @@ public sealed class ExactIntegerBinderTests {
   [TestCase("w = w IMP v", "INT256")]
   [TestCase("w = w <<> 3", "INT128")]
   [TestCase("w = w <>> c", "INT128")]
+  [TestCase("w = w <<> v", "INT256")]
   [TestCase("w = u XOR w", "UINT512")]
   public void Bind_GivenWideBitwiseAndRotate_ThenTheyTakeTheWiderType(string statement, string type) {
     var wide = (WideIntType)TypeOfLast(statement);
@@ -121,8 +122,9 @@ public sealed class ExactIntegerBinderTests {
 
   [TestCase("f = w / v", "Ext")]
   [TestCase("f = w ^ 3", "Ext")]
-  [TestCase("f = w / s", "Single")]
-  [TestCase("f = w + 1.5", "Double")]
+  [TestCase("f = w / s", "Ext")]
+  [TestCase("f = w + 1.5", "Ext")]
+  [TestCase("f = w MOD 2.5", "Ext")]
   [TestCase("f = e * w", "Ext")]
   [TestCase("c = w < f", "Integer")]
   public void Bind_GivenWideWithFloatingOperator_ThenTheResultIsFloatingPoint(string statement, string kind) {

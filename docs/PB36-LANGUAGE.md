@@ -518,11 +518,11 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
 - **Operators.** `+ - * \ MOD AND OR XOR NOT`, unary `-`, the comparisons, and `<<`, `>>` (keeps the
   sign) and `>>>` (fills with zeros), all at the wider operand's width. `\` truncates toward zero and
   `MOD` takes the dividend's sign; a zero divisor is error 11.
-- **Accepted, not yet compiled.** `EQV`, `IMP`, the rotates `<<>` / `<>>`, `/` and `^` (EXT, or the
-  floating operand's precision for `/`), `+ - *` with a SINGLE/DOUBLE/EXT operand (DOUBLE, or EXT),
-  conversions to and from the floating types, a FOR counter and `BIT SET/RESET/TOGGLE` targets bind
-  with these types; their code generation is still missing, so such a program stops with a
-  compile error rather than computing something else.
+- **Accepted, not yet compiled.** `EQV`, `IMP` and the rotates `<<>` / `<>>` (the wider operand's
+  type), `/`, `^` and any operator with a SINGLE/DOUBLE/EXT operand (EXT, whose 64-bit mantissa is
+  the closest a float comes; comparisons stay INTEGER), conversions to and from the floating types,
+  a FOR counter and `BIT SET/RESET/TOGGLE` targets bind with these types; their code generation is
+  still missing, so such a program stops with a compile error rather than computing something else.
 - **Equates** beyond QUAD hold their exact value: `%E = 170141183460469231731687303715884105727`
   is an INT128 constant, and constant arithmetic past QUAD's range stays exact.
 - **PRINT / STR$** write the full decimal value, up to all 155 digits of an INT512.
