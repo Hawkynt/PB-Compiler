@@ -107,7 +107,7 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   scaled pointer arithmetic (`+*`/`-*`), from-end index `arr(^1)`.
 - Procedures: expression-bodied `FUNCTION F() AS T = expr`, overloading, default &
   named parameters, nested local SUB/FUNCTION, lambdas/closures (`(a,b) => a+b`),
-  typed procedure pointers / named delegate types.
+  typed procedure pointers / named delegate types (`TYPE Cmp AS FUNCTION(...) AS T`).
 - **Object model** (compile-time, no inheritance/vtables): `SUB`/`FUNCTION`/`PROPERTY
   GET`/`PROPERTY SET` members declared inside the `TYPE` block with the **`THIS`**
   receiver, lifted to procedures that take the instance BYREF. Auto-implemented

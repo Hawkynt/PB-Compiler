@@ -161,7 +161,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36NamedDelegateParameter_IsACodePointer() {
-    var basic = RenderAndRebind("DECLARE FUNCTION Cmp(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("BYVAL f AS DWORD"));
       Assert.That(basic, Does.Not.Contain("DIM S_lambda"), "a lambda's result is its FUNCTION name, not a local of the same name");
@@ -277,7 +277,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36NamedDelegate_RecompilesViaThunk() {
-    var basic = RenderAndRebind("DECLARE FUNCTION Comparator(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = (a, b) => a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = (a, b) => a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM cmp AS DWORD"), "a named-delegate-typed variable is a DWORD code pointer");
     Assert.That(basic, Does.Contain("CALL DWORD (cmp)"), "calls dispatch through the pointer");
   }
@@ -329,7 +329,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Events_LowerToHandlerArrayAddRemoveAndCallDwordLoop() {
-    var basic = RenderAndRebind("DECLARE SUB ClickProc(BYVAL x AS LONG)\nDECLARE SUB Log1(BYVAL x AS LONG)\nEVENT OnClick AS ClickProc\nOnClick += CODEPTR32(Log1)\nOnClick(42)\nOnClick -= CODEPTR32(Log1)\nSUB Log1(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE ClickProc AS SUB(BYVAL x AS LONG)\nDECLARE SUB Log1(BYVAL x AS LONG)\nEVENT OnClick AS ClickProc\nOnClick += CODEPTR32(Log1)\nOnClick(42)\nOnClick -= CODEPTR32(Log1)\nSUB Log1(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM OnClick__evh(0 TO 31) AS DWORD"), "the event lowers to a fixed DWORD handler array");
     Assert.That(basic, Does.Contain("OnClick__evh(OnClick__evn) = CODEPTR32(Log1)"), "+= appends the handler pointer");
     Assert.That(basic, Does.Contain("CALL DWORD (OnClick__evh("), "invoking the event calls each handler via CALL DWORD through the array element");
@@ -339,7 +339,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_FirstClassEventRaise_AllCallSyntaxesLowerToRaiseLoop() {
-    var basic = RenderAndRebind("DECLARE SUB P(BYVAL x AS LONG)\nDECLARE SUB H(BYVAL x AS LONG)\nEVENT E AS P\nE += H\nE(1)\nE 2\nCALL E(3)\nSUB H(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE P AS SUB(BYVAL x AS LONG)\nDECLARE SUB H(BYVAL x AS LONG)\nEVENT E AS P\nE += H\nE(1)\nE 2\nCALL E(3)\nSUB H(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("E__evh(E__evn) = CODEPTR32(H)"), "+= with a bare name takes the address implicitly");
     Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, @"CALL DWORD \(E__evh\(").Count, Is.EqualTo(3), "E(1), E 2 and CALL E(3) each raise");
   }

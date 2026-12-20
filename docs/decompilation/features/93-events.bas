@@ -1,6 +1,6 @@
 ' @title: Events (EVENT / RAISE with += / -=)
 ' @desc:  EVENT lowers to a DWORD handler array + count; += appends, -= compacts, RAISE loops CALL DWORD.
-DECLARE SUB ClickProc(BYVAL x AS LONG)
+TYPE ClickProc AS SUB(BYVAL x AS LONG)
 DECLARE SUB Log1(BYVAL x AS LONG)
 EVENT OnClick AS ClickProc
 OnClick += CODEPTR32(Log1)

@@ -352,9 +352,10 @@ runs every feature below and shows each program next to the PB 3.5 source
   reference (a stack closure: the environment travels with the delegate value).
 - **Typed procedure pointers (delegates)** — `DIM f AS FUNCTION(types) AS type`,
   assignable from a lambda or `CODEPTR32` and **callable directly** (`PRINT f(7)`).
-- **Named delegate types** — a `DECLARE`d SUB/FUNCTION name doubles as a
-  procedure-pointer type, usable as a variable type or a parameter type for
-  statically-checked higher-order procedures.
+- **Named delegate types** — `TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG`
+  (or `AS SUB(...)`) names a delegate type, usable as a variable type or a parameter type for
+  statically-checked higher-order procedures. A capturing lambda must go into a delegate:
+  storing it in a DWORD, which has no room for its environment, is an error.
 - **`FORCEINLINE`** — overrides the inlining size/profile heuristic for eligible direct calls (pb36).
 - **`NOINLINE`** — a procedure modifier (next to `STATIC`/`PUBLIC`/`CDECL`) that
   keeps the optimizer from substituting the body at call sites, so the procedure

@@ -419,6 +419,22 @@ public sealed partial class Parser {
     return args;
   }
 
+  /// <summary>
+  /// One parameter of a delegate type: a bare type (<c>LONG</c>) or a named one
+  /// (<c>[BYVAL] a AS LONG</c>, as in <c>TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG</c>).
+  /// The name documents the parameter only; a delegate always passes its arguments BYVAL.
+  /// </summary>
+  private TypeName ParseProcPtrParameter() {
+    if (this.IsKeyword(0, "BYREF"))
+      throw this.Error("a delegate passes every argument BYVAL: drop BYREF");
+    this.TryMatchKeyword("BYVAL");
+    if (this.Current.Kind == TokenKind.Identifier && this.IsKeyword(1, "AS")) {
+      this.Advance();   // parameter name
+      this.Advance();   // AS
+    }
+    return this.ParseTypeName();
+  }
+
   private TypeName ParseProcPtrType() {
     this.Require(LanguageFeature.ProcPointers);
     var isFunction = this.IsKeyword(0, "FUNCTION");
@@ -427,7 +443,7 @@ public sealed partial class Parser {
     var paramTypes = new List<TypeName>();
     if (this.Current.Kind != TokenKind.RParen)
       do
-        paramTypes.Add(this.ParseTypeName());
+        paramTypes.Add(this.ParseProcPtrParameter());
       while (this.Match(TokenKind.Comma));
     this.Expect(TokenKind.RParen, "')'");
     var returnType = isFunction && this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;

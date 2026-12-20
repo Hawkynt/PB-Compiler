@@ -1937,10 +1937,13 @@ public sealed partial class Binder {
     this.DeclareModuleVariables(cntDim);
     this._model.MainBody.Add(arrDim);
     this._model.MainBody.Add(cntDim);
-    // the delegate's parameters (types + BYVAL flags) drive how RAISE passes each argument
-    var dparams = ev.Delegate.UserTypeName is { } dn && this._model.Procedures.TryGetValue(dn, out var dproc)
-      ? dproc.Parameters.ToList()
-      : new List<VariableSymbol>();
+    // the delegate type's parameters drive how RAISE passes each argument: BYVAL at the declared
+    // width, as every delegate call does
+    var dparams = new List<VariableSymbol>();
+    if (this.ResolveTypeName(ev.Delegate) is ProcPtrType { ReturnType: null } sig)
+      dparams.AddRange(sig.ParameterTypes.Select((type, k) => new VariableSymbol($"p{k + 1}", type, VariableStorage.Parameter) { ByVal = true }));
+    else
+      this.Error(ev.Delegate.Position, $"EVENT {ev.Name} needs a SUB delegate type: TYPE <Name> AS SUB(...), or EVENT {ev.Name} AS SUB(...)");
     this._events[ev.Name] = (arr, cnt, dparams);
   }
 
@@ -2208,8 +2211,8 @@ public sealed partial class Binder {
           this.Error(aliasTarget.Position, $"type alias '{t.UserTypeName}' names unknown type");
         return aliased ?? PbType.Integer;
       }
-      if (this._model.Overloads.TryGetValue(t.UserTypeName!, out var overloads) && overloads.Count > 0) // PB 3.6: a DECLAREd SUB/FUNCTION name doubles as a named delegate type
-        return this.NamedDelegateType(t, overloads);
+      if (this._model.Overloads.TryGetValue(t.UserTypeName!, out var overloads) && overloads.Count > 0)
+        return this.ReportProcedureAsDelegateType(t, overloads);
       if (DialectFacts.IsAvailable(LanguageFeature.SizedTypeNames, this._dialect)
           && _removedTypeNames.TryGetValue(t.UserTypeName!, out var replacement)) {
         this.Error(t.Position, $"{t.UserTypeName!.ToUpperInvariant()} was removed in pb36: write {replacement.Name}");
@@ -2361,15 +2364,24 @@ public sealed partial class Binder {
   /// pointer carrying that prototype's signature - a statically-checked delegate.
   /// Requires a single (non-overloaded) signature.
   /// </summary>
-  private PbType NamedDelegateType(TypeName t, List<ProcedureSymbol> overloads) {
-    if (!this.Require(LanguageFeature.NamedDelegates, t.Position))
-      return PbType.Long;
-    if (overloads.Count > 1) {
-      this.Error(t.Position, $"{t.UserTypeName} is overloaded; a delegate type needs a single signature");
-      return PbType.Long;
-    }
+  /// <summary>
+  /// A procedure name in type position. pb36 once read it as a delegate type with the procedure's
+  /// signature, which made a generator's name (its enumerator TYPE) and an ordinary FUNCTION's name
+  /// mean different things. A named delegate is now a type alias, <c>TYPE Name AS FUNCTION(...)</c>;
+  /// the error spells that alias out from the procedure's signature. Older dialects never had the
+  /// form and keep the unknown-type error.
+  /// </summary>
+  private PbType? ReportProcedureAsDelegateType(TypeName t, List<ProcedureSymbol> overloads) {
+    if (!DialectFacts.IsAvailable(LanguageFeature.ProcPointers, this._dialect))
+      return null;
     var sig = overloads[0];
-    return new ProcPtrType([.. sig.Parameters.Select(p => p.Type)], sig.IsFunction ? sig.ReturnType : null);
+    var parameters = string.Join(", ", sig.Parameters.Take(sig.VisibleParameterCount)
+      .Select(p => $"BYVAL {p.Name} AS {TypeDisplayName(p.Type)}"));
+    var alias = sig.IsFunction
+      ? $"FUNCTION({parameters}) AS {TypeDisplayName(sig.ReturnType ?? PbType.Integer)}"
+      : $"SUB({parameters})";
+    this.Error(t.Position, $"{t.UserTypeName} is a procedure, not a type: declare a delegate type with TYPE <Name> AS {alias}");
+    return new ProcPtrType([.. sig.Parameters.Take(sig.VisibleParameterCount).Select(p => p.Type)], sig.IsFunction ? sig.ReturnType : null);
   }
 
   private PbType TypeFromSuffixOrDefault(string name, TypeSuffix suffix) => this.AsMbfIfInterpreter(suffix switch {
@@ -2442,6 +2454,7 @@ public sealed partial class Binder {
 
     this.BindNestedProcedures();
     this.BindLambdaBodies();
+    this.CheckCodeOnlyLambdas();
 
     // pb36 generics: bind every monomorphized procedure body (each may itself call further generics)
     while (this._genericBindQueue.Count > 0)
@@ -2871,6 +2884,9 @@ public sealed partial class Binder {
           break;
         }
         var valueType = this.BindWithExpected(a.Value, targetType as ProcPtrType, scope);
+        if (targetType is not ProcPtrType && a.Value is LambdaExpr codeOnly)
+          this._codeOnlyLambdas.Add((codeOnly, a.Target is CallOrIndexExpr { Name: var evh } && evh.EndsWith("__evh", StringComparison.Ordinal)
+            ? "an EVENT handler list (which holds DWORD code pointers)" : "a DWORD"));
         this.CheckAssignable(targetType, valueType, a.Position);
         if (targetType is ProcPtrType pp && a.Value is LambdaExpr lam && this._model.LambdaProcs.TryGetValue(lam, out var lifted))
           this.CheckProcPtrCompatible(pp, lifted, a.Position);
@@ -3805,6 +3821,7 @@ public sealed partial class Binder {
     // PB allows CALL on a FUNCTION too - the result is discarded
     if (this.ResolveOverload(c.Name, c.Arguments) is { } proc) {
       this._model.CallBindings[c] = proc;
+      this.RecordCodeOnlyLambdaArguments(proc, c.Arguments);
       if (c.Arguments.Any(a => a is NamedArgExpr))
         this.ReorderNamedArguments(c, proc, c.Arguments, c.Position);
       else if ((c.Arguments.Count < proc.RequiredParameters || c.Arguments.Count > proc.Parameters.Count) && !proc.Parameters.Any(p => Equals(p.Type, PbType.Any)))
@@ -3852,6 +3869,28 @@ public sealed partial class Binder {
     this._model.LambdaProcs[lambda] = lifted;
     this._pendingLambdas.Add((lifted, scope.Proc, lambda.Position)); // added to ProcedureList + bound in BindLambdaBodies
     return PbType.Dword; // the lambda value is a (far) code pointer
+  }
+
+  /// <summary>Lambdas stored where only a code pointer fits (a DWORD, a DWORD parameter, an EVENT's handler list), with that place.</summary>
+  private readonly List<(LambdaExpr Lambda, string Place)> _codeOnlyLambdas = [];
+
+  /// <summary>
+  /// A capturing lambda keeps its captured variables in the environment half of its 8-byte delegate
+  /// value. A DWORD has room for the code half only, so storing one there used to drop the
+  /// environment silently and leave the lambda reading garbage. Captures are known once the lambda
+  /// bodies are bound, so the check runs then.
+  /// </summary>
+  private void CheckCodeOnlyLambdas() {
+    foreach (var (lambda, place) in this._codeOnlyLambdas)
+      if (this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && lifted.Captures.Count > 0)
+        this.Error(lambda.Position, $"a capturing lambda cannot be stored in {place}: it would lose its captured variables - store it in a delegate (AS FUNCTION(...) AS T / AS SUB(...))");
+  }
+
+  /// <summary>Records each lambda argument whose parameter is not a delegate (see <see cref="CheckCodeOnlyLambdas"/>).</summary>
+  private void RecordCodeOnlyLambdaArguments(ProcedureSymbol proc, IReadOnlyList<Expression> arguments) {
+    for (var k = 0; k < arguments.Count && k < proc.Parameters.Count; ++k)
+      if (arguments[k] is LambdaExpr lambda && proc.Parameters[k].Type is not ProcPtrType)
+        this._codeOnlyLambdas.Add((lambda, $"the {TypeDisplayName(proc.Parameters[k].Type)} parameter {proc.Parameters[k].Name} of {proc.Name}"));
   }
 
   /// <summary>
@@ -5196,6 +5235,7 @@ public sealed partial class Binder {
         return proc.ReturnType ?? PbType.Integer;
       }
       this._model.CallBindings[call] = proc;
+      this.RecordCodeOnlyLambdaArguments(proc, call.Arguments);
       if (call.Arguments.Any(a => a is NamedArgExpr))
         this.ReorderNamedArguments(call, proc, call.Arguments, call.Position);
       else if (call.Arguments.Count < proc.RequiredParameters || call.Arguments.Count > proc.VisibleParameterCount)

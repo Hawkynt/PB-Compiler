@@ -680,7 +680,7 @@ public sealed class Pb36LanguageFeatureTests {
     // a DECLAREd FUNCTION prototype doubles as a named delegate type: DIM cmp AS
     // Comparator declares a typed pointer carrying that prototype's signature.
     const string source = """
-      DECLARE FUNCTION Comparator(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
+      TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DIM cmp AS Comparator
       cmp = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG => a - b
       PRINT cmp(7, 2)
@@ -693,7 +693,7 @@ public sealed class Pb36LanguageFeatureTests {
     // the named delegate is usable as a parameter type, so a procedure can accept a
     // proc pointer type-safely and invoke it (a higher-order call).
     const string source = """
-      DECLARE FUNCTION IntOp(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
+      TYPE IntOp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DECLARE FUNCTION Apply&(BYVAL f AS IntOp, BYVAL x AS LONG, BYVAL y AS LONG)
       DIM addOp AS IntOp
       addOp = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG => a + b
@@ -710,7 +710,7 @@ public sealed class Pb36LanguageFeatureTests {
     // (a, b) => expr omits FUNCTION, parameter types and the result type; all are
     // inferred from the delegate the lambda is assigned to.
     const string source = """
-      DECLARE FUNCTION Comparator(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
+      TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DIM cmp AS Comparator
       cmp = (a, b) => a - b
       PRINT cmp(7, 2)
@@ -723,7 +723,7 @@ public sealed class Pb36LanguageFeatureTests {
     // the user's exact shape: a named delegate declared and initialized in one DIM,
     // the lambda's parameter types inferred from it.
     const string source = """
-      DECLARE FUNCTION IntOp(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
+      TYPE IntOp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DIM addOp AS IntOp = (a, b) => a + b
       PRINT addOp(40, 2)
       """;
@@ -735,7 +735,7 @@ public sealed class Pb36LanguageFeatureTests {
     // a single-parameter lambda may drop the parentheses entirely: x => 2 * x. The
     // '=>' arrow is a distinct token from the '>=' comparison, so it is unambiguous.
     const string source = """
-      DECLARE FUNCTION DoDouble(BYVAL x AS LONG) AS LONG
+      TYPE DoDouble AS FUNCTION(BYVAL x AS LONG) AS LONG
       DIM ptr AS DoDouble = x => 2 * x
       PRINT ptr(21)
       """;
@@ -776,7 +776,7 @@ public sealed class Pb36LanguageFeatureTests {
     // (the captured outer local) travels with the fat delegate value, so it still
     // sees the captured 'factor' while Demo's frame is live.
     const string source = """
-      DECLARE FUNCTION IntFn(BYVAL x AS LONG) AS LONG
+      TYPE IntFn AS FUNCTION(BYVAL x AS LONG) AS LONG
       DECLARE FUNCTION Apply&(BYVAL f AS IntFn, BYVAL x AS LONG)
       DECLARE SUB Demo()
       Demo
@@ -831,7 +831,7 @@ public sealed class Pb36LanguageFeatureTests {
   [Test]
   public void Execute_GivenAFunctionReturningADelegate_WhenCalledTwice_ThenTheClosureSurvives() {
     const string source = """
-      DECLARE FUNCTION Adder(BYVAL x AS LONG) AS LONG
+      TYPE Adder AS FUNCTION(BYVAL x AS LONG) AS LONG
       DECLARE FUNCTION MakeInc() AS Adder
       DECLARE SUB Demo()
       Demo
@@ -856,7 +856,7 @@ public sealed class Pb36LanguageFeatureTests {
     // snapshot of 'n' taken at creation; calling the returned closure later still
     // reads the captured value through the heap env.
     const string source = """
-      DECLARE FUNCTION Adder(BYVAL x AS LONG) AS LONG
+      TYPE Adder AS FUNCTION(BYVAL x AS LONG) AS LONG
       DECLARE FUNCTION MakeAdder(BYVAL n AS LONG) AS Adder
       DECLARE SUB Demo()
       Demo
@@ -877,7 +877,7 @@ public sealed class Pb36LanguageFeatureTests {
     // two escaping closures from the same producer get independent heap snapshots:
     // each remembers the 'n' it was created with, even after both frames are gone.
     const string source = """
-      DECLARE FUNCTION Adder(BYVAL x AS LONG) AS LONG
+      TYPE Adder AS FUNCTION(BYVAL x AS LONG) AS LONG
       DECLARE FUNCTION MakeAdder(BYVAL n AS LONG) AS Adder
       DECLARE SUB Demo()
       Demo
