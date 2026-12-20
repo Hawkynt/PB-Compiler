@@ -122,6 +122,8 @@ public sealed partial class Binder {
   }
 
   private List<Statement> SpliceBody(IReadOnlyList<Statement> statements) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => this.SpliceBody(statements));
     var result = new List<Statement>(statements.Count);
     foreach (var statement in statements) {
       // pb36: a statement-level desugar (member call/property set, generator construct, FOR EACH)
@@ -186,6 +188,10 @@ public sealed partial class Binder {
   /// its DIM has constant bounds - collect those names before declaring anything.
   /// </summary>
   private void CollectRedims(IReadOnlyList<Statement> statements) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.CollectRedims(statements));
+      return;
+    }
     foreach (var statement in statements)
       switch (statement) {
         case RedimStmt redim:
@@ -357,6 +363,10 @@ public sealed partial class Binder {
   }
 
   private void CaptureArrayOptionBases(IReadOnlyList<Statement> statements, int optionBase) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.CaptureArrayOptionBases(statements, optionBase));
+      return;
+    }
     foreach (var statement in statements)
       switch (statement) {
         case DimStmt dim:
@@ -570,6 +580,10 @@ public sealed partial class Binder {
   /// A WITH ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
   /// </summary>
   private void DeclareNestedModuleVariables(Statement statement) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.DeclareNestedModuleVariables(statement));
+      return;
+    }
     foreach (var block in ChildBlocks(statement))
       foreach (var child in block) {
         if (child is DimStmt { Class: ArrayClass.Arena })
@@ -1075,6 +1089,8 @@ public sealed partial class Binder {
 
   /// <summary>True when a body contains an inline ON ERROR / RESUME handler (which a generator cannot host across a YIELD), recursing nested blocks but not nested procedures.</summary>
   private static bool ContainsOnError(IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => ContainsOnError(body));
     foreach (var s in body) {
       if (s is OnErrorStmt or ResumeStmt)
         return true;
@@ -1089,6 +1105,8 @@ public sealed partial class Binder {
 
   /// <summary>True when a generator body contains a TRY whose protected region (or catch/finally) yields - it needs the saved-handler fields and per-frame re-arming.</summary>
   private static bool ContainsYieldingTry(IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => ContainsYieldingTry(body));
     foreach (var s in body) {
       if (s is TryStmt && ContainsYield([s]))
         return true;
@@ -1726,6 +1744,8 @@ public sealed partial class Binder {
 
   /// <summary>True when a YIELD appears inside a nested block (loop / IF / SELECT) rather than at the top level of the body.</summary>
   private static bool ContainsNestedYield(IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => ContainsNestedYield(body));
     foreach (var s in body)
       if (s is not YieldStmt and not (SubDecl or FunctionDecl or DefFnDecl))
         foreach (var block in ChildBlocks(s))
@@ -1736,6 +1756,10 @@ public sealed partial class Binder {
 
   /// <summary>Collects the scalar variables assigned anywhere in a body (assignment / INCR-DECR target, FOR counter) with their suffixes, recursing nested blocks but not nested procedures.</summary>
   private static void CollectAssignedNames(IReadOnlyList<Statement> body, Dictionary<string, TypeSuffix> names) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => CollectAssignedNames(body, names));
+      return;
+    }
     foreach (var s in body) {
       switch (s) {
         case AssignStmt { Target: NameExpr a }: names.TryAdd(a.Name, a.Suffix); break;
@@ -1751,6 +1775,11 @@ public sealed partial class Binder {
 
   /// <summary>Every FOR EACH over a (yield-bearing) generator that itself contains a YIELD, anywhere in a generator body (recursing nested blocks but not nested procedures) - these need a persistent inner-enumerator field.</summary>
   private IEnumerable<(ForEachStmt Statement, CallOrIndexExpr Call)> YieldingForEachOverGenerator(IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort) {
+      foreach (var found in StackGuard.RunOnFreshStack(() => this.YieldingForEachOverGenerator(body).ToList()))
+        yield return found;
+      yield break;
+    }
     foreach (var s in body) {
       if (s is ForEachStmt fe && fe.Collection is CallOrIndexExpr gen && ContainsYield([fe])) {
         var call = this.PrepareSequence(gen, new Scope(null), planning: true) ?? gen;
@@ -1786,6 +1815,8 @@ public sealed partial class Binder {
 
   /// <summary>True when a procedure body contains a YIELD (making it a generator); nested SUB/FUNCTION bodies are their own scope and do not count.</summary>
   private static bool ContainsYield(IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => ContainsYield(body));
     foreach (var s in body) {
       if (s is YieldStmt)
         return true;
@@ -2449,6 +2480,10 @@ public sealed partial class Binder {
   }
 
   private void ScanNestedIn(ProcedureSymbol outer, IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.ScanNestedIn(outer, body));
+      return;
+    }
     foreach (var s in body)
       switch (s) {
         case SubDecl sub:
@@ -2519,6 +2554,10 @@ public sealed partial class Binder {
   private void CollectLabels(IReadOnlyList<Statement> body, Scope scope) {
     var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     void Walk(IReadOnlyList<Statement> statements) {
+      if (StackGuard.IsShort) {
+        StackGuard.RunOnFreshStack(() => Walk(statements));
+        return;
+      }
       foreach (var s in statements) {
         if (s is LabelStmt l && !labels.Add(l.Name))
           this.Error(l.Position, $"duplicate label {l.Name}");
