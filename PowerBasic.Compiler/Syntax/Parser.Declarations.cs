@@ -663,34 +663,73 @@ public sealed partial class Parser {
 
     var propName = this.Expect(TokenKind.Identifier, "property name");
     var kind = isGet ? TypeMemberKind.PropertyGet : TypeMemberKind.PropertySet;
-    var propParams = this.Current.Kind == TokenKind.LParen ? this.ParseParameterList() : [];
+    var accessor = isGet ? "GET" : "SET";
+    // parentheses are reserved for future indexed properties; the value of a SET is always VALUE
+    if (this.Current.Kind == TokenKind.LParen) {
+      if (this.Peek().Kind == TokenKind.RParen)
+        throw this.Error($"a parameterless PROPERTY {accessor} takes no parentheses: write PROPERTY {accessor} {propName.Text} AS <type> (parentheses are reserved for indexed properties)");
+      throw this.Error(isSet
+        ? $"the explicit setter parameter was removed in pb36: write PROPERTY SET {propName.Text} AS <type> and read the incoming value as VALUE"
+        : $"indexed properties are not supported: write PROPERTY GET {propName.Text} AS <type>");
+    }
     var propReturn = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;   // GET: result type; SET: value type
 
-    // expression body: PROPERTY GET P() AS T => expr  /  PROPERTY SET P() => FIELD = expr
-    if (this.Match(TokenKind.FatArrow)) {
-      IReadOnlyList<Statement> arrowBody = isGet
-        ? [new AssignStmt(pos, new NameExpr(propName.Position, propName.Text, propName.Suffix), this.ParseExpression())]
-        : [this.ParseArrowAssignment()];
-      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, propParams, propReturn, arrowBody)];
+    if (this.Current.Kind == TokenKind.FatArrow)
+      throw this.Error(isGet
+        ? $"'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY GET {propName.Text} AS <type> = <expression>"
+        : $"'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY SET {propName.Text} AS <type> = <expression> (the expression, in terms of VALUE, is what gets stored)");
+
+    // one-liner: PROPERTY GET Area AS LONG = expr (the result)  /  PROPERTY SET Size AS LONG = expr
+    // (what is stored in the backing field, written in terms of VALUE)
+    if (this.Current.Kind == TokenKind.Equals) {
+      var eq = this.Advance();
+      var value = this.ParseExpression();
+      if (isSet && value is BinaryExpr { Op: BinaryOp.Equal, Left: NameExpr { Name: var lhs, Suffix: TypeSuffix.None } }
+          && lhs.Equals("FIELD", StringComparison.OrdinalIgnoreCase))
+        throw this.Error($"'FIELD =' was removed from PROPERTY SET one-liners in pb36: write PROPERTY SET {propName.Text} AS <type> = <expression> (the expression is what gets stored)");
+      IReadOnlyList<Statement> oneLiner = isGet
+        ? [new AssignStmt(eq.Position, new NameExpr(propName.Position, propName.Text, propName.Suffix), value)]
+        : [new AssignStmt(eq.Position, new NameExpr(eq.Position, "FIELD", TypeSuffix.None), value)];
+      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, [], propReturn, oneLiner)];
     }
 
-    // auto-implemented property: no body block (the compiler synthesizes a backing field)
-    this.SkipSeparators();
-    if (this.IsKeyword(0, "SUB") || this.IsKeyword(0, "FUNCTION") || this.IsKeyword(0, "PROPERTY")
-        || (this.IsKeyword(0, "END") && this.IsKeyword(1, "TYPE")))
-      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, propParams, propReturn, [], IsAuto: true)];
+    // a block accessor ends with its END PROPERTY; a bodiless one is auto-implemented (the compiler
+    // synthesizes the backing field), whatever member or field follows it
+    if (!this.HasEndPropertyAhead())
+      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, [], propReturn, [], IsAuto: true)];
 
     var propBody = this.ParseBody("END PROPERTY");
     this.Advance();
     this.Advance();
-    return [new TypeMember(pos, kind, propName.Text, propName.Suffix, propParams, propReturn, propBody)];
+    return [new TypeMember(pos, kind, propName.Text, propName.Suffix, [], propReturn, propBody)];
   }
 
-  /// <summary>Parses the <c>lvalue = expr</c> after a PROPERTY SET <c>=&gt;</c> arrow into one assignment.</summary>
-  private Statement ParseArrowAssignment() {
-    var target = this.ParseLValue();
-    var eq = this.Expect(TokenKind.Equals, "'='");
-    return new AssignStmt(eq.Position, target, this.ParseExpression());
+  /// <summary>
+  /// True when the accessor header just parsed opens a block: an END PROPERTY comes before the next
+  /// member header (PROPERTY / SUB / OPERATOR / FUNCTION Name) or END TYPE. None of those can stand
+  /// inside an accessor body, so the answer is decided by the END PROPERTY alone - a field, a method
+  /// or another property after a bodiless accessor all leave it auto-implemented.
+  /// </summary>
+  private bool HasEndPropertyAhead() {
+    var atStatementStart = true;
+    for (var k = 0; ; ++k) {
+      var token = this.Peek(k);
+      switch (token.Kind) {
+        case TokenKind.EndOfFile:
+          return false;
+        case TokenKind.EndOfLine or TokenKind.Colon:
+          atStatementStart = true;
+          continue;
+      }
+      if (atStatementStart && token.Kind == TokenKind.Identifier) {
+        if (this.IsKeyword(k, "END") && (this.IsKeyword(k + 1, "PROPERTY") || this.IsKeyword(k + 1, "TYPE")))
+          return this.IsKeyword(k + 1, "PROPERTY");
+        if (this.IsKeyword(k, "PROPERTY") || this.IsKeyword(k, "SUB") || this.IsKeyword(k, "OPERATOR")
+            || (this.IsKeyword(k, "FUNCTION") && this.Peek(k + 1).Kind == TokenKind.Identifier))
+          return false;
+      }
+      atStatementStart = false;
+    }
   }
 
   private TypeField ParseTypeField() {

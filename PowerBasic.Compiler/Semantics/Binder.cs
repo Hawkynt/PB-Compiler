@@ -940,14 +940,12 @@ public sealed partial class Binder {
       string? valueParam = null;
 
       if (m.Kind == TypeMemberKind.PropertySet) {
-        // the incoming value: the explicit first parameter, or an injected VALUE of the property type
-        if (m.Parameters.Count > 0) {
-          parameters.AddRange(m.Parameters);
-          valueParam = m.Parameters[0].Name;
-        } else {
-          valueParam = "VALUE";
-          parameters.Add(new Parameter(m.Position, "VALUE", TypeSuffix.None, hasBacking ? bk.Type : null, ByVal: true, Seg: false, IsArray: false));
-        }
+        // the incoming value is always VALUE, typed as the property (SET AS T, else its GET's AS T)
+        valueParam = "VALUE";
+        var valueType = PropertyType(t, m.Name);
+        if (valueType is null)
+          this.Error(m.Position, $"PROPERTY SET {m.Name} has no type: write PROPERTY SET {m.Name} AS <type> (or give its PROPERTY GET an AS type)");
+        parameters.Add(new Parameter(m.Position, "VALUE", TypeSuffix.None, valueType, ByVal: true, Seg: false, IsArray: false));
         // an auto setter just stores the value into its backing field (a trivial body the optimizer inlines)
         if (m.IsAuto && hasBacking)
           body = [new AssignStmt(m.Position, ThisField(m.Position, bk.Field), new NameExpr(m.Position, valueParam, TypeSuffix.None))];
@@ -1451,16 +1449,27 @@ public sealed partial class Binder {
       && (m.IsAuto || AstWalker.DescendantNodes(m.Body).Any(n => n is NameExpr { Suffix: TypeSuffix.None } name
         && name.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase))));
 
-  /// <summary>The declared type of a property: a GET result type, a SET value type (AS), or a SET first parameter type.</summary>
-  private static TypeName? PropertyType(TypeDecl t, string prop) {
-    foreach (var m in t.Members.Where(m => m.Name.Equals(prop, StringComparison.OrdinalIgnoreCase))) {
-      if (m.ReturnType is { } rt)
-        return rt;
-      if (m.Kind == TypeMemberKind.PropertySet && m.Parameters is [{ Type: { } pt }, ..])
-        return pt;
-    }
-    return null;
+  /// <summary>The declared type of a property: a GET result type or a SET value type (AS).</summary>
+  private static TypeName? PropertyType(TypeDecl t, string prop)
+    => t.Members.Where(m => m.Kind is TypeMemberKind.PropertyGet or TypeMemberKind.PropertySet
+        && m.Name.Equals(prop, StringComparison.OrdinalIgnoreCase))
+      .Select(m => m.ReturnType).FirstOrDefault(rt => rt is not null);
+
+  /// <summary>
+  /// FIELD inside a PROPERTY accessor names the property's backing field. A property without a
+  /// declared type has none, and FIELD would silently become an implicit variable (which also lifts
+  /// to an invalid pb35 <c>FIELD = ...</c> line), so that use is reported. True when reported.
+  /// </summary>
+  private bool IsFieldWithoutBacking(NameExpr name, Scope scope) {
+    if (name.Suffix != TypeSuffix.None || !name.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase)
+        || scope.Proc is not { BackingField: null } proc || !IsPropertyAccessor(proc.Name))
+      return false;
+    this.Error(name.Position, "FIELD names the property's backing field, and this property has none: give the property an AS type");
+    return true;
   }
+
+  private static bool IsPropertyAccessor(string procName)
+    => procName.Contains(".get_", StringComparison.OrdinalIgnoreCase) || procName.Contains(".set_", StringComparison.OrdinalIgnoreCase);
 
   /// <summary>The lifted-procedure name of a TYPE member: <c>Type.M</c>, <c>Type.get_P</c>, <c>Type.set_P</c>.</summary>
   private static string MemberProcName(string typeName, TypeMember m) => m.Kind switch {
@@ -2839,6 +2848,8 @@ public sealed partial class Binder {
           break;
         }
         // pb36 property accessor: FIELD = expr writes the backing field (THIS.$Prop = expr)
+        if (a.Target is NameExpr { Suffix: TypeSuffix.None } unbackedField && this.IsFieldWithoutBacking(unbackedField, scope))
+          break;
         if (a.Target is NameExpr { Suffix: TypeSuffix.None } fieldTarget && scope.Proc?.BackingField is { } backingWrite
             && fieldTarget.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase)) {
           var lowered = new AssignStmt(a.Position, ThisField(a.Position, backingWrite), a.Value);
@@ -4253,6 +4264,8 @@ public sealed partial class Binder {
           this._model.Desugared[n] = capAccess;
           return capType;
         }
+        if (this.IsFieldWithoutBacking(n, scope))
+          return PbType.Integer;
         // pb36 property accessor: FIELD reads the compiler-generated backing field (THIS.$Prop)
         if (n.Suffix == TypeSuffix.None && scope.Proc?.BackingField is { } backingRead && n.Name.Equals("FIELD", StringComparison.OrdinalIgnoreCase)) {
           var access = ThisField(n.Position, backingRead);

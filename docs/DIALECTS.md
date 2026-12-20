@@ -111,8 +111,8 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
 - **Object model** (compile-time, no inheritance/vtables): `SUB`/`FUNCTION`/`PROPERTY
   GET`/`PROPERTY SET` members declared inside the `TYPE` block with the **`THIS`**
   receiver, lifted to procedures that take the instance BYREF. Auto-implemented
-  properties (no body → hidden backing field; `FIELD`/`VALUE` keywords; `=>`
-  expression bodies). **Anonymous full properties** `PROPERTY Count AS LONG` →
+  properties (`PROPERTY GET/SET Name AS T`, no body → hidden backing field; `FIELD`/`VALUE`
+  keywords; `= expr` one-liners). **Anonymous full properties** `PROPERTY Count AS LONG` →
   trivial getter + setter over one field. The optimizer **inlines any trivial method
   body** (accessor or hand-written) through the BYREF `THIS` receiver, purging it when
   every call inlines — no property-specific path. **Constructors**: a `SUB` named like the `TYPE`,

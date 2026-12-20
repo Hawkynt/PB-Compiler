@@ -19,7 +19,7 @@ public sealed class TypeMemberBinderTests {
     "    INCR THIS.N\n" +
     "    Bump = THIS.N\n" +
     "  END FUNCTION\n" +
-    "  PROPERTY GET Value() AS INTEGER\n" +
+    "  PROPERTY GET Value AS INTEGER\n" +
     "    Value = THIS.N\n" +
     "  END PROPERTY\n" +
     "END TYPE\n";
@@ -72,8 +72,8 @@ public sealed class TypeMemberBinderTests {
     "  SUB Reset()\n" +
     "    THIS.N = 0\n" +
     "  END SUB\n" +
-    "  PROPERTY SET Value(BYVAL v AS INTEGER)\n" +
-    "    THIS.N = v\n" +
+    "  PROPERTY SET Value AS INTEGER\n" +
+    "    THIS.N = VALUE\n" +
     "  END PROPERTY\n" +
     "END TYPE\n";
 
@@ -104,7 +104,7 @@ public sealed class TypeMemberBinderTests {
     // an auto property gets a hidden backing field and trivial get_/set_ procedures (the optimizer
     // inlines those trivial bodies away later - the binder still produces them)
     var model = Bind(
-      "TYPE P\n  PROPERTY GET X() AS INTEGER\n  PROPERTY SET X(BYVAL v AS INTEGER)\nEND TYPE\nDIM p AS P\np.X = 7\ny% = p.X\n");
+      "TYPE P\n  PROPERTY GET X AS INTEGER\n  PROPERTY SET X AS INTEGER\nEND TYPE\nDIM p AS P\np.X = 7\ny% = p.X\n");
     var udt = model.Udts["P"];
     Assert.Multiple(() => {
       Assert.That(udt.FindField("$X"), Is.Not.Null, "an auto property has a hidden backing field");
@@ -118,8 +118,8 @@ public sealed class TypeMemberBinderTests {
   [Test]
   public void Bind_GivenComputedProperty_WhenBound_ThenAddsNoBackingField() {
     // a GET whose body never names FIELD computes its value - it needs no storage in the instance
-    var model = Bind("TYPE R\n  w AS INTEGER\n  h AS INTEGER\n  PROPERTY GET Area AS LONG => CLNG(THIS.w) * THIS.h\n" +
-      "  PROPERTY GET Scale() AS INTEGER\n    Scale = FIELD\n  END PROPERTY\nEND TYPE\nDIM r AS R\nz& = r.Area\n");
+    var model = Bind("TYPE R\n  w AS INTEGER\n  h AS INTEGER\n  PROPERTY GET Area AS LONG = CLNG(THIS.w) * THIS.h\n" +
+      "  PROPERTY GET Scale AS INTEGER\n    Scale = FIELD\n  END PROPERTY\nEND TYPE\nDIM r AS R\nz& = r.Area\n");
     var udt = model.Udts["R"];
     Assert.Multiple(() => {
       Assert.That(udt.FindField("$Area"), Is.Null, "a computed property adds nothing to the layout");
@@ -246,16 +246,42 @@ public sealed class TypeMemberBinderTests {
 
   [Test]
   public void Bind_GivenFieldAndValueKeywords_WhenBound_ThenResolveToBackingFieldAndValueParameter() {
-    // PROPERTY SET Size() => FIELD = 2 * VALUE : FIELD is the backing field, VALUE the injected value param
+    // PROPERTY SET Size AS INTEGER = 2 * VALUE : the expression is stored in the backing field, VALUE is the injected value param
     var model = Bind(
-      "TYPE W\n  PROPERTY GET Size() AS INTEGER\n  PROPERTY SET Size() => FIELD = 2 * VALUE\nEND TYPE\nDIM w AS W\n");
+      "TYPE W\n  PROPERTY GET Size AS INTEGER\n  PROPERTY SET Size AS INTEGER = 2 * VALUE\nEND TYPE\nDIM w AS W\n");
     Assert.Multiple(() => {
       Assert.That(model.Udts["W"].FindField("$Size"), Is.Not.Null);
       var setter = model.Procedures["W.set_Size"];
       Assert.That(setter.Parameters.Select(p => p.Name), Does.Contain("VALUE"), "a value parameter is injected for VALUE");
       // FIELD on the assignment target desugared the body's store to the backing field
       Assert.That(model.DesugaredStatements.Values.OfType<AssignStmt>()
-        .Any(s => s.Target is MemberExpr { Member: "$Size" }), Is.True, "FIELD = ... writes the backing field");
+        .Any(s => s.Target is MemberExpr { Member: "$Size" }), Is.True, "the one-liner stores its expression in the backing field");
     });
+  }
+
+  private static IReadOnlyList<string> BindErrors(string source) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    return Binder.Bind(unit, Dialect.Pb36).Errors.Select(e => e.Message).ToList();
+  }
+
+  [Test]
+  public void Bind_GivenSetWithoutType_WhenBound_ThenError() {
+    // without a type there is no backing field and VALUE would silently become a SINGLE
+    var errors = BindErrors("TYPE R\n  w AS LONG\n  PROPERTY SET Size\n    THIS.w = VALUE\n  END PROPERTY\nEND TYPE\nDIM r AS R\nr.Size = 5\n");
+    Assert.That(errors, Has.Some.EqualTo("PROPERTY SET Size has no type: write PROPERTY SET Size AS <type> (or give its PROPERTY GET an AS type)"));
+  }
+
+  [Test]
+  public void Bind_GivenSetTypedOnlyByItsGet_WhenBound_ThenValueTakesThePropertyType() {
+    var model = Bind("TYPE R\n  w AS LONG\n  PROPERTY GET Size AS LONG = THIS.w\n  PROPERTY SET Size\n    THIS.w = VALUE \\ 2\n  END PROPERTY\nEND TYPE\nDIM r AS R\nr.Size = 8\n");
+    var value = model.Procedures["R.set_Size"].Parameters.Single(p => p.Name == "VALUE");
+    Assert.That(value.Type, Is.EqualTo(PbType.Long), "a computed setter (no backing field) still types VALUE");
+  }
+
+  [Test]
+  public void Bind_GivenFieldInUntypedProperty_WhenBound_ThenError() {
+    // FIELD without a backing field would become an implicit variable (and an invalid pb35 'FIELD =' line)
+    var errors = BindErrors("TYPE R\n  PROPERTY GET Size\n    Size = FIELD\n  END PROPERTY\nEND TYPE\nDIM r AS R\nPRINT r.Size\n");
+    Assert.That(errors, Has.Some.StartsWith("FIELD names the property's backing field"));
   }
 }

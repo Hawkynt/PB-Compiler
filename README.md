@@ -366,10 +366,12 @@ runs every feature below and shows each program next to the PB 3.5 source
   Each lifts to a plain procedure with the instance passed BYREF, fully resolved
   at compile time (no inheritance, no late binding). `o.Method(a)`, `o.Prop`, and
   `o.Prop = x` desugar to those calls.
-- **Auto-implemented properties** — a `PROPERTY GET`/`SET` with no body gets a
-  hidden backing field; inside a body, **`FIELD`** is that backing field and
-  **`VALUE`** is the setter's incoming value. Expression bodies use `=>`:
-  `PROPERTY GET Area AS LONG => THIS.W * THIS.H`, `PROPERTY SET Size() => FIELD = 2 * VALUE`.
+- **Auto-implemented properties** — accessors are `PROPERTY GET Name AS T` /
+  `PROPERTY SET Name AS T` (no parentheses); a bodiless one gets a hidden backing field,
+  a block one ends with `END PROPERTY`. **`VALUE`** is always the setter's incoming value
+  and, inside a block, **`FIELD`** is the backing field. One-liners use `=`:
+  `PROPERTY GET Area AS LONG = THIS.W * THIS.H`, `PROPERTY SET Size AS LONG = 2 * VALUE`
+  (the expression is what gets stored).
 - **Anonymous full properties** — `PROPERTY Count AS LONG` (no `GET`/`SET`)
   synthesizes *both* a trivial getter and setter over one backing field.
 - **Trivial methods inline** — the optimizer inlines *any* trivial method body
