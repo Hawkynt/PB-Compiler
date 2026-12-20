@@ -21,7 +21,7 @@ namespace PowerBasic.Compiler.Emit;
 /// always complete.
 /// </para>
 /// </summary>
-public sealed class PowerBasic35Emitter {
+public sealed partial class PowerBasic35Emitter {
 
   private readonly StringBuilder _sb = new();
   private readonly SemanticModel _model;
@@ -174,7 +174,7 @@ public sealed class PowerBasic35Emitter {
     // by the binder with no surface DIM; declare them so member accesses bind to a real instance.
     this.EmitSynthesizedDims(this._model.ModuleVariables);
     foreach (var (cell, type) in this._cellDecls)
-      this.Line($"DIM {cell} AS {TypeText(type)}");
+      this.Line($"DIM {cell} AS {StorageText(type)}");
 
     foreach (var statement in this._model.MainBody)
       this.WriteStatement(statement);
@@ -194,6 +194,9 @@ public sealed class PowerBasic35Emitter {
     // is wrapped in a SUB with a trailing BYREF result, so it goes through pb35's CALL DWORD).
     for (var i = 0; i < this._thunkTargets.Count; i++)
       this.WriteThunk(this._thunkTargets[i]);
+
+    // the helpers the sized integers used (INT8, QWORD, INT128..UINT512), and their storage TYPEs
+    this.WriteSizedHelpers();
   }
 
   /// <summary>Emits a thunk SUB that adapts a function to the BYREF-result calling convention CALL DWORD uses.</summary>
@@ -230,7 +233,7 @@ public sealed class PowerBasic35Emitter {
     // accessors read and write them, so the pb35 TYPE has to carry them too (at the same offsets).
     if (this._model.Udts.TryGetValue(t.Name, out var resolved))
       foreach (var hidden in resolved.Fields.Where(field => field.Name.StartsWith('$')))
-        this.Line($"{Id(hidden.Name)}{FieldDims(hidden)} AS {TypeText(hidden.Type)}");
+        this.Line($"{Id(hidden.Name)}{FieldDims(hidden)} AS {StorageText(hidden.Type)}");
     --this._indent;
     this.Line("END TYPE");
   }
@@ -251,7 +254,7 @@ public sealed class PowerBasic35Emitter {
         continue;
       this._preDeclared.Add(sym);
       var keyword = sym.Storage == VariableStorage.Static ? "STATIC" : "DIM";
-      this.Line($"{keyword} {Id(name)} AS {TypeText(sym.Type)}");
+      this.Line($"{keyword} {Id(name)} AS {StorageText(sym.Type)}");
     }
   }
 
@@ -269,7 +272,7 @@ public sealed class PowerBasic35Emitter {
     this.Line($"{(u.IsUnion ? "UNION" : "TYPE")} {Id(u.Name)}");
     ++this._indent;
     foreach (var fld in u.Fields)
-      this.Line($"{Id(fld.Name)}{FieldDims(fld)} AS {TypeText(fld.Type)}");
+      this.Line($"{Id(fld.Name)}{FieldDims(fld)} AS {StorageText(fld.Type)}");
     --this._indent;
     this.Line(u.IsUnion ? "END UNION" : "END TYPE");
   }
@@ -346,7 +349,7 @@ public sealed class PowerBasic35Emitter {
     foreach (var fld in fields) {
       if (fld.Offset > cursor)
         lines.Add($"Spad{++pad} AS STRING * {fld.Offset - cursor}");
-      lines.Add($"{Id(fld.Name)}{FieldDims(fld)} AS {TypeText(fld.Type)}");
+      lines.Add($"{Id(fld.Name)}{FieldDims(fld)} AS {StorageText(fld.Type)}");
       cursor = fld.Offset + fld.TotalSize;
     }
     if (totalSize > cursor)
@@ -404,6 +407,11 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteDeclare(DeclareStmt d) {
+    if (d.IsFunction && IsWideBuiltin(d.ReturnType)) {   // a wide result travels in a trailing BYREF parameter
+      var wide = (d.Parameters ?? []).Select(this.FormatParam).Append($"BYREF {_wideResult} AS {this.TypeNameText(d.ReturnType!)}");
+      this.Line($"DECLARE SUB {d.Name}({string.Join(", ", wide)})");
+      return;
+    }
     var ret = d.ReturnType is { } rt ? $" AS {this.TypeNameText(rt)}" : "";
     var pars = d.Parameters is { } ps ? "(" + string.Join(", ", ps.Select(this.FormatParam)) + ")" : "";
     var name = d.IsFunction && this._model.Procedures.TryGetValue(d.Name, out var proc) && this.ShadowsPb35Intrinsic(proc)
@@ -443,6 +451,12 @@ public sealed class PowerBasic35Emitter {
       sretRemap = Id(sret.Name);
       kind = "SUB";
       header = $"SUB {name}({string.Join(", ", proc.Parameters.Select(this.FormatParamSymbol))})";
+    } else if (proc.IsFunction && proc.ReturnType is WideIntType wideResult) {
+      // pb35 has no FUNCTION returning a TYPE: a wide result is written through a trailing BYREF
+      // parameter, which every call site passes (see ComputeWideOperation)
+      sretRemap = _wideResult;
+      kind = "SUB";
+      header = $"SUB {name}({this.WideResultParameters(decl, proc, wideResult)})";
     } else {
       kind = proc.IsFunction ? "FUNCTION" : "SUB";
       header = decl switch {
@@ -477,8 +491,11 @@ public sealed class PowerBasic35Emitter {
     if (remap.Count > 0 && (proc.IsFunction || proc.HasSretParam)) this._nameRemap = remap;
     var savedOnError = this._currentOnError;
     this._currentOnError = "0";   // error handlers are per-procedure - a module-level trap is not in scope here
+    var savedWide = this._inWideFunction;
+    this._inWideFunction = proc is { IsFunction: true, HasSretParam: false, ReturnType: WideIntType };
     foreach (var statement in proc.Body!)
       this.WriteStatement(statement);
+    this._inWideFunction = savedWide;
     this._currentOnError = savedOnError;
     this._nameRemap = savedRemap;
     this._scopeVars = savedScope;
@@ -490,14 +507,14 @@ public sealed class PowerBasic35Emitter {
   private string HeaderFromSymbol(ProcedureSymbol proc) {
     var visible = proc.VisibleParameterCount;
     var pars = string.Join(", ", proc.Parameters.Take(visible).Select(this.FormatParamSymbol));
-    var ret = proc.IsFunction && proc.ReturnType is { } rt ? $" AS {TypeText(rt)}" : "";
+    var ret = proc.IsFunction && proc.ReturnType is { } rt ? $" AS {StorageText(rt)}" : "";
     return $"{(proc.IsFunction ? "FUNCTION" : "SUB")} {Id(proc.Name)}({pars}){ret}";   // lifted members / lambdas have $/. names
   }
 
   // Passing mode is always written explicitly (BYVAL / BYREF / SEG) so the emitted code is
   // self-documenting - the reader never has to remember that the default is by-reference.
   private string FormatParam(Parameter p) {
-    var prefix = p.ByVal ? "BYVAL " : p.Seg ? "SEG " : "BYREF ";
+    var prefix = p.ByVal && !IsWideBuiltin(p.Type) ? "BYVAL " : p.Seg ? "SEG " : "BYREF ";
     var arr = p.IsArray ? "()" : "";
     return p.Type is { } t
       ? $"{prefix}{p.Name}{arr} AS {this.TypeNameText(t)}"
@@ -505,10 +522,11 @@ public sealed class PowerBasic35Emitter {
   }
 
   private string FormatParamSymbol(VariableSymbol p) {
-    var prefix = p.ByVal ? "BYVAL " : p.Seg ? "SEG " : "BYREF ";
+    // a wide value cannot cross BYVAL in pb35: the caller hands a BYVAL wide parameter its own copy
+    var prefix = p.ByVal && p.Type is not WideIntType ? "BYVAL " : p.Seg ? "SEG " : "BYREF ";
     return p.Type is ArrayType a
-      ? $"{prefix}{Id(p.Name)}() AS {TypeText(a.Element)}"
-      : $"{prefix}{Id(p.Name)} AS {TypeText(p.Type)}";
+      ? $"{prefix}{Id(p.Name)}() AS {StorageText(a.Element)}"
+      : $"{prefix}{Id(p.Name)} AS {StorageText(p.Type)}";
   }
 
   // ---- statements -------------------------------------------------------------------------------
@@ -567,6 +585,11 @@ public sealed class PowerBasic35Emitter {
       this.WriteStatement(lowered);
       return;
     }
+    // INT8 / QWORD / wide forms (a wide assignment computes straight into its target)
+    if (this.TryWriteSizedStatement(statement)) {
+      this.EndSizedStatement();
+      return;
+    }
     // n <<= k (n = n << k) is the pb35 SHIFT/ROTATE statement itself: no temp needed
     if (this.TryWriteInPlaceShift(statement))
       return;
@@ -578,13 +601,23 @@ public sealed class PowerBasic35Emitter {
       this.WriteStatementCore(statement);
       foreach (var h in hoisted)
         this._exprSubst.Remove(h);
+      this.EndSizedStatement();
       return;
     }
     this.WriteStatementCore(statement);
   }
 
+  /// <summary>Drops the substitutions a sized statement's operands made (see PrepareNarrow).</summary>
+  private void EndSizedStatement() {
+    foreach (var h in this._sizedHoisted)
+      this._exprSubst.Remove(h);
+    this._sizedHoisted.Clear();
+  }
+
   /// <summary>Hoists value-position ternaries and code-pointer calls out of a statement's own expressions; returns the substituted nodes (to clear afterward).</summary>
   private List<Expression>? HoistComplex(Statement statement) {
+    if (statement is CallStmt call)
+      this.RegisterWideArguments(call, this.CallArguments(call, call.Arguments));
     List<Expression>? top = null;
     foreach (var e in DirectExpressions(statement))
       this.CollectHoistable(e, ref top);
@@ -599,6 +632,10 @@ public sealed class PowerBasic35Emitter {
   /// <summary>Hoists one value-position construct into a temp (its own hoistable operands first), recording every substituted node.</summary>
   private void HoistNode(Expression node, List<Expression> hoisted) {
     hoisted.Add(node);
+    if (this.IsWideHoist(node)) {
+      this.HoistWide(node);
+      return;
+    }
     {
       if (node is OutcomePropagationExpr propagation) {
         // Fetch()? : materialize the Outcome, return its error code from the enclosing Outcome
@@ -691,10 +728,10 @@ public sealed class PowerBasic35Emitter {
       return false;
     List<Expression>? nested = null;
     this.CollectHoistable(shift.Right, ref nested);
-    var target = this.Expr(assign.Target);
-    if (nested is not null || this.Expr(shift.Left) != target)
+    var target = this.RawExpr(assign.Target);
+    if (nested is not null || this.RawExpr(shift.Left) != target)
       return false;
-    this.WriteShiftStatement(target, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
+    this.WriteShiftStatement(target, shift.Op, this.Expr(shift.Right), this.LoweredType(shift), this.ConstInt(shift.Right) is not null);
     return true;
   }
 
@@ -722,14 +759,47 @@ public sealed class PowerBasic35Emitter {
   /// </summary>
   private string WriteShiftTemp(BinaryExpr shift) {
     var temp = "pbtmp" + (++this._tempCounter);
-    this.Line($"DIM {temp} AS {TypeText(this.LoweredType(shift))}");
-    this.Line($"{temp} = {this.Expr(shift.Left)}");
-    this.WriteShiftStatement(temp, shift.Op, this.Expr(shift.Right), this.LoweredType(shift));
-    return temp;
+    var type = this.LoweredType(shift);
+    // an INT8 shifts and rotates at 8 bits: its pattern in a BYTE, read back as the signed value
+    this.Line($"DIM {temp} AS {StorageText(type)}");
+    this.Line($"{temp} = {this.ValueAs(shift.Left, type)}");
+    this.WriteShiftStatement(temp, shift.Op, this.Expr(shift.Right), type, this.ConstInt(shift.Right) is not null);
+    return IsSByte(type) ? $"{this.Need("S8")}({temp})" : temp;
   }
 
   /// <summary>Emits the pb35 statement(s) that apply <paramref name="op"/> to the variable <paramref name="target"/> in place.</summary>
-  private void WriteShiftStatement(string target, BinaryOp op, string count, PbType type) {
+  private void WriteShiftStatement(string target, BinaryOp op, string count, PbType type, bool constantCount) {
+    if (!constantCount && type is ScalarType { IsFloat: false, ByteSize: 8 } wide64) {
+      // the 8086 back end shifts a QUAD only by a constant: a run-time count goes through the word helper
+      var kind = op switch {
+        BinaryOp.ShiftLeft => 0,
+        BinaryOp.ShiftRightArith when wide64.Signed => 1,
+        BinaryOp.RotateLeft => 3,
+        BinaryOp.RotateRight => 4,
+        _ => 2,
+      };
+      this.Line($"{target} = {this.Need("U64Sh")}({target}, {count}, {kind})");
+      return;
+    }
+    if (op is BinaryOp.RotateLeft or BinaryOp.RotateRight && !constantCount && type is ScalarType { IsFloat: false } rotated) {
+      this.WriteRotateByShifts(target, op, count, rotated);
+      return;
+    }
+    if (op == BinaryOp.ShiftRightArith && IsSByte(type)) {
+      // the BYTE holds the pattern: a negative value is above 127, and 255 - x is its complement
+      this.Line($"IF {target} > 127 THEN");
+      ++this._indent;
+      this.Line($"{target} = 255 - {target}");
+      this.Line($"SHIFT RIGHT {target}, {count}");
+      this.Line($"{target} = 255 - {target}");
+      --this._indent;
+      this.Line("ELSE");
+      ++this._indent;
+      this.Line($"SHIFT RIGHT {target}, {count}");
+      --this._indent;
+      this.Line("END IF");
+      return;
+    }
     if (op == BinaryOp.ShiftRightArith && type is ScalarType { Signed: true }) {
       this.Line($"IF {target} < 0 THEN");
       ++this._indent;
@@ -764,7 +834,7 @@ public sealed class PowerBasic35Emitter {
       return false;
     var type = this.LoweredType(shift);
     if (shift.Op is BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical)
-      return type is ScalarType { Signed: false };
+      return type is ScalarType { Signed: false, ByteSize: < 8 };   // a QWORD's \ would divide signed
     if (shift.Op != BinaryOp.ShiftLeft || type is not ScalarType { Size: > 0 } scalar)
       return false;
     var left = this._model.Desugared.TryGetValue(shift.Left, out var d) ? d : shift.Left;
@@ -779,7 +849,10 @@ public sealed class PowerBasic35Emitter {
     while (pending.TryPop(out var next)) {
       var r = this._model.Desugared.TryGetValue(next, out var d) ? d
         : this._model.RewrittenIndex.TryGetValue(next, out var w) ? w : next;
+      if (r is CallOrIndexExpr argumentsOf)
+        this.RegisterWideArguments(argumentsOf, this.CallArguments(argumentsOf, argumentsOf.Arguments));
       if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
+          || this.IsWideHoist(r)
           || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
           || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
           || this._model.NullableUnwrapChecks.ContainsKey(r)
@@ -869,8 +942,8 @@ public sealed class PowerBasic35Emitter {
 
   private void WriteStatementCore(Statement statement) {
     switch (statement) {
-      case AssignStmt s: this.Line($"{this.Expr(s.Target)} = {this.Expr(s.Value)}"); break;
-      case IncrDecrStmt s: this.Line($"{(s.Increment ? "INCR" : "DECR")} {this.Expr(s.Target)}{(s.Amount is { } a ? ", " + this.Expr(a) : "")}"); break;
+      case AssignStmt s: this.Line($"{this.RawExpr(s.Target)} = {this.ValueAs(s.Value, this.LoweredType(s.Target))}"); break;
+      case IncrDecrStmt s: this.Line($"{(s.Increment ? "INCR" : "DECR")} {this.RawExpr(s.Target)}{(s.Amount is { } a ? ", " + this.Expr(a) : "")}"); break;
       case DimStmt s: this.WriteDim(s); break;
       case RedimStmt s: this.Line($"REDIM {(s.Preserve ? "PRESERVE " : "")}{string.Join(", ", s.Variables.Select(this.FormatVarDecl))}"); break;
       case EraseStmt s: this.Line($"ERASE {string.Join(", ", s.Arrays.Select(a => this.Expr(a)))}"); break;
@@ -886,15 +959,15 @@ public sealed class PowerBasic35Emitter {
       // the record number is a POSITIONAL slot, so an absent one is still written when a variable
       // follows it: `PUT #1, , s` writes s where the handle stands, while `PUT #1, s` makes s the
       // record NUMBER and asks for a string-to-LONG conversion that does not exist.
-      case GetPutFileStmt s: this.Line($"{(s.IsGet ? "GET" : "PUT")} {this.FileRef(s.FileNumber)}{(s.RecordNumber is { } gr ? ", " + this.Expr(gr) : s.Variable is not null ? ", " : "")}{(s.Variable is { } gv ? ", " + this.Expr(gv) : "")}"); break;
+      case GetPutFileStmt s: this.Line($"{(s.IsGet ? "GET" : "PUT")} {this.FileRef(s.FileNumber)}{(s.RecordNumber is { } gr ? ", " + this.Expr(gr) : s.Variable is not null ? ", " : "")}{(s.Variable is { } gv ? ", " + this.RawExpr(gv) : "")}"); break;
       case SeekStmt s: this.Line($"SEEK {this.FileRef(s.FileNumber)}, {this.Expr(s.Target)}"); break;
-      case FieldStmt s: this.Line($"FIELD {this.FileRef(s.FileNumber)}, {string.Join(", ", s.Fields.Select(f => $"{this.Expr(f.Width)} AS {this.Expr(f.Target)}"))}"); break;
-      case SwapStmt s: this.Line($"SWAP {this.Expr(s.Left)}, {this.Expr(s.Right)}"); break;
+      case FieldStmt s: this.Line($"FIELD {this.FileRef(s.FileNumber)}, {string.Join(", ", s.Fields.Select(f => $"{this.Expr(f.Width)} AS {this.RawExpr(f.Target)}"))}"); break;
+      case SwapStmt s: this.Line($"SWAP {this.RawExpr(s.Left)}, {this.RawExpr(s.Right)}"); break;
       case LsetRsetStmt s: this.Line($"{(s.IsLeft ? "LSET" : "RSET")} {this.Expr(s.Target)} = {this.Expr(s.Value)}"); break;
       case MidAssignStmt s: this.Line($"MID$({this.Expr(s.Target)}, {this.Expr(s.Start)}{(s.Length is { } l ? ", " + this.Expr(l) : "")}) = {this.Expr(s.Value)}"); break;
       case AscAssignStmt s: this.Line($"ASC({this.Expr(s.Target)}{(s.Index is { } ai ? ", " + this.Expr(ai) : "")}) = {this.Expr(s.Value)}"); break;
       case ReplaceStmt s: this.Line($"REPLACE {this.Expr(s.Find)} WITH {this.Expr(s.With)} IN {this.Expr(s.Target)}"); break;
-      case BitStmt s: this.Line($"BIT {s.Op.ToString().ToUpperInvariant()} {this.Expr(s.Target)}, {this.Expr(s.Bit)}"); break;
+      case BitStmt s: this.Line($"BIT {s.Op.ToString().ToUpperInvariant()} {this.RawExpr(s.Target)}, {this.Expr(s.Bit)}"); break;
       case StdOutStmt s: this.Line($"STDOUT{(s.Value is { } ov ? " " + this.Expr(ov) : "")}{(s.NoNewline ? ";" : "")}"); break;
       case StdInStmt s: this.Line($"STDIN {(s.Line ? "LINE" : this.Expr(s.Count!))}, {this.Expr(s.Target)}"); break;
       case ArraySortStmt s: this.WriteArraySort(s); break;
@@ -907,7 +980,7 @@ public sealed class PowerBasic35Emitter {
       case ReturnStmt s: this.Line(s.Target is { } rt ? $"RETURN {Id(rt)}" : "RETURN"); break;
       case OnGotoStmt s: this.Line($"ON {this.Expr(s.Selector)} {(s.IsGosub ? "GOSUB" : "GOTO")} {string.Join(", ", s.Targets.Select(Id))}"); break;
       case ChainStmt s: this.Line($"{(s.IsRun ? "RUN" : "CHAIN")} {this.Expr(s.Target)}"); break;
-      case ExitStmt s: this.Line($"EXIT {s.Kind.ToString().ToUpperInvariant()}"); break;
+      case ExitStmt s: this.Line($"EXIT {(s.Kind == ExitKind.Function && this._inWideFunction ? "SUB" : s.Kind.ToString().ToUpperInvariant())}"); break;
       case ExitFarStmt s: this.Line($"EXIT FAR{(s.AtLabel is { } xl ? " AT " + xl : "")}"); break;
       // bare ITERATE (Kind = Loop, innermost loop of ANY kind) must stay bare: "ITERATE LOOP"
       // would re-parse as the DO form and rebind to the wrong loop inside a FOR
@@ -915,7 +988,7 @@ public sealed class PowerBasic35Emitter {
       case EndStmt s: this.Line(s.ExitCode is { } ec ? $"END {this.Expr(ec)}" : "END"); break;
       case YieldStmt s: this.Line($"YIELD {this.Expr(s.Value)}"); break;
       case DataStmt s: this.Line($"DATA {string.Join(", ", s.Items)}"); break;
-      case ReadStmt s: this.Line($"READ {string.Join(", ", s.Targets.Select(t => this.Expr(t)))}"); break;
+      case ReadStmt s: this.Line($"READ {string.Join(", ", s.Targets.Select(t => this.RawExpr(t)))}"); break;
       case RestoreStmt s: this.Line(s.Target is { } t ? $"RESTORE {t}" : "RESTORE"); break;
       case OnErrorStmt s:
         this.Line(s.ResumeNext ? "ON ERROR RESUME NEXT" : $"ON ERROR GOTO {s.Target ?? "0"}");   // null target = disable (GOTO 0)
@@ -988,9 +1061,9 @@ public sealed class PowerBasic35Emitter {
       return;
     }
 
-    var args = this.CallArguments(s, s.Arguments);
+    var args = this.RenderArgs(s, s.Arguments);
     var name = this.CallName(s, s.Name);
-    this.Line(s.UsedCallKeyword ? $"CALL {name}({this.JoinExprs(args)})" : args.Count == 0 ? name : $"{name} {this.JoinExprs(args)}");
+    this.Line(s.UsedCallKeyword ? $"CALL {name}({args})" : args.Length == 0 ? name : $"{name} {args}");
   }
 
   /// <summary>True when several SUB/FUNCTION definitions share <paramref name="name"/> (pb36 overloading).</summary>
@@ -1077,14 +1150,14 @@ public sealed class PowerBasic35Emitter {
       // suffixed name already carries its element type, and repeating it with AS is a pb35 error
       if ((this.ScopeSymbol(v.Name + Suffix(v.Suffix)) ?? this.ScopeSymbol(v.Name))?.Type is ArrayType arr && arr.StaticBounds is { } sb)
         return $"{v.Name}{Suffix(v.Suffix)}({string.Join(", ", sb.Select(b => b.Lower == 0 ? b.Upper.ToString() : $"{b.Lower} TO {b.Upper}"))})"
-          + (v.Suffix == TypeSuffix.None ? $" AS {TypeText(arr.Element)}" : "");
+          + (v.Suffix == TypeSuffix.None ? $" AS {StorageText(arr.Element)}" : "");
       // an array-initializer literal ({ v1, v2, lo TO hi }) is spliced to per-element stores at indices
       // 0..N-1, so size the array to its element count.
       if (v.Initializer is ArrayLiteralExpr lit && this.CountLiteralElements(lit) is { } n) {
         var et = v.Type is { } at ? $" AS {this.TypeNameText(at)}" : "";
         return $"{v.Name}{Suffix(v.Suffix)}({n - 1}){et}";
       }
-      var declared = v.Type is { } t ? this.TypeNameText(t) : this.ScopeSymbol(v.Name) is { } s ? TypeText(s.Type) : null;
+      var declared = v.Type is { } t ? this.TypeNameText(t) : this.ScopeSymbol(v.Name) is { } s ? StorageText(s.Type) : null;
       return $"{v.Name}{Suffix(v.Suffix)}{(declared is null ? "" : " AS " + declared)}";
     }
     // Bounds come from the BOUND SYMBOL when it has them, not from the text as written. `DIM b(4)`
@@ -1141,7 +1214,7 @@ public sealed class PowerBasic35Emitter {
       sb.Append("USING ").Append(this.Expr(u)).Append("; ");
     foreach (var item in s.Items) {
       if (item.Value is { } v)
-        sb.Append(this.CoerceFloat(v));
+        sb.Append((s.UsingFormat is null ? this.SizedPrintItem(v) : null) ?? this.CoerceFloat(v));
       sb.Append(item.Separator switch { PrintSeparator.Comma => ", ", PrintSeparator.Semicolon => "; ", _ => "" });
     }
     this.Line(sb.ToString().TrimEnd());
@@ -1151,7 +1224,7 @@ public sealed class PowerBasic35Emitter {
     var kw = s.IsLineInput ? "LINE INPUT " : "INPUT ";
     var file = FilesPrefix(s.FileNumber, this);
     var prompt = s.Prompt is { } p ? $"\"{p}\"{(s.PromptSemicolon ? "; " : ", ")}" : "";
-    this.Line($"{kw}{file}{prompt}{string.Join(", ", s.Targets.Select(t => this.Expr(t)))}");
+    this.Line($"{kw}{file}{prompt}{string.Join(", ", s.Targets.Select(t => this.RawExpr(t)))}");
   }
 
   private void WriteOpen(OpenStmt s) {
@@ -1285,7 +1358,7 @@ public sealed class PowerBasic35Emitter {
 
   private void WriteFor(ForStmt s) {
     var step = s.Step is { } st ? $" STEP {this.Expr(st)}" : "";
-    this.Line($"FOR {this.Expr(s.Variable)} = {this.Expr(s.From)} TO {this.Expr(s.To)}{step}");
+    this.Line($"FOR {this.RawExpr(s.Variable)} = {this.Expr(s.From)} TO {this.Expr(s.To)}{step}");
     this.Block(s.Body);
     this.Line("NEXT");
   }
@@ -1456,7 +1529,7 @@ public sealed class PowerBasic35Emitter {
     if (this._model.ResolvedConstants.TryGetValue(e, out var constant))
       return constant.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    return e switch {
+    var text = e switch {
       IntegerLiteralExpr x => this.FormatInt(x),
       // pb35 has no integer wider than QUAD, so an exact pb36 wide literal is written as its plain
       // decimal digits, which PB 3.5 reads as a floating-point constant - the same down-translation
@@ -1474,7 +1547,8 @@ public sealed class PowerBasic35Emitter {
       CallOrIndexExpr x when this._folds is { } folds && folds.TryGetValue(x, out var folded) => FormatConstant(folded),
       // CODEPTR32(func) used as a delegate value points at a BYREF-result thunk wrapping the function
       CallOrIndexExpr x when x.Name.Equals("CODEPTR32", StringComparison.OrdinalIgnoreCase) && this.DelegateTarget(x) is { } tgt => $"CODEPTR32({this.GetThunk(tgt)})",
-      CallOrIndexExpr x => $"{this.CallName(x, x.Name, x.Suffix)}({this.JoinExprs(this.CallArguments(x, x.Arguments))})",
+      CallOrIndexExpr x when this.SizedIntrinsic(x) is { } sized => sized,
+      CallOrIndexExpr x => $"{this.CallName(x, x.Name, x.Suffix)}({this.RenderArgs(x, x.Arguments)})",
       // an AT-overlay member routes through its union view (v.lo -> v.Sv1.lo)
       MemberExpr x when this.LoweredType(x.Target) is UdtType mu && this._memberPaths.TryGetValue((mu.Name, x.Member), out var path) => $"{this.Expr(x.Target, 99)}.{path}{Suffix(x.Suffix)}",
       MemberExpr x => $"{this.Expr(x.Target, 99)}.{Id(x.Member)}{Suffix(x.Suffix)}",   // synthesized backing fields ($Current/$state) -> pb35-valid
@@ -1499,6 +1573,8 @@ public sealed class PowerBasic35Emitter {
       BinaryExpr x => this.Binary(x, parentPrec),
       _ => $"/* {e.GetType().Name} */",
     };
+    // an INT8 is stored as its BYTE pattern: a read of the storage is its signed value
+    return this.IsSByteRead(e) ? $"{this.Need("S8")}({text})" : text;
   }
 
   private string FormatElement(CollectionElement el) => el switch {
@@ -1526,6 +1602,8 @@ public sealed class PowerBasic35Emitter {
   }
 
   private string Binary(BinaryExpr x, int parentPrec) {
+    if (this.SizedBinary(x, parentPrec) is { } sized)
+      return sized;
     // Scaled pointer arithmetic ptr +* i / ptr -* i has no pb35 operator; lower it to the equivalent
     // unscaled byte arithmetic ptr +/- i * sizeof(target), the same scaling @p[i] uses.
     if (x.Op is BinaryOp.PointerAdd or BinaryOp.PointerSub && this.LoweredType(x.Left) is PointerType pt) {
@@ -1732,11 +1810,24 @@ public sealed class PowerBasic35Emitter {
     return BuiltinText(t.Builtin);
   }
 
+  // pb36-only integers: an INT8 is stored as its BYTE pattern, a QWORD as its QUAD pattern, and a
+  // wide integer as the UNION of 16-bit words the native code keeps (see PowerBasic35Emitter.SizedIntegers)
   private static string BuiltinText(BuiltinType b) => b switch {
-    BuiltinType.SByte => "INTEGER", BuiltinType.QWord => "QUAD",   // map pb36-only widths to nearest pb35 type
-    BuiltinType.Int128 or BuiltinType.Int256 or BuiltinType.Int512 => "QUAD",
-    BuiltinType.UInt128 or BuiltinType.UInt256 or BuiltinType.UInt512 => "QUAD",
+    BuiltinType.SByte => "BYTE", BuiltinType.QWord => "QUAD",
+    BuiltinType.Int128 or BuiltinType.UInt128 => WideTypeName(128),
+    BuiltinType.Int256 or BuiltinType.UInt256 => WideTypeName(256),
+    BuiltinType.Int512 or BuiltinType.UInt512 => WideTypeName(512),
     _ => b.ToString().ToUpperInvariant(),
+  };
+
+  private static bool IsWideBuiltin(TypeName? t)
+    => t is { IsPointer: false, UserTypeName: null } && t.Builtin is BuiltinType.Int128 or BuiltinType.UInt128
+      or BuiltinType.Int256 or BuiltinType.UInt256 or BuiltinType.Int512 or BuiltinType.UInt512;
+
+  /// <summary>The declared storage of a variable, field or parameter: an INT8 is its BYTE (a computed value is an INTEGER, see <see cref="TypeText"/>).</summary>
+  private static string StorageText(PbType type) => type switch {
+    ScalarType { Kind: ScalarKind.SByte } => "BYTE",
+    _ => TypeText(type),
   };
 
   private static string TypeText(PbType type) => type switch {
@@ -1749,7 +1840,7 @@ public sealed class PowerBasic35Emitter {
     MbfType mbf => mbf.IsDouble ? "DOUBLE" : "SINGLE",
     StringType or FlexType => "STRING", FixedStringType f => $"STRING * {f.Length}",
     AsciizType a => $"ASCIIZ * {a.Length}",
-    WideIntType => "QUAD",
+    WideIntType w => WideTypeName(w.ByteSize * 8),
     PointerType p => $"{TypeText(p.Target)} PTR",
     ProcPtrType => "DWORD",    // a code pointer / fat delegate is a 32-bit value in pb35
     UdtType u => Id(u.Name),   // monomorphized generics carry @ in the name (Box@Long)
