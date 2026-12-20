@@ -228,9 +228,9 @@ public sealed partial class Parser {
         return (PendingKind.Binary, BinaryOp.Xor);
       case Level.Or when this.IsKeyword(0, "OR"):
         return (PendingKind.Binary, BinaryOp.Or);
-      case Level.Or when this.Current.Kind == TokenKind.Pipe:                     // PB 3.6 bitwise OR operator
+      case Level.Or when this.Current.Kind == TokenKind.Pipe:                     // the retired pb36 alias of OR
         this.Require(LanguageFeature.ShiftRotateOps);
-        return (PendingKind.Binary, BinaryOp.Or);
+        throw this.Error(RetiredOperatorMessage(TokenKind.Pipe));
       case Level.Or when this.IsKeyword(0, "ORELSE"):
         return (PendingKind.ShortCircuitOr, default);
       case Level.And when this.IsKeyword(0, "AND"):
@@ -240,7 +240,7 @@ public sealed partial class Parser {
       case Level.Shift:
         // PB 3.6 shift/rotate operators, binding looser than +/- but tighter than comparison
         BinaryOp? shift = this.Current.Kind switch {
-          TokenKind.ShiftLeft or TokenKind.ShiftLeftLogical => BinaryOp.ShiftLeft,
+          TokenKind.ShiftLeft or TokenKind.ShiftLeftLogical => BinaryOp.ShiftLeft,   // '<<<' only reaches its diagnostic
           TokenKind.ShiftRight => BinaryOp.ShiftRightArith,
           TokenKind.ShiftRightLogical => BinaryOp.ShiftRightLogical,
           TokenKind.RotateLeft => BinaryOp.RotateLeft,
@@ -250,6 +250,8 @@ public sealed partial class Parser {
         if (shift is null)
           return (null, default);
         this.Require(LanguageFeature.ShiftRotateOps);
+        if (this.Current.Kind == TokenKind.ShiftLeftLogical)
+          throw this.Error(RetiredOperatorMessage(TokenKind.ShiftLeftLogical));
         return (PendingKind.Binary, shift.Value);
       case Level.Additive:
         BinaryOp? additive = this.Current.Kind switch {

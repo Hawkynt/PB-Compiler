@@ -103,7 +103,7 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
 - Declarations: `DIM x = v` / `DIM x AS T = v`, array-initializer literals
   (`{…}`, `lo..hi`, `..arr`), object initializers (`NEW Udt { .f = v }`), `ENUM` blocks.
 - Operators: compound assignment (`+= -= *= /= \= ^= &=`), short-circuit `IF()`
-  ternary, `ANDALSO`/`ORELSE`, shift/rotate/bitwise (`<< >> <<< >>> <<> <>> |`),
+  ternary, `ANDALSO`/`ORELSE`, shift/rotate (`<< >> >>> <<> <>>`),
   scaled pointer arithmetic (`+*`/`-*`), from-end index `arr(^1)`.
 - Procedures: expression-bodied `FUNCTION F() AS T = expr`, overloading, default &
   named parameters, nested local SUB/FUNCTION, lambdas/closures (`FUNCTION(a, b) = a + b`; `=>` stays `>=`),

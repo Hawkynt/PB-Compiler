@@ -406,15 +406,22 @@ public sealed class ParserDeclarationTests {
   }
 
   [TestCase("a << b", BinaryOp.ShiftLeft)]
-  [TestCase("a <<< b", BinaryOp.ShiftLeft)]
   [TestCase("a >> b", BinaryOp.ShiftRightArith)]
   [TestCase("a >>> b", BinaryOp.ShiftRightLogical)]
   [TestCase("a <<> b", BinaryOp.RotateLeft)]
   [TestCase("a <>> b", BinaryOp.RotateRight)]
-  [TestCase("a | b", BinaryOp.Or)]
   public void Parse_GivenShiftRotateOperator_WhenPb36_ThenBinaryExprWithOp(string source, BinaryOp expected) {
     var assign = (AssignStmt)Parse("x = " + source, Dialect.Pb36).Statements[0];
     Assert.That(((BinaryExpr)assign.Value).Op, Is.EqualTo(expected));
+  }
+
+  [TestCase("x = a <<< b", "'<<<' was removed in pb36: write '<<' (it is the same shift)")]
+  [TestCase("x <<<= 2", "'<<<=' was removed in pb36: write '<<=' (it is the same shift)")]
+  [TestCase("x = a | b", "'|' was removed in pb36: write OR")]
+  [TestCase("x |= 4", "'|=' was removed in pb36: write target = target OR value")]
+  public void Parse_GivenRetiredOperatorAlias_WhenPb36_ThenDiagnosticNamesTheReplacement(string source, string message) {
+    var ex = Assert.Throws<ParserException>(() => Parse(source, Dialect.Pb36));
+    Assert.That(ex!.Message, Does.EndWith(message));
   }
 
   [TestCase("n += 1", BinaryOp.Add)]

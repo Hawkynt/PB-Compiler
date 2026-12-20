@@ -434,7 +434,6 @@ public sealed class Pb36LanguageFeatureTests {
   [TestCase("PRINT 256 >> 2", " 64\n")]
   [TestCase("PRINT 6 <<> 1", " 12\n")]              // rotate left
   [TestCase("PRINT 1 <>> 1", "-32768\n")]           // rotate right: bit0 -> bit15
-  [TestCase("PRINT 12 | 1", " 13\n")]               // bitwise OR
   public void Execute_GivenShiftRotate16_WhenRun_ThenComputesPerOperator(string source, string expected) {
     Assert.That(Run(source), Is.EqualTo(expected));
   }
@@ -457,10 +456,10 @@ public sealed class Pb36LanguageFeatureTests {
       x% = 1
       x% <<= 4
       PRINT x%
-      x% |= 1
+      x% >>= 2
       PRINT x%
       """;
-    Assert.That(Run(source), Is.EqualTo(" 16\n 17\n"));
+    Assert.That(Run(source), Is.EqualTo(" 16\n 4\n"));
   }
 
   [Test]

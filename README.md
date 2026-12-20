@@ -320,8 +320,8 @@ runs every feature below and shows each program next to the PB 3.5 source
   only the taken branch.
 - **`ANDALSO` / `ORELSE`** — short-circuiting boolean operators (vs. PB's bitwise
   `AND`/`OR`).
-- **Shift / rotate / bitwise operators** — `<<`, `>>`, `<<<`, `>>>`, `<<>`,
-  `<>>`, `|`, each with a compound-assignment form (`n% <<= 1`). These are the
+- **Shift / rotate operators** — `<<`, `>>`, `>>>`, `<<>`, `<>>`, each with a
+  compound-assignment form (`n% <<= 1`); bitwise OR is PB's word `OR`. These are the
   3.6 spelling; the wordy `SHIFT LEFT`/`SHIFT RIGHT` and `ROTATE LEFT`/`ROTATE
   RIGHT` statements are older (PB 3.0) and still accepted. They are not quite
   synonyms: the statements shift **logically**, so `SHIFT RIGHT n%, 1` is
