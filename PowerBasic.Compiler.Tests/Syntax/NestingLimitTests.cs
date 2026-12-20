@@ -30,18 +30,18 @@ public sealed class NestingLimitTests {
        + string.Concat(Enumerable.Repeat("END IF\r\n", levels));
 
   [Test]
-  public void Parse_GivenExpressionsAtTheDepthLimit_ThenTheyParse() {
+  public void Parse_GivenExpressionsAtTheDepthLimit_ThenTheyParse() => OnCompilerStack(() => {
     foreach (var (shape, build) in Shapes())
       Assert.DoesNotThrow(() => ParseExpression(build(_EXPRESSION)), shape);
-  }
+  });
 
   [Test]
-  public void Parse_GivenExpressionsOneLevelTooDeep_ThenExpressionTooComplex() {
+  public void Parse_GivenExpressionsOneLevelTooDeep_ThenExpressionTooComplex() => OnCompilerStack(() => {
     foreach (var (shape, build) in Shapes()) {
       var error = Assert.Throws<ParserException>(() => ParseExpression(build(_EXPRESSION + 1)), shape);
       Assert.That(error!.Message, Does.Contain("expression too complex"), shape);
     }
-  }
+  });
 
   [Test]
   public void Parse_GivenTwentyThousandTermSum_ThenExpressionTooComplexInsteadOfStackOverflow() {
@@ -59,12 +59,58 @@ public sealed class NestingLimitTests {
 
   [Test]
   public void Parse_GivenStatementsAtTheNestingLimit_ThenTheyParse()
-    => Assert.DoesNotThrow(() => Parse(NestedIfs(_STATEMENT - 1)));
+    => OnCompilerStack(() => Assert.DoesNotThrow(() => Parse(NestedIfs(_STATEMENT - 1))));
 
   [Test]
-  public void Parse_GivenStatementsOneLevelTooDeep_ThenStatementsNestedTooDeeply() {
+  public void Parse_GivenStatementsOneLevelTooDeep_ThenStatementsNestedTooDeeply() => OnCompilerStack(() => {
     var error = Assert.Throws<ParserException>(() => Parse(NestedIfs(_STATEMENT)));
     Assert.That(error!.Message, Does.Contain("nested too deeply"));
+  });
+
+  /// <summary>
+  /// Parsing at the limit takes more than a 1 MiB default thread stack (the Windows default) holds. On
+  /// a thread that runs short the parser must report the program, not take the process down with it.
+  /// </summary>
+  [Test]
+  public void Parse_GivenTheLimitOnASmallStack_ThenADiagnosticInsteadOfStackOverflow() {
+    var shapes = Shapes().Select(shape => (shape.Shape, Source: shape.Build(_EXPRESSION)))
+      .Append(("nested IFs", NestedIfs(_STATEMENT - 1))).ToList();
+    var outcomes = new List<string>();
+    var thread = new Thread(() => {
+      foreach (var (shape, source) in shapes)
+        try {
+          if (shape == "nested IFs")
+            Parse(source);
+          else
+            ParseExpression(source);
+          outcomes.Add($"{shape}: parsed");
+        } catch (ParserException error) {
+          outcomes.Add($"{shape}: {error.Message}");
+        }
+    }, 256 * 1024);
+    thread.Start();
+    thread.Join();
+    Assert.That(outcomes, Has.Count.EqualTo(shapes.Count));
+    Assert.That(outcomes, Has.Some.Contains("too complex").Or.Some.Contains("nested too deeply"));
+  }
+
+  /// <summary>
+  /// Runs <paramref name="test"/> on a thread with pbc's own stack, the stack every compile runs on:
+  /// a test thread's stack differs per host (1 MiB on Windows) and holds less than the limits need.
+  /// </summary>
+  private static void OnCompilerStack(Action test) {
+    Exception? failure = null;
+    var thread = new Thread(() => {
+      try {
+        test();
+      } catch (Exception error) {
+        failure = error;
+      }
+    }, Driver.CompilerStackBytes);
+    thread.Start();
+    thread.Join();
+    if (failure is not null)
+      System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
   }
 
   /// <summary>

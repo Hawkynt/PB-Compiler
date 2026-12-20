@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using PowerBasic.Compiler.Syntax.Ast;
 
 namespace PowerBasic.Compiler.Syntax;
@@ -8,8 +9,10 @@ public sealed partial class Parser {
   /// <summary>
   /// The deepest expression the compiler takes. Every pass after the parser walks an expression
   /// recursively, one stack frame or more per level, so a deeper one - a thousand-term sum, nested
-  /// parentheses or calls, a run of minus signs - would overflow the stack instead of compiling. The
-  /// limit sits well inside what the smallest default thread stack (1 MiB) holds through every pass.
+  /// parentheses or calls, a run of minus signs - would overflow the stack instead of compiling. pbc
+  /// compiles on a stack of its own that holds this depth through every pass. Parsing alone takes
+  /// about 5 KiB of stack per level, more than a 1 MiB default thread stack holds at the limit, so on
+  /// a thread that runs short the parser reports the expression as too complex instead.
   /// </summary>
   internal const int MaxExpressionDepth = 256;
 
@@ -36,7 +39,7 @@ public sealed partial class Parser {
   private static readonly string _tooComplex = $"expression too complex (nested more than {MaxExpressionDepth} deep)";
 
   private void EnterExpression() {
-    if (++this._expressionNesting > MaxExpressionDepth) {
+    if (++this._expressionNesting > MaxExpressionDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack()) {
       --this._expressionNesting;
       throw this.Error(_tooComplex);
     }

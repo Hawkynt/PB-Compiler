@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using PowerBasic.Compiler.Syntax.Ast;
 
 namespace PowerBasic.Compiler.Syntax;
@@ -287,7 +288,7 @@ public sealed partial class Parser {
   private int _statementNesting;
 
   private Statement ParseStatement() {
-    if (this._statementNesting >= MaxStatementDepth)
+    if (this._statementNesting >= MaxStatementDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
       throw this.Error($"statements nested too deeply (more than {MaxStatementDepth} levels)");
     ++this._statementNesting;
     try {
