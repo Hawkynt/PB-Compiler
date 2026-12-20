@@ -83,13 +83,15 @@ public sealed class ExactIntegerBinderTests {
   [TestCase("c = la + lb", "Integer")]
   [TestCase("x = PEEK(la + ia)", "Long")]
   [TestCase("x = LEN(MID$(\"abc\", la + 1))", "Long")]
+  [TestCase("x = LEN(CHR$(ia + 65))", "Integer")]
   public void Bind_GivenPb36ArithmeticConvertedImmediately_ThenItIsComputedAtTheTargetWidth(string statement, string kind) {
     var model = Bind(_DECLARATIONS + "\n" + statement + "\n", Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var value = ((AssignStmt)model.MainBody[^1]).Value;
-    var arithmetic = value is CallOrIndexExpr { Arguments: [CallOrIndexExpr { Arguments: [_, var position] }] } ? position
-      : value is CallOrIndexExpr { Arguments: [var address] } ? address
-      : value;
+    // the arithmetic is the last argument of the innermost call
+    var arithmetic = value;
+    while (arithmetic is CallOrIndexExpr { Arguments: [.., var last] })
+      arithmetic = last;
     Assert.That(((ScalarType)model.TypeOf(arithmetic)).Kind.ToString(), Is.EqualTo(kind));
   }
 

@@ -5625,6 +5625,10 @@ public sealed partial class Binder {
       if (IsPositionalIntrinsic(intrinsic.Name))
         foreach (var argument in call.Arguments)
           this.NarrowStoredArithmetic(argument, PbType.Long);
+      // a character code is a word, as the runtime takes it
+      if (intrinsic.Name.Equals("CHR$", StringComparison.OrdinalIgnoreCase))
+        foreach (var argument in call.Arguments)
+          this.NarrowStoredArithmetic(argument, PbType.Integer);
       if (this._optionSigned && intrinsic.Name is "VARPTR" or "VARSEG" or "STRPTR" or "STRSEG" or "CODEPTR" or "CODESEG")
         return PbType.Integer;   // $OPTION SIGNED
       return intrinsic.Name switch {

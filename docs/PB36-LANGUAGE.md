@@ -694,7 +694,7 @@ wraps never raises error 6.
   bitwise operators do not depend on the width, so the stored value is the same. Arguments passed to a
   parameter take the parameter's width the same way. Array subscripts, and the address, position,
   count and channel arguments of intrinsics (`PEEK`, `MID$`, `LEFT$`, `INSTR`, `SEEK`, ...), take
-  LONG width.
+  LONG width, and a `CHR$` code INTEGER width.
 - **Unchanged.** `/` and `^` are floating-point as before. `$ERROR OVERFLOW ON` keeps PB's typing,
   so the error 6 traps still fire at the operand's own width. Pointer arithmetic keeps its typing.
 - **Equates** are exact too: a constant expression whose value leaves QUAD's range becomes a wide
