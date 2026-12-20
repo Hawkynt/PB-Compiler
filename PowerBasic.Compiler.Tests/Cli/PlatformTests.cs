@@ -158,4 +158,25 @@ public sealed class PlatformTests {
     Assert.That(code, Is.Not.Zero);
     Assert.That(stderr.ToString(), Does.Contain("DOS container"));
   }
+
+  /// <summary>
+  /// A procedure the program DECLAREs and nothing defines is the source's gap. The flat back ends used
+  /// to report it as a runtime entry they lacked ("the native runtime has no Work yet").
+  /// </summary>
+  [TestCase("x86-32")]
+  [TestCase("x64")]
+  [TestCase("6502")]
+  public void Build_GivenADeclaredProcedureNothingDefines_ThenTheDiagnosticBlamesTheSource(string platform) {
+    var source = Path.Combine(_work, "UNDEF.BAS");
+    File.WriteAllText(source, "DECLARE FUNCTION Work%()\r\nPRINT Work%()\r\n");
+    var stderr = new StringWriter();
+
+    var code = Driver.Run(["--platform", platform, "-O", Path.Combine(_work, "UNDEF.OUT"), source], TextWriter.Null, stderr);
+
+    Assert.Multiple(() => {
+      Assert.That(code, Is.Not.Zero);
+      Assert.That(stderr.ToString(), Does.Contain("'Work' is declared but nothing defines it"));
+      Assert.That(stderr.ToString(), Does.Not.Contain("runtime has no"));
+    });
+  }
 }

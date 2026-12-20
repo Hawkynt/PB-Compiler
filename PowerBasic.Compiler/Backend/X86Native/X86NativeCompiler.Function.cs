@@ -957,7 +957,7 @@ public static partial class X86NativeCompiler {
             this._asm.Fstp(FormatOf(call.Type), this.Place(call));
             return;
           }
-          throw Decline($"the native runtime has no {callee.Name} yet");
+          throw Decline(RuntimeAbi.MissingCallee("native runtime", callee.Name));
         }
         this.CallFunction(callee, arguments.Select(this.Of).ToList(), arguments.Select(argument => argument.Type).ToList());
         if (this.Stored(call))

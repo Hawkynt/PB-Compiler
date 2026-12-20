@@ -76,7 +76,7 @@ public static class Mem2Reg {
 
     var phis = PlacePhis(fn, dom, allocas);
     var deadMemoryOps = new List<IrInstruction>();
-    Rename(fn.Entry, dom, BuildDomTreeChildren(fn, dom), allocas, phis, SeedZeros(allocas), deadMemoryOps);
+    Rename(fn.Entry, BuildDomTreeChildren(fn, dom), phis, SeedZeros(allocas), deadMemoryOps);
 
     foreach (var op in deadMemoryOps)
       op.EraseFromParent();
@@ -188,11 +188,30 @@ public static class Mem2Reg {
     return children;
   }
 
+  /// <summary>
+  /// Walks the dominator tree in preorder, children in order, with an explicit stack: the tree is as deep
+  /// as the CFG is long, and a module body of a few thousand single-line IFs overflowed a recursive walk.
+  /// </summary>
   private static void Rename(
-      IrBasicBlock block,
-      IrDominators dom,
+      IrBasicBlock entry,
       Dictionary<IrBasicBlock, List<IrBasicBlock>> children,
-      List<IrAlloca> allocas,
+      Dictionary<IrBasicBlock, Dictionary<IrAlloca, IrPhi>> phis,
+      Dictionary<IrAlloca, IrValue> seed,
+      List<IrInstruction> deadMemoryOps) {
+    var pending = new Stack<(IrBasicBlock Block, Dictionary<IrAlloca, IrValue> Incoming)>();
+    pending.Push((entry, seed));
+    while (pending.Count > 0) {
+      var (block, incoming) = pending.Pop();
+      var reaching = RenameBlock(block, phis, incoming, deadMemoryOps);
+      if (children.TryGetValue(block, out var kids))
+        for (var i = kids.Count - 1; i >= 0; --i)
+          pending.Push((kids[i], reaching));
+    }
+  }
+
+  /// <summary>Rewrites one block's loads and stores; returns the definitions reaching its end.</summary>
+  private static Dictionary<IrAlloca, IrValue> RenameBlock(
+      IrBasicBlock block,
       Dictionary<IrBasicBlock, Dictionary<IrAlloca, IrPhi>> phis,
       Dictionary<IrAlloca, IrValue> incoming,
       List<IrInstruction> deadMemoryOps) {
@@ -224,8 +243,6 @@ public static class Mem2Reg {
         foreach (var (alloca, phi) in succPhis)
           phi.AddIncoming(reaching[alloca], block);
 
-    if (children.TryGetValue(block, out var kids))
-      foreach (var child in kids)
-        Rename(child, dom, children, allocas, phis, reaching, deadMemoryOps);
+    return reaching;
   }
 }

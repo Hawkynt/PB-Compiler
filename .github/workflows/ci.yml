@@ -68,13 +68,15 @@ jobs:
 
   test:
     name: ${{ matrix.os == 'ubuntu-latest' && 'Linux core' || matrix.os }} (${{ matrix.shard }})
-    # The suite runs serially (~37 min); the slowest fixtures take one runner and the rest, with the
-    # script gates, the other, so both finish in about half the time.
+    # The suite runs serially (~140 min on a Linux runner). Four shards of about 35 min each keep every
+    # runner well inside the 90-minute budget: StatementSurfaceBackendTests alone (surface), the other
+    # slow fixtures (heavy), the rest of the Backend namespace (backend), and everything else with the
+    # script gates (rest).
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        shard: [heavy, rest]
+        shard: [surface, heavy, backend, rest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -115,21 +117,28 @@ jobs:
       # Core tier - REQUIRED: compiler unit tests + corpus gates + DOSBox
       # execution tests. DOSBox-dependent tests self-skip when their emulator
       # is unavailable, so this tier also runs on Windows.
-      # The heavy and rest filters are exact complements, so every core test runs on exactly one shard.
+      # The four filters partition the suite, so every core test runs on exactly one shard: surface and
+      # heavy take named fixtures, backend and rest split everything else by the Backend namespace.
       - name: Core tests
         shell: bash
         env:
+          SURFACE_FIXTURES: StatementSurfaceBackendTests
           HEAVY_FIXTURES: >-
-            StatementSurfaceBackendTests InlineAsmIsaCoverageTests DialectBatteryTests
+            InlineAsmIsaCoverageTests DialectBatteryTests
             BackendNeverThrowsTests OptimizeSpeedCorpusTests BackendCoverageTests
         run: |
-          selection=()
-          for fixture in $HEAVY_FIXTURES; do selection+=( "FullyQualifiedName~.$fixture." ); done
-          if [ '${{ matrix.shard }}' = heavy ]; then
-            filter="TestCategory!=Performance&($(IFS='|'; echo "${selection[*]}"))"
-          else
-            filter="TestCategory!=Performance$(printf '&%s' "${selection[@]/\~/!~}")"
-          fi
+          surface=() heavy=()
+          for fixture in $SURFACE_FIXTURES; do surface+=( "FullyQualifiedName~.$fixture." ); done
+          for fixture in $HEAVY_FIXTURES; do heavy+=( "FullyQualifiedName~.$fixture." ); done
+          named=( "${surface[@]}" "${heavy[@]}" )
+          others="TestCategory!=Performance$(printf '&%s' "${named[@]/\~/!~}")"
+          case '${{ matrix.shard }}' in
+            surface) filter="TestCategory!=Performance&($(IFS='|'; echo "${surface[*]}"))" ;;
+            heavy)   filter="TestCategory!=Performance&($(IFS='|'; echo "${heavy[*]}"))" ;;
+            backend) filter="$others&FullyQualifiedName~.Tests.Backend." ;;
+            rest)    filter="$others&FullyQualifiedName!~.Tests.Backend." ;;
+            *)       echo "::error::unknown shard ${{ matrix.shard }}"; exit 1 ;;
+          esac
           echo "filter: $filter"
           dotnet test PowerBasic.Compiler.Tests --configuration Release --no-build \
             --filter "$filter" --logger "trx;LogFileName=core-tests.trx"

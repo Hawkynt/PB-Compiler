@@ -46,6 +46,31 @@ public static class AstWalker {
     }
   }
 
+  /// <summary>
+  /// How many expressions deep <paramref name="root"/> nests: 1 for a leaf, one more for every operator,
+  /// call or member access above it. Iterative, so it measures a tree the recursive passes could not. A
+  /// lambda's body counts as nested in the lambda: its own expressions sit that much deeper.
+  /// </summary>
+  public static int ExpressionDepth(Expression root) {
+    var deepest = 0;
+    var stack = new Stack<(object? Node, int Depth)>();
+    stack.Push((root, 0));
+    var children = new Stack<object?>();
+    while (stack.Count > 0) {
+      var (node, depth) = stack.Pop();
+      if (node is Expression) {
+        deepest = Math.Max(deepest, ++depth);
+      } else if (node is null || node.GetType().Namespace != AstNamespace) {
+        continue;
+      }
+      foreach (var prop in PropertiesOf(node.GetType()))
+        PushFlattened(children, prop.GetValue(node));
+      while (children.Count > 0)
+        stack.Push((children.Pop(), depth));
+    }
+    return deepest;
+  }
+
   private const string AstNamespace = "PowerBasic.Compiler.Syntax.Ast";
 
   // flatten a property value into the candidate AST objects it holds: nodes directly, list
