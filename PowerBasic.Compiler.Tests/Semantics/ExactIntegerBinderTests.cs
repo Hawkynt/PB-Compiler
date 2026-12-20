@@ -59,6 +59,8 @@ public sealed class ExactIntegerBinderTests {
   [TestCase("x = -9223372036854775808", "Quad")]
   [TestCase("x = IF(c, 1, -1)", "Integer")]
   [TestCase("x = qa + la", "Quad")]
+  [TestCase("x = ia * 1234 - 32000", "Long")]
+  [TestCase("x = -ia + 1", "Long")]
   public void Bind_GivenPb36IntegerArithmetic_ThenItIsTypedToHoldTheExactResult(string statement, string kind) {
     Assert.That(((ScalarType)TypeOfLast(statement)).Kind.ToString(), Is.EqualTo(kind));
   }
@@ -75,6 +77,20 @@ public sealed class ExactIntegerBinderTests {
   [TestCase("x = IF(c, 1, -1)", "Double")]
   public void Bind_GivenPb36UnderCompatPb35_ThenPbFloatPromotionReturns(string statement, string kind) {
     Assert.That(((ScalarType)TypeOfLast("$COMPAT pb35\n" + statement)).Kind.ToString(), Is.EqualTo(kind));
+  }
+
+  /// <summary>Where the value is converted straight away - a store, a parameter, a subscript, an address - the arithmetic takes that width.</summary>
+  [TestCase("c = la + lb", "Integer")]
+  [TestCase("x = PEEK(la + ia)", "Long")]
+  [TestCase("x = LEN(MID$(\"abc\", la + 1))", "Long")]
+  public void Bind_GivenPb36ArithmeticConvertedImmediately_ThenItIsComputedAtTheTargetWidth(string statement, string kind) {
+    var model = Bind(_DECLARATIONS + "\n" + statement + "\n", Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    var value = ((AssignStmt)model.MainBody[^1]).Value;
+    var arithmetic = value is CallOrIndexExpr { Arguments: [CallOrIndexExpr { Arguments: [_, var position] }] } ? position
+      : value is CallOrIndexExpr { Arguments: [var address] } ? address
+      : value;
+    Assert.That(((ScalarType)model.TypeOf(arithmetic)).Kind.ToString(), Is.EqualTo(kind));
   }
 
   [Test]
