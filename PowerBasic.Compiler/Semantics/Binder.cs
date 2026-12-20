@@ -2577,6 +2577,10 @@ public sealed partial class Binder {
   #region statement binding
 
   private void BindStatement(Statement statement, Scope scope) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.BindStatement(statement, scope));
+      return;
+    }
     switch (statement) {
       case GroupStmt group:   // a synthesized multi-statement desugar; flattened inline by the splice pass
         foreach (var member in group.Body)
@@ -4059,6 +4063,8 @@ public sealed partial class Binder {
   #region expression binding
 
   private PbType BindExpression(Expression expression, Scope scope) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => this.BindExpression(expression, scope));
     var type = this.BindExpressionCore(expression, scope);
     this._model.ExpressionTypes[expression] = type;
     return type;

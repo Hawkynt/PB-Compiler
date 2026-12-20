@@ -1731,6 +1731,10 @@ public sealed partial class IrLowering {
   }
 
   private void LowerHirStatement(HirStatement statement) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.LowerHirStatement(statement));
+      return;
+    }
     switch (statement) {
       case HirEndStatement end: this.LowerEnd(end.Source.ExitCode); break;
       case HirAssignmentStatement assignment: this.LowerAssign(assignment.Source); break;
@@ -1752,6 +1756,10 @@ public sealed partial class IrLowering {
   }
 
   private void LowerStatement(Statement statement) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.LowerStatement(statement));
+      return;
+    }
     // A statement the BINDER rewrote is lowered as what it was rewritten to. pb36's member call
     // `r.Dispose()` is `Res.Dispose(r)` and a property set `o.P = x` is `Type.set_P(o, x)`, both
     // resolved at bind time against the receiver's TYPE - so the side table is where the answer
@@ -5759,6 +5767,8 @@ public sealed partial class IrLowering {
   }
 
   private IrValue LowerExpr(Expression expr) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => this.LowerExpr(expr));
     if (expr is OutcomePropagationExpr propagation)
       return this.LowerExpr(this.LowerOutcomePropagation(propagation));
     // A bind-time rewrite or a compile-time resolution is answered first, exactly as the direct

@@ -27,6 +27,8 @@ public static class BoundAstToHir {
   private static IReadOnlyList<HirStatement> SnapshotExecutableBody(
       SemanticModel model,
       IReadOnlyList<Statement> body) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => SnapshotExecutableBody(model, body));
     var statements = new List<HirStatement>(body.Count);
     Flatten(model, body, statements);
     return statements.AsReadOnly();
