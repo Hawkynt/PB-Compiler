@@ -1498,6 +1498,34 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### QWORD did not compile at all - FIXED (#932)
+
+Routing is mandatory, and the x86-16 selector declined every procedure that held an unsigned 64-bit
+value, so a pb36 program that used `QWORD` anywhere stopped with "64-bit value requires word-buffer
+legalization". A QWORD now lives in the same eight-byte cell as a QUAD, and the selector asks for the
+unsigned operations by name where the x87, which reads and writes only signed integers, would get
+them wrong:
+
+| operation | QUAD | QWORD |
+|---|---|---|
+| `+ - *` | `FILD`/`F<op>P`/`FISTP` | `rt_qadd`, `rt_qsub`, `rt_qmulu` on the words, modulo 2^64 |
+| `\ MOD` | `rt_qdiv`, `rt_qmod` | `rt_qudiv`, `rt_qumod`: the same restoring core, entered past its sign handling |
+| `< <= > >=` | `FILD` both, `FCOMPP` | `rt_qucmp`, high word first, leaving the flags one `CMP` would |
+| to a float | `FILD` | each half zero-extended, `high * 2^32 + low` - both steps exact |
+| from a float | `FISTP` | `rt_qubias` rounds and subtracts 2^63, `FISTP`, then the top bit flips back |
+| `PRINT`, `STR$` | `rt_print_i64`, `rt_str_i64` | `rt_print_u64`, `rt_str_u64`: the same digits with no sign step |
+
+A 64-bit `select` became a branchless `f XOR ((t XOR f) AND c)` per word, for both types. Two front-end
+rules came with it: a decimal literal from 2^63 to 2^64-1 is a QWORD (it was a 128-bit wide integer the
+call-argument path could not lower), and a comparison with a QWORD on either side runs unsigned at 64
+bits - two QWORDs used to compare at 32. pb36 prints a QUAD through the exact formatter as well; pb35
+keeps PBC 3.50's 15-digit one.
+
+`BackendQwordTests` runs every operator over 0, 1, 2^31-1, 2^31, 2^31+1, 2^32-1, 2^32, 2^32+1,
+2^53-1, 2^53, 2^53+1, 2^63-1, 2^63 and 2^64-1 against .NET's `ulong`, optimizer off and on, plus loops,
+branches, BYREF parameters, function results, arrays, TYPE fields, conversions, `VAL`, `STR$` and the
+error 11 of a zero divisor. The operator programs give the same 2716 lines in DOSBox.
+
 ### A QUAD across a branch, a narrowing or a parameter store had no cell - FIXED (#923, #930, #931)
 
 The x86-16 selector keeps a QUAD in an 8-byte frame slot and computes it on the x87. Five shapes

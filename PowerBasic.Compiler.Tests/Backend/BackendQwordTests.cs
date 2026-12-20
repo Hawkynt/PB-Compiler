@@ -1,0 +1,191 @@
+using System.Text;
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.Exec;
+
+namespace PowerBasic.Compiler.Tests.Backend;
+
+/// <summary>
+/// QWORD, pb36's unsigned 64-bit integer, through the x86-16 back end (#932), and the exact PRINT of
+/// a QUAD that comes with it. Every program runs on the in-process CPU with exact 80-bit x87
+/// arithmetic, with the optimizer off and on, and prints its answers in full: a QWORD prints all
+/// twenty digits, so the low bits are visible in the output itself.
+/// </summary>
+[TestFixture]
+public sealed class BackendQwordTests {
+
+  /// <summary>The boundaries: zero, one, both sides of 2^31, 2^32, 2^53 and 2^63, and 2^64-1.</summary>
+  private static readonly ulong[] _values = [
+    0, 1, 2147483647, 2147483648, 2147483649, 4294967295, 4294967296, 4294967297,
+    9007199254740991, 9007199254740992, 9007199254740993,
+    9223372036854775807, 9223372036854775808, 18446744073709551615,
+  ];
+
+  private static string Run(string source, Dialect dialect, bool optimize) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    return Cpu8086.Run(image, exactFloatingPoint: true).Output.Trim().Replace("\r\n", "|");
+  }
+
+  /// <summary>How PRINT renders a number: a sign position, the digits, one trailing space.</summary>
+  private static string Printed(ulong value) => " " + value + " ";
+
+  private static string Printed(long value) => (value < 0 ? "" : " ") + value + " ";
+
+  private static string Truth(bool value) => value ? "-1 " : " 0 ";
+
+  private static IEnumerable<TestCaseData> Operators() {
+    (string Op, Func<ulong, ulong, string?> Expected)[] operators = [
+      ("+", (a, b) => Printed(unchecked(a + b))),
+      ("-", (a, b) => Printed(unchecked(a - b))),
+      ("*", (a, b) => Printed(unchecked(a * b))),
+      ("\\", (a, b) => b == 0 ? null : Printed(a / b)),
+      ("MOD", (a, b) => b == 0 ? null : Printed(a % b)),
+      ("AND", (a, b) => Printed(a & b)),
+      ("OR", (a, b) => Printed(a | b)),
+      ("XOR", (a, b) => Printed(a ^ b)),
+      ("<", (a, b) => Truth(a < b)),
+      ("<=", (a, b) => Truth(a <= b)),
+      (">", (a, b) => Truth(a > b)),
+      (">=", (a, b) => Truth(a >= b)),
+      ("=", (a, b) => Truth(a == b)),
+      ("<>", (a, b) => Truth(a != b)),
+    ];
+    foreach (var (op, expected) in operators) {
+      var source = new StringBuilder($"""
+        DECLARE SUB T(BYVAL a AS QWORD, BYVAL b AS QWORD)
+        SUB T(BYVAL a AS QWORD, BYVAL b AS QWORD) NOINLINE
+          PRINT a {op} b
+        END SUB
+
+        """);
+      var lines = new List<string>();
+      foreach (var a in _values)
+        foreach (var b in _values)
+          if (expected(a, b) is { } line) {
+            source.AppendLine($"T {a}, {b}");
+            lines.Add(line);
+          }
+      foreach (var optimize in new[] { false, true })
+        yield return new TestCaseData(source.ToString(), optimize, string.Join("|", lines).Trim())
+          .SetName($"Operator({op}, optimize={optimize})");
+    }
+  }
+
+  [TestCaseSource(nameof(Operators))]
+  public void Operator_GivenQwordBoundaries_ThenAgreesWithUInt64(string source, bool optimize, string expected)
+    => Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(expected.Trim()));
+
+  private static IEnumerable<TestCaseData> Shapes() {
+    (string Name, string Source, string Expected)[] shapes = [
+      ("CarriedRoundALoop", """
+        DECLARE FUNCTION Mix(BYVAL a AS QWORD, BYVAL n AS LONG) AS QWORD
+        FUNCTION Mix(BYVAL a AS QWORD, BYVAL n AS LONG) AS QWORD
+          LOCAL i AS LONG, h AS QWORD
+          h = 14695981039346656037
+          FOR i = 1 TO n
+            h = h XOR a
+            h = h * 1099511628211
+            IF h > a THEN a = a + 1 ELSE a = a - 1
+          NEXT i
+          Mix = h
+        END FUNCTION
+        PRINT Mix(18446744073709551615, 3)
+        """, " 2166297286488789719"),
+      ("ChosenByAComparison", """
+        DECLARE FUNCTION Big(BYVAL x AS QWORD, BYVAL y AS QWORD) AS QWORD
+        FUNCTION Big(BYVAL x AS QWORD, BYVAL y AS QWORD) AS QWORD
+          IF x > y THEN Big = x ELSE Big = y
+        END FUNCTION
+        PRINT Big(18446744073709551615, 1); Big(1, 9223372036854775808); Big(0, 0)
+        """, " 18446744073709551615  9223372036854775808  0"),
+      ("PassedByReference", """
+        DECLARE SUB Bump(q AS QWORD)
+        SUB Bump(q AS QWORD)
+          q = q + 1
+        END SUB
+        DIM q AS QWORD
+        q = 18446744073709551615 : Bump q : PRINT q
+        q = 18446744073709551614 : Bump q : PRINT q
+        """, " 0 | 18446744073709551615"),
+      ("StoredInArraysAndRecords", """
+        TYPE Rec
+          a AS QWORD
+          b AS QUAD
+        END TYPE
+        DIM arr(3) AS QWORD, r AS Rec
+        arr(2) = 18446744073709551613 : arr(3) = arr(2) + 1 : PRINT arr(2); arr(3)
+        r.a = 18446744073709551612 : r.b = -9223372036854775807 : PRINT r.a; r.b
+        """, " 18446744073709551613  18446744073709551614 | 18446744073709551612 -9223372036854775807"),
+      ("ConvertedBetweenIntegers", """
+        DIM q AS QWORD, d AS QUAD, l AS LONG, w AS DWORD, i AS INTEGER
+        w = 4294967295 : q = w : PRINT q
+        i = -1 : q = i : PRINT q
+        d = -2 : q = d : PRINT q
+        q = 18446744073709551615 : d = q : PRINT d
+        q = 12345678901234567890 : l = q : PRINT l
+        """, " 4294967295 | 18446744073709551615 | 18446744073709551614 |-1 |-350287150"),
+      ("ConvertedThroughFloats", """
+        DIM q AS QWORD, e AS EXT, f AS DOUBLE
+        q = 18446744073709551615 : e = q : q = 0 : q = e : PRINT q
+        q = 9223372036854775809 : e = q : q = 0 : q = e : PRINT q
+        e = 18446744073709549568## : q = e : PRINT q
+        f = 1.5E19# : q = f : PRINT q
+        f = 2.5# : q = f : PRINT q
+        q = 9007199254740993 : f = q : PRINT f
+        """, " 18446744073709551615 | 9223372036854775809 | 18446744073709549568 | 15000000000000000000 | 2 | 9.00719925474099E+15"),
+      ("WrittenAndReadAsText", """
+        DIM q AS QWORD
+        q = VAL("18446744073709551615") : PRINT q
+        PRINT STR$(q - 1); "|"; STR$(NOT q)
+        """, " 18446744073709551615 | 18446744073709551614| 0"),
+      ("ComparedAgainstSignedValues", """
+        DIM q AS QWORD
+        q = 18446744073709551615
+        PRINT q > 1; q < 1; q = 18446744073709551615; q > -2
+        """, "-1  0 -1 -1"),
+      ("QuadPrintedInFull", """
+        DIM d AS QUAD
+        d = 9223372036854775807 : PRINT d
+        d = -9223372036854775807 - 1 : PRINT d; STR$(d)
+        """, " 9223372036854775807 |-9223372036854775808 -9223372036854775808"),
+    ];
+    foreach (var (name, source, expected) in shapes)
+      foreach (var optimize in new[] { false, true })
+        yield return new TestCaseData(source, optimize, expected).SetName($"{name}(optimize={optimize})");
+  }
+
+  [TestCaseSource(nameof(Shapes))]
+  public void Program_GivenQwordShape_ThenPrintsExactValues(string source, bool optimize, string expected)
+    => Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(expected.Trim()));
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Divide_GivenZeroQwordDivisor_ThenRaisesError11(bool optimize) {
+    const string source = """
+      DIM q AS QWORD, z AS QWORD
+      ON ERROR GOTO Trap
+      q = 18446744073709551615
+      PRINT q \ z
+      END
+      Trap:
+      PRINT "error"; ERR
+      END
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("error 11"));
+  }
+
+  [Test]
+  public void Print_GivenQuadInPb35_ThenKeepsTheVintageFifteenDigits()
+    => Assert.That(Run("DIM d AS QUAD\nd = 9223372036854775807\nPRINT d\n", Dialect.Pb35, optimize: false),
+      Is.EqualTo("9.22337203685478E+18"));
+
+  [Test]
+  public void Declare_GivenQwordInPb35_ThenIsASourceError()
+    => Assert.Throws<ParserException>(() =>
+      Parser.Parse(Lexer.Tokenize("DIM q AS QWORD\n", "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35));
+}
