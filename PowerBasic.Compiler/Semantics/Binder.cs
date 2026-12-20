@@ -409,7 +409,7 @@ public sealed partial class Binder {
             this.CheckGenericConstraints(origin.Template, template.TypeParameters, template.TypeConstraints,
               origin.Args, t.Position);
           // pb36 bit-fields: pack runs of AS BIT * n fields densely into hidden $bits<k> containers
-          // (BYTE/WORD/DWORD/QUAD, see PackBitFields), recording each field's (storage, offset,
+          // (BYTE/WORD/DWORD/QWORD, see PackBitFields), recording each field's (storage, offset,
           // width, container bits) so member access desugars to shift/mask on its container
           var packed = this.PackBitFields(t);
           // pb36: each property gets a hidden backing field ($Prop) so FIELD / auto accessors have storage
@@ -983,15 +983,17 @@ public sealed partial class Binder {
   /// that field's width needs: 16 bits for a field of 1..16, 32 for 17..32, 64 for 33..64.</item>
   /// <item>Later fields join it while they fit in its remaining bits.</item>
   /// <item>A 16-bit container shrinks to the smallest of BYTE/WORD holding its used bits (one flag
-  /// costs 1 byte, 17 bits a WORD plus a BYTE); a 32-bit one is a DWORD; a 64-bit one a QUAD.</item>
+  /// costs 1 byte, 17 bits a WORD plus a BYTE); a 32-bit one is a DWORD; a 64-bit one a QWORD.</item>
   /// </list>
   /// A run of fields of at most 16 bits each therefore packs exactly as it always has. Ordinary fields
   /// pass through unchanged and break the current run.
   /// <para>
-  /// A field reads as its container's type when that is a DWORD or QUAD, so 17..32 bits read as a
-  /// DWORD and 33..63 as a QUAD, each holding 0..2^n-1. A BIT * 64 is a QUAD of its own and reads as
-  /// one: QWORD would hold 2^64-1, but the x86-16 back end cannot yet load a QWORD field and no native
-  /// back end can PRINT one. Its constant range is therefore the QUAD's 0..2^63-1.
+  /// A field reads as its container's type when that is a DWORD or QWORD, so 17..32 bits read as a
+  /// DWORD and 33..64 as a QWORD, each holding 0..2^n-1. Every container is unsigned, as a field is:
+  /// a QWORD rather than a QUAD is what lets a BIT * 64 hold 0..2^64-1, and using it for 33..63 as
+  /// well keeps one rule (the read compares and divides unsigned, as a DWORD field's does). The PB 3.5
+  /// decompilation spells the container QUAD, the nearest type it has, so a BIT * 64 value of 2^63 or
+  /// more reads negative there.
   /// </para>
   /// </summary>
   private IReadOnlyList<TypeField> PackBitFields(TypeDecl t) {
@@ -1021,7 +1023,7 @@ public sealed partial class Binder {
         var (containerBits, builtin) = capacity switch {
           16 => used <= 8 ? (8, BuiltinType.Byte) : (16, BuiltinType.Word),
           32 => (32, BuiltinType.Dword),
-          _ => (64, BuiltinType.Quad),
+          _ => (64, BuiltinType.QWord),
         };
         var storage = GeneratedPrefix + "bits" + storageIndex++;
         result.Add(new TypeField(container[0].Position, storage, new TypeName(container[0].Position, builtin), null));
@@ -1049,9 +1051,10 @@ public sealed partial class Binder {
   private static long LowBits(int width) => width >= 64 ? -1L : (1L << width) - 1;
 
   /// <summary>
-  /// A mask/value literal inside a bit-field access. A DWORD or QUAD container's literals carry the
-  /// container's suffix, so the arithmetic stays in the container's own unsigned/64-bit type rather
-  /// than drifting through LONG; a BYTE/WORD container's literals stay unsuffixed as they always were.
+  /// A mask/value literal inside a bit-field access. A DWORD container's literals carry its suffix and
+  /// a QWORD container's the QUAD one (there is no QWORD suffix; the QWORD operand dominates), so the
+  /// arithmetic stays in the container's own unsigned/64-bit type rather than drifting through LONG;
+  /// a BYTE/WORD container's literals stay unsuffixed as they always were.
   /// </summary>
   private static IntegerLiteralExpr BitFieldLiteral(SourcePosition pos, long value, int containerBits)
     => new(pos, value, containerBits switch { 32 => TypeSuffix.Dword, 64 => TypeSuffix.Quad, _ => TypeSuffix.None });
@@ -1060,14 +1063,15 @@ public sealed partial class Binder {
   /// Reports a compile-time constant that a bit-field cannot hold: a <c>BIT * n</c> field stores
   /// 0..2^n-1, and a constant outside that range would be silently masked to something else. A value
   /// computed at run time is masked to the field's width instead (documented behaviour). A BIT * 64
-  /// reads as a QUAD, so its constants stop at 2^63-1 (see <see cref="PackBitFields"/>).
+  /// reads as a QWORD, so its constants run to 2^64-1 (see <see cref="PackBitFields"/>).
   /// </summary>
   private void CheckBitFieldConstant(SourcePosition pos, string udt, string field, int width, Expression value, ConstantValue? folded) {
     var inv = System.Globalization.CultureInfo.InvariantCulture;
-    var max = width >= 64 ? long.MaxValue : (1UL << width) - 1;
+    var max = width >= 64 ? ulong.MaxValue : (1UL << width) - 1;
     var text = value switch {
-      // beyond QUAD: no bit-field holds it (a BIT * 64 stops at 2^63-1)
-      WideIntegerLiteralExpr wide => wide.Value.ToString(inv),
+      // beyond QUAD: only a BIT * 64 (a QWORD) holds it, and only up to 2^64-1
+      WideIntegerLiteralExpr wide when wide.Value < 0 || wide.Value > max => wide.Value.ToString(inv),
+      WideIntegerLiteralExpr => null,
       UnaryExpr { Op: UnaryOp.Negate, Operand: WideIntegerLiteralExpr wide } => (-wide.Value).ToString(inv),
       _ when folded?.Integer is { } i && (i < 0 || (ulong)i > max) => i.ToString(inv),
       // a float stores rounded (half to even, as every PB integer conversion), so 7.4 is a 7
