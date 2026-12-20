@@ -2,7 +2,7 @@
 
 > **Design history, not the language.** This is the original fiber-based coroutine proposal for
 > pb36. It was superseded: what shipped is the state-machine generator described in
-> [PB36.md](../PB36.md#2-yield--state-machine--enumerator) (`RESUMING(g)` became `g.MoveNext`,
+> [PB36-LANGUAGE.md](../PB36-LANGUAGE.md#generators-yield) (`RESUMING(g)` became `g.MoveNext`,
 > `YIELDED(g)` became `g.Current`, `DIM g AS COROUTINE` became `DIM g AS <generator name>`).
 > None of the snippets below compile.
 
@@ -17,10 +17,11 @@ it is gated to pb36 and rejected in every older dialect with the standard
 `requires PowerBASIC 3.6` message; pb36 execution tests in DOSBox are the only
 available verification gate for the eventual code generator.
 
-Status: **superseded design sketch.** Generators shipped in a different form: any
-SUB/FUNCTION whose body contains `YIELD` is a generator (no `COROUTINE` modifier), and
+Status: **superseded design sketch.** Generators shipped in a different form: a
+module-level FUNCTION whose body contains `YIELD` is a generator (no `COROUTINE` modifier, and
+`YIELD` in a SUB is an error), and
 calling it returns an enumerator TYPE driven with `.MoveNext` / `.Current` / `.Reset` or
-`FOR EACH` (see "`YIELD` → state machine → enumerator" above), not a `COROUTINE` handle
+`FOR EACH` (see [Generators](../PB36-LANGUAGE.md#generators-yield)), not a `COROUTINE` handle
 with `RESUMING` / `YIELDED`. The snippets below keep the original proposal and do not
 compile as written.
 
