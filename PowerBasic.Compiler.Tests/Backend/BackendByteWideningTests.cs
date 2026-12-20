@@ -77,15 +77,15 @@ public sealed class BackendByteWideningTests {
   /// whole instruction, with <c>CWD</c> carrying the sign on into the high word for the LONG.
   /// </summary>
   private const string _signed = """
-    FUNCTION Widen%(BYVAL b AS SBYTE) NOINLINE
+    FUNCTION Widen%(BYVAL b AS INT8) NOINLINE
       Widen% = b
     END FUNCTION
 
-    FUNCTION WidenLong&(BYVAL b AS SBYTE) NOINLINE
+    FUNCTION WidenLong&(BYVAL b AS INT8) NOINLINE
       WidenLong& = b
     END FUNCTION
 
-    DIM lo AS SBYTE
+    DIM lo AS INT8
     lo = -5
     PRINT Widen%(lo)
     PRINT WidenLong&(lo)

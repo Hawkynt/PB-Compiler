@@ -11,7 +11,7 @@ public sealed class SaturatingPackTests {
   private static string Program(string directives, string clamp, int n = 103, bool signed = false) => $"""
     {directives}
     DECLARE FUNCTION Opaque%(BYVAL v%)
-    DIM src%(1 TO {n}), dst(0 TO {n + 1}) AS {(signed ? "SBYTE" : "BYTE")}
+    DIM src%(1 TO {n}), dst(0 TO {n + 1}) AS {(signed ? "INT8" : "BYTE")}
     DIM i%, v%
     v% = 0
     dst(0) = 42 : dst({n + 1}) = 43
@@ -106,7 +106,7 @@ public sealed class SaturatingPackTests {
   [TestCase(true, -40, 0xE8, "rt_packed8_subsat_signed")]
   public void GivenWidenedByteArithmetic_WhenOptimized_ThenSaturatesAndAgreesWithScalar(
       bool signed, int addend, int opcode, string kernel) {
-    var type = signed ? "SBYTE" : "BYTE";
+    var type = signed ? "INT8" : "BYTE";
     var lower = signed ? -128 : 0;
     var upper = signed ? 127 : 255;
     string Source(string optimize) => $"""

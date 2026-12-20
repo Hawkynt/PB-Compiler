@@ -4,14 +4,19 @@ using PowerBasic.Compiler.Syntax;
 namespace PowerBasic.Compiler.Tests.Semantics;
 
 /// <summary>
-/// pb36 natural type-name aliases: alternative spellings of the existing types so the language reads
-/// more naturally. INTEGER stays 16-bit and LONG 32-bit (classic PowerBASIC widths, so the
-/// differential harness is untouched), hence SHORT/INT16 = INTEGER and INT32 = LONG; the wide tiers
-/// mirror QUAD/QWORD with D/Q/O (double/quad/octa) prefixes. The aliases are pb36-only
-/// (<see cref="LanguageFeature.TypeAliases"/>).
+/// pb36 sized type names: explicit-width spellings of the existing types (INTn / UINTn, plus QWORD).
+/// INTEGER stays 16-bit and LONG 32-bit (classic PowerBASIC widths, so the differential harness is
+/// untouched), hence INT16 = INTEGER and INT32 = LONG. The names are pb36-only
+/// (<see cref="LanguageFeature.SizedTypeNames"/>). The friendly duplicates pb36 once accepted
+/// (SHORT, SBYTE, DQUAD/QQUAD/OQUAD, DQWORD/QQWORD, OWORD) are removed and name their replacement.
 /// </summary>
 [TestFixture]
-public sealed class TypeAliasTests {
+public sealed class SizedTypeNameTests {
+
+  private static IReadOnlyList<string> Errors(string source) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    return Binder.Bind(unit, Dialect.Pb36).Errors.Select(e => e.Message).ToList();
+  }
 
   private static PbType BindVarType(string keyword) {
     var src = $"DIM x AS {keyword}\n";
@@ -22,7 +27,6 @@ public sealed class TypeAliasTests {
   }
 
   [TestCase("INT16", "INTEGER")]
-  [TestCase("SHORT", "INTEGER")]
   [TestCase("INT32", "LONG")]
   [TestCase("INT64", "QUAD")]
   [TestCase("UINT8", "BYTE")]
@@ -33,13 +37,13 @@ public sealed class TypeAliasTests {
     Assert.That(BindVarType(alias), Is.EqualTo(BindVarType(classic)));
   }
 
-  [TestCase("DQUAD", 16, true)]
-  [TestCase("QQUAD", 32, true)]
-  [TestCase("OQUAD", 64, true)]
-  [TestCase("DQWORD", 16, false)]
-  [TestCase("QQWORD", 32, false)]
-  [TestCase("OWORD", 64, false)]
-  public void Bind_GivenWideAlias_ThenResolvesToWideIntTypeWithSizeAndSign(string alias, int bytes, bool signed) {
+  [TestCase("INT128", 16, true)]
+  [TestCase("INT256", 32, true)]
+  [TestCase("INT512", 64, true)]
+  [TestCase("UINT128", 16, false)]
+  [TestCase("UINT256", 32, false)]
+  [TestCase("UINT512", 64, false)]
+  public void Bind_GivenWideName_ThenResolvesToWideIntTypeWithSizeAndSign(string alias, int bytes, bool signed) {
     var type = BindVarType(alias);
     Assert.That(type, Is.InstanceOf<WideIntType>());
     var wide = (WideIntType)type;
@@ -50,11 +54,10 @@ public sealed class TypeAliasTests {
   }
 
   [TestCase("INT8", 1, true)]
-  [TestCase("SBYTE", 1, true)]
   [TestCase("UINT64", 8, false)]
   [TestCase("QWORD", 8, false)]
   public void Bind_GivenNewScalarType_ThenResolvesToScalarWithSizeAndSign(string alias, int bytes, bool signed) {
-    // SBYTE/INT8 (signed 8-bit) and QWORD/UINT64 (unsigned 64-bit) are genuinely new scalars
+    // INT8 (signed 8-bit) and QWORD/UINT64 (unsigned 64-bit) are genuinely new scalars
     var type = BindVarType(alias);
     Assert.That(type, Is.InstanceOf<ScalarType>());
     var s = (ScalarType)type;
@@ -66,9 +69,27 @@ public sealed class TypeAliasTests {
   }
 
   [Test]
-  public void Bind_GivenAliasBelowPb36_ThenRejected() {
+  public void Bind_GivenSizedNameBelowPb36_ThenRejected() {
     Assert.Throws<ParserException>(() =>
-      Parser.Parse(Lexer.Tokenize("DIM x AS SHORT\n", "t.bas", Dialect.Pb35), "t.bas", Dialect.Pb35));
+      Parser.Parse(Lexer.Tokenize("DIM x AS INT16\n", "t.bas", Dialect.Pb35), "t.bas", Dialect.Pb35));
+  }
+
+  [TestCase("SHORT", "INT16 (or INTEGER)")]
+  [TestCase("SBYTE", "INT8")]
+  [TestCase("DQUAD", "INT128")]
+  [TestCase("QQUAD", "INT256")]
+  [TestCase("OQUAD", "INT512")]
+  [TestCase("DQWORD", "UINT128")]
+  [TestCase("QQWORD", "UINT256")]
+  [TestCase("OWORD", "UINT512")]
+  public void Bind_GivenRemovedFriendlyName_ThenErrorNamesTheReplacement(string removed, string replacement) {
+    Assert.That(Errors($"DIM x AS {removed}\n"),
+      Is.EqualTo(new[] { $"{removed} was removed in pb36: write {replacement}" }));
+  }
+
+  [Test]
+  public void Bind_GivenUserTypeNamedLikeRemovedName_ThenUserTypeWins() {
+    Assert.That(Errors("TYPE SHORT\n  v AS INTEGER\nEND TYPE\nDIM x AS SHORT\nx.v = 1\n"), Is.Empty);
   }
 
   [Test]

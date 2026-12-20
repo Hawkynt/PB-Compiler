@@ -2201,11 +2201,32 @@ public sealed partial class Binder {
       }
       if (this._model.Overloads.TryGetValue(t.UserTypeName!, out var overloads) && overloads.Count > 0) // PB 3.6: a DECLAREd SUB/FUNCTION name doubles as a named delegate type
         return this.NamedDelegateType(t, overloads);
+      if (DialectFacts.IsAvailable(LanguageFeature.SizedTypeNames, this._dialect)
+          && _removedTypeNames.TryGetValue(t.UserTypeName!, out var replacement)) {
+        this.Error(t.Position, $"{t.UserTypeName!.ToUpperInvariant()} was removed in pb36: write {replacement.Name}");
+        return MapBuiltin(replacement.Type);
+      }
       return null;
     }
 
     return this.AsMbfIfInterpreter(MapBuiltin(t.Builtin));
   }
+
+  /// <summary>
+  /// Friendly type names pb36 once accepted next to the sized ones. They duplicated INTn/UINTn (and
+  /// OWORD meant 512 bits here but 128 in MASM usage), so they were removed; an unresolved type of
+  /// one of these names reports its replacement. A user TYPE of the same name still wins.
+  /// </summary>
+  private static readonly Dictionary<string, (string Name, BuiltinType Type)> _removedTypeNames = new(StringComparer.OrdinalIgnoreCase) {
+    ["SBYTE"] = ("INT8", BuiltinType.SByte),
+    ["SHORT"] = ("INT16 (or INTEGER)", BuiltinType.Integer),
+    ["DQUAD"] = ("INT128", BuiltinType.Int128),
+    ["QQUAD"] = ("INT256", BuiltinType.Int256),
+    ["OQUAD"] = ("INT512", BuiltinType.Int512),
+    ["DQWORD"] = ("UINT128", BuiltinType.UInt128),
+    ["QQWORD"] = ("UINT256", BuiltinType.UInt256),
+    ["OWORD"] = ("UINT512", BuiltinType.UInt512),
+  };
 
   /// <summary>pb36 nullable type <c>T?</c>: synthesizes (once) a UDT with a <c>Value</c> field of T and an INTEGER <c>HasValue</c> presence flag, recorded in the model's nullable set, and returns it.</summary>
   private PbType ResolveNullableType(TypeName t) {
@@ -4984,7 +5005,7 @@ public sealed partial class Binder {
   /// <summary>The PB spelling of a type, as TYPEOF$ reports it.</summary>
   private static string TypeDisplayName(PbType t) => t switch {
     ScalarType s => s.Kind switch {
-      ScalarKind.SByte => "SBYTE", ScalarKind.QWord => "QWORD",
+      ScalarKind.SByte => "INT8", ScalarKind.QWord => "QWORD",
       _ => s.Kind.ToString().ToUpperInvariant(),
     },
     StringType => "STRING",
