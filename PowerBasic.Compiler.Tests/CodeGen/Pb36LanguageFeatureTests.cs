@@ -1031,6 +1031,6 @@ public sealed class Pb36LanguageFeatureTests {
       x = 5
       PRINT $"{{{x}}}"
       """;
-    Assert.That(Run(source), Is.EqualTo("{ 5}\n"));
+    Assert.That(Run(source), Is.EqualTo("{5}\n"));
   }
 }
