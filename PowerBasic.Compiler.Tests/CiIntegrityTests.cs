@@ -23,8 +23,9 @@ public sealed class CiIntegrityTests {
   /// <summary>
   /// The gate runs everything except the wall-clock tier. Any other filter means some part of the
   /// suite stopped being run, which is indistinguishable from it passing. The step is sharded: the
-  /// heavy shard selects the listed fixtures and the rest shard excludes exactly those, so together
-  /// they still select precisely <c>TestCategory!=Performance</c>.
+  /// surface and heavy shards select their listed fixtures, and backend and rest split everything
+  /// else by the Backend namespace, so together they still select precisely
+  /// <c>TestCategory!=Performance</c>, each test on exactly one shard.
   /// </summary>
   [Test]
   public void Ci_GivenTheCoreTestStep_ThenItStillRunsEverythingButPerformance() {
@@ -34,11 +35,19 @@ public sealed class CiIntegrityTests {
 
     Assert.Multiple(() => {
       Assert.That(core.Success, Is.True, "the Core tests step is gone");
-      Assert.That(ci, Does.Contain("shard: [heavy, rest]"), "both core shards must run");
-      Assert.That(step, Does.Contain(@"filter=""TestCategory!=Performance&($(IFS='|'; echo ""${selection[*]}""))"""),
-        "the heavy shard must select exactly the listed fixtures");
-      Assert.That(step, Does.Contain(@"filter=""TestCategory!=Performance$(printf '&%s' ""${selection[@]/\~/!~}"")"""),
-        "the rest shard must exclude exactly the heavy fixtures, nothing more");
+      Assert.That(ci, Does.Contain("shard: [surface, heavy, backend, rest]"), "all four core shards must run");
+      Assert.That(step, Does.Contain(@"named=( ""${surface[@]}"" ""${heavy[@]}"" )"),
+        "the unnamed shards must exclude both named fixture lists");
+      Assert.That(step, Does.Contain(@"others=""TestCategory!=Performance$(printf '&%s' ""${named[@]/\~/!~}"")"""),
+        "the unnamed shards must exclude exactly the named fixtures, nothing more");
+      Assert.That(step, Does.Contain(@"surface) filter=""TestCategory!=Performance&($(IFS='|'; echo ""${surface[*]}""))"""),
+        "the surface shard must select exactly its listed fixtures");
+      Assert.That(step, Does.Contain(@"heavy)   filter=""TestCategory!=Performance&($(IFS='|'; echo ""${heavy[*]}""))"""),
+        "the heavy shard must select exactly its listed fixtures");
+      Assert.That(step, Does.Contain(@"backend) filter=""$others&FullyQualifiedName~.Tests.Backend."""),
+        "the backend shard must take the Backend namespace of the unnamed tests");
+      Assert.That(step, Does.Contain(@"rest)    filter=""$others&FullyQualifiedName!~.Tests.Backend."""),
+        "the rest shard must take everything else, so backend and rest are complementary");
       Assert.That(step, Does.Contain(@"--filter ""$filter"""), "the step must run the shard filter it built");
       Assert.That(Regex.Matches(step, "--filter").Count, Is.EqualTo(1), "a second filter would narrow the suite");
       Assert.That(ci, Does.Contain("dotnet test"), "ci.yml no longer runs the tests at all");

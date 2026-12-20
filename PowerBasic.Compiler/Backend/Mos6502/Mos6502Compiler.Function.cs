@@ -976,7 +976,7 @@ public static partial class Mos6502Compiler {
             return;
           }
           default:
-            throw Decline($"the 6502 runtime has no {callee.Name} yet");
+            throw Decline(RuntimeAbi.MissingCallee("6502 runtime", callee.Name));
         }
       }
 
