@@ -1154,6 +1154,10 @@ public sealed partial class Binder {
   /// captured to enumerator fields when the body is bound).
   /// </summary>
   private void LowerGenBody(IReadOnlyList<Statement> body, GenLower g) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => this.LowerGenBody(body, g));
+      return;
+    }
     var pos = g.Pos;
     Expression Int(long v) => new IntegerLiteralExpr(pos, v, TypeSuffix.None);
     string NewLabel() => GeneratedPrefix + "L" + ++g.Label;

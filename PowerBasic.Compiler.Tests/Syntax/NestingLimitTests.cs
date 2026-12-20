@@ -275,6 +275,21 @@ public sealed class NestingLimitTests {
   }
 
   /// <summary>
+  /// A generator whose YIELDs sit a thousand levels deep, on a 128 KiB thread: the binder flattens its
+  /// body into a state machine by passes of its own, and the program still yields what it says.
+  /// </summary>
+  [Test]
+  [Category("Slow")]
+  public void Run_GivenADeeplyNestedGeneratorOnASmallStack_ThenItYieldsItsValues() {
+    var program = "FUNCTION Gen() AS INTEGER\r\n" + Nested("IF TIMER >= 0 THEN", "END IF", 1_000, "YIELD 7\r\nYIELD 8")
+      + "END FUNCTION\r\nFOR EACH n% IN Gen()\r\nPRINT n%\r\nNEXT\r\n";
+    string? output = null;
+    OnStack(_TINY_STACK, () => output = FlatTargets.RunOn("x64", program));
+    Assert.That(output!.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+      Is.EqualTo(new[] { "7", "8" }));
+  }
+
+  /// <summary>
   /// Every expression shape <paramref name="depth"/> deep, once around a constant and once around a
   /// variable (which no constant folding takes apart), then every block shape <paramref name="levels"/> deep.
   /// Each shape gets a basic block of its own: the x86 instruction scheduler takes quadratic time in
