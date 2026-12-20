@@ -142,6 +142,26 @@ public sealed class ExactIntegerArithmeticTests {
     Assert.That(Lines(output), Is.EqualTo("min\ncase min\nother\ncase other"));
   }
 
+  /// <summary>
+  /// A negative INTEGER constant filled through a loop and printed back: the optimizer forwards the
+  /// stored constant to the print, whose bit pattern (i16 65531) must still read as -5.
+  /// </summary>
+  [TestCaseSource(nameof(Targets))]
+  public void Run_GivenNegativeIntegerConstantFilledByALoop_ThenItPrintsSigned(string target) {
+    const string source = """
+      DIM a(0 TO 8) AS INTEGER, b(0 TO 8) AS INTEGER
+      FOR i% = 0 TO 8
+        a(i%) = -5
+      NEXT
+      FOR i% = 0 TO 8
+        b(i%) = &HFFFB
+      NEXT
+      PRINT a(3)
+      PRINT b(4)
+      """;
+    Assert.That(Lines(RunOn(target, source)), Is.EqualTo(Lines("-5\n-5")));
+  }
+
   [TestCaseSource(nameof(Targets))]
   public void Run_GivenEquatesBeyondQuad_ThenEveryBitArrives(string target) {
     const string source = """

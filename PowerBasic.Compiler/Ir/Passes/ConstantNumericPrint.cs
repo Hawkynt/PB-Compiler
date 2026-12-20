@@ -79,7 +79,9 @@ public static class ConstantNumericPrint {
   private static string? Render(string suffix, IrValue value) {
     long? whole = value switch {
       IrConstantInt integer when suffix.StartsWith('u') => (long)integer.ZeroExtended,
-      IrConstantInt integer when suffix.StartsWith('i') => integer.Value,
+      // a constant's Value is only a bit pattern (i16 65531 is -5), so a signed printer reads it sign-extended
+      IrConstantInt integer when suffix.StartsWith('i') => integer.Type.Bits >= 64 ? integer.Value
+        : (long)(integer.ZeroExtended << (64 - integer.Type.Bits)) >> (64 - integer.Type.Bits),
       IrConstantFloat real when suffix is "single" or "double" or "ext"
           && real.TryGetDoubleExact(out var exact) => WholeWithoutExponent(exact, suffix),
       _ => null,

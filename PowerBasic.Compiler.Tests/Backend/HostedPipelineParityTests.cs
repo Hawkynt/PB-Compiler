@@ -36,7 +36,10 @@ public sealed class HostedPipelineParityTests {
   [TestCase(IrBackendTarget.Llvm, true)]
   public void Compile_GivenLongPrefixScan_ThenVersionsOnlyWithIntegerRecovery(
       IrBackendTarget target, bool optimize) {
+    // $COMPAT pb35 keeps PB's float promotion of 'LONG + LONG' (pb36 adds them as integers, which
+    // needs no recovery and versions either way - see the test below)
     const string source = """
+      $COMPAT pb35
       DIM i&, a&(0 TO 1025), t&(0 TO 1025)
       t&(0) = 7
       FOR i& = 1 TO 1025
@@ -53,6 +56,24 @@ public sealed class HostedPipelineParityTests {
     else
       Assert.That(Callees(parallel, "main"), Has.None.EqualTo("rt_parallel_scan"),
         "without integer recovery, the source expression still contains FP arithmetic");
+    Assert.That(IrVerifier.Verify(parallel), Is.Empty);
+  }
+
+  [TestCase(IrBackendTarget.C, false)]
+  [TestCase(IrBackendTarget.C, true)]
+  [TestCase(IrBackendTarget.Llvm, false)]
+  [TestCase(IrBackendTarget.Llvm, true)]
+  public void Compile_GivenPb36LongPrefixScan_ThenItVersionsWithoutRecovery(IrBackendTarget target, bool optimize) {
+    const string source = """
+      DIM i&, a&(0 TO 1025), t&(0 TO 1025)
+      t&(0) = 7
+      FOR i& = 1 TO 1025
+        t&(i&) = t&(i& - 1) + a&(i&)
+      NEXT
+      PRINT t&(1025)
+      """;
+    var parallel = Compile(source, target, optimize, parallelLoops: true);
+    Assert.That(Callees(parallel, "main"), Has.Some.EqualTo("rt_parallel_scan"));
     Assert.That(IrVerifier.Verify(parallel), Is.Empty);
   }
 
