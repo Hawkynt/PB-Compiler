@@ -96,6 +96,7 @@ public sealed partial class IrLowering {
     (this._checkBounds, this._checkOverflow, this._checkNumeric)
       = (preset.Bounds, preset.Overflow, preset.Numeric);
     this._armed = ArmedForProcedures(model);
+    this._armedContracts = ContractsArmedForProcedures(model);
     if (module is not null && (this._armed.Overflow || preset.Overflow))
       module.HasOverflowChecking = true;
     this._checkStack = this._armed.Stack;
@@ -476,6 +477,7 @@ public sealed partial class IrLowering {
     // procedure. A directive INSIDE the body still toggles it from here as the statements go by.
     (this._checkBounds, this._checkOverflow, this._checkNumeric)
       = (this._armed.Bounds, this._armed.Overflow, this._armed.Numeric);
+    this._checkContracts = this._armedContracts;
     this.LowerBodyInto(fn, hirFunction.Body, proc);
   }
 
@@ -1356,6 +1358,9 @@ public sealed partial class IrLowering {
 
   /// <summary>$ERROR BOUNDS ON: subscripts are checked and Error 9 raised when one is out of range.</summary>
   private bool _checkBounds;
+  /// <summary>$ERROR CONTRACTS ON (the default): REQUIRE is checked. See <see cref="LowerRequire"/>.</summary>
+  private bool _checkContracts = true;
+  private bool _armedContracts = true;
 
   /// <summary>$ERROR OVERFLOW ON: integer +, - and * are checked and Error 6 raised when they wrap.</summary>
   private bool _checkOverflow;
@@ -2289,8 +2294,7 @@ public sealed partial class IrLowering {
         break;
       // DEF SEG = n stores the word; bare DEF SEG puts DS back, which only the runtime can say
       case DefSegStmt { Segment: { } segment }:
-        this._b.Store(this.Coerce(this.LowerExpr(segment), this._model.TypeOf(segment), PbType.Integer),
-          this.RuntimeCell("rt_defseg", IrType.I16));
+        this.SetDefaultSegment(segment);
         break;
       case DefSegStmt:
         this._b.Call(IrType.Void, this.RuntimeFn("rt_defseg_reset", IrType.Void));
@@ -2352,16 +2356,19 @@ public sealed partial class IrLowering {
           this.Coerce(this.LowerExpr(regIndex), this._model.TypeOf(regIndex), PbType.Integer),
           this.Coerce(this.LowerExpr(regValue), this._model.TypeOf(regValue), PbType.Integer));
         break;
-      // POKE offset, value | POKE seg, offset, value - the segmented form sets DEF SEG first and
-      // LEAVES it set, which is what the classic pair does: it is two statements written as one,
-      // not a scoped override, so a later bare POKE writes into the segment this one named.
+      // POKE offset, value | POKE seg, offset, value - the pb36 segmented form names its segment for
+      // this one write only: DEF SEG is the program's choice before it and after it.
       case CommandStmt { Keyword: "POKE", Arguments: [{ } pokeAddress, { } pokeValue] }:
         this.LowerPoke(pokeAddress, pokeValue);
         break;
-      case CommandStmt { Keyword: "POKE", Arguments: [{ } pokeSegment, { } pokeOffset, { } pokeSegValue] }:
-        this.SetDefaultSegment(pokeSegment);
-        this.LowerPoke(pokeOffset, pokeSegValue);
+      case CommandStmt { Keyword: "POKE", Arguments: [{ } pokeSegment, { } pokeOffset, { } pokeSegValue] }: {
+        var segment = this.IntegerValue(pokeSegment);
+        var offset = this.IntegerValue(pokeOffset);
+        var value = this.IntegerValue(pokeSegValue);
+        this.InSegment(segment, () => this._b.Call(IrType.Void,
+          this.RuntimeFn("rt_poke", IrType.Void, IrType.I16, IrType.I16), offset, value));
         break;
+      }
       // RANDOMIZE n: the seed cell takes the LONG the program named, which is the same pair of word
       // stores the direct emitter writes into the same cell - so both paths draw one sequence from
       // one seed. RANDOMIZE with no argument seeds from the BIOS tick counter, which is a routine
@@ -3713,6 +3720,7 @@ public sealed partial class IrLowering {
       return StackGuard.RunOnFreshStack(() => this.LowerStringExpr(expr));
     if (expr is OutcomePropagationExpr propagation)
       return this.LowerStringExpr(this.LowerOutcomePropagation(propagation));
+    this.CheckNullableUnwrap(expr);
     if (this._module is null)
       throw new IrLoweringException("strings require whole-module lowering");
     // A bind-time rewrite is lowered through its DESUGARED form, which is where the meaning is. An
@@ -5530,18 +5538,14 @@ public sealed partial class IrLowering {
   }
 
   /// <summary>
-  /// A pb36 contract - <c>REQUIRE</c> / <c>ENSURE</c>. A violation prints the message, when one was
-  /// written, and raises Error 5.
-  ///
-  /// <para>
-  /// <c>$OPTIMIZE SPEED</c> is the release mode and compiles the check out entirely, which is not an
-  /// optimization this path may decide for itself: the direct emitter drops it on exactly that flag,
-  /// and a contract that survived in one build and not the other would be a program that stops in one
-  /// and not the other.
-  /// </para>
+  /// pb36 <c>REQUIRE cond [, "msg"]</c>: when the condition fails, prints the message (if any) and
+  /// raises error 5. <c>$ERROR CONTRACTS OFF</c> compiles the check out; it is a runtime-check switch
+  /// like <c>$ERROR BOUNDS</c>, toggled in source order in the module body and seeded into every
+  /// procedure from the module's directives. The optimizer level never decides it, so a contract
+  /// behaves the same in an optimized and an unoptimized build.
   /// </summary>
   private void LowerRequire(RequireStmt rq) {
-    if (CompilesContractsOut(this._model))
+    if (!this._checkContracts)
       return;
     var violated = this.NewBlock("contract.violated");
     var ok = this.NewBlock("contract.ok");
@@ -5559,15 +5563,30 @@ public sealed partial class IrLowering {
   }
 
   /// <summary>
-  /// Whether <c>$OPTIMIZE SPEED</c> is in force for this module, which is the release mode contracts
-  /// disappear in. It is read from the METASTATEMENT rather than taken as a flag because that is the
-  /// only form the question has by the time the lowering runs: the code generator resolves SPEED from
-  /// the directive after its Tier 1 pre-passes, and one of those pre-passes is what first asks whether
-  /// a procedure routes - so the flag it would hand over is not yet set.
+  /// pb36 nullable auto-unwrap: before an implicit <c>x.Value</c> read, test <c>x.HasValue</c> and raise
+  /// error 5 (illegal function call) when the nullable is empty - see SemanticModel.NullableUnwrapChecks.
   /// </summary>
-  private static bool CompilesContractsOut(SemanticModel model)
-    => model.MetaStatements.Any(m => m.Command.Equals("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
-      && m.Arguments is [{ } mode, ..] && mode.Text.Equals("SPEED", StringComparison.OrdinalIgnoreCase));
+  private void CheckNullableUnwrap(Expression expr) {
+    if (!this._model.NullableUnwrapChecks.TryGetValue(expr, out var hasValue))
+      return;
+    var empty = this.NewBlock("nullable.empty");
+    var ok = this.NewBlock("nullable.ok");
+    this._b.CondBr(this.LowerCondition(hasValue), ok, empty);
+    this._b.Position(empty);
+    this.Raise(new IrConstantInt(IrType.I32, 5));
+    this._b.Position(ok);
+  }
+
+  /// <summary>Whether contracts are checked after all of the module's <c>$ERROR CONTRACTS</c> / <c>$ERROR ALL</c> directives (the state a procedure starts from); on by default.</summary>
+  internal static bool ContractsArmedForProcedures(SemanticModel model) {
+    var on = true;
+    foreach (var meta in model.MetaStatements)
+      if (meta.Command.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+          && meta.Arguments is [{ } arm, { } state, ..]
+          && arm.Text.ToUpperInvariant() is "CONTRACTS" or "ALL")
+        on = state.Text.Equals("ON", StringComparison.OrdinalIgnoreCase);
+    return on;
+  }
 
   private void LowerCallStatement(CallStmt c) {
     // a delegate invoked as a statement - `x 15`, `CALL x(15)`. The binder synthesized the invocation
@@ -5773,6 +5792,7 @@ public sealed partial class IrLowering {
       return StackGuard.RunOnFreshStack(() => this.LowerExpr(expr));
     if (expr is OutcomePropagationExpr propagation)
       return this.LowerExpr(this.LowerOutcomePropagation(propagation));
+    this.CheckNullableUnwrap(expr);
     // A bind-time rewrite or a compile-time resolution is answered first, exactly as the direct
     // emitter's expression entry answers them: an interpolated string is the concatenation it was
     // bound as, and an ENUM member is the integer the binder worked out. Neither has a NameExpr the
@@ -6505,13 +6525,33 @@ public sealed partial class IrLowering {
   private IrValue LowerPeek(CallOrIndexExpr call, string routine, IrType answer) {
     if (call.Arguments.Count is not (1 or 2))
       throw new IrLoweringException("intrinsic PEEK takes one or two arguments");
-    var offset = call.Arguments[^1];
-    if (call.Arguments.Count == 2)
-      this.SetDefaultSegment(call.Arguments[0]);
-    var value = this._b.Call(answer, this.RuntimeFn(routine, answer, IrType.I16),
-      this.Coerce(this.LowerExpr(offset), this._model.TypeOf(offset), PbType.Integer));
+    var segment = call.Arguments.Count == 2 ? this.IntegerValue(call.Arguments[0]) : null;
+    var offset = this.IntegerValue(call.Arguments[^1]);
+    IrValue Read() => this._b.Call(answer, this.RuntimeFn(routine, answer, IrType.I16), offset);
+    var value = segment is null ? Read() : this.InSegment(segment, Read);
     return this.Coerce(value, answer.Bits == 32 ? PbType.Long : PbType.Integer, this._model.TypeOf(call));
   }
+
+  /// <summary>
+  /// The pb36 segmented PEEK/POKE: <paramref name="access"/> runs with DEF SEG set to
+  /// <paramref name="segment"/>, and the DEF SEG the program had is put back after it - so the
+  /// <c>seg:offset</c> names a segment for that one access, and a later plain PEEK/POKE still uses the
+  /// last explicit DEF SEG. Every operand is evaluated BEFORE the switch (the caller lowers them
+  /// first), so a plain PEEK inside the offset or value reads the program's segment, not this one.
+  /// The access stays the opaque runtime call the plain form uses, which is what keeps a read of video
+  /// RAM or the BIOS tick counter from being cached or hoisted.
+  /// </summary>
+  private T InSegment<T>(IrValue segment, Func<T> access) {
+    var cell = this.RuntimeCell("rt_defseg", IrType.I16);
+    var saved = this._b.Load(IrType.I16, cell);
+    this._b.Store(segment, cell);
+    var result = access();
+    this._b.Store(saved, cell);
+    return result;
+  }
+
+  private void InSegment(IrValue segment, Action access)
+    => this.InSegment(segment, () => { access(); return 0; });
 
   /// <summary>
   /// BIT(value, n): bit <c>n</c> of <c>value</c>, as 0 or 1.
@@ -7835,8 +7875,12 @@ public sealed partial class IrLowering {
       // from the directives rather than set here, because this handler never runs for a procedure
       case "ERROR" when arm.Equals("STACK", StringComparison.OrdinalIgnoreCase):
         return;
+      // $ERROR CONTRACTS ON|OFF (pb36): whether REQUIRE is checked - see LowerRequire
+      case "ERROR" when arm.Equals("CONTRACTS", StringComparison.OrdinalIgnoreCase):
+        this._checkContracts = on;
+        return;
       case "ERROR" when arm.Equals("ALL", StringComparison.OrdinalIgnoreCase):
-        this._checkBounds = this._checkOverflow = this._checkNumeric = on;
+        this._checkBounds = this._checkOverflow = this._checkNumeric = this._checkContracts = on;
         if (on && this._module is { } allModule)
           allModule.HasOverflowChecking = true;
         return;

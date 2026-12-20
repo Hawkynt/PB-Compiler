@@ -1,5 +1,5 @@
 ' @title: Interpolated strings
-' @desc:  `$"...{expr}..."` lowers to literal + STR$/USING$ concatenation.
+' @desc:  `$"...{expr}..."` lowers to literal + LTRIM$(STR$)/USING$ concatenation (a number has no leading space).
 DIM N AS INTEGER
 N = 42
 DIM S AS STRING

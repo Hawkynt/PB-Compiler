@@ -29,11 +29,11 @@ public sealed class ParserTypeMemberTests {
     "    Pop = THIS.Items(THIS.Count)\n" +
     "    DECR THIS.Count\n" +
     "  END FUNCTION\n" +
-    "  PROPERTY GET Size() AS INTEGER\n" +
+    "  PROPERTY GET Size AS INTEGER\n" +
     "    Size = THIS.Count\n" +
     "  END PROPERTY\n" +
-    "  PROPERTY SET Size(BYVAL n AS INTEGER)\n" +
-    "    THIS.Count = n\n" +
+    "  PROPERTY SET Size AS INTEGER\n" +
+    "    THIS.Count = VALUE\n" +
     "  END PROPERTY\n" +
     "END TYPE";
 
@@ -75,7 +75,8 @@ public sealed class ParserTypeMemberTests {
       Assert.That(members.Select(m => m.Kind),
         Is.EquivalentTo(new[] { TypeMemberKind.PropertyGet, TypeMemberKind.PropertySet }));
       Assert.That(members.Single(m => m.Kind == TypeMemberKind.PropertyGet).ReturnType, Is.Not.Null);
-      Assert.That(members.Single(m => m.Kind == TypeMemberKind.PropertySet).Parameters, Has.Count.EqualTo(1));
+      Assert.That(members.Single(m => m.Kind == TypeMemberKind.PropertySet).Parameters, Is.Empty, "the incoming value is VALUE, never a parameter");
+      Assert.That(members.Single(m => m.Kind == TypeMemberKind.PropertySet).ReturnType, Is.Not.Null, "SET Size AS INTEGER carries the value type");
     });
   }
 
@@ -133,5 +134,46 @@ public sealed class ParserTypeMemberTests {
       Assert.That(decl.Fields, Has.Count.EqualTo(2));
       Assert.That(decl.Members, Is.Empty);
     });
+  }
+
+  private static string ParseError(string typeBody)
+    => Assert.Throws<ParserException>(() => Parse("TYPE T\n" + typeBody + "END TYPE\n", Dialect.Pb36))!.Message;
+
+  [TestCase("  PROPERTY GET X() AS LONG\n", "a parameterless PROPERTY GET takes no parentheses: write PROPERTY GET X AS <type>")]
+  [TestCase("  PROPERTY SET X() AS LONG\n", "a parameterless PROPERTY SET takes no parentheses: write PROPERTY SET X AS <type>")]
+  [TestCase("  PROPERTY SET X(BYVAL v AS LONG)\n    v = v\n  END PROPERTY\n", "the explicit setter parameter was removed in pb36: write PROPERTY SET X AS <type> and read the incoming value as VALUE")]
+  [TestCase("  PROPERTY GET X AS LONG => 5\n", "'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY GET X AS <type> = <expression>")]
+  [TestCase("  PROPERTY SET X AS LONG => FIELD = VALUE\n", "'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY SET X AS <type> = <expression>")]
+  [TestCase("  PROPERTY SET X AS LONG = FIELD = 2 * VALUE\n", "'FIELD =' was removed from PROPERTY SET one-liners in pb36")]
+  public void Parse_GivenRemovedPropertyForm_WhenPb36_ThenErrorNamesCanonicalForm(string member, string expected) {
+    Assert.That(ParseError(member), Does.Contain(expected));
+  }
+
+  [Test]
+  public void Parse_GivenBodilessAccessorFollowedByField_WhenPb36_ThenAutoImplementedAndFieldKept() {
+    // auto vs block is decided by END PROPERTY, not by what kind of line follows the header
+    var decl = ParseType("TYPE P\n  PROPERTY GET X AS LONG\n  y AS LONG\nEND TYPE");
+    Assert.Multiple(() => {
+      Assert.That(decl.Fields.Select(f => f.Name), Is.EqualTo(new[] { "y" }));
+      Assert.That(decl.Members.Single().IsAuto, Is.True);
+    });
+  }
+
+  [Test]
+  public void Parse_GivenBlockAccessorBodyStartingWithFunctionResult_WhenPb36_ThenBlock() {
+    var decl = ParseType("TYPE P\n  w AS LONG\n  PROPERTY GET X AS LONG\n    FUNCTION = THIS.w\n  END PROPERTY\n  z AS LONG\nEND TYPE");
+    Assert.Multiple(() => {
+      Assert.That(decl.Fields.Select(f => f.Name), Is.EqualTo(new[] { "w", "z" }));
+      Assert.That(decl.Members.Single().IsAuto, Is.False);
+      Assert.That(decl.Members.Single().Body, Has.Count.EqualTo(1));
+    });
+  }
+
+  [Test]
+  public void Parse_GivenOneLinerSet_WhenPb36_ThenBodyStoresTheExpression() {
+    var member = ParseType("TYPE P\n  PROPERTY SET X AS LONG = 2 * VALUE\nEND TYPE").Members.Single();
+    var store = (AssignStmt)member.Body.Single();
+    Assert.That(store.Target, Is.InstanceOf<NameExpr>().With.Property("Name").EqualTo("FIELD"),
+      "the one-liner's expression is what the backing field receives");
   }
 }

@@ -161,7 +161,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36NamedDelegateParameter_IsACodePointer() {
-    var basic = RenderAndRebind("DECLARE FUNCTION Cmp(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("BYVAL f AS DWORD"));
       Assert.That(basic, Does.Not.Contain("DIM S_lambda"), "a lambda's result is its FUNCTION name, not a local of the same name");
@@ -179,7 +179,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36Arena_LiftsToDynamicArrayErasedOnEveryExit() {
-    var basic = RenderAndRebind("SUB S(BYVAL n AS INTEGER)\n  WITH ARENA\n    DIM ARENA a(1 TO n) AS INTEGER\n    a(1) = 42\n    PRINT a(1)\n  END ARENA\nEND SUB\nS 3\n", Dialect.Pb36);
+    var basic = RenderAndRebind("SUB S(BYVAL n AS INTEGER)\n  ARENA\n    DIM ARENA a(1 TO n) AS INTEGER\n    a(1) = 42\n    PRINT a(1)\n  END ARENA\nEND SUB\nS 3\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Not.Contain("unsupported"));
       Assert.That(basic, Does.Contain("REDIM a(1 TO n) AS INTEGER"));
@@ -248,7 +248,7 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
-  public void Render_Pb36Coroutine_EmitsEnumeratorTypeStateMachineAndRecompiles() {
+  public void Render_Pb36Generator_EmitsEnumeratorTypeStateMachineAndRecompiles() {
     var basic = RenderAndRebind("FUNCTION Squares(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    YIELD i * i\n  NEXT\nEND FUNCTION\nDIM v AS LONG\nFOR EACH v IN Squares(4)\n  PRINT v\nNEXT\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("FUNCTION Squares_MoveNext"), "the generator lowers to a MoveNext state machine");
     Assert.That(basic, Does.Match(@"DIM \w+ AS Squares"), "the enumerator local is declared as the synthesized enumerator TYPE");
@@ -277,7 +277,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36NamedDelegate_RecompilesViaThunk() {
-    var basic = RenderAndRebind("DECLARE FUNCTION Comparator(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = (a, b) => a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = (a, b) => a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM cmp AS DWORD"), "a named-delegate-typed variable is a DWORD code pointer");
     Assert.That(basic, Does.Contain("CALL DWORD (cmp)"), "calls dispatch through the pointer");
   }
@@ -299,11 +299,12 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
-  public void Render_SegmentedPokePeek_LowersToDefSegPlusPlainAccess() {
+  public void Render_SegmentedPokePeek_LowersToScopedDefSegPlusPlainAccess() {
     var basic = RenderAndRebind("POKE &H4000:100, 65\nDIM v AS INTEGER\nv = PEEK(&H4000:100)\nPRINT v\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DEF SEG = 16384"), "the explicit segment lowers to a DEF SEG");
     Assert.That(basic, Does.Contain("POKE 100, 65"), "the poke keeps just the offset");
-    Assert.That(basic, Does.Contain("v = PEEK(100)"), "the segmented peek is hoisted to DEF SEG + PEEK(offset)");
+    Assert.That(basic, Does.Contain("= PEEK(100)"), "the segmented peek is hoisted into a temp read as PEEK(offset)");
+    Assert.That(basic, Does.Match(@"DEF SEG = pbtmp\d+"), "the program's own DEF SEG is put back after each access");
   }
 
   [Test]
@@ -329,7 +330,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Events_LowerToHandlerArrayAddRemoveAndCallDwordLoop() {
-    var basic = RenderAndRebind("DECLARE SUB ClickProc(BYVAL x AS LONG)\nDECLARE SUB Log1(BYVAL x AS LONG)\nEVENT OnClick AS ClickProc\nOnClick += CODEPTR32(Log1)\nOnClick(42)\nOnClick -= CODEPTR32(Log1)\nSUB Log1(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE ClickProc AS SUB(BYVAL x AS LONG)\nDECLARE SUB Log1(BYVAL x AS LONG)\nEVENT OnClick AS ClickProc\nOnClick += CODEPTR32(Log1)\nOnClick(42)\nOnClick -= CODEPTR32(Log1)\nSUB Log1(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM OnClick__evh(0 TO 31) AS DWORD"), "the event lowers to a fixed DWORD handler array");
     Assert.That(basic, Does.Contain("OnClick__evh(OnClick__evn) = CODEPTR32(Log1)"), "+= appends the handler pointer");
     Assert.That(basic, Does.Contain("CALL DWORD (OnClick__evh("), "invoking the event calls each handler via CALL DWORD through the array element");
@@ -339,7 +340,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_FirstClassEventRaise_AllCallSyntaxesLowerToRaiseLoop() {
-    var basic = RenderAndRebind("DECLARE SUB P(BYVAL x AS LONG)\nDECLARE SUB H(BYVAL x AS LONG)\nEVENT E AS P\nE += H\nE(1)\nE 2\nCALL E(3)\nSUB H(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE P AS SUB(BYVAL x AS LONG)\nDECLARE SUB H(BYVAL x AS LONG)\nEVENT E AS P\nE += H\nE(1)\nE 2\nCALL E(3)\nSUB H(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("E__evh(E__evn) = CODEPTR32(H)"), "+= with a bare name takes the address implicitly");
     Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, @"CALL DWORD \(E__evh\(").Count, Is.EqualTo(3), "E(1), E 2 and CALL E(3) each raise");
   }

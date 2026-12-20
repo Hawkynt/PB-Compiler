@@ -393,6 +393,9 @@ public sealed partial class Parser {
       case "EVENT": return this.ParseEventDecl();
       case "USING": return this.ParseUsing();
       case "WITH": return this.ParseWith();
+      case "ARENA" when DialectFacts.IsAvailable(LanguageFeature.ArenaRegions, this._dialect)
+          && this.Peek().Kind is TokenKind.EndOfLine or TokenKind.Colon or TokenKind.EndOfFile:
+        return this.ParseArena();
       case "DEF": return this.ParseDef();
       case "DEFINT": return this.ParseDefType(BuiltinType.Integer);
       case "DEFLNG": this.Require(LanguageFeature.LongType); return this.ParseDefType(BuiltinType.Long);
@@ -423,15 +426,17 @@ public sealed partial class Parser {
       case "WHILE": return this.ParseWhile();
       case "EXIT": return this.ParseExit();
       case "ITERATE": return this.ParseIterate();
-      case "REQUIRE" or "ENSURE" when DialectFacts.IsAvailable(LanguageFeature.Contracts, this._dialect): {
-        // pb36 contracts: a checked condition (error 5 on violation), compiled out under --optimize
+      case "REQUIRE" when DialectFacts.IsAvailable(LanguageFeature.Contracts, this._dialect): {
+        // pb36 contract: a checked condition (error 5 on violation), switched by $ERROR CONTRACTS
         var kw = this.Advance();
         var cond = this.ParseExpression();
         string? msg = null;
         if (this.Match(TokenKind.Comma))
           msg = this.Expect(TokenKind.StringLiteral, "contract message").StringValue;
-        return new RequireStmt(kw.Position, cond, msg, kw.Text.Equals("ENSURE", StringComparison.OrdinalIgnoreCase));
+        return new RequireStmt(kw.Position, cond, msg);
       }
+      case "ENSURE" when DialectFacts.IsAvailable(LanguageFeature.Contracts, this._dialect) && this.Peek().Kind != TokenKind.Equals:
+        throw this.Error("ENSURE was removed in pb36: write REQUIRE cond where the condition must hold (ENSURE was checked where it stood, never on exit)");
       case "WRITE": return this.ParseWrite();
       case "CHAIN": {
         var chainPos = this.Advance().Position;
@@ -462,7 +467,7 @@ public sealed partial class Parser {
         this.ExpectKeyword("IN");
         return new ReplaceStmt(replacePos, find, with, this.ParseLValue());
       }
-      case "YIELD" when this.IsCoroutineYield(): return this.ParseYield();
+      case "YIELD" when this.IsGeneratorYield(): return this.ParseYield();
       case "GOTO": return this.ParseGotoGosub(isGosub: false);
       case "GOSUB": return this.ParseGotoGosub(isGosub: true);
       case "RETURN": return this.ParseReturn();
@@ -598,7 +603,10 @@ public sealed partial class Parser {
         this.ValidateCpuMeta(command, arguments);
         return;
       case "ERROR":
-        RequirePair(command, arguments, ["BOUNDS", "NUMERIC", "OVERFLOW", "STACK", "ALL"], ["ON", "OFF"]);
+        // pb36 adds CONTRACTS: whether REQUIRE is checked (ON, the default) or compiled out
+        RequirePair(command, arguments, DialectFacts.IsAvailable(LanguageFeature.Contracts, this._dialect)
+          ? ["BOUNDS", "NUMERIC", "OVERFLOW", "STACK", "ALL", "CONTRACTS"]
+          : ["BOUNDS", "NUMERIC", "OVERFLOW", "STACK", "ALL"], ["ON", "OFF"]);
         return;
       case "EVENT":
         RequireOneOf(command, arguments, "ON", "OFF");

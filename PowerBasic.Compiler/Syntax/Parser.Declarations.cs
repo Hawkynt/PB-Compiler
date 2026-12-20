@@ -231,10 +231,9 @@ public sealed partial class Parser {
     "FIX", "BCD", "STRING", "ASCIIZ", "FLEX", "ANY",
   };
 
-  /// <summary>The pb36 natural type-name aliases (alternative spellings of existing types); they require <see cref="LanguageFeature.TypeAliases"/>.</summary>
-  private static readonly HashSet<string> _typeAliasSpellings = new(StringComparer.OrdinalIgnoreCase) {
-    "INT8", "SBYTE", "INT16", "SHORT", "INT32", "INT64", "UINT8", "UINT16", "UINT32", "UINT64", "QWORD",
-    "DQUAD", "QQUAD", "OQUAD", "DQWORD", "QQWORD", "OWORD",
+  /// <summary>The pb36 sized type names (explicit-width spellings, plus QWORD); they require <see cref="LanguageFeature.SizedTypeNames"/>.</summary>
+  private static readonly HashSet<string> _sizedTypeNames = new(StringComparer.OrdinalIgnoreCase) {
+    "INT8", "INT16", "INT32", "INT64", "UINT8", "UINT16", "UINT32", "UINT64", "QWORD",
   };
 
   private int _anonymousParameters;
@@ -307,23 +306,16 @@ public sealed partial class Parser {
       "INTEGER" or "INT" => BuiltinType.Integer,
       "LONG" or "LNG" => BuiltinType.Long,
       "QUAD" or "QUD" => BuiltinType.Quad,
-      // pb36 natural type-name aliases (gated below): explicit-width and friendly spellings of the
-      // existing types. INTEGER stays 16-bit and LONG 32-bit (classic), so SHORT/INT16 = INTEGER and
-      // INT32 = LONG. The wide tiers mirror QUAD/QWORD: D(ouble)/Q(uad)/O(cta) prefixes for 128/256/512.
-      "INT8" or "SBYTE" => BuiltinType.SByte,
-      "INT16" or "SHORT" => BuiltinType.Integer,
+      // pb36 sized type names (gated below): explicit-width spellings of the existing types.
+      // INTEGER stays 16-bit and LONG 32-bit (classic), so INT16 = INTEGER and INT32 = LONG.
+      "INT8" => BuiltinType.SByte,
+      "INT16" => BuiltinType.Integer,
       "INT32" => BuiltinType.Long,
       "INT64" => BuiltinType.Quad,
       "UINT8" => BuiltinType.Byte,
       "UINT16" => BuiltinType.Word,
       "UINT32" => BuiltinType.Dword,
       "UINT64" or "QWORD" => BuiltinType.QWord,
-      "DQUAD" => BuiltinType.Int128,
-      "QQUAD" => BuiltinType.Int256,
-      "OQUAD" => BuiltinType.Int512,
-      "DQWORD" => BuiltinType.UInt128,
-      "QQWORD" => BuiltinType.UInt256,
-      "OWORD" => BuiltinType.UInt512,
       "INT128" => BuiltinType.Int128,
       "INT256" => BuiltinType.Int256,
       "INT512" => BuiltinType.Int512,
@@ -342,9 +334,9 @@ public sealed partial class Parser {
       _ => BuiltinType.None,
     };
 
-    // the pb36 alias spellings require the TypeAliases feature (the classic keywords keep their own gates)
-    if (_typeAliasSpellings.Contains(upper))
-      this.Require(LanguageFeature.TypeAliases);
+    // the pb36 sized names require the SizedTypeNames feature (the classic keywords keep their own gates)
+    if (_sizedTypeNames.Contains(upper))
+      this.Require(LanguageFeature.SizedTypeNames);
 
     switch (builtin) {
       case BuiltinType.Byte or BuiltinType.Word or BuiltinType.Dword:
@@ -427,6 +419,22 @@ public sealed partial class Parser {
     return args;
   }
 
+  /// <summary>
+  /// One parameter of a delegate type: a bare type (<c>LONG</c>) or a named one
+  /// (<c>[BYVAL] a AS LONG</c>, as in <c>TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG</c>).
+  /// The name documents the parameter only; a delegate always passes its arguments BYVAL.
+  /// </summary>
+  private TypeName ParseProcPtrParameter() {
+    if (this.IsKeyword(0, "BYREF"))
+      throw this.Error("a delegate passes every argument BYVAL: drop BYREF");
+    this.TryMatchKeyword("BYVAL");
+    if (this.Current.Kind == TokenKind.Identifier && this.IsKeyword(1, "AS")) {
+      this.Advance();   // parameter name
+      this.Advance();   // AS
+    }
+    return this.ParseTypeName();
+  }
+
   private TypeName ParseProcPtrType() {
     this.Require(LanguageFeature.ProcPointers);
     var isFunction = this.IsKeyword(0, "FUNCTION");
@@ -435,7 +443,7 @@ public sealed partial class Parser {
     var paramTypes = new List<TypeName>();
     if (this.Current.Kind != TokenKind.RParen)
       do
-        paramTypes.Add(this.ParseTypeName());
+        paramTypes.Add(this.ParseProcPtrParameter());
       while (this.Match(TokenKind.Comma));
     this.Expect(TokenKind.RParen, "')'");
     var returnType = isFunction && this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;
@@ -457,7 +465,7 @@ public sealed partial class Parser {
     this.Require(LanguageFeature.WithBlock);
     var pos = this.Advance().Position; // WITH
     if (this.IsKeyword(0, "ARENA") && this.Peek().Kind is TokenKind.EndOfLine or TokenKind.Colon or TokenKind.EndOfFile)
-      return this.ParseArena(pos);
+      throw this.Error("WITH ARENA was removed in pb36: write ARENA ... END ARENA");
     var subject = this.ParseExpression();
     this._withSubjects.Add(subject);
     var body = this.ParseBody("END WITH");
@@ -467,14 +475,17 @@ public sealed partial class Parser {
     return new StatementGroup(pos, body);
   }
 
-  /// <summary>Preserves the allocation lifetime boundary rather than splicing the body inline.</summary>
-  private Statement ParseArena(SourcePosition pos) {
+  /// <summary>
+  /// <c>ARENA ... END ARENA</c> (pb36): a region whose DIM ARENA arrays are released together on
+  /// every exit. Preserves the allocation lifetime boundary rather than splicing the body inline. Only
+  /// END ARENA closes it - a bare END inside ends the program, as everywhere else.
+  /// </summary>
+  private Statement ParseArena() {
     this.Require(LanguageFeature.ArenaRegions);
+    var pos = this.Advance().Position; // ARENA
+    var body = this.ParseBody("END ARENA");
+    this.Advance(); // END
     this.Advance(); // ARENA
-    var body = this.ParseBody("END");
-    this.ExpectKeyword("END");
-    if (!this.TryMatchKeyword("ARENA") && !this.TryMatchKeyword("WITH") && !this.IsStatementEnd())
-      throw this.Error("expected END ARENA, END WITH or END");
     return new ArenaStmt(pos, body);
   }
 
@@ -493,20 +504,31 @@ public sealed partial class Parser {
   /// close wraps in TRY ... FINALLY, so disposal runs on the fault path too. The TYPE must expose a
   /// <c>Dispose</c> method (binding the deferred call fails otherwise).
   /// </summary>
+  /// <summary>
+  /// <c>USING v = Type(args)</c> / <c>USING v AS Type</c> (pb36): declares <c>v</c> exactly as the
+  /// matching DIM would (<c>DIM v = Type(args)</c> runs the constructor, <c>DIM v AS Type</c> does
+  /// not) and schedules <c>v.Dispose()</c> for scope exit through DEFER. The former
+  /// <c>USING v AS Type(args)</c> is an error that names the <c>=</c> form, so a declaration
+  /// constructs the same way in DIM and USING.
+  /// </summary>
   private Statement ParseUsing() {
     this.Require(LanguageFeature.UsingStatement);
     var pos = this.Advance().Position; // USING
     var name = this.Expect(TokenKind.Identifier, "variable name");
-    this.ExpectKeyword("AS");
-    var typeToken = this.Expect(TokenKind.Identifier, "TYPE name");
-    var statements = new List<Statement> {
-      new DimStmt(pos, StorageClass.Dim, false, [new VariableDecl(name.Position, name.Text, name.Suffix, null, new TypeName(typeToken.Position, BuiltinType.None, typeToken.Text))]),
-    };
-    if (this.Current.Kind == TokenKind.LParen)   // constructor arguments: v = Type(args)
-      statements.Add(new AssignStmt(pos, new NameExpr(name.Position, name.Text, name.Suffix),
-        new CallOrIndexExpr(typeToken.Position, typeToken.Text, TypeSuffix.None, this.ParseArgumentList())));
-    statements.Add(new DeferStmt(pos, new MemberCallStmt(pos, new NameExpr(name.Position, name.Text, name.Suffix), "Dispose", [])));
-    return new StatementGroup(pos, statements);
+    VariableDecl decl;
+    if (this.Match(TokenKind.Equals)) {
+      decl = new VariableDecl(name.Position, name.Text, name.Suffix, null, null, this.ParseExpression());
+    } else {
+      this.ExpectKeyword("AS");
+      var typeToken = this.Expect(TokenKind.Identifier, "TYPE name");
+      if (this.Current.Kind == TokenKind.LParen)
+        throw this.Error($"USING {name.Text} AS {typeToken.Text}(...) was removed in pb36: write USING {name.Text} = {typeToken.Text}(...) to run the constructor, as DIM {name.Text} = {typeToken.Text}(...) does");
+      decl = new VariableDecl(name.Position, name.Text, name.Suffix, null, new TypeName(typeToken.Position, BuiltinType.None, typeToken.Text));
+    }
+    return new StatementGroup(pos, [
+      new DimStmt(pos, StorageClass.Dim, false, [decl]),
+      new DeferStmt(pos, new MemberCallStmt(pos, new NameExpr(name.Position, name.Text, name.Suffix), "Dispose", [])),
+    ]);
   }
 
   private Statement ParseEnum() {
@@ -616,7 +638,7 @@ public sealed partial class Parser {
     this.Require(LanguageFeature.TypeMethods);
     var pos = this.Current.Position;
     // pb36 operator overloading: OPERATOR <op> (rhs AS T) AS RetType ... END OPERATOR. THIS is the
-    // left operand; the body assigns the result via the RESULT keyword. Lifts to Type.op_<Name>.
+    // left operand; the body sets the result with FUNCTION = ... . Lifts to Type.op_<Name>.
     if (this.TryMatchKeyword("OPERATOR")) {
       this.Require(LanguageFeature.OperatorOverloading);
       var opName = this.ParseOperatorName();
@@ -671,34 +693,73 @@ public sealed partial class Parser {
 
     var propName = this.Expect(TokenKind.Identifier, "property name");
     var kind = isGet ? TypeMemberKind.PropertyGet : TypeMemberKind.PropertySet;
-    var propParams = this.Current.Kind == TokenKind.LParen ? this.ParseParameterList() : [];
+    var accessor = isGet ? "GET" : "SET";
+    // parentheses are reserved for future indexed properties; the value of a SET is always VALUE
+    if (this.Current.Kind == TokenKind.LParen) {
+      if (this.Peek().Kind == TokenKind.RParen)
+        throw this.Error($"a parameterless PROPERTY {accessor} takes no parentheses: write PROPERTY {accessor} {propName.Text} AS <type> (parentheses are reserved for indexed properties)");
+      throw this.Error(isSet
+        ? $"the explicit setter parameter was removed in pb36: write PROPERTY SET {propName.Text} AS <type> and read the incoming value as VALUE"
+        : $"indexed properties are not supported: write PROPERTY GET {propName.Text} AS <type>");
+    }
     var propReturn = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;   // GET: result type; SET: value type
 
-    // expression body: PROPERTY GET P() AS T => expr  /  PROPERTY SET P() => FIELD = expr
-    if (this.Match(TokenKind.FatArrow)) {
-      IReadOnlyList<Statement> arrowBody = isGet
-        ? [new AssignStmt(pos, new NameExpr(propName.Position, propName.Text, propName.Suffix), this.ParseExpression())]
-        : [this.ParseArrowAssignment()];
-      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, propParams, propReturn, arrowBody)];
+    if (this.Current.Kind == TokenKind.FatArrow)
+      throw this.Error(isGet
+        ? $"'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY GET {propName.Text} AS <type> = <expression>"
+        : $"'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY SET {propName.Text} AS <type> = <expression> (the expression, in terms of VALUE, is what gets stored)");
+
+    // one-liner: PROPERTY GET Area AS LONG = expr (the result)  /  PROPERTY SET Size AS LONG = expr
+    // (what is stored in the backing field, written in terms of VALUE)
+    if (this.Current.Kind == TokenKind.Equals) {
+      var eq = this.Advance();
+      var value = this.ParseExpression();
+      if (isSet && value is BinaryExpr { Op: BinaryOp.Equal, Left: NameExpr { Name: var lhs, Suffix: TypeSuffix.None } }
+          && lhs.Equals("FIELD", StringComparison.OrdinalIgnoreCase))
+        throw this.Error($"'FIELD =' was removed from PROPERTY SET one-liners in pb36: write PROPERTY SET {propName.Text} AS <type> = <expression> (the expression is what gets stored)");
+      IReadOnlyList<Statement> oneLiner = isGet
+        ? [new AssignStmt(eq.Position, new NameExpr(propName.Position, propName.Text, propName.Suffix), value)]
+        : [new AssignStmt(eq.Position, new NameExpr(eq.Position, "FIELD", TypeSuffix.None), value)];
+      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, [], propReturn, oneLiner)];
     }
 
-    // auto-implemented property: no body block (the compiler synthesizes a backing field)
-    this.SkipSeparators();
-    if (this.IsKeyword(0, "SUB") || this.IsKeyword(0, "FUNCTION") || this.IsKeyword(0, "PROPERTY")
-        || (this.IsKeyword(0, "END") && this.IsKeyword(1, "TYPE")))
-      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, propParams, propReturn, [], IsAuto: true)];
+    // a block accessor ends with its END PROPERTY; a bodiless one is auto-implemented (the compiler
+    // synthesizes the backing field), whatever member or field follows it
+    if (!this.HasEndPropertyAhead())
+      return [new TypeMember(pos, kind, propName.Text, propName.Suffix, [], propReturn, [], IsAuto: true)];
 
     var propBody = this.ParseBody("END PROPERTY");
     this.Advance();
     this.Advance();
-    return [new TypeMember(pos, kind, propName.Text, propName.Suffix, propParams, propReturn, propBody)];
+    return [new TypeMember(pos, kind, propName.Text, propName.Suffix, [], propReturn, propBody)];
   }
 
-  /// <summary>Parses the <c>lvalue = expr</c> after a PROPERTY SET <c>=&gt;</c> arrow into one assignment.</summary>
-  private Statement ParseArrowAssignment() {
-    var target = this.ParseLValue();
-    var eq = this.Expect(TokenKind.Equals, "'='");
-    return new AssignStmt(eq.Position, target, this.ParseExpression());
+  /// <summary>
+  /// True when the accessor header just parsed opens a block: an END PROPERTY comes before the next
+  /// member header (PROPERTY / SUB / OPERATOR / FUNCTION Name) or END TYPE. None of those can stand
+  /// inside an accessor body, so the answer is decided by the END PROPERTY alone - a field, a method
+  /// or another property after a bodiless accessor all leave it auto-implemented.
+  /// </summary>
+  private bool HasEndPropertyAhead() {
+    var atStatementStart = true;
+    for (var k = 0; ; ++k) {
+      var token = this.Peek(k);
+      switch (token.Kind) {
+        case TokenKind.EndOfFile:
+          return false;
+        case TokenKind.EndOfLine or TokenKind.Colon:
+          atStatementStart = true;
+          continue;
+      }
+      if (atStatementStart && token.Kind == TokenKind.Identifier) {
+        if (this.IsKeyword(k, "END") && (this.IsKeyword(k + 1, "PROPERTY") || this.IsKeyword(k + 1, "TYPE")))
+          return this.IsKeyword(k + 1, "PROPERTY");
+        if (this.IsKeyword(k, "PROPERTY") || this.IsKeyword(k, "SUB") || this.IsKeyword(k, "OPERATOR")
+            || (this.IsKeyword(k, "FUNCTION") && this.Peek(k + 1).Kind == TokenKind.Identifier))
+          return false;
+      }
+      atStatementStart = false;
+    }
   }
 
   private TypeField ParseTypeField() {
@@ -712,16 +773,17 @@ public sealed partial class Parser {
       this.Expect(TokenKind.RParen, "')'");
     }
     this.ExpectKeyword("AS");
-    // pb36 bit-field: field AS BIT [* width] - packs into a hidden storage word, accessed by shift/mask
+    // pb36 bit-field: field AS BIT [* width], width 1..64 - the binder packs runs of them densely into
+    // hidden BYTE/WORD/DWORD/QUAD containers (Binder.PackBitFields), accessed by shift/mask
     if (bounds == null && this.IsKeyword(0, "BIT")) {
       this.Require(LanguageFeature.BitFields);
       this.Advance(); // BIT
       var width = 1;
       if (this.Match(TokenKind.Star)) {
         var widthTok = this.Expect(TokenKind.IntegerLiteral, "bit-field width");
+        if (widthTok.IntegerValue is < 1 or > 64)   // checked before narrowing, so 2^32 + 1 is not width 1
+          throw this.Error("a bit-field width must be 1..64");
         width = (int)widthTok.IntegerValue;
-        if (width is < 1 or > 16)
-          throw this.Error("a bit-field width must be 1..16");
       }
       return new(name.Position, name.Text, new TypeName(name.Position, BuiltinType.Word), null, width);
     }

@@ -75,10 +75,10 @@ public sealed class O0237ByteLoadTests {
   private const string _SOURCE = """
     $CPU {0}
     DECLARE FUNCTION UnsignedWord%(BYREF b AS BYTE)
-    DECLARE FUNCTION SignedWord%(BYREF b AS SBYTE)
+    DECLARE FUNCTION SignedWord%(BYREF b AS INT8)
     DECLARE FUNCTION UnsignedLong&(BYREF b AS BYTE)
-    DECLARE FUNCTION SignedLong&(BYREF b AS SBYTE)
-    DIM u AS BYTE, s AS SBYTE
+    DECLARE FUNCTION SignedLong&(BYREF b AS INT8)
+    DIM u AS BYTE, s AS INT8
     u = 0 : s = 0
     PRINT UnsignedWord%(u); SignedWord%(s); UnsignedLong&(u); SignedLong&(s)
     u = 127 : s = 127
@@ -91,13 +91,13 @@ public sealed class O0237ByteLoadTests {
     FUNCTION UnsignedWord%(BYREF b AS BYTE) NOINLINE
       UnsignedWord% = b
     END FUNCTION
-    FUNCTION SignedWord%(BYREF b AS SBYTE) NOINLINE
+    FUNCTION SignedWord%(BYREF b AS INT8) NOINLINE
       SignedWord% = b
     END FUNCTION
     FUNCTION UnsignedLong&(BYREF b AS BYTE) NOINLINE
       UnsignedLong& = b
     END FUNCTION
-    FUNCTION SignedLong&(BYREF b AS SBYTE) NOINLINE
+    FUNCTION SignedLong&(BYREF b AS INT8) NOINLINE
       SignedLong& = b
     END FUNCTION
     """;

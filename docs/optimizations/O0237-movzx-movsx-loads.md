@@ -28,7 +28,7 @@ SPEED targets. Other targets keep the AL staging sequence.
 
 ```basic
 $CPU 80386
-DIM b AS BYTE, s AS SBYTE, n%, m%
+DIM b AS BYTE, s AS INT8, n%, m%
 n% = b
 m% = s
 ```

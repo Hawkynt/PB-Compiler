@@ -10,7 +10,7 @@ namespace PowerBasic.Compiler.Tests.Semantics;
 /// and calling it (e = Gen()) constructs an instance rather than calling a procedure.
 /// </summary>
 [TestFixture]
-public sealed class CoroutineBinderTests {
+public sealed class GeneratorBinderTests {
 
   private const string _gen =
     "FUNCTION Gen() AS INTEGER\n  YIELD 10\n  YIELD 20\nEND FUNCTION\n";
@@ -155,5 +155,34 @@ public sealed class CoroutineBinderTests {
     var construct = (GroupStmt)model.DesugaredStatements[assign];
     var writes = construct.Body.OfType<AssignStmt>().Select(s => ((MemberExpr)s.Target).Member).ToList();
     Assert.That(writes, Is.EqualTo(new[] { "$state", "$lo", "$hi" }), "reset state, then seed each captured parameter");
+  }
+
+  private static IReadOnlyList<string> Errors(string source) {
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    return Binder.Bind(unit, Dialect.Pb36).Errors.Select(e => e.Message).ToList();
+  }
+
+  [Test]
+  public void Bind_GivenYieldInSub_WhenBound_ThenRejectedNamingFunction() {
+    // a generator's element type is the FUNCTION's AS type; a SUB has none
+    var errors = Errors("SUB Ticker(BYVAL n AS INTEGER)\n  YIELD n\nEND SUB\n");
+    Assert.That(errors, Has.Some.Contains("YIELD is allowed only in a FUNCTION"));
+  }
+
+  [Test]
+  public void Bind_GivenYieldInTypeMethodSub_WhenBound_ThenRejected() {
+    var errors = Errors("TYPE T\n  x AS LONG\n  SUB M\n    YIELD 3\n  END SUB\nEND TYPE\nDIM t AS T\nt.M\n");
+    Assert.That(errors, Has.Some.Contains("YIELD is allowed only in a FUNCTION"));
+  }
+
+  [Test]
+  public void Bind_GivenYieldAtModuleLevel_WhenBound_ThenRejected() {
+    var errors = Errors("YIELD 5\nPRINT 1\n");
+    Assert.That(errors, Has.Some.Contains("YIELD is allowed only in a generator FUNCTION"));
+  }
+
+  [Test]
+  public void Bind_GivenGenerator_WhenBound_ThenNoYieldPlacementError() {
+    Assert.That(Errors(_gen + "DIM e AS Gen\n"), Is.Empty);
   }
 }

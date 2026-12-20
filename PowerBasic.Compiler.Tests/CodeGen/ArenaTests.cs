@@ -27,10 +27,10 @@ public sealed class ArenaTests {
       persistent(1) = 77
       DIM i AS INTEGER
       FOR i = 1 TO 20
-        WITH ARENA
+        ARENA
           DIM ARENA a(1 TO 8000) AS INTEGER
           a(1) = 42
-          WITH ARENA
+          ARENA
             DIM ARENA scratch(1 TO 8000) AS INTEGER
             IF scratch(1) <> 0 THEN ERROR 5
             scratch(1) = 99
@@ -49,7 +49,7 @@ public sealed class ArenaTests {
       DIM i AS INTEGER
       FOR i = 1 TO 10
         TRY
-          WITH ARENA
+          ARENA
             DIM ARENA a(1 TO 10000) AS INTEGER
             a(1) = 12
             ERROR 5
@@ -69,7 +69,7 @@ public sealed class ArenaTests {
       DIM n AS INTEGER
       DIM DYNAMIC keep(1 TO 1) AS INTEGER
       n = 4
-      WITH ARENA
+      ARENA
         DIM ARENA a(-n TO n) AS INTEGER
         DIM ARENA b(1 TO n) AS INTEGER
         REDIM keep(1 TO n)
@@ -89,14 +89,14 @@ public sealed class ArenaTests {
       DIM DYNAMIC keep(1 TO 18000) AS INTEGER
       keep(1) = 42
       TRY
-        WITH ARENA
+        ARENA
           DIM ARENA a(1 TO 16000) AS INTEGER
           PRINT "unreached"
         END ARENA
       CATCH
         PRINT ERR
       END TRY
-      WITH ARENA
+      ARENA
         DIM ARENA b(1 TO 8000) AS INTEGER
         PRINT b(1); keep(1)
       END ARENA
@@ -110,7 +110,7 @@ public sealed class ArenaTests {
       DECLARE SUB Work(BYVAL n AS INTEGER)
       Work 1
       SUB Work(BYVAL n AS INTEGER)
-        WITH ARENA
+        ARENA
           DIM ARENA a(1 TO 8) AS INTEGER
           a(1) = n
           IF n < 3 THEN Work n + 1
@@ -122,17 +122,17 @@ public sealed class ArenaTests {
   }
 
   [TestCase("DIM ARENA a(1 TO 4) AS INTEGER")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nPRINT a(1)")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS STRING\nEND ARENA")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nREDIM a(8)\nEND ARENA")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nPRINT VARPTR(a(1))\nEND ARENA")]
-  [TestCase("WITH ARENA\nGOTO done\nEND ARENA\ndone: PRINT 1")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nPRINT a(1, 2)\nEND ARENA")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nPRINT LBOUND(a)")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nERASE a\nEND ARENA")]
-  [TestCase("ON ERROR RESUME NEXT\nWITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA")]
-  [TestCase("DIM DYNAMIC b(1 TO 4) AS INTEGER\nWITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nb() = a(1 TO 4)")]
-  [TestCase("WITH ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nFOR EACH i IN a\nPRINT i\nNEXT")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nPRINT a(1)")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS STRING\nEND ARENA")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nREDIM a(8)\nEND ARENA")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nPRINT VARPTR(a(1))\nEND ARENA")]
+  [TestCase("ARENA\nGOTO done\nEND ARENA\ndone: PRINT 1")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nPRINT a(1, 2)\nEND ARENA")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nPRINT LBOUND(a)")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nERASE a\nEND ARENA")]
+  [TestCase("ON ERROR RESUME NEXT\nARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA")]
+  [TestCase("DIM DYNAMIC b(1 TO 4) AS INTEGER\nARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nb() = a(1 TO 4)")]
+  [TestCase("ARENA\nDIM ARENA a(1 TO 4) AS INTEGER\nEND ARENA\nFOR EACH i IN a\nPRINT i\nNEXT")]
   public void Bind_GivenInvalidLifetime_WhenBound_ThenRejected(string source) {
     Assert.That(Bind(source).Errors, Is.Not.Empty);
   }

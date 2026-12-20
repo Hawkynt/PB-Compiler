@@ -1,6 +1,6 @@
 ' PB 3.6 showcase: Structured exception handling
 ' @feature TRY / CATCH / FINALLY with numbered, WHEN-guarded and catch-all clauses, an unmatched error
-'   passed to the outer TRY, DEFER (last in, first out), and a WITH ARENA scratch array.
+'   passed to the outer TRY, DEFER (last in, first out), and an ARENA scratch array.
 ' @lifting Each TRY becomes ON ERROR GOTO a label that saves ERR and leaves with RESUME, so the CATCH
 '   and FINALLY code runs as ordinary code and can raise the error again for the outer handler.
 '   The CATCH clauses become an IF chain over the saved code; a WHEN guard runs only once its
@@ -33,7 +33,7 @@ END SUB
 FUNCTION SumSquares(BYVAL n AS INTEGER) AS LONG
   DIM total AS LONG
   DIM i AS INTEGER
-  WITH ARENA
+  ARENA
     DIM ARENA sq(1 TO n) AS LONG
     FOR i = 1 TO n
       sq(i) = CLNG(i) * i

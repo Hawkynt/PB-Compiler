@@ -91,6 +91,23 @@ public sealed class NullableBinderTests {
   }
 
   [Test]
+  public void Bind_GivenAutoUnwrap_ThenEachImplicitValueReadIsCheckedAgainstHasValue() {
+    // an empty nullable must not read as a silent 0: every implicit .Value carries its .HasValue test
+    var model = Bind("DIM x AS LONG?\nDIM r&\nr& = x + 8\nr& = x\nIF x > 1 THEN r& = 2\n");
+    Assert.Multiple(() => {
+      Assert.That(model.NullableUnwrapChecks, Has.Count.EqualTo(3), "arithmetic, assignment and comparison");
+      Assert.That(model.NullableUnwrapChecks.Keys.Cast<MemberExpr>().All(m => m.Member == "Value"), Is.True);
+      Assert.That(model.NullableUnwrapChecks.Values.Cast<MemberExpr>().All(m => m.Member == "HasValue"), Is.True);
+    });
+  }
+
+  [Test]
+  public void Bind_GivenExplicitValueOrCoalesce_ThenNoUnwrapCheck() {
+    var model = Bind("DIM x AS LONG?\nDIM r&\nr& = x.Value + 1\nr& = x ?? -1\n");
+    Assert.That(model.NullableUnwrapChecks, Is.Empty, "x.Value and ?? are the explicit ways to read an empty nullable");
+  }
+
+  [Test]
   public void Bind_GivenSpacedQuestion_ThenAlsoNullable() {
     var model = Bind("DIM x AS LONG ?\n");
     var udt = (UdtType)model.ModuleVariables.Values.Single(v => v.Name.Equals("x", System.StringComparison.OrdinalIgnoreCase)).Type;

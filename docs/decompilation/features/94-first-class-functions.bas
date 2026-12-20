@@ -1,6 +1,6 @@
 ' @title: First-class functions (implicit address, direct invocation, event-call)
 ' @desc:  Bare proc names become CODEPTR32 where a pointer is expected; delegates and events invoke like SUBs.
-DECLARE SUB ClickProc(BYVAL x AS LONG)
+TYPE ClickProc AS SUB(BYVAL x AS LONG)
 DECLARE SUB Log1(BYVAL x AS LONG)
 EVENT OnClick AS ClickProc
 OnClick += Log1
