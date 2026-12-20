@@ -401,6 +401,8 @@ public sealed partial class Parser {
     void FlushLiteral() {
       if (literal.Length == 0)
         return;
+      if (literal.Length > Lexer.MaxStringLength)
+        throw new ParserException(Lexer.StringTooLongMessage("interpolated string text", literal.Length), token.Position);
       parts.Add(new InterpolationPart(token.Position, literal.ToString(), null, null));
       literal.Clear();
     }

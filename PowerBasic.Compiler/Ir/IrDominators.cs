@@ -102,6 +102,9 @@ public sealed class IrDominators {
     => this._rpoIndex.TryGetValue(from, out var first)
       && this._rpoIndex.TryGetValue(to, out var second) && first < second;
 
+  /// <summary>The block's position in <see cref="ReversePostorder"/>; throws for an unreachable block.</summary>
+  internal int ReversePostorderIndex(IrBasicBlock block) => this._rpoIndex[block];
+
   /// <summary>True if the given block is reachable from entry.</summary>
   public bool IsReachable(IrBasicBlock block) => this._rpoIndex.ContainsKey(block);
 

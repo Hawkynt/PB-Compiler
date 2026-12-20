@@ -139,16 +139,16 @@ public sealed class IrLoopAnalysis {
       .OrderBy(loop => order[loop.Header])
       .ToList();
 
+    // The parent is the smallest strictly larger loop holding all of this one, the first in header
+    // order on a tie. Only a loop holding the header can hold the rest, so the whole-set comparison
+    // runs on those alone, smallest first, and stops at the first that passes; comparing every pair's
+    // sets cost the cube of the nesting depth.
     foreach (var loop in loops) {
-      Loop? parent = null;
-      foreach (var candidate in loops) {
-        if (ReferenceEquals(candidate, loop)
-            || candidate.BlockCount <= loop.BlockCount
-            || !candidate.Blocks.IsSupersetOf(loop.Blocks))
-          continue;
-        if (parent is null || candidate.BlockCount < parent.BlockCount)
-          parent = candidate;
-      }
+      var parent = loops
+        .Where(candidate => !ReferenceEquals(candidate, loop) && candidate.BlockCount > loop.BlockCount
+          && candidate.Contains(loop.Header))
+        .OrderBy(candidate => candidate.BlockCount)
+        .FirstOrDefault(candidate => candidate.Blocks.IsSupersetOf(loop.Blocks));
       loop.Parent = parent;
       parent?.AddSubLoop(loop);
     }

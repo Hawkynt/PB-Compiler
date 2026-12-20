@@ -20,8 +20,12 @@ public static class SpeculativeIntegerNarrowing {
       return 0;
 
     var addressTaken = fn.AddressTakenBlocks();
+    // A header's latch branches back to it, so a header lies on a cycle. Asking first spares the
+    // forward walk Match makes from every other two-predecessor branch, which on a chain of IFs ran
+    // to the end of the function each time. The graph does not change until a loop is versioned.
+    var components = IrCfgComponents.Of(fn);
     foreach (var header in fn.Blocks.ToList()) {
-      if (Match(fn, header, addressTaken) is not { } loop)
+      if (!components.OnCycle(header) || Match(fn, header, addressTaken) is not { } loop)
         continue;
       if (BuildPlan(loop, ranges) is { } plan) {
         Version(fn, plan, ranges);

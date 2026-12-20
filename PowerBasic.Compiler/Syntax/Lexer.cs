@@ -10,6 +10,17 @@ namespace PowerBasic.Compiler.Syntax;
 /// </summary>
 public sealed class Lexer {
 
+  /// <summary>
+  /// The longest string PowerBASIC holds: 32750 bytes, the usable bytes of the default
+  /// <c>$STRING 32</c> segment (docs/DIALECTS.md). A longer string is runtime error 15, "String too
+  /// long", so a longer literal or DATA item can never become a value; it is rejected at its source.
+  /// </summary>
+  public const int MaxStringLength = 32750;
+
+  /// <summary>The diagnostic for a literal of <paramref name="length"/> characters past <see cref="MaxStringLength"/>.</summary>
+  public static string StringTooLongMessage(string what, int length)
+    => $"{what} is {length} characters long; a string holds at most {MaxStringLength}";
+
   private readonly string _source;
   private readonly string _file;
   private readonly Dialect _dialect;
@@ -546,6 +557,8 @@ public sealed class Lexer {
     while (!this.AtEnd && this.Current is not ('"' or '\r' or '\n'))
       this.Advance();
     var value = this._source[start..this._index];
+    if (value.Length > MaxStringLength)
+      throw new LexerException(StringTooLongMessage("string literal", value.Length), position);
     if (this.Current == '"')
       this.Advance();
     return new(TokenKind.StringLiteral, value, position, StringValue: value);

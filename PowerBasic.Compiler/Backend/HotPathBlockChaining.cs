@@ -100,11 +100,15 @@ public static class HotPathBlockChaining {
 
     // A branch staying in a cycle is more likely than one leaving it. Equal evidence stays tied;
     // no assumption about the source's branch sense or block numbering is needed.
+    // Across the edge, the target leads back to the source exactly when the two share a component:
+    // one pass over the graph instead of a walk per branch edge.
     var weights = new Dictionary<(string Source, string Target), ulong>();
+    var cycles = new GraphComponents<string>(blocks.Keys, label => blocks[label].Successors, StringComparer.Ordinal);
     foreach (var group in edges.GroupBy(edge => edge.Source)) {
       var outgoing = group.ToArray();
       foreach (var edge in outgoing)
-        weights[edge] = outgoing.Length > 1 && ReachableFrom(blocks, edge.Target).Contains(edge.Source) ? 2UL : 1UL;
+        weights[edge] = outgoing.Length > 1
+          && (edge.Target == edge.Source || cycles.SameComponent(edge.Target, edge.Source)) ? 2UL : 1UL;
     }
     return weights;
   }

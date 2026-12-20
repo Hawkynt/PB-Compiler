@@ -654,9 +654,9 @@ public static class X87StackOptimizer {
     return false;
   }
 
-  private sealed class FlowGraph {
+  internal sealed class FlowGraph {
 
-    private readonly Dictionary<MBlock, HashSet<MBlock>> _dominators;
+    private readonly Dictionary<MBlock, (int Enter, int Exit)> _dominators;
 
     public IReadOnlyDictionary<MBlock, List<MBlock>> Successors { get; }
     public IReadOnlyDictionary<MBlock, List<MBlock>> Predecessors { get; }
@@ -664,7 +664,7 @@ public static class X87StackOptimizer {
 
     private FlowGraph(Dictionary<MBlock, List<MBlock>> successors,
         Dictionary<MBlock, List<MBlock>> predecessors, HashSet<MBlock> reachable,
-        Dictionary<MBlock, HashSet<MBlock>> dominators) {
+        Dictionary<MBlock, (int Enter, int Exit)> dominators) {
       this.Successors = successors;
       this.Predecessors = predecessors;
       this.Reachable = reachable;
@@ -683,12 +683,13 @@ public static class X87StackOptimizer {
           }
 
       var reachable = Traverse([function.Blocks[0]], successors);
-      var dominators = Dominators(function.Blocks[0], reachable, predecessors);
+      var dominators = Dominators(function.Blocks[0], successors, predecessors);
       return new FlowGraph(successors, predecessors, reachable, dominators);
     }
 
     public bool Dominates(MBlock dominator, MBlock block)
-      => this._dominators.TryGetValue(block, out var set) && set.Contains(dominator);
+      => this._dominators.TryGetValue(block, out var inner) && this._dominators.TryGetValue(dominator, out var outer)
+        && outer.Enter <= inner.Enter && inner.Exit <= outer.Exit;
 
     public HashSet<MBlock> ForwardFrom(MBlock block) => Traverse([block], this.Successors);
 
@@ -707,32 +708,77 @@ public static class X87StackOptimizer {
       return result;
     }
 
-    private static Dictionary<MBlock, HashSet<MBlock>> Dominators(MBlock entry, HashSet<MBlock> reachable,
-        IReadOnlyDictionary<MBlock, List<MBlock>> predecessors) {
-      var result = new Dictionary<MBlock, HashSet<MBlock>>();
-      foreach (var block in reachable)
-        result[block] = ReferenceEquals(block, entry) ? new HashSet<MBlock> { entry } : new HashSet<MBlock>(reachable);
+    /// <summary>
+    /// The dominator tree as preorder intervals: <c>d</c> dominates <c>b</c> exactly when <c>b</c>'s
+    /// interval nests in <c>d</c>'s. Built with the Cooper-Harvey-Kennedy iteration over reverse
+    /// postorder; the relation is the one the per-block dominator SETS described, which cost the square
+    /// of the block count to hold and to intersect.
+    /// </summary>
+    private static Dictionary<MBlock, (int Enter, int Exit)> Dominators(MBlock entry,
+        IReadOnlyDictionary<MBlock, List<MBlock>> successors, IReadOnlyDictionary<MBlock, List<MBlock>> predecessors) {
+      var postorder = new List<MBlock>();
+      var visited = new HashSet<MBlock> { entry };
+      var stack = new Stack<(MBlock Block, int Next)>([(entry, 0)]);
+      while (stack.TryPop(out var frame)) {
+        var edges = successors[frame.Block];
+        if (frame.Next < edges.Count) {
+          stack.Push((frame.Block, frame.Next + 1));
+          if (visited.Add(edges[frame.Next]))
+            stack.Push((edges[frame.Next], 0));
+          continue;
+        }
+        postorder.Add(frame.Block);
+      }
+      var order = new Dictionary<MBlock, int>();
+      for (var i = 0; i < postorder.Count; ++i)
+        order[postorder[i]] = i;
 
-      bool changed;
-      do {
+      var idom = new Dictionary<MBlock, MBlock> { [entry] = entry };
+      for (var changed = true; changed;) {
         changed = false;
-        foreach (var block in reachable) {
+        for (var i = postorder.Count - 1; i >= 0; --i) {
+          var block = postorder[i];
           if (ReferenceEquals(block, entry))
             continue;
-          var incoming = predecessors[block].Where(reachable.Contains).ToList();
-          if (incoming.Count == 0)
-            continue;
-          var next = new HashSet<MBlock>(result[incoming[0]]);
-          foreach (var predecessor in incoming.Skip(1))
-            next.IntersectWith(result[predecessor]);
-          next.Add(block);
-          if (result[block].SetEquals(next))
-            continue;
-          result[block] = next;
-          changed = true;
+          MBlock? next = null;
+          foreach (var predecessor in predecessors[block])
+            if (idom.ContainsKey(predecessor))
+              next = next is null ? predecessor : Intersect(predecessor, next);
+          if (next is not null && (!idom.TryGetValue(block, out var current) || !ReferenceEquals(current, next))) {
+            idom[block] = next;
+            changed = true;
+          }
         }
-      } while (changed);
-      return result;
+      }
+
+      MBlock Intersect(MBlock a, MBlock b) {
+        while (!ReferenceEquals(a, b)) {
+          while (order[a] < order[b])
+            a = idom[a];
+          while (order[b] < order[a])
+            b = idom[b];
+        }
+        return a;
+      }
+
+      var children = new Dictionary<MBlock, List<MBlock>>();
+      foreach (var (block, parent) in idom)
+        if (!ReferenceEquals(block, parent))
+          (children.TryGetValue(parent, out var list) ? list : children[parent] = []).Add(block);
+      var intervals = new Dictionary<MBlock, (int Enter, int Exit)>();
+      var clock = 0;
+      var walk = new Stack<(MBlock Block, bool Done)>([(entry, false)]);
+      while (walk.TryPop(out var item)) {
+        if (item.Done) {
+          intervals[item.Block] = (intervals[item.Block].Enter, clock++);
+          continue;
+        }
+        intervals[item.Block] = (clock++, 0);
+        walk.Push((item.Block, true));
+        foreach (var child in children.GetValueOrDefault(item.Block) ?? [])
+          walk.Push((child, false));
+      }
+      return intervals;
     }
   }
 }

@@ -96,7 +96,7 @@ public sealed class X86DefinitionAbiTests {
   public void Layout_GivenSingleThenDouble_ThenPairAndStackSuffixAgree() {
     var function = new IrFunction("f", IrType.Void,
       [new IrArgument(IrType.F32, 0), new IrArgument(IrType.F64, 1), new IrArgument(IrType.I16, 2)]) {
-        Convention = IrCallConvention.Watcall,
+        Convention = IrCallConvention.WatcallFpc,
       };
     Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out var decline), Is.True, decline);
     Assert.Multiple(() => {
@@ -110,7 +110,7 @@ public sealed class X86DefinitionAbiTests {
   public void Layout_GivenLeadingDouble_ThenAllFourRegistersSpillHighToLow() {
     var function = new IrFunction("f", IrType.Void,
       [new IrArgument(IrType.F64, 0), new IrArgument(IrType.I16, 1)]) {
-        Convention = IrCallConvention.Watcall,
+        Convention = IrCallConvention.WatcallFpc,
       };
     Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out var decline), Is.True, decline);
     Assert.Multiple(() => {
@@ -129,4 +129,131 @@ public sealed class X86DefinitionAbiTests {
       Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.AX, Reg.DX, Reg.BX }));
     });
   }
+
+  // ---- vendor FASTCALL identities (#586/#588) -------------------------------
+
+  private static IrFunction Signature(IrCallConvention convention, params IrType[] types) => new("f", IrType.Void,
+    [.. types.Select((type, index) => new IrArgument(type, index))]) { Convention = convention };
+
+  // Given a near pointer and two ints, Then the pointer takes BX first and the ints AX, DX
+  // (Microsoft C/C++ 7.0 clang.hlp "__fastcall": near pointer BX, AX, DX; int AX, DX, BX).
+  [TestCase(IrCallConvention.MsFastcall)]
+  [TestCase(IrCallConvention.BcFastcall)]
+  public void Layout_GivenVendorFastcallPointerThenWords_ThenPointerTakesBxFirst(IrCallConvention convention) {
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(
+      Signature(convention, IrType.Ptr, IrType.I16, IrType.I16), out var layout, out var decline), Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { -2, -4, -6 }));
+      Assert.That(layout.ParameterBytes, Is.Zero);
+      Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.BX, Reg.AX, Reg.DX }));
+    });
+  }
+
+  // Given LONG, int, LONG, int, Then the first LONG takes DX:AX, the int BX, and the second LONG and
+  // the last int - finding no register of their class - go on the stack, pushed left to right.
+  [TestCase(IrCallConvention.MsFastcall)]
+  [TestCase(IrCallConvention.BcFastcall)]
+  public void Layout_GivenVendorFastcallLongs_ThenOnlyDxAxHoldsALong(IrCallConvention convention) {
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(
+      Signature(convention, IrType.I32, IrType.I16, IrType.I32, IrType.I16), out var layout, out var decline),
+      Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { -4, -6, 6, 4 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(6));
+      Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.DX, Reg.AX, Reg.BX }));
+      Assert.That(X86CallAbi.For(convention).StackCleanup, Is.EqualTo(X86StackCleanup.Callee));
+    });
+  }
+
+  // Given a SINGLE before an int, Then the float is pushed and the LATER int still takes AX - unlike
+  // Watcom, the vendor allocators do not stop at the first stack argument.
+  [TestCase(IrCallConvention.MsFastcall)]
+  [TestCase(IrCallConvention.BcFastcall)]
+  public void Layout_GivenVendorFastcallFloatFirst_ThenALaterWordStillTakesARegister(IrCallConvention convention) {
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(
+      Signature(convention, IrType.F32, IrType.I16, IrType.F64), out var layout, out var decline), Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { 12, -2, 4 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(12));
+      Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.AX }));
+    });
+  }
+
+  [Test]
+  public void Plan_GivenFarPointer_ThenBorlandStacksItAndMicrosoftDeclines() {
+    X86ArgumentClass[] classes = [X86ArgumentClass.FarPointer, X86ArgumentClass.Word];
+    var borland = X86CallAbi.PlanRegisterArguments(IrCallConvention.BcFastcall, classes);
+    var microsoft = X86CallAbi.PlanRegisterArguments(IrCallConvention.MsFastcall, classes);
+    Assert.Multiple(() => {
+      Assert.That(borland.UnsupportedRegisterArgumentIndex, Is.Null);
+      Assert.That(borland.StackArguments(2), Is.EqualTo(new[] { 0 }));
+      Assert.That(borland.RegisterArguments.Single().WordRegisters, Is.EqualTo(new[] { Reg.AX }));
+      Assert.That(microsoft.UnsupportedRegisterArgumentIndex, Is.EqualTo(0),
+        "QuickC 2.5 passes it in ES:BX, C/C++ 7.0 on the stack: no single rule to follow");
+    });
+  }
+
+  [Test]
+  public void Layout_GivenRepositoryFastcallLong_ThenTheWordOnlyRuleStillDeclines() {
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(
+      Signature(IrCallConvention.Fastcall, IrType.I32), out _, out var decline), Is.False);
+    Assert.That(decline, Does.Contain("not one word"));
+  }
+
+  // ---- WATCALL float and far-pointer classes (#588) -------------------------
+
+  // Given int, SINGLE, LONG under source WATCALL (wcc's default -fpi), Then the int takes AX, the
+  // float is pushed, and the LONG follows it onto the stack although DX:AX's partner pair is free.
+  [Test]
+  public void Layout_GivenWatcallFloat_ThenItAndEveryLaterArgumentUseTheStack() {
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(
+      Signature(IrCallConvention.Watcall, IrType.I16, IrType.F32, IrType.I32), out var layout, out var decline),
+      Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { -2, 4, 8 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(8));
+      Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.AX }));
+    });
+  }
+
+  [Test]
+  public void Layout_GivenWatcallFpcFloat_ThenItTakesARegisterPair() {
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(
+      Signature(IrCallConvention.WatcallFpc, IrType.I16, IrType.F32, IrType.I32), out var layout, out var decline),
+      Is.True, decline);
+    Assert.That(layout.Spills, Is.EqualTo(new[] { Reg.AX, Reg.CX, Reg.BX }),
+      "AX is taken, so the float takes CX:BX and the LONG, with no pair left, goes on the stack");
+  }
+
+  // Given a word then a far pointer, Then the far pointer takes CX:BX - offset in BX, segment in CX
+  // ("The segment value will actually be passed in register DX or CX and the offset in AX or BX").
+  [TestCase(IrCallConvention.Watcall)]
+  [TestCase(IrCallConvention.WatcallFpc)]
+  public void Plan_GivenWatcallFarPointer_ThenOffsetLowSegmentHigh(IrCallConvention convention) {
+    var plan = X86CallAbi.PlanRegisterArguments(convention, [X86ArgumentClass.Word, X86ArgumentClass.FarPointer]);
+    Assert.Multiple(() => {
+      Assert.That(plan.UnsupportedRegisterArgumentIndex, Is.Null);
+      Assert.That(plan.RegisterArguments.Select(argument => argument.WordRegisters),
+        Is.EqualTo(new[] { new[] { Reg.AX }, new[] { Reg.BX, Reg.CX } }));
+    });
+  }
+
+  // Given a pb36 delegate call (environment offset, segment, then a LONG argument), Then the
+  // environment pair travels in BX and CX, where a capturing lambda's prologue reads it, and only
+  // the real argument is pushed. Planning nothing for it pushed the pair and left BX:CX stale.
+  [Test]
+  public void Plan_GivenClosureCall_ThenTheEnvironmentPairTakesBxAndCx() {
+    var plan = X86CallAbi.PlanRegisterArguments(IrCallConvention.BasicClosure,
+      [X86ArgumentClass.Word, X86ArgumentClass.Word, X86ArgumentClass.Long]);
+    Assert.Multiple(() => {
+      Assert.That(plan.UnsupportedRegisterArgumentIndex, Is.Null);
+      Assert.That(plan.RegisterArguments.Select(argument => argument.WordRegisters),
+        Is.EqualTo(new[] { new[] { Reg.BX }, new[] { Reg.CX } }));
+      Assert.That(plan.StackArguments(3), Is.EqualTo(new[] { 2 }));
+    });
+  }
+
+  [Test]
+  public void Classify_GivenFarHeapPointer_ThenItIsAFarPointer()
+    => Assert.That(X86CallAbi.Classify(IrType.FarPtr), Is.EqualTo(X86ArgumentClass.FarPointer));
 }

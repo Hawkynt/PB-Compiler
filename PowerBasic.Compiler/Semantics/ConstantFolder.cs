@@ -79,6 +79,8 @@ public sealed class ConstantFolder(IReadOnlyDictionary<string, ConstantValue> eq
     // string folding: concat and comparisons only
     if (left.Text is { } lt && right.Text is { } rt)
       return b.Op switch {
+        // a join past the longest string is runtime error 15; it stays a runtime concatenation
+        BinaryOp.Add or BinaryOp.Concat when lt.Length + rt.Length > Lexer.MaxStringLength => null,
         BinaryOp.Add or BinaryOp.Concat => ConstantValue.Of(lt + rt),
         BinaryOp.Equal => Bool(string.CompareOrdinal(lt, rt) == 0),
         BinaryOp.NotEqual => Bool(string.CompareOrdinal(lt, rt) != 0),

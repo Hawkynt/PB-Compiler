@@ -38,7 +38,7 @@ public sealed class PrivateCallingConventionTests {
 
     Assert.That(PrivateCallingConvention.Run(module), Is.EqualTo(1));
     Assert.Multiple(() => {
-      Assert.That(ConventionOf(module, "addw"), Is.EqualTo(IrCallConvention.Watcall));
+      Assert.That(ConventionOf(module, "addw"), Is.EqualTo(IrCallConvention.WatcallFpc));
       Assert.That(IrVerifier.Verify(module), Is.Empty, "the call sites were respecified with the definition");
     });
   }
@@ -54,7 +54,7 @@ public sealed class PrivateCallingConventionTests {
       """);
 
     Assert.That(PrivateCallingConvention.Run(module), Is.EqualTo(1));
-    Assert.That(ConventionOf(module, "f"), Is.EqualTo(IrCallConvention.Watcall),
+    Assert.That(ConventionOf(module, "f"), Is.EqualTo(IrCallConvention.WatcallFpc),
       "an owned LONG fits Watcom's documented DX:AX register pair");
   }
 
@@ -71,7 +71,7 @@ public sealed class PrivateCallingConventionTests {
 
     Assert.That(PrivateCallingConvention.Run(module), Is.EqualTo(1));
     Assert.Multiple(() => {
-      Assert.That(ConventionOf(module, "f"), Is.EqualTo(IrCallConvention.Watcall));
+      Assert.That(ConventionOf(module, "f"), Is.EqualTo(IrCallConvention.WatcallFpc));
       Assert.That(IrVerifier.Verify(module), Is.Empty);
     });
   }
@@ -107,7 +107,7 @@ public sealed class PrivateCallingConventionTests {
     Assert.Multiple(() => {
       Assert.That(first.Convention, Is.EqualTo(IrCallConvention.Basic));
       Assert.That(second.Convention, Is.EqualTo(IrCallConvention.Basic));
-      Assert.That(owned.Convention, Is.EqualTo(complete ? IrCallConvention.Watcall : IrCallConvention.Basic));
+      Assert.That(owned.Convention, Is.EqualTo(complete ? IrCallConvention.WatcallFpc : IrCallConvention.Basic));
       Assert.That(direct.Convention, Is.EqualTo(owned.Convention));
       Assert.That(IrVerifier.Verify(module), Is.Empty);
     });
@@ -134,7 +134,7 @@ public sealed class PrivateCallingConventionTests {
     Assert.Multiple(() => {
       Assert.That(ConventionOf(module, "escaped"), Is.EqualTo(IrCallConvention.Basic),
         "a procedure whose address is taken keeps the ABI an indirect caller would use");
-      Assert.That(ConventionOf(module, "owned"), Is.EqualTo(IrCallConvention.Watcall));
+      Assert.That(ConventionOf(module, "owned"), Is.EqualTo(IrCallConvention.WatcallFpc));
     });
   }
 
