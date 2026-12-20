@@ -231,7 +231,7 @@ public sealed partial class Parser {
     }
 
     token = this.Advance();
-    // pb36 segmented PEEK[I|L]: PEEK(seg:offset) reads at seg:off (sets DEF SEG = seg first), emitted
+    // pb36 segmented PEEK[I|L]: PEEK(seg:offset) reads at seg:off for that one access (the program's DEF SEG is unchanged), emitted
     // as a 2-argument [seg, offset] intrinsic call. The ':' is only special inside a PEEK argument.
     if (token.Suffix == TypeSuffix.None && token.Text.ToUpperInvariant() is "PEEK" or "PEEKI" or "PEEKL" && this.Current.Kind == TokenKind.LParen) {
       this.Advance(); // '('
