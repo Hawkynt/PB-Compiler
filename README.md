@@ -386,11 +386,12 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **`READONLY` types** — `TYPE Point READONLY … END TYPE` makes every field
   write-once: assignable only inside the type's own constructor, rejected
   elsewhere at compile time.
-- **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..16 bits) packs
-  consecutive bit-fields into a hidden storage cell (a BYTE when the run fits in 8 bits,
-  else a WORD); a read becomes a shift-and-mask and a write a read-modify-write that
-  preserves the neighbouring fields — pure binder desugar over integer arithmetic, ideal
-  for register/hardware structs.
+- **Bit-field members** — `Mode AS BIT * 3` / `Enabled AS BIT` (1..64 bits) packs
+  consecutive bit-fields densely into hidden storage cells (a BYTE or WORD for fields of up to
+  16 bits, a DWORD or QUAD for wider ones; a field never straddles two cells, and a constant
+  outside the field's range is a compile error); a read becomes a shift-and-mask and a write a
+  read-modify-write that preserves the neighbouring fields — pure binder desugar over integer
+  arithmetic, ideal for register/hardware structs.
 - **Layout control** — `TYPE T PACKED` (the byte-packed default), `TYPE T ALIGN n`
   (each field on an n-byte boundary capped at its natural alignment, total rounded to n),
   `TYPE T SIZE n` (fix the total size), and per-field `field AS LONG AT 8` (explicit

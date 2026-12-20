@@ -43,7 +43,7 @@ public sealed partial class Binder {
   private int _sliceCounter;
   private readonly HashSet<string> _aliasResolutionStack = new(StringComparer.OrdinalIgnoreCase);
 
-  /// <summary>pb36 bit-fields: "Udt.field" (case-insensitive) -> the hidden storage word it lives in, its bit offset and width. Member access desugars to shift/mask on the storage word.</summary>
+  /// <summary>pb36 bit-fields: "Udt.field" (case-insensitive) -> the hidden container it lives in, its bit offset, width and container size in bits. Member access desugars to shift/mask on the container.</summary>
   private readonly Dictionary<string, (string Storage, int Offset, int Width, int ContainerBits)> _bitFields = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>pb36 generic procedures: name -> the template declaration (SUB/FUNCTION ... OF T). A call infers the type arguments and instantiates a concrete procedure named with the mangle.</summary>
@@ -408,8 +408,9 @@ public sealed partial class Binder {
               && this._genericTypeTemplates.TryGetValue(origin.Template, out var template))
             this.CheckGenericConstraints(origin.Template, template.TypeParameters, template.TypeConstraints,
               origin.Args, t.Position);
-          // pb36 bit-fields: pack runs of AS BIT * n fields into hidden $bits<k> WORD storage, recording
-          // each field's (storage, offset, width) so member access desugars to shift/mask on the word
+          // pb36 bit-fields: pack runs of AS BIT * n fields densely into hidden $bits<k> containers
+          // (BYTE/WORD/DWORD/QUAD, see PackBitFields), recording each field's (storage, offset,
+          // width, container bits) so member access desugars to shift/mask on its container
           var packed = this.PackBitFields(t);
           // pb36: each property gets a hidden backing field ($Prop) so FIELD / auto accessors have storage
           var backing = PropertyBackingFields(t);
@@ -974,10 +975,23 @@ public sealed partial class Binder {
   /// <summary>
   /// pb36 bit-fields: replaces each run of consecutive <c>AS BIT * n</c> fields with hidden storage
   /// fields (<c>$bits0</c>, ...) and records each bit-field's (storage, bit offset, width, container
-  /// bits) in <see cref="_bitFields"/>. Packing is DENSE: fields fill a container greedily (a field
-  /// never straddles containers), and each container takes the smallest size holding its bits - up to
-  /// 8 used bits a BYTE, else a WORD. So one flag costs 1 byte, 17 bits cost a WORD plus a BYTE.
-  /// Ordinary fields pass through unchanged and break the current run.
+  /// bits) in <see cref="_bitFields"/>. Packing is DENSE and in declaration order, and a field never
+  /// straddles containers:
+  /// <list type="bullet">
+  /// <item>A container opens with the field that does not fit the open one, and takes the capacity
+  /// that field's width needs: 16 bits for a field of 1..16, 32 for 17..32, 64 for 33..64.</item>
+  /// <item>Later fields join it while they fit in its remaining bits.</item>
+  /// <item>A 16-bit container shrinks to the smallest of BYTE/WORD holding its used bits (one flag
+  /// costs 1 byte, 17 bits a WORD plus a BYTE); a 32-bit one is a DWORD; a 64-bit one a QUAD.</item>
+  /// </list>
+  /// A run of fields of at most 16 bits each therefore packs exactly as it always has. Ordinary fields
+  /// pass through unchanged and break the current run.
+  /// <para>
+  /// A field reads as its container's type when that is a DWORD or QUAD, so 17..32 bits read as a
+  /// DWORD and 33..63 as a QUAD, each holding 0..2^n-1. A BIT * 64 is a QUAD of its own and reads as
+  /// one: QWORD would hold 2^64-1, but the x86-16 back end cannot yet load a QWORD field and no native
+  /// back end can PRINT one. Its constant range is therefore the QUAD's 0..2^63-1.
+  /// </para>
   /// </summary>
   private IReadOnlyList<TypeField> PackBitFields(TypeDecl t) {
     if (!t.Fields.Any(f => f.BitWidth > 0))
@@ -989,23 +1003,27 @@ public sealed partial class Binder {
     void FlushRun() {
       if (run.Count == 0)
         return;
-      // assign fields to containers greedily (capacity 16 bits, no straddling)
-      var containers = new List<List<TypeField>>();
-      var bit = 17;   // force a new container for the first field
+      // assign fields to containers greedily (no straddling); a container's capacity is set by its first field
+      var containers = new List<(List<TypeField> Fields, int Capacity)>();
+      var bit = 0;
       foreach (var f in run) {
-        if (bit + f.BitWidth > 16) {
-          containers.Add([]);
+        if (containers.Count == 0 || bit + f.BitWidth > containers[^1].Capacity) {
+          containers.Add(([], f.BitWidth <= 16 ? 16 : f.BitWidth <= 32 ? 32 : 64));
           bit = 0;
         }
-        containers[^1].Add(f);
+        containers[^1].Fields.Add(f);
         bit += f.BitWidth;
       }
-      // size each container by its used bits and record every member's placement
-      foreach (var container in containers) {
+      // size each container and record every member's placement
+      foreach (var (container, capacity) in containers) {
         var used = container.Sum(f => f.BitWidth);
-        var containerBits = used <= 8 ? 8 : 16;
+        var (containerBits, builtin) = capacity switch {
+          16 => used <= 8 ? (8, BuiltinType.Byte) : (16, BuiltinType.Word),
+          32 => (32, BuiltinType.Dword),
+          _ => (64, BuiltinType.Quad),
+        };
         var storage = GeneratedPrefix + "bits" + storageIndex++;
-        result.Add(new TypeField(container[0].Position, storage, new TypeName(container[0].Position, containerBits == 8 ? BuiltinType.Byte : BuiltinType.Word), null));
+        result.Add(new TypeField(container[0].Position, storage, new TypeName(container[0].Position, builtin), null));
         var offset = 0;
         foreach (var f in container) {
           this._bitFields[t.Name + "." + f.Name] = (storage, offset, f.BitWidth, containerBits);
@@ -1024,6 +1042,40 @@ public sealed partial class Binder {
       }
     FlushRun();
     return result;
+  }
+
+  /// <summary>The bits <paramref name="width"/> covers from bit 0 (all 64 for a full-width field).</summary>
+  private static long LowBits(int width) => width >= 64 ? -1L : (1L << width) - 1;
+
+  /// <summary>
+  /// A mask/value literal inside a bit-field access. A DWORD or QUAD container's literals carry the
+  /// container's suffix, so the arithmetic stays in the container's own unsigned/64-bit type rather
+  /// than drifting through LONG; a BYTE/WORD container's literals stay unsuffixed as they always were.
+  /// </summary>
+  private static IntegerLiteralExpr BitFieldLiteral(SourcePosition pos, long value, int containerBits)
+    => new(pos, value, containerBits switch { 32 => TypeSuffix.Dword, 64 => TypeSuffix.Quad, _ => TypeSuffix.None });
+
+  /// <summary>
+  /// Reports a compile-time constant that a bit-field cannot hold: a <c>BIT * n</c> field stores
+  /// 0..2^n-1, and a constant outside that range would be silently masked to something else. A value
+  /// computed at run time is masked to the field's width instead (documented behaviour). A BIT * 64
+  /// reads as a QUAD, so its constants stop at 2^63-1 (see <see cref="PackBitFields"/>).
+  /// </summary>
+  private void CheckBitFieldConstant(SourcePosition pos, string udt, string field, int width, Expression value, ConstantValue? folded) {
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    var max = width >= 64 ? long.MaxValue : (1UL << width) - 1;
+    var text = value switch {
+      // beyond QUAD: no bit-field holds it (a BIT * 64 stops at 2^63-1)
+      WideIntegerLiteralExpr wide => wide.Value.ToString(inv),
+      UnaryExpr { Op: UnaryOp.Negate, Operand: WideIntegerLiteralExpr wide } => (-wide.Value).ToString(inv),
+      _ when folded?.Integer is { } i && (i < 0 || (ulong)i > max) => i.ToString(inv),
+      // a float stores rounded (half to even, as every PB integer conversion), so 7.4 is a 7
+      _ when folded?.Float is { } d && Math.Round(d, MidpointRounding.ToEven) is var r && (r < 0 || r > max)
+        => d.ToString("R", inv),
+      _ => null,
+    };
+    if (text != null)
+      this.Error(pos, $"value {text} is out of range for bit-field {udt}.{field} (BIT * {width} holds 0..{max})");
   }
 
   /// <summary>The hidden storage cell / bit offset / width / container size of a UDT bit-field <c>o.field</c>, or null when it is not a bit-field.</summary>
@@ -2769,23 +2821,29 @@ public sealed partial class Binder {
         if (a.Target is MemberExpr bfTarget && this.BindExpression(bfTarget.Target, scope) is UdtType bfUdt
             && this.BitFieldOf(bfUdt, bfTarget.Member) is { } wbf) {
           var word = new MemberExpr(a.Position, bfTarget.Target, wbf.Storage, TypeSuffix.None);
-          var fieldMask = (1L << wbf.Width) - 1;
-          var clearMask = ~(fieldMask << wbf.Offset) & ((1L << wbf.ContainerBits) - 1);   // mask to the container's size (BYTE or WORD)
+          var fieldMask = LowBits(wbf.Width);
+          var clearMask = ~(fieldMask << wbf.Offset) & LowBits(wbf.ContainerBits);   // mask to the container's size
+          var constant = this._folder.TryFold(a.Value);
+          this.CheckBitFieldConstant(a.Value.Position, bfUdt.Name, bfTarget.Member, wbf.Width, a.Value, constant);
+          IntegerLiteralExpr Literal(long value) => BitFieldLiteral(a.Position, value, wbf.ContainerBits);
 
           Expression rhs;
           if (clearMask == 0) {
-            // the field IS the container: plain store (the BYTE/WORD member truncates the value itself)
+            // the field IS the container: plain store (the container member truncates the value itself)
             rhs = a.Value;
-          } else if (this._folder.TryFold(a.Value)?.Integer is { } constVal) {
+          } else if (constant?.Integer is { } constVal) {
             // constant value: (v AND mask) << offset folds to a single literal; 0 drops the OR entirely
             var folded = (constVal & fieldMask) << wbf.Offset;
-            Expression cleared = new BinaryExpr(a.Position, BinaryOp.And, word, new IntegerLiteralExpr(a.Position, clearMask, TypeSuffix.None));
-            rhs = folded == 0 ? cleared : new BinaryExpr(a.Position, BinaryOp.Or, cleared, new IntegerLiteralExpr(a.Position, folded, TypeSuffix.None));
+            Expression cleared = new BinaryExpr(a.Position, BinaryOp.And, word, Literal(clearMask));
+            rhs = folded == 0 ? cleared : new BinaryExpr(a.Position, BinaryOp.Or, cleared, Literal(folded));
           } else {
-            Expression masked = new BinaryExpr(a.Position, BinaryOp.And, a.Value, new IntegerLiteralExpr(a.Position, fieldMask, TypeSuffix.None));
+            // a DWORD/QUAD container masks the value as a QUAD: AND with a float operand would answer
+            // a LONG, and the shift that follows needs every one of the container's bits
+            var value = wbf.ContainerBits > 16 ? new CallOrIndexExpr(a.Position, "CQUD", TypeSuffix.None, [a.Value]) : a.Value;
+            Expression masked = new BinaryExpr(a.Position, BinaryOp.And, value, Literal(fieldMask));
             if (wbf.Offset > 0)
               masked = new BinaryExpr(a.Position, BinaryOp.ShiftLeft, masked, new IntegerLiteralExpr(a.Position, wbf.Offset, TypeSuffix.None));
-            var cleared = new BinaryExpr(a.Position, BinaryOp.And, word, new IntegerLiteralExpr(a.Position, clearMask, TypeSuffix.None));
+            var cleared = new BinaryExpr(a.Position, BinaryOp.And, word, Literal(clearMask));
             rhs = new BinaryExpr(a.Position, BinaryOp.Or, cleared, masked);
           }
           var store = new AssignStmt(a.Position, word, rhs);
@@ -4457,7 +4515,7 @@ public sealed partial class Binder {
           if (bf.Offset > 0)
             read = new BinaryExpr(m.Position, BinaryOp.ShiftRightLogical, read, new IntegerLiteralExpr(m.Position, bf.Offset, TypeSuffix.None));
           if (bf.Offset + bf.Width < bf.ContainerBits)   // mask only when bits remain above the field
-            read = new BinaryExpr(m.Position, BinaryOp.And, read, new IntegerLiteralExpr(m.Position, (1L << bf.Width) - 1, TypeSuffix.None));
+            read = new BinaryExpr(m.Position, BinaryOp.And, read, BitFieldLiteral(m.Position, LowBits(bf.Width), bf.ContainerBits));
           var bfType = this.BindExpression(read, scope);
           this._model.Desugared[m] = read;
           return bfType;

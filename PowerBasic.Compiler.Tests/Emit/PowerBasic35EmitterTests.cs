@@ -299,11 +299,12 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
-  public void Render_SegmentedPokePeek_LowersToDefSegPlusPlainAccess() {
+  public void Render_SegmentedPokePeek_LowersToScopedDefSegPlusPlainAccess() {
     var basic = RenderAndRebind("POKE &H4000:100, 65\nDIM v AS INTEGER\nv = PEEK(&H4000:100)\nPRINT v\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DEF SEG = 16384"), "the explicit segment lowers to a DEF SEG");
     Assert.That(basic, Does.Contain("POKE 100, 65"), "the poke keeps just the offset");
-    Assert.That(basic, Does.Contain("v = PEEK(100)"), "the segmented peek is hoisted to DEF SEG + PEEK(offset)");
+    Assert.That(basic, Does.Contain("= PEEK(100)"), "the segmented peek is hoisted into a temp read as PEEK(offset)");
+    Assert.That(basic, Does.Match(@"DEF SEG = pbtmp\d+"), "the program's own DEF SEG is put back after each access");
   }
 
   [Test]
