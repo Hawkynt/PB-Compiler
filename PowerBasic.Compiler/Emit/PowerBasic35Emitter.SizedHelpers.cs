@@ -55,7 +55,8 @@ public sealed partial class PowerBasic35Emitter {
       body.Append('\n').Append(this.HelperText(this._helperOrder[i]));
     this._sb.Append(body);
     var widths = new SortedSet<int>();
-    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(this._sb.ToString(), @"\bpbW(64|128|256|512)\b"))
+    var used = System.Text.RegularExpressions.Regex.Matches(this._sb.ToString(), @"\bpbW(64|128|256|512)\b");
+    foreach (System.Text.RegularExpressions.Match m in used)
       widths.Add(int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
     if (widths.Count == 0)
       return;

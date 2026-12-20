@@ -37,7 +37,8 @@ public sealed partial class PowerBasic35Emitter {
   private static int Bits(WideIntType t) => t.ByteSize * 8;
 
   private static bool IsComparison(BinaryOp op)
-    => op is BinaryOp.Equal or BinaryOp.NotEqual or BinaryOp.Less or BinaryOp.Greater or BinaryOp.LessEqual or BinaryOp.GreaterEqual;
+    => op is BinaryOp.Equal or BinaryOp.NotEqual or BinaryOp.Less or BinaryOp.Greater
+      or BinaryOp.LessEqual or BinaryOp.GreaterEqual;
 
   /// <summary>The node the writer actually renders: the binder's desugaring and index rewrite followed.</summary>
   private Expression Resolve(Expression e) {
@@ -54,7 +55,10 @@ public sealed partial class PowerBasic35Emitter {
     return e;
   }
 
-  /// <summary>Storage a value lives in (a variable, element, field or a user FUNCTION's result), as opposed to a computed value.</summary>
+  /// <summary>
+  /// Storage a value lives in (a variable, element, field or a user FUNCTION's result), as opposed to
+  /// a computed value.
+  /// </summary>
   private bool IsStorage(Expression e) => e switch {
     NameExpr or CallOrIndexExpr => this._model.VariableBindings.ContainsKey(e) || this._model.CallBindings.ContainsKey(e),
     MemberExpr or IndexExpr or PtrDerefExpr => true,
@@ -156,7 +160,10 @@ public sealed partial class PowerBasic35Emitter {
 
   // ---- expressions ----------------------------------------------------------------------------
 
-  /// <summary>An operator whose pb35 spelling differs for a QWORD operand, or for pb36's exact integer arithmetic; null when the plain form is right.</summary>
+  /// <summary>
+  /// An operator whose pb35 spelling differs for a QWORD operand, or for pb36's exact integer
+  /// arithmetic; null when the plain form is right.
+  /// </summary>
   private string? SizedBinary(BinaryExpr x, int parentPrec) {
     var lt = this.LoweredType(x.Left);
     var rt = this.LoweredType(x.Right);
@@ -173,7 +180,8 @@ public sealed partial class PowerBasic35Emitter {
       return $"{this.Need(x.Op == BinaryOp.IntegerDivide ? "U64Q" : "U64R")}({this.QuadArg(x.Left)}, {this.QuadArg(x.Right)})";
     if (anyQWord && type is ScalarType { IsFloat: true }) {
       var prec = Precedence(x.Op);
-      return Paren(parentPrec, prec, $"{this.FloatOperand(x.Left, prec)} {OperatorText(x.Op)} {this.FloatOperand(x.Right, prec + 1)}");
+      var left = this.FloatOperand(x.Left, prec);
+      return Paren(parentPrec, prec, $"{left} {OperatorText(x.Op)} {this.FloatOperand(x.Right, prec + 1)}");
     }
     // the 8086 multiplies a QUAD at run time through the FPU, which gives &H8000000000000000 for a
     // product beyond 2^63 instead of wrapping: a QWORD product goes through the word helper
@@ -216,7 +224,7 @@ public sealed partial class PowerBasic35Emitter {
       if (IsQWord(argType))
         return $"{this.Need("U64S")}({this.QuadArg(x.Arguments[0])})";
       if (this.Resolve(x.Arguments[0]) is WideIntegerLiteralExpr literal)
-        return Quote((literal.Value.Sign < 0 ? "" : " ") + literal.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return Quote(StrText(literal.Value));
       if (argType is WideIntType wt)
         return $"{this.Need("S", Bits(wt))}({this.Expr(x.Arguments[0])}, {(wt.Signed ? 1 : 0)})";
     }
@@ -224,10 +232,16 @@ public sealed partial class PowerBasic35Emitter {
       return $"{x.Name}{Suffix(x.Suffix)}({this.RawExpr(x.Arguments[0])})";
     if (IsQWord(argType) && _floatArgumentIntrinsics.Contains(x.Name) && x.Arguments.Count == 1)
       return $"{x.Name}{Suffix(x.Suffix)}({this.Need("U64F")}({this.QuadArg(x.Arguments[0])}))";
-    if (x.Arguments.Any(a => this.LoweredType(a) is WideIntType))   // an integer intrinsic of a wide value reads its low 32 bits
-      return $"{this.CallName(x, x.Name, x.Suffix)}({string.Join(", ", x.Arguments.Select(a => this.LoweredType(a) is WideIntType ? this.Expr(a) + ".l" : this.Expr(a)))})";
-    return null;
+    if (!x.Arguments.Any(a => this.LoweredType(a) is WideIntType))
+      return null;
+    // an integer intrinsic of a wide value reads its low 32 bits
+    var args = x.Arguments.Select(a => this.LoweredType(a) is WideIntType ? this.Expr(a) + ".l" : this.Expr(a));
+    return $"{this.CallName(x, x.Name, x.Suffix)}({string.Join(", ", args)})";
   }
+
+  /// <summary>A constant as STR$ writes it: a sign or a space, then every digit.</summary>
+  private static string StrText(System.Numerics.BigInteger value)
+    => (value.Sign < 0 ? "" : " ") + value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
   /// <summary>
   /// The arguments of a call, each in the form its parameter takes: an INT8 by its BYTE (BYREF passes
@@ -263,7 +277,7 @@ public sealed partial class PowerBasic35Emitter {
     if (IsQWord(type))
       return $"{this.Need("U64S")}({this.QuadArg(value)}) + \" \"";
     if (this.Resolve(value) is WideIntegerLiteralExpr literal)   // a constant prints as its digits
-      return Quote((literal.Value.Sign < 0 ? "" : " ") + literal.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + " ");
+      return Quote(StrText(literal.Value) + " ");
     if (type is WideIntType wt)
       return $"{this.Need("S", Bits(wt))}({this.Expr(value)}, {(wt.Signed ? 1 : 0)}) + \" \"";
     return null;
@@ -355,10 +369,13 @@ public sealed partial class PowerBasic35Emitter {
 
   /// <summary>The user FUNCTION a call reaches when it returns a wide value (lifted to a SUB with a result parameter).</summary>
   private ProcedureSymbol? WideResultProc(Expression call)
-    => this._model.CallBindings.TryGetValue(call, out var proc) && proc is { IsFunction: true, HasSretParam: false, ReturnType: WideIntType }
-      ? proc : null;
+    => this._model.CallBindings.TryGetValue(call, out var proc)
+       && proc is { IsFunction: true, HasSretParam: false, ReturnType: WideIntType } ? proc : null;
 
-  /// <summary>A node the hoister computes before its statement: a wide value that is not storage, a comparison with a wide side, or a converted wide argument.</summary>
+  /// <summary>
+  /// A node the hoister computes before its statement: a wide value that is not storage, a comparison
+  /// with a wide side, or a converted wide argument.
+  /// </summary>
   private bool IsWideHoist(Expression r) {
     if (this._wideArgTarget.ContainsKey(r))
       return true;
@@ -422,7 +439,10 @@ public sealed partial class PowerBasic35Emitter {
     return temp;
   }
 
-  /// <summary>Storage holding the value at <paramref name="type"/>'s width: the operand itself when it already is, else a temporary.</summary>
+  /// <summary>
+  /// Storage holding the value at <paramref name="type"/>'s width: the operand itself when it already
+  /// is, else a temporary.
+  /// </summary>
   private string WideOperand(Expression e, WideIntType type) {
     var resolved = this.Resolve(e);
     if (this._model.TypeOf(resolved) is WideIntType own && own.Words == type.Words && this.IsWidePlace(resolved))
@@ -467,7 +487,8 @@ public sealed partial class PowerBasic35Emitter {
     }
     if (sourceType is ScalarType { IsFloat: false } narrow) {
       this.PrepareNarrow(e);
-      this.Line($"CALL {this.Need("Q", bits)}({destination}, {this.QuadArg(e)}, {(IsQWord(narrow) ? 1 : narrow.Signed ? 0 : 1)})");
+      var zeroExtend = IsQWord(narrow) || !narrow.Signed ? 1 : 0;
+      this.Line($"CALL {this.Need("Q", bits)}({destination}, {this.QuadArg(e)}, {zeroExtend})");
       return;
     }
     if (sourceType is not WideIntType source) {
@@ -534,7 +555,8 @@ public sealed partial class PowerBasic35Emitter {
       case BinaryExpr { Op: BinaryOp.RotateLeft or BinaryOp.RotateRight } rotate: {
         var value = this.WideOperand(rotate.Left, type);
         var count = this.PrepareNarrow(rotate.Right);
-        this.Line($"CALL {this.Need("Rot", bits)}({destination}, {value}, {count}, {(rotate.Op == BinaryOp.RotateLeft ? 0 : 1)})");
+        var right = rotate.Op == BinaryOp.RotateLeft ? 0 : 1;
+        this.Line($"CALL {this.Need("Rot", bits)}({destination}, {value}, {count}, {right})");
         return;
       }
       case BinaryExpr binary: {
@@ -567,7 +589,7 @@ public sealed partial class PowerBasic35Emitter {
             var arg = this.Resolve(args[i]);
             var direct = Equals(this._model.TypeOf(arg), parameterType) && !parameter.ByVal && this.IsWidePlace(arg);
             parts.Add(direct ? this.Expr(args[i]) : this.WideCopy(args[i], parameterType));
-          } else if (parameter is not null && IsSByte(parameter.Type) && !parameter.ByVal && this.IsStorage(this.Resolve(args[i]))) {
+          } else if (parameter is { ByVal: false } && IsSByte(parameter.Type) && this.IsStorage(this.Resolve(args[i]))) {
             parts.Add(this.RawExpr(args[i]));
           } else {
             this.PrepareNarrow(args[i]);
