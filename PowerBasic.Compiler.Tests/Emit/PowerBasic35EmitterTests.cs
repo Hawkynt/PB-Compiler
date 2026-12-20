@@ -307,17 +307,12 @@ public sealed class PowerBasic35EmitterTests {
     Assert.That(basic, Does.Match(@"DEF SEG = pbtmp\d+"), "the program's own DEF SEG is put back after each access");
   }
 
-  [Test]
-  public void Render_ChainedComparison_DesugarsToAndedRange() {
-    var basic = RenderAndRebind("DIM i AS INTEGER\ni = 5\nDIM n AS INTEGER\nn = 10\nIF 0 <= i < n THEN\n  PRINT \"ok\"\nEND IF\n", Dialect.Pb36);
-    Assert.That(basic, Does.Contain("0 <= i AND i < n"), "the chain becomes (0<=i) AND (i<n), reusing the middle operand");
-  }
-
-  [Test]
-  public void Render_ChainedComparison_Pb35KeepsLeftAssociative() {
-    // gated: under pb35 'a < b < c' stays the classic left-associative (a<b)<c - no behavior change
-    var basic = Render("DIM a AS INTEGER\nDIM b AS INTEGER\nDIM c AS INTEGER\nDIM r AS INTEGER\nr = a < b < c\n", Dialect.Pb35);
-    Assert.That(basic, Does.Not.Contain(" AND "), "pb35 does not chain - it keeps left-associative comparison");
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Render_ComparisonChain_StaysLeftAssociative(Dialect dialect) {
+    // 'a < b < c' is (a<b)<c in pb36 too: chained comparison was removed, so the pb35 meaning holds
+    var basic = Render("DIM a AS INTEGER\nDIM b AS INTEGER\nDIM c AS INTEGER\nDIM r AS INTEGER\nr = a < b < c\n", dialect);
+    Assert.That(basic, Does.Not.Contain(" AND "), "no chaining - the comparison stays left-associative");
   }
 
   [Test]

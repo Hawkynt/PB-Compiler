@@ -14,10 +14,10 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 [NonParallelizable]
 public sealed class Pb36LanguageFeatureTests {
 
-  private static string Run(string source) {
-    var tokens = Lexer.Tokenize(source, "TEST.BAS", Dialect.Pb36);
-    var unit = Parser.Parse(tokens, "TEST.BAS", Dialect.Pb36);
-    var model = Binder.Bind(unit, Dialect.Pb36);
+  private static string Run(string source, Dialect dialect = Dialect.Pb36) {
+    var tokens = Lexer.Tokenize(source, "TEST.BAS", dialect);
+    var unit = Parser.Parse(tokens, "TEST.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model);
     var exe = generator.EmitExecutable();
@@ -750,6 +750,20 @@ public sealed class Pb36LanguageFeatureTests {
       PRINT (x% => 3); (x% => 9)
       """;
     Assert.That(Run(source), Is.EqualTo("ge\nlt\n-1  0\n"));
+    Assert.That(Run(source, Dialect.Pb35), Is.EqualTo(Run(source)), "pb36 means what pb35 means");
+  }
+
+  [Test]
+  public void Execute_GivenComparisonChain_WhenPb36_ThenLeftAssociativeAsInPb35() {
+    // chained comparison was removed: a% > b% > c% is (a% > b%) > c%, so -1 > 1 is false, and
+    // 1 <= 5 <= 3 is (-1) <= 3, true - the opposite of what the chain gave (x IN lo TO hi tests a range)
+    const string source = """
+      a% = 5 : b% = 3 : c% = 1
+      PRINT a% > b% > c%
+      PRINT 1 <= 5 <= 3
+      """;
+    Assert.That(Run(source), Is.EqualTo(" 0\n-1\n"));
+    Assert.That(Run(source, Dialect.Pb35), Is.EqualTo(Run(source)), "pb36 means what pb35 means");
   }
 
   [Test]

@@ -47,7 +47,7 @@ public sealed partial class Parser {
   /// <summary>
   /// The right side of a membership test: a collection literal (OR chain of per-element tests,
   /// a range element testing its bounds) or a bare <c>lo TO hi</c> range (bounds AND). The tested
-  /// value is reused per element - like chained comparison it should be side-effect-free.
+  /// value is reused per element, so it should be side-effect-free.
   /// </summary>
   private Expression ParseMembership(SourcePosition pos, Expression value) {
     if (this.Current.Kind is TokenKind.LBrace or TokenKind.LBracket) {

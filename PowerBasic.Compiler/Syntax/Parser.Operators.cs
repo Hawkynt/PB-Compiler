@@ -41,10 +41,6 @@ public sealed partial class Parser {
     public BinaryOp Op { get; set; }
     public UnaryOp Unary { get; init; }
 
-    /// <summary>Comparison chaining (pb36 a &lt; b &lt; c): the previous right operand and the links so far.</summary>
-    public Expression? PreviousRight { get; set; }
-    public int Links { get; set; }
-
     public Token Name { get; init; }
     public List<Expression> Arguments { get; } = [];
     public bool IsParenthesized { get; set; }
@@ -188,15 +184,6 @@ public sealed partial class Parser {
         return new CoalesceExpr(waiting.Position, waiting.Left!, right);
       case PendingKind.ShortCircuitAnd or PendingKind.ShortCircuitOr:
         return this.MakeShortCircuit(waiting.Position, waiting.Kind == PendingKind.ShortCircuitAnd, waiting.Left!, right);
-      case PendingKind.Binary when waiting.Level == Level.Comparison:
-        // pb36 chained comparison: a < b < c is (a < b) AND (b < c), reusing the middle operand as the
-        // next link's left. The first comparison is emitted as usual; each subsequent one ANDs a new
-        // link. (The reused middle operand should be side-effect-free - it is read once per link.)
-        var joined = DialectFacts.IsAvailable(LanguageFeature.ChainedComparison, this._dialect) && ++waiting.Links >= 2
-          ? new BinaryExpr(waiting.Position, BinaryOp.And, waiting.Left!, new BinaryExpr(waiting.Position, waiting.Op, waiting.PreviousRight!, right))
-          : new BinaryExpr(waiting.Position, waiting.Op, waiting.Left!, right);
-        waiting.PreviousRight = right;
-        return joined;
       default:
         return new BinaryExpr(waiting.Position, waiting.Op, waiting.Left!, right);
     }
@@ -311,7 +298,7 @@ public sealed partial class Parser {
       }
 
       // pb36 membership test: x IN lo TO hi / x IN {a, b, lo TO hi} - desugared right here
-      // to plain comparisons (like chained comparison), so nothing downstream ever sees IN
+      // to plain comparisons, so nothing downstream ever sees IN
       if (!this._suppressInOperator && this.IsKeyword(0, "IN")) {
         this.Require(LanguageFeature.InOperator);
         var inPos = this.Advance().Position;

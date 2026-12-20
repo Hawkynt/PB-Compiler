@@ -217,6 +217,18 @@ public sealed class ParserExpressionTests {
     });
   }
 
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Parse_GivenComparisonChain_WhenParsed_ThenLeftAssociativeInEveryDialect(Dialect dialect) {
+    // pb36 no longer chains: 'lo <= x <= hi' is (lo <= x) <= hi, its pb35 meaning (x IN lo TO hi tests a range)
+    var expr = (BinaryExpr)((AssignStmt)Parse("r = lo <= x <= hi", dialect).Statements[0]).Value;
+    Assert.Multiple(() => {
+      Assert.That(expr.Op, Is.EqualTo(BinaryOp.LessEqual));
+      Assert.That(expr.Left, Is.InstanceOf<BinaryExpr>().With.Property("Op").EqualTo(BinaryOp.LessEqual));
+      Assert.That(expr.Right, Is.InstanceOf<NameExpr>().With.Property("Name").EqualTo("hi"));
+    });
+  }
+
   [Test]
   public void Parse_GivenParentheses_WhenParsed_ThenGroupingWins() {
     var expr = ParseExpression<BinaryExpr>("(1 + 2) * 3");
