@@ -164,9 +164,9 @@ public sealed record EnumDecl(SourcePosition Position, string Name, TypeName? Un
 
 /// <summary>
 /// pb36 <c>EVENT name AS delegate</c>: declares a multicast event whose handlers match the delegate
-/// signature. The binder synthesizes a resizable DWORD handler list plus add/remove/raise helper
-/// procedures; <c>name += handler</c> / <c>name -= handler</c> add/remove a handler and
-/// <c>RAISE name(args)</c> invokes every handler in turn.
+/// signature. The binder synthesizes a fixed-capacity (32) DWORD handler array plus a count;
+/// <c>name += handler</c> / <c>name -= handler</c> add/remove a handler, and calling the event,
+/// <c>name(args)</c>, invokes every handler in turn (there is no RAISE keyword).
 /// </summary>
 public sealed record EventDeclStmt(SourcePosition Position, string Name, TypeName Delegate) : Statement(Position);
 
@@ -347,7 +347,7 @@ public sealed record EndStmt(SourcePosition Position, Expression? ExitCode) : St
 /// <summary>
 /// PB 3.6 <c>YIELD &lt;expression&gt;</c>: makes the enclosing FUNCTION a generator. Each YIELD
 /// surfaces <see cref="Value"/> as the enumerator's Current and suspends; the next MoveNext
-/// continues after it. A pure pb36 extension (no PBC 3.50 equivalent); see docs/PB36.md (generators).
+/// continues after it. A pure pb36 extension (no PBC 3.50 equivalent); see docs/PB36-LANGUAGE.md (generators).
 /// </summary>
 public sealed record YieldStmt(SourcePosition Position, Expression Value) : Statement(Position);
 
