@@ -76,23 +76,23 @@ public sealed class DelegateTypeTests {
 
   [Test]
   public void Bind_GivenCapturingLambdaIntoDword_ThenError() {
-    var errors = Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG => x + k"));
+    var errors = Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG = x + k"));
     Assert.That(errors, Has.Some.StartsWith("a capturing lambda cannot be stored in a DWORD: it would lose its captured variables"));
   }
 
   [Test]
   public void Bind_GivenNonCapturingLambdaIntoDword_ThenAccepted() {
-    Assert.That(Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG => x + 1")), Is.Empty);
+    Assert.That(Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG = x + 1")), Is.Empty);
   }
 
   [Test]
   public void Bind_GivenCapturingLambdaIntoDelegate_ThenAccepted() {
-    Assert.That(Errors(string.Format(_capture, "DIM f AS FUNCTION(LONG) AS LONG\n  f = FUNCTION(BYVAL x AS LONG) AS LONG => x + k")), Is.Empty);
+    Assert.That(Errors(string.Format(_capture, "DIM f AS FUNCTION(LONG) AS LONG\n  f = FUNCTION(BYVAL x AS LONG) AS LONG = x + k")), Is.Empty);
   }
 
   [Test]
   public void Bind_GivenCapturingLambdaToDwordParameter_ThenErrorNamesTheParameter() {
-    var errors = Errors("DECLARE SUB Take(BYVAL p AS DWORD)\n" + string.Format(_capture, "Take FUNCTION(BYVAL x AS LONG) AS LONG => x + k") + "\n" +
+    var errors = Errors("DECLARE SUB Take(BYVAL p AS DWORD)\n" + string.Format(_capture, "Take FUNCTION(BYVAL x AS LONG) AS LONG = x + k") + "\n" +
       "SUB Take(BYVAL p AS DWORD)\nEND SUB\n");
     Assert.That(errors, Has.Some.StartsWith("a capturing lambda cannot be stored in the DWORD parameter p of Take"));
   }

@@ -5142,10 +5142,10 @@ public sealed partial class Binder {
     string ArgName(int i, string fallback) => call.Arguments.Count > i && call.Arguments[i] is NameExpr n ? n.Name : fallback;
     switch (call.Name.ToUpperInvariant()) {
       case "BIND":
-        this.Error(call.Position, $"BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => {ArgName(0, "f")}(5, x)");
+        this.Error(call.Position, $"BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG = {ArgName(0, "f")}(5, x)");
         return true;
       case "COMPOSE":
-        this.Error(call.Position, $"COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => {ArgName(1, "g")}({ArgName(0, "f")}(x))");
+        this.Error(call.Position, $"COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG = {ArgName(1, "g")}({ArgName(0, "f")}(x))");
         return true;
       default:
         return false;

@@ -216,7 +216,7 @@ public sealed class Pb36LanguageFeatureTests {
     const string source = """
       DECLARE FUNCTION DoShout&()
       DIM f???
-      f??? = FUNCTION() AS LONG => DoShout&()
+      f??? = FUNCTION() AS LONG = DoShout&()
       CALL DWORD f??? BDECL()
       FUNCTION DoShout&()
         PRINT "hi"
@@ -640,7 +640,7 @@ public sealed class Pb36LanguageFeatureTests {
     // CALL DWORD path could not (it pushed the bare value with no coercion).
     const string source = """
       DIM f AS FUNCTION(LONG) AS LONG
-      f = FUNCTION(BYVAL x AS LONG) AS LONG => x * x
+      f = FUNCTION(BYVAL x AS LONG) AS LONG = x * x
       PRINT f(7)
       """;
     Assert.That(Run(source), Is.EqualTo(" 49\n"));
@@ -651,9 +651,9 @@ public sealed class Pb36LanguageFeatureTests {
     // the pointer variable is plain storage: reassigning it switches the callee.
     const string source = """
       DIM op AS FUNCTION(LONG, LONG) AS LONG
-      op = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG => a + b
+      op = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG = a + b
       PRINT op(20, 3)
-      op = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG => a * b
+      op = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG = a * b
       PRINT op(20, 3)
       """;
     Assert.That(Run(source), Is.EqualTo(" 23\n 60\n"));
@@ -682,7 +682,7 @@ public sealed class Pb36LanguageFeatureTests {
     const string source = """
       TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DIM cmp AS Comparator
-      cmp = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG => a - b
+      cmp = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG = a - b
       PRINT cmp(7, 2)
       """;
     Assert.That(Run(source), Is.EqualTo(" 5\n"));
@@ -696,7 +696,7 @@ public sealed class Pb36LanguageFeatureTests {
       TYPE IntOp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DECLARE FUNCTION Apply&(BYVAL f AS IntOp, BYVAL x AS LONG, BYVAL y AS LONG)
       DIM addOp AS IntOp
-      addOp = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG => a + b
+      addOp = FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG = a + b
       PRINT Apply&(addOp, 8, 5)
       FUNCTION Apply&(BYVAL f AS IntOp, BYVAL x AS LONG, BYVAL y AS LONG)
         Apply& = f(x, y)
@@ -706,45 +706,55 @@ public sealed class Pb36LanguageFeatureTests {
   }
 
   [Test]
-  public void Execute_GivenConciseLambdaInferredFromDelegate_WhenAssigned_ThenTypesInferred() {
-    // (a, b) => expr omits FUNCTION, parameter types and the result type; all are
+  public void Execute_GivenUntypedLambdaInferredFromDelegate_WhenAssigned_ThenTypesInferred() {
+    // FUNCTION(a, b) = expr omits the parameter types and the result type; both are
     // inferred from the delegate the lambda is assigned to.
     const string source = """
       TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
       DIM cmp AS Comparator
-      cmp = (a, b) => a - b
+      cmp = FUNCTION(a, b) = a - b
       PRINT cmp(7, 2)
       """;
     Assert.That(Run(source), Is.EqualTo(" 5\n"));
   }
 
   [Test]
-  public void Execute_GivenConciseLambdaInDimInitializer_WhenInferred_ThenRuns() {
+  public void Execute_GivenUntypedLambdaInDimInitializer_WhenInferred_ThenRuns() {
     // the user's exact shape: a named delegate declared and initialized in one DIM,
     // the lambda's parameter types inferred from it.
     const string source = """
       TYPE IntOp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
-      DIM addOp AS IntOp = (a, b) => a + b
+      DIM addOp AS IntOp = FUNCTION(a, b) = a + b
       PRINT addOp(40, 2)
       """;
     Assert.That(Run(source), Is.EqualTo(" 42\n"));
   }
 
   [Test]
-  public void Execute_GivenBareSingleParamLambda_WhenInferred_ThenParensOmitted() {
-    // a single-parameter lambda may drop the parentheses entirely: x => 2 * x. The
-    // '=>' arrow is a distinct token from the '>=' comparison, so it is unambiguous.
+  public void Execute_GivenSingleUntypedParameterLambda_WhenInferred_ThenRuns() {
     const string source = """
       TYPE DoDouble AS FUNCTION(BYVAL x AS LONG) AS LONG
-      DIM ptr AS DoDouble = x => 2 * x
+      DIM ptr AS DoDouble = FUNCTION(x) = 2 * x
       PRINT ptr(21)
       """;
     Assert.That(Run(source), Is.EqualTo(" 42\n"));
   }
 
   [Test]
+  public void Execute_GivenArrowComparison_WhenPb36_ThenItIsGreaterEqualAsInPb35() {
+    // pb36 has no lambda arrow: '=>' keeps the pb35 meaning '>=' (it once compiled to an always-true lambda)
+    const string source = """
+      x% = 3
+      IF x% => 2 THEN PRINT "ge" ELSE PRINT "lt"
+      IF x% => 4 THEN PRINT "ge" ELSE PRINT "lt"
+      PRINT (x% => 3); (x% => 9)
+      """;
+    Assert.That(Run(source), Is.EqualTo("ge\nlt\n-1  0\n"));
+  }
+
+  [Test]
   public void Execute_GivenComparisonAfterDimInitializer_WhenPb36_ThenGreaterEqualStillCompares() {
-    // '>=' remains the comparison operator, distinct from the '=>' lambda arrow.
+    // '>=' is the comparison operator, also after a DIM initializer.
     const string source = """
       DIM a AS LONG = 7
       IF a >= 2 * 3 THEN PRINT "yes" ELSE PRINT "no"
@@ -763,7 +773,7 @@ public sealed class Pb36LanguageFeatureTests {
         DIM bonus AS LONG
         bonus = 100
         DIM addBonus AS FUNCTION(LONG) AS LONG
-        addBonus = FUNCTION(BYVAL x AS LONG) AS LONG => x + bonus
+        addBonus = FUNCTION(BYVAL x AS LONG) AS LONG = x + bonus
         PRINT addBonus(5)
       END SUB
       """;
@@ -787,7 +797,7 @@ public sealed class Pb36LanguageFeatureTests {
         DIM factor AS LONG
         factor = 6
         DIM scale AS IntFn
-        scale = FUNCTION(BYVAL x AS LONG) AS LONG => x * factor
+        scale = FUNCTION(BYVAL x AS LONG) AS LONG = x * factor
         PRINT Apply&(scale, 7)
       END SUB
       """;
@@ -805,7 +815,7 @@ public sealed class Pb36LanguageFeatureTests {
         DIM total AS LONG
         total = 0
         DIM addUp AS FUNCTION(LONG) AS LONG
-        addUp = FUNCTION(BYVAL x AS LONG) AS LONG => total
+        addUp = FUNCTION(BYVAL x AS LONG) AS LONG = total
         total = total + 10
         PRINT addUp(0)
         total = total + 5
@@ -837,7 +847,7 @@ public sealed class Pb36LanguageFeatureTests {
       Demo
       END
       FUNCTION MakeInc() AS Adder
-        MakeInc = FUNCTION(BYVAL x AS LONG) AS LONG => x + 1
+        MakeInc = FUNCTION(BYVAL x AS LONG) AS LONG = x + 1
       END FUNCTION
       SUB Demo()
         DIM inc AS Adder
@@ -861,7 +871,7 @@ public sealed class Pb36LanguageFeatureTests {
       DECLARE SUB Demo()
       Demo
       FUNCTION MakeAdder(BYVAL n AS LONG) AS Adder
-        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG => x + n
+        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG = x + n
       END FUNCTION
       SUB Demo()
         DIM add10 AS Adder
@@ -882,7 +892,7 @@ public sealed class Pb36LanguageFeatureTests {
       DECLARE SUB Demo()
       Demo
       FUNCTION MakeAdder(BYVAL n AS LONG) AS Adder
-        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG => x + n
+        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG = x + n
       END FUNCTION
       SUB Demo()
         DIM a AS Adder

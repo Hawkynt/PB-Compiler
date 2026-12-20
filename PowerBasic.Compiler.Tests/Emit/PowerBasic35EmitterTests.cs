@@ -150,7 +150,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36CapturingLambda_MovesTheCaptureIntoASharedCell() {
-    var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = x => x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
+    var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = FUNCTION(x) = x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("DIM Scap_Demo_offset AS LONG"), "the captured local becomes a module-level cell");
       Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, "SHARED Scap_Demo_offset").Count, Is.EqualTo(2), "named SHARED by the enclosing SUB and the lambda");
@@ -161,7 +161,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36NamedDelegateParameter_IsACodePointer() {
-    var basic = RenderAndRebind("TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = FUNCTION(a, b) = a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("BYVAL f AS DWORD"));
       Assert.That(basic, Does.Not.Contain("DIM S_lambda"), "a lambda's result is its FUNCTION name, not a local of the same name");
@@ -270,14 +270,14 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36InlineLambda_LiftsToThunkedCodePointer() {
-    var basic = RenderAndRebind("DIM square AS FUNCTION(LONG) AS LONG\nsquare = FUNCTION(BYVAL x AS LONG) AS LONG => x * x\nPRINT square(9)\n", Dialect.Pb36);
-    Assert.That(basic, Does.Not.Contain("=>"), "the lambda is lifted, not emitted as pb36 arrow syntax");
+    var basic = RenderAndRebind("DIM square AS FUNCTION(LONG) AS LONG\nsquare = FUNCTION(BYVAL x AS LONG) AS LONG = x * x\nPRINT square(9)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Not.Contain("FUNCTION(BYVAL"), "the lambda is lifted, not emitted as pb36 lambda syntax");
     Assert.That(basic, Does.Match(@"square = CODEPTR32\(Sthunk\d+\)"), "its delegate value is a thunk's code pointer");
   }
 
   [Test]
   public void Render_Pb36NamedDelegate_RecompilesViaThunk() {
-    var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = (a, b) => a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = FUNCTION(a, b) = a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM cmp AS DWORD"), "a named-delegate-typed variable is a DWORD code pointer");
     Assert.That(basic, Does.Contain("CALL DWORD (cmp)"), "calls dispatch through the pointer");
   }

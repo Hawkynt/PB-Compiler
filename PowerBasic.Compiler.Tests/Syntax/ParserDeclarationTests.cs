@@ -58,9 +58,8 @@ public sealed class ParserDeclarationTests {
   }
 
   [Test]
-  public void Parse_GivenConciseLambda_WhenParsedAsPb36_ThenLambdaWithBareParams() {
-    var unit = Parse("x = (a, b) => a + b", Dialect.Pb36);
-    var value = ((AssignStmt)unit.Statements[0]).Value;
+  public void Parse_GivenLambdaWithUntypedParameters_WhenParsedAsPb36_ThenTypesLeftForTheDelegate() {
+    var value = ((AssignStmt)Parse("x = FUNCTION(a, b) = a + b", Dialect.Pb36).Statements[0]).Value;
     Assert.That(value, Is.InstanceOf<LambdaExpr>());
     var lambda = (LambdaExpr)value;
     Assert.Multiple(() => {
@@ -68,20 +67,32 @@ public sealed class ParserDeclarationTests {
       Assert.That(lambda.Parameters[0].Name, Is.EqualTo("a"));
       Assert.That(lambda.Parameters[0].Type, Is.Null); // inferred later from the delegate
       Assert.That(lambda.ReturnType, Is.Null);
+      Assert.That(lambda.Body, Is.InstanceOf<BinaryExpr>());
     });
   }
 
-  [Test]
-  public void Parse_GivenBareSingleParamLambda_WhenParsedAsPb36_ThenLambda() {
-    // 'x => expr' is a lambda: the '=>' arrow is its own token, distinct from '>='.
-    var value = ((AssignStmt)Parse("y = x => x * 2", Dialect.Pb36).Statements[0]).Value;
-    Assert.That(value, Is.InstanceOf<LambdaExpr>());
-    Assert.That(((LambdaExpr)value).Parameters[0].Name, Is.EqualTo("x"));
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Parse_GivenArrowAfterAName_WhenParsed_ThenItIsGreaterEqualAsInPb35(Dialect dialect) {
+    // pb36 has no lambda arrow: 'x => e' is the pb35 tolerance for 'x >= e'
+    var value = ((AssignStmt)Parse("y = x => x * 2", dialect).Statements[0]).Value;
+    Assert.That(value, Is.InstanceOf<BinaryExpr>());
+    Assert.That(((BinaryExpr)value).Op, Is.EqualTo(BinaryOp.GreaterEqual));
+  }
+
+  [TestCase("y = (a, b) => a + b", "'(a, b) => expression' lambdas were removed in pb36 ('=>' is '>=' again): write FUNCTION(a, b) = <expression>")]
+  [TestCase("y = () => 5", "'() => expression' lambdas were removed in pb36 ('=>' is '>=' again): write FUNCTION() = <expression>")]
+  [TestCase("y = FUNCTION(BYVAL a AS LONG) AS LONG => a", "'=>' was removed from lambdas in pb36: write FUNCTION(<params>) [AS <type>] = <expression>")]
+  [TestCase("y = SUB(BYVAL a AS LONG) => PRINT a", "'=>' was removed from SUB lambdas in pb36: write SUB(<params>) <statement>, with no arrow")]
+  [TestCase("FUNCTION Twice(BYVAL n AS INTEGER) AS LONG => n + n", "'=>' was removed from expression-bodied FUNCTIONs in pb36: write FUNCTION Twice(...) [AS <type>] = <expression>")]
+  [TestCase("TYPE P\nx AS INTEGER\nFUNCTION Twice() AS INTEGER => THIS.x * 2\nEND TYPE", "'=>' was removed from expression-bodied methods in pb36: write FUNCTION Twice(...) [AS <type>] = <expression>")]
+  public void Parse_GivenRetiredArrowForm_WhenPb36_ThenDiagnosticNamesTheEqualsForm(string source, string message) {
+    var ex = Assert.Throws<ParserException>(() => Parse(source, Dialect.Pb36));
+    Assert.That(ex!.Message, Does.EndWith(message));
   }
 
   [Test]
   public void Parse_GivenGreaterEqual_WhenParsedAsPb36_ThenComparisonNotLambda() {
-    // '>=' is the comparison operator, never a lambda arrow - the two tokens differ.
     var value = ((AssignStmt)Parse("y = x >= x * 2", Dialect.Pb36).Statements[0]).Value;
     Assert.That(value, Is.InstanceOf<BinaryExpr>());
     Assert.That(((BinaryExpr)value).Op, Is.EqualTo(BinaryOp.GreaterEqual));
@@ -435,7 +446,7 @@ public sealed class ParserDeclarationTests {
 
   [Test]
   public void Parse_GivenLambda_WhenPb36_ThenLambdaExprWithParamsAndBody() {
-    var assign = (AssignStmt)Parse("x = FUNCTION(BYVAL y AS LONG) AS LONG => y * y", Dialect.Pb36).Statements[0];
+    var assign = (AssignStmt)Parse("x = FUNCTION(BYVAL y AS LONG) AS LONG = y * y", Dialect.Pb36).Statements[0];
     var lambda = (LambdaExpr)assign.Value;
     Assert.Multiple(() => {
       Assert.That(lambda.Parameters, Has.Count.EqualTo(1));
@@ -557,10 +568,9 @@ public sealed class ParserDeclarationTests {
     });
   }
 
-  [TestCase("=")]
-  [TestCase("=>")]
-  public void Parse_GivenExpressionBodiedMethod_WhenPb36_ThenBodyIsSingleResultAssignment(string arrow) {
-    var unit = Parse($"TYPE P\nx AS INTEGER\nFUNCTION Twice() AS INTEGER {arrow} THIS.x * 2\nEND TYPE", Dialect.Pb36);
+  [Test]
+  public void Parse_GivenExpressionBodiedMethod_WhenPb36_ThenBodyIsSingleResultAssignment() {
+    var unit = Parse("TYPE P\nx AS INTEGER\nFUNCTION Twice() AS INTEGER = THIS.x * 2\nEND TYPE", Dialect.Pb36);
     var member = ((TypeDecl)unit.Statements[0]).Members.Single();
     Assert.Multiple(() => {
       Assert.That(member.Kind, Is.EqualTo(TypeMemberKind.Function));
@@ -575,12 +585,6 @@ public sealed class ParserDeclarationTests {
     var dim = (DimStmt)Parse("DIM m%() = {1, ..p%()}", Dialect.Pb36).Statements[0];
     var spread = (SpreadElement)((ArrayLiteralExpr)dim.Variables[0].Initializer!).Elements[1];
     Assert.That(spread.IsSlice, Is.False, "arr() names the whole array, as it does in a procedure call");
-  }
-
-  [Test]
-  public void Parse_GivenArrowBodiedFunction_WhenPb36_ThenSameAsEqualsForm() {
-    var fn = (FunctionDecl)Parse("FUNCTION Twice(BYVAL n AS INTEGER) AS LONG => n + n", Dialect.Pb36).Statements[0];
-    Assert.That(((AssignStmt)fn.Body.Single()).Value, Is.InstanceOf<BinaryExpr>());
   }
 
   #endregion

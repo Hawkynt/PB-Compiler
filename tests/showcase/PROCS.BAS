@@ -59,7 +59,7 @@ SUB Demo
   DIM offset AS LONG
   DIM addOffset AS FUNCTION(LONG) AS LONG
   offset = 1000
-  addOffset = x => x + offset
+  addOffset = FUNCTION(x) = x + offset
   PRINT addOffset(5);
   offset = 2000
   PRINT addOffset(5)
@@ -78,10 +78,10 @@ Box 1
 Box 1, d := 9
 PRINT SumTo(4)
 DIM cube AS FUNCTION(LONG) AS LONG
-cube = FUNCTION(BYVAL v AS LONG) AS LONG => v * v * v
+cube = FUNCTION(BYVAL v AS LONG) AS LONG = v * v * v
 PRINT cube(3)
 DIM add AS Combine
-add = (a, b) => a + b
+add = FUNCTION(a, b) = a + b
 PRINT Apply(add, 20, 22); Apply(CODEPTR32(Square2), 6, 7)
 PRINT Twice(21); Half(84)
 Demo

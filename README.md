@@ -345,10 +345,10 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **Default and named parameters** — `SUB Foo(x%, y% = 10)` and `Foo(y := 5)`.
 - **Nested local SUB/FUNCTION** — defined inside another proc, with true
   stack capture of the enclosing proc's locals (lifted, captured BYREF).
-- **Lambdas and closures** — `FUNCTION(params) AS T => expr`, with concise
-  `(a, b) => a + b` and single-parameter `x => 2 * x` forms (the `=>` arrow is a
-  distinct token from `>=`), and parameter/result types inferred from the delegate
-  they're bound to. A lambda may **capture** the enclosing proc's locals by
+- **Lambdas and closures** — `FUNCTION(params) [AS T] = expr` and
+  `SUB(params) statement`, with parameter/result types inferred from the delegate
+  they're bound to (`FUNCTION(a, b) = a + b`). There is no lambda arrow: `=>` keeps
+  its pb35 meaning `>=`. A lambda may **capture** the enclosing proc's locals by
   reference (a stack closure: the environment travels with the delegate value).
 - **Typed procedure pointers (delegates)** — `DIM f AS FUNCTION(types) AS type`,
   assignable from a lambda or `CODEPTR32` and **callable directly** (`PRINT f(7)`).

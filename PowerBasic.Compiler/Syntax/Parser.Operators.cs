@@ -106,7 +106,10 @@ public sealed partial class Parser {
         case Level.Primary when this.Current.Kind == TokenKind.Hash:     // file number in I/O argument position, e.g. INPUT$(2, #1)
           this._pending.Push(new Pending(PendingKind.FileNumber, Level.Primary, this.Advance().Position));
           break;
-        case Level.Primary when this.Current.Kind == TokenKind.LParen && !this.IsConciseLambdaAhead():
+        case Level.Primary when this.Current.Kind == TokenKind.LParen:
+          if (this.Peek().Kind == TokenKind.RParen && this.Peek(2) is { Kind: TokenKind.GreaterEquals, Text: "=>" }
+              && DialectFacts.IsAvailable(LanguageFeature.Lambdas, this._dialect))
+            throw this.RetiredConciseLambda([]);
           this._pending.Push(new Pending(PendingKind.Parenthesis, Level.Coalesce, this.Advance().Position));
           level = Level.Coalesce;
           break;
@@ -351,6 +354,8 @@ public sealed partial class Parser {
       while (this.Match(TokenKind.Comma))
         elements.Add(this.ParseExpression());
       this.Expect(TokenKind.RParen, "')'");
+      if (this.IsRetiredArrow())
+        throw this.RetiredConciseLambda(elements);
       return new TupleExpr(parenPos, elements);
     }
     this.Expect(TokenKind.RParen, "')'");
