@@ -1,0 +1,416 @@
+using PowerBasic.Compiler.CodeGen;
+using PowerBasic.Compiler.Semantics;
+using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
+using PowerBasic.Compiler.Tests.Exec;
+
+namespace PowerBasic.Compiler.Tests.Backend;
+
+/// <summary>
+/// 64-bit integers on the x86-16 back end, run on <see cref="Cpu8086"/>: QUADs that meet at a phi, are
+/// narrowed, widened from a truth value or stored straight from a BYVAL parameter (#923, #930), and the
+/// unsigned QWORD - printed, divided, compared and converted across its whole 0..2^64-1 range. Every
+/// program runs with the optimizer off and on, since the optimizer folds most of these shapes away.
+/// </summary>
+[TestFixture]
+public sealed class BackendQuadQwordTests {
+
+  private static string Run(string source, Dialect dialect, bool optimize, Func<Cpu8086, string>? read = null) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    var cpu = Cpu8086.Run(image, exactFloatingPoint: true);
+    return read?.Invoke(cpu) ?? DosBoxRunner.Normalize(cpu.Output).Trim();
+  }
+
+  private static string Lines(string text) => DosBoxRunner.Normalize(text.ReplaceLineEndings("\n")).Trim();
+
+  // ---- #923: QUAD shapes a procedure produces once the optimizer is off ---------------------------
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAQuadTruncatedToALong_ThenTheLowWordsAreTheResult(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Hi&(BYVAL q AS QUAD)
+      FUNCTION Hi&(BYVAL q AS QUAD)
+        Hi& = q \ 4294967296&&
+      END FUNCTION
+      PRINT Hi&(8589934592&&); Hi&(-8589934592&&)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("2 -2"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAQuadChangedUnderAnIf_ThenThePhiCarriesBothValues(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Up&&(BYVAL q AS QUAD, BYVAL n AS LONG)
+      FUNCTION Up&&(BYVAL q AS QUAD, BYVAL n AS LONG)
+        IF n > 0 THEN q = q + 1
+        Up&& = q
+      END FUNCTION
+      DIM r AS QUAD
+      r = Up&&(5, 1)
+      PRINT r; Up&&(5, 0)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("6  5"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAQuadParameterPrinted_ThenItReachesTheFormatterWhole(bool optimize) {
+    const string source = """
+      DECLARE SUB Show(BYVAL x AS QUAD)
+      DECLARE FUNCTION Twice&&(BYVAL x AS QUAD)
+      SUB Show(BYVAL x AS QUAD)
+        PRINT x
+      END SUB
+      FUNCTION Twice&&(BYVAL x AS QUAD)
+        PRINT x; STR$(x)
+        Twice&& = x + x
+      END FUNCTION
+      Show 1234567890123&&
+      PRINT Twice&&(-77)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo(Lines("1234567890123\n-77 -77\n-154")));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAComparisonAddedToAQuad_ThenTheTruthValueWidensToMinusOne(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Floor&&(BYVAL q AS QUAD, BYVAL x AS QUAD)
+      FUNCTION Floor&&(BYVAL q AS QUAD, BYVAL x AS QUAD)
+        LOCAL h AS QUAD
+        h = 10
+        h = h + (q < x)
+        Floor&& = h
+      END FUNCTION
+      PRINT Floor&&(1, 2); Floor&&(3, 2)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("9  10"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAQuadChangedUnderAnIfInTheMainProgram_ThenItPrints(bool optimize) {
+    const string source = """
+      DIM q AS QUAD
+      n& = 1
+      q = 5
+      IF n& > 0 THEN q = q + 1
+      PRINT q
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("6"));
+  }
+
+  /// <summary>The issue's second repro: a QUAD that meets from a loop, in both dialects.</summary>
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void GivenAQuadAssignedInALoop_ThenTheLoopPhiCarriesIt(Dialect dialect, bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Join&&(BYVAL h AS DWORD, BYVAL l AS DWORD)
+      DECLARE FUNCTION Sum&&(BYVAL n AS LONG)
+      FUNCTION Join&&(BYVAL h AS DWORD, BYVAL l AS DWORD)
+        LOCAL e AS EXT, q AS QUAD
+        e = h * 4294967296## + l
+        q = e
+        Join&& = q
+      END FUNCTION
+      FUNCTION Sum&&(BYVAL n AS LONG)
+        LOCAL s AS QUAD, i AS LONG
+        s = Join&&(0, 0)
+        FOR i = 1 TO n
+          s = Join&&(0, i)
+        NEXT
+        Sum&& = s
+      END FUNCTION
+      k& = 10
+      PRINT Sum&&(k&)
+      PRINT Sum&&(k& + 1)
+      """;
+
+    Assert.That(Run(source, dialect, optimize), Is.EqualTo(Lines(" 10\n 11")));
+  }
+
+  /// <summary>Two QUADs swapped round a loop: every edge copy reads the values from before the edge.</summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenQuadsExchangedInALoop_ThenTheEdgeCopyIsParallel(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Fib&&(BYVAL n AS LONG)
+      FUNCTION Fib&&(BYVAL n AS LONG)
+        LOCAL a AS QUAD, b AS QUAD, t AS QUAD, i AS LONG
+        a = 1 : b = 2
+        FOR i = 1 TO n
+          t = a : a = b : b = t + a
+        NEXT
+        Fib&& = a * 1000 + b
+      END FUNCTION
+      k& = 5
+      PRINT Fib&&(k&)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("13021"));
+  }
+
+  // ---- #930: a BYVAL QUAD parameter whose first use is a store ------------------------------------
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAByvalQuadStoredToAShared_ThenTheParameterGetsItsCell(bool optimize) {
+    const string source = """
+      DIM g AS SHARED QUAD
+      DECLARE SUB F(BYVAL v AS QUAD)
+      SUB F(BYVAL v AS QUAD)
+        g = v
+      END SUB
+      CALL F(-5)
+      PRINT g
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("-5"));
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb35_GivenAByvalQuadStoredToAnArrayParameter_ThenEveryFormStores(bool optimize) {
+    const string source = """
+      DECLARE SUB F(d() AS QUAD, BYVAL v AS QUAD)
+      DECLARE SUB G(d() AS QUAD, BYVAL v AS QUAD)
+      DECLARE SUB H(d() AS QUAD, BYVAL v AS QUAD)
+      SUB F(d() AS QUAD, BYVAL v AS QUAD)
+        d(0) = v
+      END SUB
+      SUB G(d() AS QUAD, BYVAL v AS QUAD)
+        LOCAL t AS EXT
+        t = v
+        d(1) = t
+      END SUB
+      SUB H(d() AS QUAD, BYVAL v AS QUAD)
+        d(2) = v + 0
+      END SUB
+      DIM a(2) AS QUAD
+      CALL F(a(), -5)
+      CALL G(a(), 8589934593&&)
+      CALL H(a(), -4294967297&&)
+      PRINT a(0); a(1); a(2)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo("-5  8589934593 -4294967297"));
+  }
+
+  // ---- QWORD -------------------------------------------------------------------------------------
+
+  /// <summary>
+  /// Values at and above 2^63, where a signed reading goes wrong: printed in full, divided and reduced
+  /// unsigned, compared unsigned (including against a literal and across the 32-bit boundary, where a
+  /// comparison truncated to its low halves answers the other way), and added, subtracted and
+  /// multiplied modulo 2^64 - with run-time operands whose SIGNED sum or product leaves the QUAD
+  /// range, which is where an x87 FILD/FISTP would store the integer indefinite.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenAQwordParameterAndResult_ThenAllEightBytesCrossTheCall(bool optimize) {
+    const string source = """
+      FUNCTION Big(BYVAL a AS QWORD) AS QWORD
+        Big = a + 18446744073709551000
+      END FUNCTION
+      DIM r AS QWORD, z AS LONG
+      z = LEN(COMMAND$)
+      r = Big(z + 15)
+      PRINT r
+      PRINT Big(z + 615)
+      IF Big(z) > 9223372036854775808 THEN PRINT "big" ELSE PRINT "small"
+      """;
+
+    Assert.That(Run(source, Dialect.Pb36, optimize),
+      Is.EqualTo(Lines("18446744073709551015\n 18446744073709551615\nbig")));
+  }
+
+  internal const string QwordProgram = """
+    DIM q AS QWORD, z AS LONG, r AS QWORD, t AS QWORD, m AS QWORD
+    z = LEN(COMMAND$)
+    q = 18446744073709551615
+    q = q + z
+    PRINT q
+    PRINT STR$(q)
+    r = q \ 3
+    PRINT r
+    r = q MOD 10
+    PRINT r
+    r = 9223372036854775807
+    r = r + z
+    r = r + 2
+    PRINT r
+    IF q > r THEN PRINT "gt" ELSE PRINT "le"
+    IF r > 5 THEN PRINT "gt5" ELSE PRINT "le5"
+    IF r < q THEN PRINT "lt" ELSE PRINT "ge"
+    t = 4294967296
+    t = t + z
+    IF t > 4294967297 THEN PRINT "wrong" ELSE PRINT "low halves"
+    t = r \ 2
+    PRINT t
+    t = r * 2 + 1
+    PRINT t
+    t = r - 3
+    PRINT t
+    t = q - r
+    PRINT t
+    t = 0
+    t = t + z
+    PRINT t; STR$(t)
+    m = z + 1
+    t = 9223372036854775807
+    t = t * m + 2
+    PRINT t
+    m = z + 3
+    t = 3074457345618258603
+    t = t * m
+    PRINT t
+    """;
+
+  internal const string QwordExpected = """
+     18446744073709551615
+     18446744073709551615
+     6148914691236517205
+     5
+     9223372036854775809
+    gt
+    gt5
+    lt
+    low halves
+     4611686018427387904
+     3
+     9223372036854775806
+     9223372036854775806
+     0  0
+     9223372036854775809
+     9223372036854775809
+    """;
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenQwordsAboveTwoTo63_ThenTheyComputeAndPrintUnsigned(bool optimize)
+    => Assert.That(Run(QwordProgram, Dialect.Pb36, optimize), Is.EqualTo(Lines(QwordExpected)));
+
+  /// <summary>Into and out of a float: FILD reads signed, FISTP stores signed, and both are corrected.</summary>
+  internal const string QwordFloatProgram = """
+    DIM q AS QWORD, e AS EXT, z AS LONG
+    z = LEN(COMMAND$)
+    q = 18446744073709551615
+    q = q - z
+    e = q
+    PRINT e
+    q = e - 1
+    PRINT q
+    q = e / 4
+    PRINT q
+    """;
+
+  internal const string QwordFloatExpected = """
+     1.84467440737096E+19
+     18446744073709551614
+     4611686018427387904
+    """;
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenAQwordThroughAFloat_ThenItKeepsItsUnsignedValue(bool optimize)
+    => Assert.That(Run(QwordFloatProgram, Dialect.Pb36, optimize), Is.EqualTo(Lines(QwordFloatExpected)));
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenQwordUdtFieldsAndArguments_ThenTheyLoadAndPass(bool optimize) {
+    const string source = """
+      TYPE T
+        a AS QWORD
+        b AS QUAD
+      END TYPE
+      DECLARE FUNCTION Half(BYVAL v AS QWORD) AS QWORD
+      DECLARE SUB Bump(x AS QWORD)
+      FUNCTION Half(BYVAL v AS QWORD) AS QWORD
+        Half = v \ 2
+      END FUNCTION
+      SUB Bump(x AS QWORD)
+        x = x + 1
+      END SUB
+      DIM t AS T, z AS LONG, a(1) AS QWORD
+      z = LEN(COMMAND$)
+      t.a = 18446744073709551615
+      t.a = t.a - z
+      t.b = -7 + z
+      a(0) = Half(t.a)
+      Bump a(0)
+      PRINT t.a; t.b; a(0)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("18446744073709551615 -7  9223372036854775808"));
+  }
+
+  [Test]
+  public void Pb36_GivenAQwordPrintedToAFile_ThenTheFileHoldsEveryDigit() {
+    const string source = """
+      DIM q AS QWORD, z AS LONG
+      z = LEN(COMMAND$)
+      q = 18446744073709551615
+      q = q - z
+      OPEN "R.TXT" FOR OUTPUT AS #1
+      PRINT #1, q
+      CLOSE #1
+      """;
+
+    Assert.That(Run(source, Dialect.Pb36, optimize: true, cpu => cpu.FileContent("R.TXT")),
+      Is.EqualTo(" 18446744073709551615 \r\n"));
+  }
+
+  // ---- INT8 --------------------------------------------------------------------------------------
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenAnInt8_ThenItPrintsSigned(bool optimize) {
+    const string source = """
+      DIM b AS INT8, c AS INT8, z AS LONG
+      z = LEN(COMMAND$)
+      b = -128 + z
+      c = b + 1
+      PRINT b; c; STR$(b)
+      b = 127 - z
+      PRINT b
+      """;
+
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo(Lines("-128 -127 -128\n 127")));
+  }
+
+  // ---- a delegate a FUNCTION returns ----------------------------------------------------------
+
+  /// <summary>
+  /// The returned delegate lives in the caller's frame; copying it into a variable has to read it
+  /// from there (SS), which the memcpy staging could not derive for a call result.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenAReturnedDelegateAssignedToAModuleVariable_ThenItIsCallable(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Op(BYVAL a AS LONG) AS LONG
+      FUNCTION MakeAdder(BYVAL n AS LONG) AS Op
+        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG => x + n
+      END FUNCTION
+      DIM f AS Op, g AS Op
+      f = MakeAdder(10)
+      g = MakeAdder(100)
+      PRINT f(1); g(2)
+      """;
+
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("11  102"));
+  }
+}

@@ -89,6 +89,10 @@ public sealed partial class InstructionSelector {
   /// move on while one IR block is being selected.
   /// </summary>
   private MBlock _current = null!;
+
+  /// <summary>The IR block being selected, and the machine block control leaves the entry block from.</summary>
+  private IrBasicBlock? _selecting;
+  private MBlock? _entryExit;
   private int _nextVreg;
   private int _splitCount;
   private string? _decline;
@@ -144,15 +148,6 @@ public sealed partial class InstructionSelector {
     }
     if (IrExtendedTypes.Find(fn) is { } extended) {
       declineReason = $"x86-16: no lowering for extended IR {(extended.IsVector ? "vector" : "integer")} type {extended}";
-      return null;
-    }
-    static bool UnsupportedQword(IrType type) => type.IsInteger && type.Bits == 64 && type.IsUnsigned;
-    if (UnsupportedQword(fn.ReturnType) || fn.Parameters.Any(a => UnsupportedQword(a.Type))
-        || fn.AllInstructions.Any(i => UnsupportedQword(i.Type) || i.Operands.Any(o => UnsupportedQword(o.Type))
-          || i is IrPhi or IrSelect && IsQuad(i.Type)
-          || i is IrCmp c && IsQuad(c.Lhs.Type) && c.Pred is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge
-          || i is IrBinary b && IsQuad(b.Type) && b.Op is IrBinaryOp.UDiv or IrBinaryOp.URem)) {
-      declineReason = "x86-16: 64-bit value requires word-buffer legalization";
       return null;
     }
     var selector = new InstructionSelector(target);
@@ -266,6 +261,8 @@ public sealed partial class InstructionSelector {
         if (phi.Type.IsFloat)
           this.FloatCell(phi);                 // a float lives in a frame cell, never a register: the
                                                // edge copies below are FLD/FSTP through it
+        else if (IsQuad(phi.Type))
+          this._qslots[phi] = this.NewQwordSlot(); // ...and so does a 64-bit integer (FILD/FISTP)
         else if (IsWide(phi.Type)) {
           if (this._nativeDwordPhis.Contains(phi))
             this._vregs[phi] = this.FreshVreg(phi.Type);
@@ -292,6 +289,7 @@ public sealed partial class InstructionSelector {
     var layout = this._target.Optimize ? ProfileGuidedCodeLayout.PlanForNative(fn, selectionOrder) : null;
     var groups = layout is null ? null : new Dictionary<IrBasicBlock, (int Start, int Count)>();
     foreach (var block in selectionOrder) {
+      this._selecting = block;
       var start = this._function.Blocks.Count;
       var mblock = new MBlock(block.Label) {
         SuppressLoopAlignment = Ir.Passes.ProfileGuidedLoopOptimization.SuppressLoopAlignment(block),
@@ -349,6 +347,8 @@ public sealed partial class InstructionSelector {
       // a split leaves the cursor on a later block; the phi copies for this predecessor must be
       // inserted there, since that is the block control actually leaves from
       mblocks[block.Label] = this._current;
+      if (ReferenceEquals(block, fn.Entry))
+        this._entryExit = this._current;
       groups?.Add(block, (start, this._function.Blocks.Count - start));
       if (coldBlocks.Contains(block))
         for (var index = start; index < this._function.Blocks.Count; ++index)
@@ -642,6 +642,7 @@ public sealed partial class InstructionSelector {
       this._current = bridges;
       var copies = new List<(MReg Dest, MOperand Source)>();
       var floatCopies = new List<(MOperand Destination, MOperand Source)>();
+      var qwordCopies = new List<(int Destination, int Source)>();
       foreach (var phi in phisByPredecessor.GetValueOrDefault(predBlock) ?? [])
         if (phi.IncomingFrom(predBlock) is { } value) {
           var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Counter, phi));
@@ -658,6 +659,12 @@ public sealed partial class InstructionSelector {
             if (!this.TryFloatOperand(value, out var incoming))
               return false;
             floatCopies.Add((this.FloatCell(phi), incoming));
+            continue;
+          }
+          if (IsQuad(phi.Type)) {
+            if (!this.TryQwordSlot(value, out var incoming))
+              return false;
+            qwordCopies.Add((this._qslots[phi], incoming));
             continue;
           }
           if (IsWide(phi.Type)) {
@@ -678,7 +685,7 @@ public sealed partial class InstructionSelector {
             return false;
           copies.Add((this._vregs[phi], source));
         }
-      if (copies.Count == 0 && floatCopies.Count == 0)
+      if (copies.Count == 0 && floatCopies.Count == 0 && qwordCopies.Count == 0)
         continue;
 
       var mblock = mblocks[predBlock.Label];
@@ -693,6 +700,8 @@ public sealed partial class InstructionSelector {
             ReadsFlags: false, WritesFlags: false, ReadsMemory: source.IsMemoryAccess(), WritesMemory: false));
         mblock.Instructions.Insert(insertAt++, copy);
       }
+      if (qwordCopies.Count > 0 && !this.InsertQwordEdgeCopies(mblock, ref insertAt, qwordCopies))
+        return false;
       foreach (var (destination, source) in floatCopies) {
         mblock.Instructions.Insert(insertAt++, new MInstr(MOpcode.Fld, [source],
           new MInstrEffect([], [], ReadsFlags: false, WritesFlags: false, ReadsMemory: true, WritesMemory: false)));
@@ -1202,6 +1211,9 @@ public sealed partial class InstructionSelector {
     // against a zero-extended dividend rather than a call, and it has no entry to borrow.
     if (bin.Op is IrBinaryOp.UDiv or IrBinaryOp.URem && IsWide(bin.Type))
       return this.SelectWideRuntimeBinary(bin, bin.Op == IrBinaryOp.UDiv ? "rt_uldiv" : "rt_ulmod");
+    // ...and a QWORD's, beside the signed rt_qdiv/rt_qmod on the same rt_q0/rt_q1 cells
+    if (bin.Op is IrBinaryOp.UDiv or IrBinaryOp.URem && IsQuad(bin.Type))
+      return this.SelectQwordRuntimeCall(bin, bin.Op == IrBinaryOp.UDiv ? "rt_qudiv" : "rt_qumod");
     if (!TryMapBinary(bin.Op, out var opcode))
       return this.Decline($"binary: {bin.Op}");   // 16-bit unsigned divide / remainder
     if (IsQuad(bin.Type))
@@ -1459,6 +1471,12 @@ public sealed partial class InstructionSelector {
         MOpcode.Or => "rt_qor",
         _ => "rt_qxor",
       });
+    // A QWORD's add, subtract and multiply leave the x87, which reads every operand signed: the two
+    // wrap modulo 2^64 as a carry chain, the product as the runtime's word-by-word multiply.
+    if (IsQword(bin.Type) && opcode is MOpcode.Add or MOpcode.Sub)
+      return this.SelectQwordCarryChain(bin, opcode);
+    if (IsQword(bin.Type) && bin.Op == IrBinaryOp.Mul)
+      return this.SelectQwordRuntimeCall(bin, "rt_qmul");
     // Add, Sub and Mul go on the x87, which is where the direct emitter does them too: an 80-bit
     // mantissa carries a 64-bit integer exactly, so FILD/F<op>P/FISTP is the arithmetic and not an
     // approximation of it. (This is the same FISTP whose ROUNDING made FIX wrong - it cannot round
@@ -1649,6 +1667,14 @@ public sealed partial class InstructionSelector {
       slot = this._function.StackSlots.Count;
       this._function.StackSlots.Add(8);
       this._qslots[value] = slot;
+      // The cell has to dominate EVERY use, and a first use outside the entry block does not: a
+      // QUAD parameter read under an IF and again at the join (or by a phi on the entry edge) found
+      // the cell written only on the IF's path. Such a copy goes to the end of the entry block.
+      var hoisted = this._entryExit is not null && this._selecting is not null
+        && !ReferenceEquals(this._selecting, this._selecting.Parent?.Entry);
+      var resume = this._current;
+      if (hoisted)
+        this._current = new MBlock("qword.param");
       for (var offset = 0; offset < 8; offset += 2) {
         // One SSA definition per copied word. Reusing a virtual register here would create four
         // definitions for one vreg and break the allocator's single-definition invariant.
@@ -1659,6 +1685,12 @@ public sealed partial class InstructionSelector {
         this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destination, scratch],
           new MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: false,
             ReadsMemory: false, WritesMemory: true)));
+      }
+      if (hoisted) {
+        var entry = this._entryExit!;
+        var at = entry.Instructions.FindIndex(i => i.IsTerminator);
+        entry.Instructions.InsertRange(at < 0 ? entry.Instructions.Count : at, this._current.Instructions);
+        this._current = resume;
       }
       return true;
     }
@@ -3072,6 +3104,9 @@ public sealed partial class InstructionSelector {
       return this.Decline($"compare as a value: 64-bit {this.PredicateOf(cmp)}");
     if (!this.TryQwordSlot(cmp.Lhs, out var lhsSlot) || !this.TryQwordSlot(cmp.Rhs, out var rhsSlot))
       return false;
+    // FILD reads signed; an unsigned predicate compares the two with their sign bits flipped
+    if (this.PredicateOf(cmp) is IrCmpPred.Ult or IrCmpPred.Ule or IrCmpPred.Ugt or IrCmpPred.Uge)
+      (lhsSlot, rhsSlot) = (this.BiasedQword(lhsSlot), this.BiasedQword(rhsSlot));
 
     // FILD left; FILD right leaves the right operand on top. FCOMPP compares ST(0) against ST(1), so
     // FXCH restores source order - the same dance the float compare does, and for the same reason.
@@ -3217,6 +3252,8 @@ public sealed partial class InstructionSelector {
   private bool SelectSelect(IrSelect sel) {
     if (sel.Type.IsFloat)          // MBF never gets this far - RefusesMbf turns it away at the dispatch
       return this.SelectFloatSelect(sel);
+    if (IsQuad(sel.Type))
+      return this.SelectQwordSelect(sel);
     var wide = IsWide(sel.Type);
     // the min/max canonicalization may have inverted the predicate this select's condition emits, in
     // which case the arms go with it the other way round (see InstructionSelector.Idioms)
@@ -3690,6 +3727,14 @@ public sealed partial class InstructionSelector {
       }
       case IrCastOp.SExt or IrCastOp.ZExt when IsQuad(to) && IsWide(from):
         return this.SelectWideToQword(cast);
+      case IrCastOp.SExt or IrCastOp.ZExt when IsQuad(to) && from.IsBool:
+        return this.SelectBoolToQword(cast);
+      // (a constant keeps the constant-narrowing arm further down, which needs no cell)
+      case IrCastOp.Trunc when IsQuad(from) && to.IsInteger && to.Bits is 8 or 16 or 32
+          && cast.Value is not IrConstantInt:
+        return this.SelectQwordTruncation(cast);
+      case IrCastOp.BitCast when IsQuad(from) && IsQuad(to):
+        return this.SelectQwordBitCast(cast);
       // An INTEGER straight into a QUAD, which `q = q * 3 + n%` asks for. There are arms for 16->32
       // and for 32->64 and this is neither, so it declined - and only with the OPTIMIZER OFF, because
       // instcombine otherwise splits the widening into the two steps that do exist. The composition
@@ -3859,8 +3904,10 @@ public sealed partial class InstructionSelector {
       // which is what makes FILD's signed read give the unsigned value back.
       case IrCastOp.UIToFP when to.IsIeeeFloat:
         return this.SelectIntToFloat(cast);
-      case IrCastOp.FPToSI or IrCastOp.FPToSIRound when from.IsIeeeFloat && to.IsInteger && to.Bits is 16 or 32:
+      case IrCastOp.FPToSI or IrCastOp.FPToSIRound when from.IsIeeeFloat && to.IsInteger && to.Bits is 8 or 16 or 32:
         return this.SelectFloatToInt(cast);
+      case IrCastOp.FPToUI or IrCastOp.FPToUIRound when from.IsIeeeFloat && IsQword(to):
+        return this.SelectFloatToQword(cast);
       case IrCastOp.FPToSIRound when from.IsIeeeFloat && IsQuad(to):
         return this.SelectRoundingToQword(cast);
       // The x87 stores only SIGNED integers, so an unsigned target is staged one size larger than
@@ -4638,21 +4685,21 @@ public sealed partial class InstructionSelector {
           // A QUAD read out of storage is already in a qword cell of its own (SelectQwordLoad), so
           // there is nothing to stage: FILD it, which is exactly what the direct emitter does with
           // the variable's own cell before calling the 15-digit DOUBLE formatter.
-          if (IsQuad(arg.Type) && this._qslots.TryGetValue(arg, out var loaded)) {
-            this.EmitX87(MOpcode.Fild, new MOperand.StackSlot(loaded, MRegSize.Qword), reads: true);
-            break;
-          }
-          // The machine IR does not yet carry a general four-register i64 value. An optimized QUAD
-          // literal does not need one: stage its four words verbatim, then FILD the qword just as the
-          // direct emitter loads a QUAD cell before calling the 15-digit DOUBLE formatter.
-          if (arg is not IrConstantInt { Type: { IsInteger: true, Bits: 64 }, Value: var value })
-            return this.Decline($"call: {callee.Name} wants a constant signed 64-bit value, got {arg}");
-          var staged = this._function.StackSlots.Count;
-          this._function.StackSlots.Add(8);
-          var cell = new MOperand.StackSlot(staged, MRegSize.Word);
-          for (var offset = 0; offset < 8; offset += 2)
-            this.StoreWord(Shifted(cell, offset), new MOperand.Immediate((short)(value >> (offset * 8))));
-          this.EmitX87(MOpcode.Fild, new MOperand.StackSlot(staged, MRegSize.Qword), reads: true);
+          // TryQwordSlot also stages a literal's four words verbatim and gives a parameter or a phi
+          // its cell, so any 64-bit value reaches FILD - the eight bytes whole, whatever their sign.
+          if (!IsQuad(arg.Type))
+            return this.Decline($"call: {callee.Name} wants a 64-bit value, got {arg.Type}");
+          if (!this.TryQwordSlot(arg, out var loaded))
+            return false;
+          this.EmitX87(MOpcode.Fild, new MOperand.StackSlot(loaded, MRegSize.Qword), reads: true);
+          break;
+        }
+        case RuntimeAbi.ArgKind.SignedByteWord: {
+          if (!this.TrySignedByteWord(arg, $"{callee.Name} takes a signed byte", out var signedByte))
+            return false;
+          var byteDest = new MOperand.Register(MReg.Physical_(slot.Register, MRegSize.Word));
+          this._current.Instructions.Add(new MInstr(MOpcode.Mov, [byteDest, signedByte], MovEffect(byteDest, signedByte),
+            condition: null, clobbers: stagedRegisters[i]));
           break;
         }
         case RuntimeAbi.ArgKind.ZeroPair: {
@@ -4760,6 +4807,17 @@ public sealed partial class InstructionSelector {
         return false;
       return offset is MOperand.Register or MOperand.Immediate
         || this.Decline($"call: {callee} far pointer is not an address register");
+    }
+    // A delegate a FUNCTION returned lives in this frame's own closure slots (see SelectCall), so it
+    // is SS and the address of that block - which is what copying it into a variable reads.
+    if (this._closureResults.TryGetValue(value, out var closure)) {
+      segment = new MOperand.Register(MReg.Physical_(Reg.SS, MRegSize.Word));
+      var address = new MOperand.Register(this.FreshVreg(IrType.Ptr));
+      this._current.Instructions.Add(new MInstr(MOpcode.Lea, [address, new MOperand.StackSlot(closure, MRegSize.Word)],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+          ReadsMemory: false, WritesMemory: false)));
+      offset = address;
+      return true;
     }
     if (PointerSegmentOf(value) is not { } sourceSegment)
       return this.Decline($"call: {callee} cannot derive the segment of pointer {value}");
@@ -5474,14 +5532,10 @@ public sealed partial class InstructionSelector {
   }
 
   /// <summary>
-  /// True for a QUAD - the one integer width this target holds in neither a register nor a pair, and
-  /// so the one that has to travel through the x87 instead.
-  ///
-  /// SIGNED only, deliberately. The instructions that move eight bytes at once are <c>FILD</c> and
-  /// <c>FISTP</c>, and both read the qword as signed; a pb36 <c>QWORD</c> above 2^63 would come back
-  /// negative. Excluding it here makes the selector decline such a value rather than answer wrongly.
+  /// A 64-bit integer, QUAD or QWORD: both live in a qword frame cell, and the paths that care about
+  /// the sign (arithmetic, compare, division, float conversion) ask <see cref="IsQword"/> as well.
   /// </summary>
-  private static bool IsQuad(IrType type) => type is { IsInteger: true, Bits: 64, Signed: true };
+  private static bool IsQuad(IrType type) => type is { IsInteger: true, Bits: 64 };
 
   /// <summary>
   /// A QUAD read out of storage, copied into its own frame cell by the only unit that moves eight
@@ -5522,8 +5576,10 @@ public sealed partial class InstructionSelector {
         this.StoreWord(Shifted(words, offset), new MOperand.Immediate((short)(value >> (offset * 8))));
       return true;
     }
-    if (!this._qslots.TryGetValue(store.Value, out var slot))
-      return this.Decline($"store: 64-bit {store.Value.GetType().Name} has no cell");
+    // TryQwordSlot, not the bare lookup: a BYVAL QUAD parameter gets its cell on first use, and a
+    // store can be that use (#930)
+    if (!this.TryQwordSlot(store.Value, out var slot))
+      return false;
     this.EmitX87(MOpcode.Fild, new MOperand.StackSlot(slot, MRegSize.Qword), reads: true);
     this.EmitX87(MOpcode.Fistp, this.PointerMemory(store.Pointer, MRegSize.Qword)!, reads: false);
     return true;
@@ -5711,6 +5767,8 @@ public sealed partial class InstructionSelector {
       if (!this.TryQwordSlot(cast.Value, out var qslot))
         return false;
       this.EmitX87(MOpcode.Fild, new MOperand.StackSlot(qslot, MRegSize.Qword), reads: true);
+      if (cast.Op == IrCastOp.UIToFP)
+        this.CorrectUnsignedQwordLoad(qslot);
       this.PopRoundedInto(cast);
       return true;
     }
@@ -5861,7 +5919,8 @@ public sealed partial class InstructionSelector {
       return false;
     var slot = this._function.StackSlots.Count;
     this._function.StackSlots.Add(4);
-    var cell = new MOperand.StackSlot(slot, MRegSize.Word);
+    // an INT8 target reads the low byte of the stored integer, as SelectFloatToUnsigned's BYTE does
+    var cell = new MOperand.StackSlot(slot, cast.Type.Bits == 8 ? MRegSize.Byte : MRegSize.Word);
 
     this.EmitX87(MOpcode.Fld, source, reads: true);
     if (cast.Op == IrCastOp.FPToSI)

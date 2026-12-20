@@ -66,8 +66,6 @@ public static partial class PortableRuntime {
       },
       "rt_str_ucase_ascii" => w => w.B.Ret(this.MapCase(w, w.Function.Parameters[0], upper: true)),
       "rt_str_lcase_ascii" => w => w.B.Ret(this.MapCase(w, w.Function.Parameters[0], upper: false)),
-      // an unsigned QUAD prints as a QUAD does, through the DOUBLE formatter
-      "rt_str_from_u64" => w => this.NumberString(w, w.B.Cast(IrCastOp.UIToFP, w.Function.Parameters[0], IrType.F80), this.FormatFloat(15)),
       "rt_str_to_fixed_r" => this.ToFixedRight,
       "rt_str_justify" => this.Justify,
       // STRPTR names the characters; on a flat target the low word of their address is all a word holds

@@ -144,9 +144,11 @@ batteries run through pb36 unchanged. Each type has its classic name (where one 
 `INT8` and `QWORD` are the two scalars classic PowerBASIC lacked. A signed byte sign-extends (`CBW`)
 where `BYTE` zero-extends, the constant folder wraps it as a signed byte, and `QWORD` ranks as a
 64-bit type, so it dominates a narrower signed operand (`4000000000 + 290000000` stays 4290000000).
-The x86-16 back end cannot yet `PRINT` an `INT8` or a `QWORD` value (the build fails with a missing
-`rt_print_i8`, or `64-bit value requires word-buffer legalization`); assign it to an INTEGER or QUAD
-first. Arithmetic and conversions work.
+A `QWORD` covers its whole 0..2^64−1 range on every native back end: `PRINT`, `PRINT #` and `STR$`
+write every digit (`18446744073709551615`), `\` and `MOD` divide unsigned, add, subtract and multiply
+wrap modulo 2^64, conversions to and from a float are exact above 2^63, and any comparison with a
+`QWORD` operand runs unsigned at 64 bits (no signed type holds a QWORD, so `q > -1` reads the −1
+unsigned and is false). An `INT8` prints signed on every back end.
 
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is
@@ -436,16 +438,19 @@ straddles two containers:
 - Later fields join the open container while they fit; the first that does not opens the next one.
   Any non-bit field ends the run.
 - A 16-bit container is a BYTE when its fields use at most 8 bits, otherwise a WORD. A 32-bit
-  container is a DWORD, a 64-bit one a QUAD.
+  container is a DWORD, a 64-bit one a QWORD: every container is unsigned, as the fields are.
 
 So a flag costs one byte, not a word, and `a AS BIT * 3`, `big AS BIT * 33`, `b AS BIT * 5`,
-`mid AS BIT * 20`, `c AS BIT * 12` is a BYTE (`a`), a QUAD (`big`, `b`, `mid`: 58 of 64 bits) and a
+`mid AS BIT * 20`, `c AS BIT * 12` is a BYTE (`a`), a QWORD (`big`, `b`, `mid`: 58 of 64 bits) and a
 WORD (`c`, which does not fit the 6 bits left): `LEN` 11.
 
 A read has a type that holds the whole range 0..2^width−1: a field in a BYTE or WORD reads as before,
-one in a DWORD as a DWORD and one in a QUAD as a QUAD, so a `BIT * 33` holding 2^32 + 5 prints
-`4294967301`. A `BIT * 64` also reads as a QUAD (range 0..2^63−1), because the x86-16 back end cannot
-load a QWORD field yet and no native back end can `PRINT` one.
+one in a DWORD as a DWORD and one in a QWORD as a QWORD, so a `BIT * 33` holding 2^32 + 5 prints
+`4294967301` and a `BIT * 64` holds 0..2^64−1. The 33..63-bit fields read as a QWORD too, although a
+QUAD would hold them: one rule for every wide field, and like a DWORD field's their reads compare and
+divide unsigned. The PB 3.5 decompilation spells a QWORD container `QUAD` (PB 3.5 has no unsigned
+64-bit type), so every field of up to 63 bits round-trips exactly and a `BIT * 64` holding 2^63 or
+more reads back negative there.
 
 A compile-time constant outside the field's range is an error (`value 8 is out of range for bit-field
 StatusReg.Mode (BIT * 3 holds 0..7)`); so is a negative constant, a float constant that rounds out of
@@ -454,7 +459,8 @@ including `r.Mode += 1`, is masked to the width instead (`7 + 1` stores 0).
 
 Lowering is pure binder arithmetic: a read is `(r.$bits0 >>> offset) AND mask`, a write is the
 read-modify-write `r.$bits0 = (r.$bits0 AND clearMask) OR ((v AND mask) << offset)`. In a DWORD or
-QUAD container the masks carry the `???` / `&&` suffix and a computed value is masked as `CQUD(v)`, so
+QWORD container the masks carry the `???` / `&&` suffix (a QWORD has no suffix of its own; the QWORD
+operand dominates) and a computed value is masked as `CQUD(v)`, so
 nothing narrows to a LONG. The optimizer then shortens the common cases: a constant write folds to one
 literal (`s = s AND 248 OR 5`; writing 0 drops the OR), a field that fills its container reads and
 writes the container directly, and a field that reaches the container's top bit reads with a shift

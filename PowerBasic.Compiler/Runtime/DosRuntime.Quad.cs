@@ -93,7 +93,9 @@ public sealed partial class DosRuntime {
       EmitNegate(q1);
       asm.MarkLabel(rightPositive);
 
-      // q2 (remainder) = 0; 64 restoring-division iterations, quotient builds in q0
+      // q2 (remainder) = 0; 64 restoring-division iterations, quotient builds in q0. The unsigned
+      // QWORD entries come in here, past the sign handling: the core itself is unsigned.
+      asm.MarkLabel("rt_qucore");
       asm.Mov(Mem.Word(q2, 0), (Imm)0);
       asm.Mov(Mem.Word(q2, 2), (Imm)0);
       asm.Mov(Mem.Word(q2, 4), (Imm)0);
@@ -185,6 +187,66 @@ public sealed partial class DosRuntime {
       asm.Pop(Reg.AX);
       asm.Ret();
     }
+  }
+
+  /// <summary>
+  /// The QWORD routines on the same rt_q0/rt_q1 convention as the QUAD ones: <c>rt_qmul</c> (the low
+  /// 64 bits of the product, which is the same for both signs), <c>rt_qudiv</c> and <c>rt_qumod</c>
+  /// (the unsigned core of the signed divide without its sign handling). A section of their own, so
+  /// a program that never touches a QWORD carries none of it.
+  /// </summary>
+  private void EmitQwordProcedures(Assembler asm) {
+    var q0 = asm.Lbl("rt_q0");
+    var q1 = asm.Lbl("rt_q1");
+    var q2 = asm.Lbl("rt_q2");
+
+    void CopyRemainder() {
+      for (var w = 0; w < 8; w += 2) {
+        asm.Mov(Reg.AX, Mem.Word(q2, w));
+        asm.Mov(Mem.Word(q0, w), Reg.AX);
+      }
+    }
+
+    // schoolbook over the 16-bit MUL: every word product whose position is below 2^64, summed into
+    // rt_q2 with its carry rippled up to the top word, then copied back into rt_q0
+    asm.MarkLabel("rt_qmul");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.DX);
+    for (var w = 0; w < 8; w += 2)
+      asm.Mov(Mem.Word(q2, w), (Imm)0);
+    for (var i = 0; i < 4; ++i)
+      for (var j = 0; j + i < 4; ++j) {
+        var k = i + j;
+        asm.Mov(Reg.AX, Mem.Word(q0, i * 2));
+        asm.Mul(Mem.Word(q1, j * 2));
+        asm.Add(Mem.Word(q2, k * 2), Reg.AX);
+        if (k == 3)
+          continue;
+        asm.Adc(Mem.Word(q2, k * 2 + 2), Reg.DX);
+        for (var m = k + 2; m < 4; ++m)
+          asm.Adc(Mem.Word(q2, m * 2), (Imm)0);
+      }
+    CopyRemainder();
+    asm.Pop(Reg.DX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+
+    asm.MarkLabel("rt_qudiv");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.CX);
+    asm.Call(asm.Lbl("rt_qucore"));
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
+
+    asm.MarkLabel("rt_qumod");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.CX);
+    asm.Call(asm.Lbl("rt_qucore"));
+    CopyRemainder();
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
   }
 
   public Label FixDown { get; private set; } = null!;
