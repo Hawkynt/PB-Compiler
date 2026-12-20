@@ -3629,13 +3629,50 @@ public sealed partial class Binder {
   /// field (unlisted fields keep their zero-initialized value).
   /// </summary>
   /// <summary>
+  /// The element type of an untyped <c>DIM a = { ... }</c>: each value is typed as the scalar
+  /// <c>DIM x = value</c> would be (<c>1</c> is INTEGER, <c>100000</c> LONG, <c>1.5</c> SINGLE), and the
+  /// array takes the widest of them by the rule arithmetic uses - so <c>{1, 2, 3}</c> is INTEGER,
+  /// <c>{1, 100000}</c> LONG, <c>{1.5, 2.5}</c> SINGLE and <c>{1, 2.5}</c> DOUBLE (as <c>1 + 2.5</c> is). All-string values make a STRING array; strings mixed with numbers are an error.
+  /// </summary>
+  private PbType? InferArrayLiteralElement(VariableDecl v, IReadOnlyList<Expression> values) {
+    PbType? element = null;
+    foreach (var value in values) {
+      var t = this._model.ExpressionTypes.GetValueOrDefault(value);
+      if (t is null)
+        continue;
+      if (element == null) {
+        element = t;
+        continue;
+      }
+      if (element is StringType != t is StringType) {
+        this.Error(v.Position, $"array literal for {v.Name} mixes strings and numbers: give it a type (DIM {v.Name}() AS <type> = {{...}})");
+        return null;
+      }
+      if (element is ScalarType && t is ScalarType)
+        element = Widest(element, t);
+      else if (element != t) {
+        this.Error(v.Position, $"cannot infer one element type for {v.Name}: give it a type (DIM {v.Name}() AS <type> = {{...}})");
+        return null;
+      }
+    }
+    if (element is null or ArrayType) {
+      this.Error(v.Position, $"unknown element type for array {v.Name}");
+      return null;
+    }
+    return element;
+  }
+
+  /// <summary>
   /// PB 3.6 array initializer: <c>DIM a(...) = { v, lo..hi, ..arr }</c> (or <c>a()</c> to
   /// auto-size). Expands ranges and static-array spreads into a flat value list, declares
   /// the (static) array sized to the literal, and lowers to one element assignment each.
   /// </summary>
   private void BindArrayInitializer(DimStmt dim, VariableDecl v, ArrayLiteralExpr lit, Scope scope) {
-    var element = v.Type != null ? this.ResolveTypeName(v.Type) : this.TypeFromSuffixOrDefault(v.Name, v.Suffix);
-    if (element is null or ArrayType) {
+    // with neither AS nor a suffix the element type is inferred from the values exactly as DIM x = 42
+    // infers a scalar (INTEGER here, not the DEF-type default SINGLE): see InferArrayLiteralElement
+    var inferElement = v.Type == null && v.Suffix == TypeSuffix.None;
+    var element = v.Type != null ? this.ResolveTypeName(v.Type) : inferElement ? null : this.TypeFromSuffixOrDefault(v.Name, v.Suffix);
+    if (!inferElement && element is null or ArrayType) {
       this.Error(v.Position, $"unknown element type for array {v.Name}");
       return;
     }
@@ -3652,8 +3689,12 @@ public sealed partial class Binder {
             this.Error(re.Position, "array-literal range bounds must be compile-time constants");
             return;
           }
-          for (var k = lo; lo <= hi ? k <= hi : k >= hi; k += lo <= hi ? 1 : -1)
-            values.Add(new IntegerLiteralExpr(re.Position, k, TypeSuffix.None));
+          for (var k = lo; lo <= hi ? k <= hi : k >= hi; k += lo <= hi ? 1 : -1) {
+            var value = new IntegerLiteralExpr(re.Position, k, TypeSuffix.None);
+            if (inferElement)
+              this.BindExpression(value, scope);
+            values.Add(value);
+          }
           break;
         case SpreadElement se: {
           if (se.Source is not NameExpr src
@@ -3690,6 +3731,12 @@ public sealed partial class Binder {
         }
       }
 
+    if (inferElement) {
+      element = this.InferArrayLiteralElement(v, values);
+      if (element == null)
+        return;
+    }
+
     // explicit DIM size (a(n)) or auto-size (a()) from the element count
     var lower = this.ArrayOptionBase(v);
     int upper;
@@ -3701,7 +3748,7 @@ public sealed partial class Binder {
       upper = lower + values.Count - 1;
     }
 
-    var arrayType = new ArrayType(element, [(lower, upper)], 1);
+    var arrayType = new ArrayType(element!, [(lower, upper)], 1);
     var storage = scope.Proc == null ? VariableStorage.Global
       : scope.Proc.IsStatic || dim.StaticFlag ? VariableStorage.Static
       : VariableStorage.Local;
