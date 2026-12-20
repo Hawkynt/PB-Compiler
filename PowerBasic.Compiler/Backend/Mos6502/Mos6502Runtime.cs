@@ -110,6 +110,9 @@ public sealed partial class Mos6502Runtime(Mos6502Assembler asm) {
   /// </summary>
   public void EmitStartup(M6502Label main, M6502Address clearStart, int clearBytes, bool closeFiles = false,
       M6502Label? profileReset = null, M6502Label? profileFlush = null) {
+    // the page count is an immediate; 64 KiB of variables is more than the address space holds anyway
+    if (clearBytes > 0xFFFF)
+      throw new M6502ImageTooLargeException($"the program needs {clearBytes} bytes of variables and runs past the top of memory");
     asm.Bind(this.Routine(M6502Routine.Startup));
     this._emitted.Add(M6502Routine.Startup);
     var savedStack = this._savedStack = asm.NewLabel("rt.savedStack");
