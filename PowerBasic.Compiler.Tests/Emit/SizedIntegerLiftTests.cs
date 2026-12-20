@@ -84,6 +84,11 @@ public sealed class SizedIntegerLiftTests {
     PRINT (a >> 2); (a >>> 2); (a << 1); (a <<> n); (a <>> n)
     a <<= 1
     PRINT a
+    a = -61
+    SHIFT RIGHT a, n
+    PRINT a
+    ROTATE RIGHT a, 3
+    PRINT a
     rec.g = 7
     rec.f = b
     rec.h = 9
@@ -119,6 +124,7 @@ public sealed class SizedIntegerLiftTests {
     var ror = (0xC3 >> 3 | 0xC3 << 5) & 0xFF;
     sb.Append(S(c3 >> 2)).Append(S(0xC3 >> 2)).Append(S(0xC3 << 1)).Append(S(rol)).Append(S(ror)).Append('\n');
     sb.Append(S(0xC3 << 1)).Append('\n');
+    sb.Append(N(0xC3 >> 3)).Append('\n').Append(N(3)).Append('\n');   // the statements work on the BYTE pattern
     sb.Append(N(7)).Append(N(-128)).Append(N(9)).Append(N(5)).Append('\n');
     sb.Append(N(0)).Append(N(126)).Append(N(0)).Append('\n');
     sb.Append(S((-128 + 64) * 2)).Append('\n');
@@ -139,7 +145,8 @@ public sealed class SizedIntegerLiftTests {
       Assert.That(lifted, Does.Contain("f AS BYTE"), "a TYPE field keeps its one byte, so LEN and the offsets match");
       Assert.That(lifted, Does.Contain("BYREF v AS BYTE"), "a BYREF parameter passes the BYTE itself");
       Assert.That(lifted, Does.Contain("FUNCTION pbS8").And.Contain("FUNCTION pbU8"), "the read and wrap helpers are written once");
-      Assert.That(lifted, Does.Not.Contain("ROTATE"), "a rotate by a run-time count is the shift pair pb35 accepts");
+      Assert.That(lifted, Does.Not.Match(@"ROTATE \w+ \w+, [A-Za-z(]"),
+        "a rotate by a run-time count is the shift pair pb35 accepts");
     });
   }
 
@@ -328,6 +335,29 @@ public sealed class SizedIntegerLiftTests {
         "a wide result travels in a trailing BYREF parameter, and a BYVAL wide parameter receives the caller's copy");
       Assert.That(Lines(output), Is.EqualTo(Lines(expected.ToString())), lifted);
     });
+  }
+
+  // ---- QUAD shifts ---------------------------------------------------------------------------------
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Lift_GivenQuadArithmeticShiftRight_ThenTheSignComesDownWithoutABranch(bool optimize) {
+    const long a = -(1L << 62) + (1_234_567L << 30);   // READ goes through a DOUBLE: 53 significant bits at most
+    var source = $"""
+      DIM a AS INT64, r AS INT64, n AS INTEGER
+      READ a, n
+      r = a >> 63
+      PRINT r
+      PRINT ((a >> 4) = {a >> 4}&&)
+      PRINT (a >> n)
+      a >>= 1
+      PRINT (a = {a >> 1}&&)
+      r = &H8000000000000000
+      PRINT (r = n - n - 9223372036854775807&& - 1)
+      DATA {a}, 60
+      """;
+    // the last line: the QUAD minimum is written as its bit pattern (its negation overflows)
+    AssertLifted(source, $"{N(-1)}\n{T(true)}\n{N(a >> 60)}\n{T(true)}\n{T(true)}\n", optimize);
   }
 
   // ---- rotates by a run-time count ----------------------------------------------------------------

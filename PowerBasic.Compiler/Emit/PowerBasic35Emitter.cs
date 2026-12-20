@@ -769,16 +769,18 @@ public sealed partial class PowerBasic35Emitter {
 
   /// <summary>Emits the pb35 statement(s) that apply <paramref name="op"/> to the variable <paramref name="target"/> in place.</summary>
   private void WriteShiftStatement(string target, BinaryOp op, string count, PbType type, bool constantCount) {
-    if (!constantCount && type is ScalarType { IsFloat: false, ByteSize: 8 } wide64) {
-      // the 8086 back end shifts a QUAD only by a constant: a run-time count goes through the word helper
-      var kind = op switch {
-        BinaryOp.ShiftLeft => 0,
-        BinaryOp.ShiftRightArith when wide64.Signed => 1,
-        BinaryOp.RotateLeft => 3,
-        BinaryOp.RotateRight => 4,
-        _ => 2,
+    if (type is ScalarType { IsFloat: false, ByteSize: 8 } wide64
+        && (!constantCount || op == BinaryOp.ShiftRightArith && wide64.Signed)) {
+      // the 8086 back end shifts a QUAD only by a constant, and cannot keep one across the IF that
+      // brings the sign down: those go through the word helper
+      var (helper, kind) = op switch {
+        BinaryOp.ShiftLeft => ("U64Sh", 0),
+        BinaryOp.ShiftRightArith when wide64.Signed => ("U64Sh", 1),
+        BinaryOp.RotateLeft => ("U64Rot", 0),
+        BinaryOp.RotateRight => ("U64Rot", 1),
+        _ => ("U64Sh", 2),
       };
-      this.Line($"{target} = {this.Need("U64Sh")}({target}, {count}, {kind})");
+      this.Line($"{target} = {this.Need(helper)}({target}, {count}, {kind})");
       return;
     }
     if (op is BinaryOp.RotateLeft or BinaryOp.RotateRight && !constantCount && type is ScalarType { IsFloat: false } rotated) {
@@ -1271,7 +1273,10 @@ public sealed partial class PowerBasic35Emitter {
       this.Line($"PAINT STEP({this.Expr(x)}, {this.Expr(y)}){(s.Arguments.Count > 2 ? ", " + tail : "")}");
       return;
     }
-    var args = s.Arguments.Select(a => a is null ? "" : this.Expr(a));
+    // SHIFT / ROTATE work on the variable itself: an INT8 target is its BYTE, not its signed reading
+    var placeFirst = s.Keyword.StartsWith("SHIFT ", StringComparison.Ordinal)
+      || s.Keyword.StartsWith("ROTATE ", StringComparison.Ordinal);
+    var args = s.Arguments.Select((a, i) => a is null ? "" : i == 0 && placeFirst ? this.RawExpr(a) : this.Expr(a));
     var joined = string.Join(", ", args);
     this.Line(joined.Length == 0 ? s.Keyword : $"{s.Keyword} {joined}");
   }
@@ -1718,7 +1723,7 @@ public sealed partial class PowerBasic35Emitter {
       return v.ToString(inv) + suf;
 
     var signedMax = bits switch { 8 => 127L, 16 => 32767L, 32 => 2147483647L, _ => long.MaxValue };
-    if (-v <= signedMax)
+    if (v != long.MinValue && -v <= signedMax)   // -long.MinValue overflows back to itself
       return "-" + (-v).ToString(inv) + suf;
 
     // boundary negative (type MinValue): spell the two's-complement bit pattern as hex

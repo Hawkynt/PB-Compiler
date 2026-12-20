@@ -38,7 +38,7 @@ public sealed partial class PowerBasic35Emitter {
     "S8" => "pbS8",
     "U8" => "pbU8",
     "X" => $"pbWX{h.Bits}_{h.Bits2}",
-    "U64C" or "U64Q" or "U64R" or "U64S" or "U64F" or "U64Sh" or "U64M" => "pb" + h.Kind,
+    "U64C" or "U64Q" or "U64R" or "U64S" or "U64F" or "U64Sh" or "U64Rot" or "U64M" => "pb" + h.Kind,
     _ when h.Kind.StartsWith("U64N", StringComparison.Ordinal) => "pbU64" + h.Kind[4..],
     _ => $"pbW{h.Kind}{h.Bits}",
   };
@@ -142,22 +142,19 @@ public sealed partial class PowerBasic35Emitter {
           END FUNCTION
 
           """;
-      case "U64Sh":   // a 64-bit shift (kind 0..2 as pbWSh) or rotate (3 left, 4 right) by a run-time count
-        this.Need("Sh", 64);
-        this.Need("Rot", 64);
-        return """
-          FUNCTION pbU64Sh(BYREF a AS QUAD, BYVAL n AS INTEGER, BYVAL kind AS INTEGER) AS QUAD
+      case "U64Sh" or "U64Rot": {   // a 64-bit shift (kind as pbWSh) or rotate (0 left, 1 right)
+        var word = h.Kind == "U64Sh" ? "Sh" : "Rot";
+        this.Need(word, 64);
+        return $$"""
+          FUNCTION {{name}}(BYREF a AS QUAD, BYVAL n AS INTEGER, BYVAL kind AS INTEGER) AS QUAD
             LOCAL x AS pbW64, r AS pbW64
             x.q = a
-            IF kind < 3 THEN
-              CALL pbWSh64(r, x, n, kind)
-            ELSE
-              CALL pbWRot64(r, x, n, kind - 3)
-            END IF
-            pbU64Sh = r.q
+            CALL pbW{{word}}64(r, x, n, kind)
+            {{name}} = r.q
           END FUNCTION
 
           """;
+      }
       case "U64NB" or "U64NW" or "U64NI" or "U64NL" or "U64ND": {   // the low bits of a 64-bit value, by the UNION
         var (view, type) = h.Kind[4] switch {
           'B' => ("b", "BYTE"), 'W' => ("w(0)", "WORD"), 'I' => ("i", "INTEGER"), 'L' => ("l", "LONG"), _ => ("d", "DWORD"),
