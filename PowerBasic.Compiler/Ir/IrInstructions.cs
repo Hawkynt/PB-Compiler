@@ -372,6 +372,9 @@ public sealed class IrSelect : IrInstruction {
 /// identity to its concrete argument locations, stack order and cleanup rules.
 /// </summary>
 public enum IrCallConvention {
+  // Appended members only: IrUnitFile stores the numeric value. Watcall is the source keyword, which
+  // follows wcc's default -fpi rule (floating-point arguments on the stack); Fastcall is the
+  // repository's own positional AX/DX/BX word convention.
   Basic, Cdecl, Stdcall, Pascal, Fastcall, Watcall,
   /// <summary>
   /// A CALL SITE ONLY convention: the pb36 delegate call. The callee operand is the address of an
@@ -386,6 +389,17 @@ public enum IrCallConvention {
   /// </para>
   /// </summary>
   BasicClosure,
+  /// <summary>
+  /// Watcom's register convention as compiled with <c>-fpc</c>: <see cref="Watcall"/>'s allocator, but
+  /// a float takes a register pair and a double all four registers instead of the stack. No source
+  /// keyword names it; O0282 gives it to procedures the program owns completely, where both sides of
+  /// every call are compiled here and floats in registers are the cheaper channel.
+  /// </summary>
+  WatcallFpc,
+  /// <summary>Microsoft C 6.0/7.0 16-bit <c>_fastcall</c> (source keyword <c>MSFASTCALL</c>).</summary>
+  MsFastcall,
+  /// <summary>Borland C++ 3.1 16-bit <c>_fastcall</c> (source keyword <c>BCFASTCALL</c>).</summary>
+  BcFastcall,
 }
 
 /// <summary>

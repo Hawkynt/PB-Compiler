@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Ir.Passes;
 /// <summary>
 /// O0282 - a private register calling convention for procedures the program owns completely. A
 /// procedure every caller of which is a direct call in this module can take its leading word arguments
-/// in <c>AX, DX, BX, CX</c> (the Watcom convention; any further ones stay on the stack) instead of
+/// in <c>AX, DX, BX, CX</c> (the Watcom convention as compiled with <c>-fpc</c>, <see cref="IrCallConvention.WatcallFpc"/>; any further ones stay on the stack) instead of
 /// pushing each and reading it back through <c>BP</c>: the caller already has most of them in
 /// registers, and the callee wants them there.
 ///
@@ -95,7 +95,7 @@ public static class PrivateCallingConvention {
     // BASIC has no two-word explicit far parameter representation; the typed private ABI is
     // the only legal candidate when this proof succeeds (including its stack overflow path).
     if (function.PrivateFarParameters is not null)
-      return IrCallConvention.Watcall;
+      return IrCallConvention.WatcallFpc;
     if (registerWords == 0)
       return IrCallConvention.Basic;
 
@@ -104,11 +104,11 @@ public static class PrivateCallingConvention {
       || function.HasErrorHandler || function.AllInstructions.Any(instruction => instruction is IrAlloca);
     var registerCost = (words - registerWords) * 2 + registerWords
       + (spills ? registerWords : 0) + (words > registerWords ? 1 : 0);
-    return registerCost <= stackCost ? IrCallConvention.Watcall : IrCallConvention.Basic;
+    return registerCost <= stackCost ? IrCallConvention.WatcallFpc : IrCallConvention.Basic;
   }
 
   private static bool HasCallerCleanupOverflow(IrFunction function, IrCallConvention convention)
-    => convention == IrCallConvention.Watcall
+    => convention == IrCallConvention.WatcallFpc
       && X86CallAbi.PlanWatcallArguments(Enumerable.Range(0, function.PrivateAbiParameterCount)
         .Select(index => X86CallAbi.WatcallWordCount(function, index)).ToArray()).FirstStackArgument
         < function.PrivateAbiParameterCount;

@@ -39,7 +39,7 @@ public static class ReturnedConditionPlan {
 
   private static bool PreservesCallFlags(IrFunction function)
     => function.Convention == IrCallConvention.Basic
-       || function.Convention == IrCallConvention.Watcall
+       || function.Convention is IrCallConvention.Watcall or IrCallConvention.WatcallFpc
           && function.Parameters.Count <= 4
           && function.Parameters.All(parameter => parameter.Type is { IsInteger: true, Bits: 16 }
                || parameter.Type is { IsPointer: true, IsFarPointer: false });

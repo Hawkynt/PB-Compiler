@@ -38,15 +38,17 @@ public sealed class BackendCorpusDifferentialTests {
   /// characters around without changing one byte of the stream, so two builds that put the same text
   /// in different places agree about everything <c>Output</c> can be asked.
   /// </summary>
-  private sealed record Behaviour(string Output, string Screen, string Files, int ExitCode);
+  internal sealed record Behaviour(string Output, string Screen, string Files, int ExitCode);
 
   private sealed record Disagreement(string Program, Behaviour Optimized, Behaviour Unoptimized, string Optimized64);
 
   /// <summary>Everything a run can be observed to have done: what it printed, what it left in files, how it ended.</summary>
-  private static Behaviour? Observe(byte[] image, out string why) {
+  internal static Behaviour? Observe(byte[] image, out string why) {
     why = "";
     try {
-      var cpu = Cpu8086.Run(image, maxSteps: 4_000_000);
+      // Exact x87: every non-integral temporary is a bit-exact 80-bit value, so a pair of builds
+      // that differ only in where an extended intermediate was rounded is seen as a disagreement.
+      var cpu = Cpu8086.Run(image, maxSteps: 4_000_000, exactFloatingPoint: true);
       var files = new StringBuilder();
       foreach (var name in _fileNames) {
         if (cpu.FileContent(name) is { } content)
