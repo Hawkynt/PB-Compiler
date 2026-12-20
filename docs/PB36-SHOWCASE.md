@@ -772,7 +772,7 @@ Output (all three builds):
 
 Bit-fields, ALIGN, PACKED and SIZE layouts, overlapping AT fields, a generic TYPE and a generic FUNCTION, Outcome OF T with PROPAGATE, a nullable INTEGER, and an INT128.
 
-**Lifting.** The layout features become explicit layouts: bit-fields share one hidden BYTE read with AND and \ and written read-modify-write, ALIGN and SIZE add padding fields, and the AT views become a UNION of two TYPEs. Each generic instantiation becomes a concrete TYPE or FUNCTION (Stack_Long, Larger_Single); the call with constant arguments is folded. Outcome and nullable values become small TYPEs, and PROPAGATE(Parse(s)) becomes an explicit check that returns the error early. The INT128 becomes a QUAD, which is exact here because every value fits in 64 bits.
+**Lifting.** The layout features become explicit layouts: bit-fields share one hidden BYTE read with AND and \ and written read-modify-write, ALIGN and SIZE add padding fields, and the AT views become a UNION of two TYPEs. Each generic instantiation becomes a concrete TYPE or FUNCTION (Stack_Long, Larger_Single); the call with constant arguments is folded. Outcome and nullable values become small TYPEs, and PROPAGATE(Parse(s)) becomes an explicit check that returns the error early. The INT128 becomes a UNION of eight WORDs, its + and - become generated SUBs on those words (pbWAdd128, pbWSub128), and small = big reads the UNION's LONG view.
 
 <table>
 <tr><th>PB 3.6: <a href="../tests/showcase/TYPES.BAS">tests/showcase/TYPES.BAS</a></th><th>Lifted to PB 3.5</th></tr>
@@ -869,6 +869,15 @@ PRINT small
 <td valign="top">
 
 <pre>
+UNION pbW128
+  w(7) AS WORD
+  q AS QUAD
+  l AS LONG
+  d AS DWORD
+  i AS INTEGER
+  b AS BYTE
+END UNION
+
 TYPE StatusReg
   S_bits0 AS BYTE
 END TYPE
@@ -965,11 +974,17 @@ PRINT pbtmp2; age.HasValue
 age.Value = 4
 age.HasValue = -1
 PRINT age.Value * 2; age.HasValue
-DIM big AS QUAD, small AS LONG
-big = 2000000000
-big = big + big
-big = big - 1999999999
-small = big
+DIM big AS pbW128, small AS LONG
+CALL pbWF128(big, 0)
+big.w(0) = 37888
+big.w(1) = 30517
+CALL pbWAdd128(big, big, big)
+DIM pbtmp3 AS pbW128
+CALL pbWF128(pbtmp3, 0)
+pbtmp3.w(0) = 37887
+pbtmp3.w(1) = 30517
+CALL pbWSub128(big, big, pbtmp3)
+small = big.l
 PRINT small
 
 SUB Stack_Long_Push(BYREF THIS AS Stack_Long, BYVAL v AS LONG)
@@ -1013,6 +1028,41 @@ FUNCTION Larger_Single(BYVAL a AS SINGLE, BYVAL b AS SINGLE) AS SINGLE
     Larger_Single = b
   END IF
 END FUNCTION
+
+SUB pbWF128(BYREF r AS pbW128, BYVAL f AS WORD)
+  LOCAL k AS INTEGER
+  FOR k = 0 TO 7
+    r.w(k) = f
+  NEXT
+END SUB
+
+SUB pbWAdd128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
+  LOCAL x AS pbW128, k AS INTEGER, s AS LONG
+  s = 0
+  FOR k = 0 TO 7
+    s = s + a.w(k) + b.w(k)
+    x.w(k) = s AND 65535
+    s = s \ 65536
+  NEXT
+  r = x
+END SUB
+
+SUB pbWSub128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
+  LOCAL x AS pbW128, k AS INTEGER, s AS LONG, c AS LONG
+  c = 0
+  FOR k = 0 TO 7
+    s = a.w(k)
+    s = s - b.w(k) - c
+    IF s &lt; 0 THEN
+      x.w(k) = s + 65536
+      c = 1
+    ELSE
+      x.w(k) = s
+      c = 0
+    END IF
+  NEXT
+  r = x
+END SUB
 </pre>
 
 </td>

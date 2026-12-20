@@ -148,6 +148,17 @@ The x86-16 back end cannot yet `PRINT` an `INT8` or a `QWORD` value (the build f
 `rt_print_i8`, or `64-bit value requires word-buffer legalization`); assign it to an INTEGER or QUAD
 first. Arithmetic and conversions work.
 
+`--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
+pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is
+`pbS8(x)` (the signed value) and a store is `x = pbU8(value)` (wrapped to 8 bits). Its `>>` keeps the
+sign and its rotates turn at 8 bits. A `QWORD` is carried in a `QUAD`, which already wraps at 64 bits;
+what differs for an unsigned value goes through generated helpers: comparisons (`pbU64C(a, b) > 0`),
+`\` and `MOD` (`pbU64Q`, `pbU64R`), conversion to a float (`pbU64F`), and `PRINT` / `STR$` (`pbU64S`,
+every digit). `*` is `pbU64M`, because the 8086 multiplies a QUAD through the FPU, which does not
+wrap. The helpers are written only when the program uses them. A rotate by a run-time count, which
+pb35 has no statement for, becomes a pair of `SHIFT`s ORed together (through a word helper for a
+64-bit value).
+
 The friendly duplicates pb36 once accepted were removed: `SBYTE`, `SHORT`, `DQUAD`, `QQUAD`, `OQUAD`,
 `DQWORD`, `QQWORD` and `OWORD`. Each is an error that names its replacement (`SHORT was removed in
 pb36: write INT16 (or INTEGER)`); a user TYPE of the same name still wins.
@@ -528,8 +539,17 @@ targets legalize them with `Ir/WideIntegerHelpers.cs`, while division (with erro
 conversions and decimal formatting keep their word-buffer helpers. `WideIntegerArithmeticTests` checks
 every operator on the 8086 (optimized and not), x86-32, x64 and the 6502 against `BigInteger`.
 
-`--emit-basic` writes a wide variable as a `QUAD`. That decompilation runs the same only while every
-value fits in 64 bits; it is not a faithful lowering.
+`--emit-basic` lifts a wide integer faithfully. Each width becomes a `UNION pbW128` (`pbW256`,
+`pbW512`) of 16-bit words, `w(0)` lowest, overlaid with `q`, `l`, `d`, `i` and `b` views of the low
+bits, so storage, TYPE layouts and narrowing (`lo& = b` is `lo& = b.l`) match the native build. Each
+operation is a generated SUB or FUNCTION on the words, its name ending in the width and written only
+when used: `pbWAdd`, `pbWSub`, `pbWMul`, `pbWDM` (`\` and `MOD`, error 11 on a zero divisor),
+`pbWC` (a comparison is `pbWC128(a, b, signed) < 0`), `pbWSh`, `pbWBit`, `pbWNeg`, `pbWNot`, `pbWX`
+(between widths), and `pbWS` for `PRINT` / `STR$`. An expression is computed into `pbtmp` temporaries, the last operation
+straight into the assigned variable. A FUNCTION returning a wide value becomes a SUB with a trailing
+`BYREF pbres` parameter, and a BYVAL wide parameter becomes BYREF to a copy the caller makes.
+`SizedIntegerLiftTests` recompiles the lifted programs as pb35 and checks them against `BigInteger` on
+the 8086.
 
 Gate: `WideIntegers`. Example: [Wide integer (INT128)](PB36-DECOMPILATION.md#wide-integer-int128).
 
