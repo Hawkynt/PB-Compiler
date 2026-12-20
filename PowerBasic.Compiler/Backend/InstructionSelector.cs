@@ -3982,37 +3982,31 @@ public sealed partial class InstructionSelector {
     if (callee?.PrivateResultWordOffsets is not null)
       callArguments.RemoveAt(callArguments.Count - 1);
 
-    X86RegisterArgumentLayout registerLayout;
-    if (call.Convention == IrCallConvention.Watcall) {
-      registerLayout = X86CallAbi.PlanWatcallArguments(
-        callArguments.Select((argument, index) => callee?.HasPrivateFarParameter(index) == true
-          ? 2 : X86CallAbi.WatcallWordCount(argument.Type)).ToArray());
-      if (registerLayout.UnsupportedRegisterArgumentIndex is { } unsupportedIndex)
+    var argumentClasses = callArguments.Select((argument, index) => callee?.HasPrivateFarParameter(index) == true
+      ? X86ArgumentClass.FarPointer : X86CallAbi.Classify(argument.Type)).ToArray();
+    var registerLayout = X86CallAbi.PlanRegisterArguments(call.Convention, argumentClasses);
+    if (registerLayout.UnsupportedRegisterArgumentIndex is { } unsupportedIndex)
+      return this.Decline($"call: {calleeName} uses {call.Convention} register arguments "
+        + $"(unsupported argument shape {callArguments[unsupportedIndex].Type})");
+    // Only the arguments that ACTUALLY travel in a register are held to its width. Asking it of all of
+    // them declined a FASTCALL whose fourth argument - long past the three registers, on the stack like
+    // any other - happened to be a LONG, which the stack path has always handled.
+    foreach (var placement in registerLayout.RegisterArguments)
+      if (X86CallAbi.WordsOf(argumentClasses[placement.ArgumentIndex]) != placement.WordRegisters.Count)
         return this.Decline($"call: {calleeName} uses {call.Convention} register arguments "
-          + $"(unsupported argument shape {callArguments[unsupportedIndex].Type})");
-    } else {
-      var registerArgumentCount = Math.Min(abi.ArgumentRegisters.Count, callArguments.Count);
-      // ...and only of the arguments that ACTUALLY travel in a register. Asking it of all of them
-      // declined a FASTCALL whose fourth argument - long past the three registers, on the stack like
-      // any other - happened to be a LONG, which the stack path has always handled.
-      if (callArguments.Take(registerArgumentCount)
-          .FirstOrDefault(argument => !IsWordRegisterArgument(argument.Type)) is { } unsupported)
-        return this.Decline($"call: {calleeName} uses {call.Convention} register arguments "
-          + $"(word arguments only; got {unsupported.Type})");
-      var placements = Enumerable.Range(0, registerArgumentCount)
-        .Select(i => new X86RegisterArgumentPlacement(i, new[] { abi.ArgumentRegisters[i] }))
-        .ToArray();
-      registerLayout = new(placements, registerArgumentCount);
-    }
-    var stackArguments = Enumerable.Range(registerLayout.FirstStackArgument,
-      callArguments.Count - registerLayout.FirstStackArgument);
+          + $"(word arguments only; got {callArguments[placement.ArgumentIndex].Type})");
+    var stackArguments = registerLayout.StackArguments(callArguments.Count);
     var arguments = abi.StackArgumentOrder == X86StackArgumentOrder.RightToLeft
       ? stackArguments.Reverse()
       : stackArguments;
     var stackBytes = 0;
     foreach (var index in arguments) {
+      // A register convention's far pointer that did not get a pair is still a segment:offset pair on
+      // the stack (Watcom overflow, Borland's stacked far pointer); the stack conventions keep pushing
+      // the one offset word they always have.
       if (!this.PushStackCallArgument(callArguments[index], calleeName, out var argumentBytes,
-            callee?.HasPrivateFarParameter(index) == true))
+            callee?.HasPrivateFarParameter(index) == true,
+            farPair: X86CallAbi.IsRegisterConvention(call.Convention) && argumentClasses[index] == X86ArgumentClass.FarPointer))
         return false;
       stackBytes += argumentBytes;
     }
@@ -4157,8 +4151,13 @@ public sealed partial class InstructionSelector {
     foreach (var placement in layout.RegisterArguments) {
       var argument = arguments[placement.ArgumentIndex];
       MOperand[] sources;
-      if (callee?.HasPrivateFarParameter(placement.ArgumentIndex) == true) {
-        if (argument is not IrFarPtr || !this.TryRuntimePointer(argument, calleeName, out var offset, out var segment))
+      var privateFar = callee?.HasPrivateFarParameter(placement.ArgumentIndex) == true;
+      if (privateFar || argument.Type.IsFarPointer) {
+        // A far pointer is a pair whose segment is the HIGH word (Watcom: "The segment value will
+        // actually be passed in register DX or CX"). A private far parameter must be an explicit
+        // pair; a far-typed value carries its segment in the named cell TryRuntimePointer reads.
+        if (privateFar && argument is not IrFarPtr
+            || !this.TryRuntimePointer(argument, calleeName, out var offset, out var segment))
           return this.Decline($"call: {calleeName} requires an explicit far argument");
         sources = [offset, segment];
       } else if (argument.Type.IsIeeeFloat) {
@@ -4193,10 +4192,6 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
-  private static bool IsWordRegisterArgument(IrType type)
-    => type.IsInteger && type.Bits is 8 or 16
-      || type.IsPointer && !type.IsFarPointer;
-
   private bool TryStageFloatCallArgument(IrValue argument, out int staged, out int bytes) {
     staged = -1;
     bytes = argument.Type.Bits / 8;
@@ -4212,10 +4207,12 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
-  private bool PushStackCallArgument(IrValue argument, string calleeName, out int bytes, bool privateFar = false) {
+  private bool PushStackCallArgument(IrValue argument, string calleeName, out int bytes, bool privateFar = false,
+      bool farPair = false) {
     bytes = 0;
-    if (privateFar) {
-      if (argument is not IrFarPtr || !this.TryRuntimePointer(argument, calleeName, out var offset, out var segment))
+    if (privateFar || farPair) {
+      if (privateFar && argument is not IrFarPtr
+          || !this.TryRuntimePointer(argument, calleeName, out var offset, out var segment))
         return this.Decline($"call: {calleeName} requires an explicit far argument");
       this._current.Instructions.Add(PushOf(segment));
       this._current.Instructions.Add(PushOf(offset));

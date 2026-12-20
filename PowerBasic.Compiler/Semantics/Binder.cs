@@ -4223,10 +4223,14 @@ public sealed partial class Binder {
         // ... or a parameterless intrinsic (FREEFILE, TIMER, ERR, INKEY$, ...)
         if (symbol == null) {
           var intrinsicName = n.Suffix == TypeSuffix.String ? n.Name + "$" : n.Name;
-          if ((Intrinsics.TryGet(intrinsicName, out var intrinsic) || Intrinsics.TryGet(n.Name, out intrinsic)) && intrinsic.MinArgs == 0) {
+          if ((Intrinsics.TryGet(intrinsicName, out var intrinsic) || Intrinsics.TryGet(n.Name, out intrinsic)) && intrinsic.MinArgs == 0
+              && this.IsIntrinsicHere(intrinsic, n.Name)) {
             this._model.IntrinsicBindings[n] = intrinsic;
             if (DialectFacts.IntrinsicGate(intrinsic.Name) is { } gate)
               this.Require(gate, n.Position);
+            // POS, FRE and LPOS are reserved words there all the same: a bare one is no variable
+            if (this._dialect.IntrinsicArity(intrinsic.Name, intrinsic.MinArgs, intrinsic.MaxArgs).Min > 0)
+              this.Error(n.Position, $"{intrinsic.Name} needs its argument in {this._dialect.DisplayName()}");
             return this.ReturnTypeOf(intrinsic, null);
           }
         }
@@ -4319,6 +4323,12 @@ public sealed partial class Binder {
 
       case ByValArgExpr byVal:
         return this.BindExpression(byVal.Value, scope);
+
+      // a parenthesized variable argument is its value: lowered as the inner expression, it reaches a
+      // BYREF parameter through the temporary-copy path instead of as the variable's own address
+      case ParenArgExpr paren:
+        this._model.Desugared[paren] = paren.Value;
+        return this.BindExpression(paren.Value, scope);
 
       case UnaryExpr u: {
         var operand = NumericValueType(this.BindExpression(u.Operand, scope));
@@ -5077,10 +5087,12 @@ public sealed partial class Binder {
 
     // 2. intrinsic
     var lookupName = call.Suffix == TypeSuffix.String ? call.Name + "$" : call.Name;
-    if (Intrinsics.TryGet(lookupName, out var intrinsic) || Intrinsics.TryGet(call.Name, out intrinsic)) {
+    if ((Intrinsics.TryGet(lookupName, out var intrinsic) || Intrinsics.TryGet(call.Name, out intrinsic))
+        && this.IsIntrinsicHere(intrinsic, call.Name)) {
       this._model.IntrinsicBindings[call] = intrinsic;
-      if (call.Arguments.Count < intrinsic.MinArgs || call.Arguments.Count > intrinsic.MaxArgs)
-        this.Error(call.Position, $"{intrinsic.Name} expects {intrinsic.MinArgs}..{intrinsic.MaxArgs} argument(s), got {call.Arguments.Count}");
+      var (minArgs, maxArgs) = this._dialect.IntrinsicArity(intrinsic.Name, intrinsic.MinArgs, intrinsic.MaxArgs);
+      if (call.Arguments.Count < minArgs || call.Arguments.Count > maxArgs)
+        this.Error(call.Position, $"{intrinsic.Name} expects {minArgs}..{maxArgs} argument(s), got {call.Arguments.Count}");
 
       // PLAY(n) answers how many notes are still queued for background music. Measured against
       // PBC 3.5: 0 before anything plays and 4 after PLAY "MBT120L4CDEF" queues four, with the
@@ -5189,6 +5201,17 @@ public sealed partial class Binder {
       this.BindExpression(argument, scope);
     return this.ErrorType(call.Position, $"unknown array or function {call.Name}");
   }
+
+  /// <summary>
+  /// Whether a catalog built-in is one in this dialect. A Microsoft dialect without it leaves the name
+  /// to the program - its own FUNCTION, array or variable - exactly as the original compilers do. A name
+  /// with a <see cref="LanguageFeature"/> gate that nothing of the program's claims still binds here, so
+  /// the gate reports which release introduced it rather than an unknown name.
+  /// </summary>
+  private bool IsIntrinsicHere(IntrinsicInfo intrinsic, string name)
+    => this._dialect.HasIntrinsic(intrinsic.Name)
+      || DialectFacts.IntrinsicGate(intrinsic.Name) is not null
+        && !this._model.Overloads.ContainsKey(name) && !this._model.Procedures.ContainsKey(name);
 
   /// <summary>FPU math intrinsics whose QB result precision follows the argument.</summary>
   private static readonly HashSet<string> _argTypedMath = new(StringComparer.OrdinalIgnoreCase) {

@@ -420,7 +420,8 @@ differently. It is written in terms of the two predicates the direct emitter alr
 excluded until someone states its stack discipline.
 
 Calls are now distinct from definitions. `IrCall.Convention` carries BASIC, PASCAL, CDECL, STDCALL,
-FASTCALL or WATCALL identity through cloning and optimization. `X86CallAbi` maps that identity to near
+FASTCALL, MSFASTCALL, BCFASTCALL or WATCALL identity (and O0282's private `WatcallFpc`) through
+cloning and optimization. `X86CallAbi` maps that identity to near
 or far return-address width, stack order, cleanup ownership and argument registers. `SelectCall`
 consumes all six near descriptors. CDECL and STDCALL reverse argument **groups** while preserving each
 multiword value's high-to-low word order, and CDECL emits `ADD SP,n` immediately after the call.
@@ -430,9 +431,13 @@ legal pair ends register allocation, overflow is pushed right to left, and the c
 The call names the physical inputs in machine IR, and each staging move reserves the prefix it has
 filled, so scheduling, spilling and allocation cannot silently overwrite an earlier argument.
 
-`HasUnsupportedRegisterParam` accepts Watcom's one-word values and BYVAL LONG pairs. It still rejects
-an unmodelled value that would reach a register, and FASTCALL stays word-only until Microsoft and
-Borland have distinct identities. Definitions reach that check through `LayoutFrame`; external
+MSFASTCALL and BCFASTCALL allocate each argument by class - ints AX, DX, BX; near pointers BX, AX,
+DX; a LONG only DX:AX - push the rest left to right and leave cleanup to the callee; unlike Watcom, a
+later argument may still take a register after an earlier one was pushed, so the stack arguments are
+`X86RegisterArgumentLayout.StackArguments`, not a suffix. All register conventions share
+`X86CallAbi.PlanRegisterArguments`; `HasUnsupportedRegisterParam` asks it of a source declaration and
+rejects a class with no modelled rule (an aggregate, a Microsoft far pointer) and the repository
+FASTCALL's multiword values. Definitions reach that check through `LayoutFrame`; external
 declarations have no frame, so `EmitCall` applies the same rule before either caller path can bypass it.
 
 ### The routed frame
@@ -1201,8 +1206,21 @@ not proof that the separate IR-to-BASIC writer reproduces every MBF storage layo
 checks remain separate. Alternate QB87/IEEE configurations are not implied by selecting default QB30.
 The existing typed MBF conversions cover scalars, near static arrays, raw `MKS$`/`MKD$` and
 `CVS`/`CVD`, BYREF procedure arguments, INPUT/READ, local function return cells, conditions and
-floating FOR counters. Local function ABI results travel as F80 and are re-encoded by their caller;
-this does not model an external software-MBF return ABI or MBF BYVAL arguments.
+floating FOR counters. Local function ABI results travel as F80 and are re-encoded by their caller.
+
+What a procedure receives is a near address of an MBF cell - the variable's own for a variable or a
+near array element, a temporary for anything else. QB 1–3 have no `BYVAL` (BASCOM 1.00 answers
+`CALL S(BYVAL X!)` with a syntax error, QB 3.00 with "Missing right parenthesis"); a caller passes a
+copy by parenthesizing the variable, `CALL S((X!))`. The parser dropped those parentheses, so the
+callee wrote through to the variable - in every dialect, PB 3.5 included. A parenthesized variable is
+now its own `ParenArgExpr` and reaches the parameter through the temporary-copy path, and the pb35
+writer keeps the parentheses. `MBFABI` in `BackendEarlyQuickBasicMbfTests` (identical complete files
+from BASCOM 1.00, QB 2.00 and QB 3.00) reads the bytes a callee sees through `VARPTR` for variables,
+expressions, parenthesized variables, constants and array elements; `tests/diff/PARENARG.BAS` holds the
+copy semantics to every compiled and interpreted battery with SUBs. Not covered: a genuine non-BASIC
+object linked into the oracle (its template links only the runtime library), so the claim that an
+assembly routine sees the same bytes rests on the shared near-address convention. QB 1–3 cannot
+declare an external FUNCTION, so no software-MBF return ABI arises in these dialects.
 
 Genuine BASCOM 1.00, QB 2.00/BCOM20 and QB 3.00/BCOM30 produce identical complete files for the
 205-byte numeric battery, BYREF scalar/array battery, input/DATA/function battery, and FOR/control
@@ -2331,8 +2349,9 @@ results at their ownership boundaries. The final optimized gap closed when a lin
 external declaration stopped disqualifying its caller wholesale: the census builds the PBU named by
 `$LINK`, and `LINKDEMO` routes through numeric, BYREF, nested and dynamic-string unit calls in both
 optimizer modes. Near CDECL/STDCALL external calls route with their declared order and cleanup. Near
-FASTCALL external calls route leading words; WATCALL calls also route LONGs through DX:AX/CX:BX and
-restore right-to-left overflow in the caller. Other register-width classes still decline per callee. The four
+FASTCALL external calls route leading words; MSFASTCALL/BCFASTCALL route the vendors' typed classes;
+WATCALL calls also route LONGs and far pointers through DX:AX/CX:BX, floats on the stack, and
+restore right-to-left overflow in the caller. The four
 unoptimized gaps that remained - two phi edge-copy cycles, one `FPToSI f80 -> i64`, one `f32` `select` -
 have since closed, and closing them made the two figures the same one: all four were selection arms,
 so what the optimizer had been supplying was the accident of folding those shapes away rather than any

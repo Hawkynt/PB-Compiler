@@ -47,6 +47,10 @@ public sealed class BackendGeneratedCloneRoutingTests {
 
   [TestCase("CDECL")]
   [TestCase("STDCALL")]
+  [TestCase("FASTCALL")]
+  [TestCase("WATCALL")]
+  [TestCase("MSFASTCALL")]
+  [TestCase("BCFASTCALL")]
   public void Execute_GivenSpecializedStackConvention_WhenCloneSurvivesInlining_ThenGeneratedBodyRoutesAndMatchesTheUnoptimizedBuild(
       string convention) {
     var source = Source(convention);

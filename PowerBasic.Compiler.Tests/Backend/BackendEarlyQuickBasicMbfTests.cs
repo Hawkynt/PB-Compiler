@@ -70,6 +70,46 @@ public sealed class BackendEarlyQuickBasicMbfTests {
   private const string _BYREF_EXPECTED = " 0  0  16  130 \r\n 0  0  0  0  0  0  80  130 \r\n"
     + " 0  0  16  130  0  0  96  130 \r\n\u001a";
 
+  // What a SUB sees through its parameter is exactly what any routine handed the same near address
+  // sees: the MBF cell itself. Variables, array elements and constants arrive by reference; an
+  // expression or a parenthesized variable arrives as a temporary copy, so writes to it are lost.
+  private const string _ABI_SOURCE = """
+    OPEN "MBFABI.TXT" FOR OUTPUT AS #1
+    X!=1.25:Y#=2.5D0
+    CALL SHOW(X!,Y#)
+    CALL SHOW(X!+1,Y#*2)
+    CALL SHOW((X!),(Y#))
+    CALL SHOW(3.75,1.0000000000000001D0)
+    CALL BUMP((X!),(Y#))
+    PRINT #1,X!;Y#
+    CALL BUMP(X!,Y#)
+    PRINT #1,X!;Y#
+    DIM A!(2),B#(2)
+    A!(1)=.1:B#(1)=.1D0
+    CALL SHOW(A!(1),B#(1))
+    CALL SHOW(A!(1)*3,B#(1)*3)
+    CLOSE #1
+    END
+    SUB SHOW(A!,B#) STATIC
+    P%=VARPTR(A!)
+    FOR I%=0 TO 3:PRINT #1,PEEK(P%+I%);:NEXT I%:PRINT #1,A!
+    P%=VARPTR(B#)
+    FOR I%=0 TO 7:PRINT #1,PEEK(P%+I%);:NEXT I%:PRINT #1,B#
+    END SUB
+    SUB BUMP(A!,B#) STATIC
+    A!=A!+1:B#=B#+1
+    END SUB
+    """;
+
+  // Identical complete files from BASCOM 1.00, QB 2.00/BCOM20 and QB 3.00/BCOM30.
+  private const string _ABI_EXPECTED = " 0  0  32  129  1.25 \r\n 0  0  0  0  0  0  32  130  2.5 \r\n"
+    + " 0  0  16  130  2.25 \r\n 0  0  0  0  0  0  32  131  5 \r\n"
+    + " 0  0  32  129  1.25 \r\n 0  0  0  0  0  0  32  130  2.5 \r\n"
+    + " 0  0  112  130  3.75 \r\n 4  0  0  0  0  0  0  129  1 \r\n"
+    + " 1.25  2.5 \r\n 2.25  3.5 \r\n"
+    + " 205  204  76  125  .1 \r\n 205  204  204  204  204  204  76  125  .1 \r\n"
+    + " 154  153  25  127  .3 \r\n 154  153  153  153  153  153  25  127  .3 \r\n\u001a";
+
   private static string Render(string source, Dialect dialect) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
     var model = Binder.Bind(unit, dialect);
@@ -242,6 +282,27 @@ public sealed class BackendEarlyQuickBasicMbfTests {
     // Complete BYREF.TXT agrees across all three genuine compilers.
     Assert.That(Cpu8086.Run(image, exactFloatingPoint: true).FileContent("BYREF.TXT"),
       Is.EqualTo(_BYREF_EXPECTED));
+  }
+
+  [TestCase(Dialect.Qb10, false)]
+  [TestCase(Dialect.Qb10, true)]
+  [TestCase(Dialect.Qb20, false)]
+  [TestCase(Dialect.Qb20, true)]
+  [TestCase(Dialect.Qb30, false)]
+  [TestCase(Dialect.Qb30, true)]
+  public void Call_GivenMbfTemporariesAndParenthesizedVariables_ThenPassesCopiesOfTheMbfCells(
+      Dialect dialect, bool optimize) {
+    var image = Compile(_ABI_SOURCE, dialect, optimize);
+    Assert.That(Cpu8086.Run(image, exactFloatingPoint: true).FileContent("MBFABI.TXT"), Is.EqualTo(_ABI_EXPECTED));
+  }
+
+  [TestCase(Dialect.Qb10, false)]
+  [TestCase(Dialect.Qb10, true)]
+  [TestCase(Dialect.Qb30, false)]
+  [TestCase(Dialect.Qb30, true)]
+  public void Render_GivenParenthesizedMbfArguments_ThenTheRecompileStillPassesCopies(Dialect dialect, bool optimize) {
+    var image = Compile(Render(_ABI_SOURCE, dialect), Dialect.Pb35, optimize);
+    Assert.That(Cpu8086.Run(image, exactFloatingPoint: true).FileContent("MBFABI.TXT"), Is.EqualTo(_ABI_EXPECTED));
   }
 
   [TestCase(Dialect.Basica, false)]

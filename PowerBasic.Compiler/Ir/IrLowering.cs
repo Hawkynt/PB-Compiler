@@ -7540,6 +7540,8 @@ public sealed partial class IrLowering {
     CallConvention.Pascal => IrCallConvention.Pascal,
     CallConvention.Fastcall => IrCallConvention.Fastcall,
     CallConvention.Watcall => IrCallConvention.Watcall,
+    CallConvention.MsFastcall => IrCallConvention.MsFastcall,
+    CallConvention.BcFastcall => IrCallConvention.BcFastcall,
     _ => throw new ArgumentOutOfRangeException(nameof(convention), convention, null),
   };
 
