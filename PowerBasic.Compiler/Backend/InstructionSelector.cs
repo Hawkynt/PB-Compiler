@@ -4761,6 +4761,17 @@ public sealed partial class InstructionSelector {
       return offset is MOperand.Register or MOperand.Immediate
         || this.Decline($"call: {callee} far pointer is not an address register");
     }
+    // A delegate a FUNCTION returned lives in this frame's own closure slots (see SelectCall), so it
+    // is SS and the address of that block - which is what copying it into a variable reads.
+    if (this._closureResults.TryGetValue(value, out var closure)) {
+      segment = new MOperand.Register(MReg.Physical_(Reg.SS, MRegSize.Word));
+      var address = new MOperand.Register(this.FreshVreg(IrType.Ptr));
+      this._current.Instructions.Add(new MInstr(MOpcode.Lea, [address, new MOperand.StackSlot(closure, MRegSize.Word)],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+          ReadsMemory: false, WritesMemory: false)));
+      offset = address;
+      return true;
+    }
     if (PointerSegmentOf(value) is not { } sourceSegment)
       return this.Decline($"call: {callee} cannot derive the segment of pointer {value}");
     segment = new MOperand.Register(MReg.Physical_(sourceSegment, MRegSize.Word));
