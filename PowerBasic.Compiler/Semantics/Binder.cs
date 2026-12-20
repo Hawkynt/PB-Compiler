@@ -4932,7 +4932,8 @@ public sealed partial class Binder {
   /// <summary>
   /// PB 3.6 interpolated string <c>$"text {expr} {expr:fmt}"</c>: desugars to a string
   /// concatenation reusing the existing runtime - literal parts become string literals, a
-  /// STRING hole stays as-is, a numeric hole becomes <c>STR$(expr)</c>, and a
+  /// STRING hole stays as-is, a numeric hole becomes <c>LTRIM$(STR$(expr))</c> (the number with no
+  /// sign-position space, so <c>$"[{n}]"</c> is "[42]" and a negative keeps its "-"), and a
   /// <c>{expr:fmt}</c> hole becomes <c>USING$(fmt, expr)</c> (the PRINT USING formatter). The
   /// bound concatenation is recorded for codegen; a non-string/non-numeric hole is an error.
   /// </summary>
@@ -4959,8 +4960,9 @@ public sealed partial class Binder {
       } else if (IsStringType(holeType)) {
         piece = hole; // a STRING hole concatenates directly
       } else if (holeType is ScalarType or BcdType) {
-        // a numeric hole -> STR$(expr): exactly the text PRINT/STR$ produces
-        piece = new CallOrIndexExpr(part.Position, "STR$", TypeSuffix.None, [hole]);
+        // a numeric hole -> LTRIM$(STR$(expr)): STR$'s digits without its leading sign space
+        piece = new CallOrIndexExpr(part.Position, "LTRIM$", TypeSuffix.None,
+          [new CallOrIndexExpr(part.Position, "STR$", TypeSuffix.None, [hole])]);
       } else {
         this.Error(part.Position, "interpolated '{ }' hole must be a STRING or numeric expression");
         piece = new StringLiteralExpr(part.Position, "");

@@ -942,20 +942,23 @@ public sealed class Pb36LanguageFeatureTests {
   }
 
   [Test]
-  public void Execute_GivenInterpolationWithNumericHole_WhenRun_ThenMatchesStrDollarConcat() {
-    // $"a {x} b" desugars to "a " & STR$(x) & " b" - same observable output
+  public void Execute_GivenInterpolationWithNumericHole_WhenRun_ThenNoLeadingSpace() {
+    // $"a {x} b" desugars to "a " & LTRIM$(STR$(x)) & " b": the digits without STR$'s sign space,
+    // a negative keeping its "-"
     const string interpolated = """
       DIM x AS LONG
       x = 7
       PRINT $"a {x} b"
+      PRINT $"[{-x}]"
       """;
     const string explicitForm = """
       DIM x AS LONG
       x = 7
-      PRINT "a " & STR$(x) & " b"
+      PRINT "a " & LTRIM$(STR$(x)) & " b"
+      PRINT "[" & LTRIM$(STR$(-x)) & "]"
       """;
     Assert.That(Run(interpolated), Is.EqualTo(Run(explicitForm)));
-    Assert.That(Run(interpolated), Is.EqualTo("a  7 b\n")); // STR$ keeps PB's leading space
+    Assert.That(Run(interpolated), Is.EqualTo("a 7 b\n[-7]\n"));
   }
 
   [Test]
