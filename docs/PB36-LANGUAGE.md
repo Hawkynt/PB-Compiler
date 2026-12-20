@@ -100,8 +100,8 @@ syntax outlines or deliberately wrong code.
 >   compiles to a check instead of the call, with no diagnostic. Write `CALL REQUIRE(4)`.
 >
 > Earlier exceptions are gone: `=>` means `>=` again (there is no lambda arrow), `lo <= x <= hi`
-> keeps its pb35 meaning (there is no chained comparison), and `??` glued to a name is always the
-> WORD suffix.
+> keeps its pb35 meaning (there is no chained comparison), `??` glued to a name is always the
+> WORD suffix, and a parameterless FUNCTION assigned to a DWORD is called, not taken as its address.
 
 ## Declarations and types
 
@@ -1008,15 +1008,13 @@ Gates: `ProcPointers`, and `TypeAlias` for named delegate types. Examples:
 
 ### First-class functions
 
-A bare procedure name where a code pointer is expected takes its address: assigned to a delegate or
-DWORD variable, or added to an event (`f = Triple` is `f = CODEPTR32(Triple)`). A delegate variable is
+A bare procedure name where a delegate is expected takes its address: assigned to a delegate
+variable, or added to an event (`f = Triple` is `f = CODEPTR32(Triple)`). Into a DWORD or any other
+scalar a parameterless FUNCTION's name is a call, as in every PB dialect (`d = Ticks` stores its
+result); write `CODEPTR32(Ticks)` for the address. A delegate variable is
 called like a SUB in statement position (`x 15`, `CALL x(15)`, `x(15)`), through the typed delegate
 call with its environment; a FUNCTION delegate's result is discarded. A bare name after `+=`/`-=` is
 an error unless the target is an event.
-
-The implicit address is not gated: this compiler applies it under pb35 as well (`d = Ticks` with
-`d AS DWORD` stores the address there too). That is an open issue, see
-[PB36-REQUIREMENTS.md](PB36-REQUIREMENTS.md).
 
 Gate: `ProcPointers` / `Lambdas`. Example: [First-class functions](PB36-DECOMPILATION.md#first-class-functions-implicit-address-direct-invocation-event-call).
 

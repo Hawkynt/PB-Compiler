@@ -13,10 +13,6 @@ semantics, compile time or low overhead.
 
 ## Keep the pb35 superset
 
-- **Must: gate the implicit procedure address.** `d = Ticks` with `d AS DWORD` and a parameterless
-  FUNCTION `Ticks` stores the address (`CODEPTR32`) even under `--dialect pb35`, where the classic
-  meaning is a call. Given a pb35 program assigning a parameterless FUNCTION to a numeric variable,
-  when compiled as pb35, then it calls the function.
 - **Must: a user SUB named `REQUIRE`** is called, not reinterpreted as a contract, when a program
   defines one (today `REQUIRE 4` silently becomes a check under pb36).
 - **Should:** keep the [compatibility box](PB36-LANGUAGE.md#pb35-compatibility-exceptions) down to
