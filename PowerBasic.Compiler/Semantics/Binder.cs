@@ -24,7 +24,7 @@ public sealed partial class Binder {
   private readonly Dictionary<char, PbType> _defaultTypes = [];
   private readonly HashSet<string> _redimmedArrays = new(StringComparer.OrdinalIgnoreCase);
 
-  /// <summary>pb36 generators (SUB/FUNCTION with YIELD): names whose call constructs an enumerator instance rather than calling a procedure.</summary>
+  /// <summary>pb36 generators (FUNCTION with YIELD): names whose call constructs an enumerator instance rather than calling a procedure.</summary>
   private readonly HashSet<string> _generatorNames = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>Each generator's parameter names (in order), so a construction call seeds the enumerator's captured-parameter fields.</summary>
@@ -494,7 +494,7 @@ public sealed partial class Binder {
 
         case FunctionDecl f:
           if (ContainsYield(f.Body))
-            this.SynthesizeGenerator(f);   // pb36 coroutine: lower to an enumerator TYPE, not a callable function
+            this.SynthesizeGenerator(f);   // pb36 generator: lower to an enumerator TYPE, not a callable function
           else
             this.DefineProcedure(f.Name, isFunction: true, f.Suffix, f.ReturnType, f.Parameters, f.IsStatic, f.Body, f.Position, f.Convention, f.NoInline, f.Alias, f.ForceInline);
           break;
@@ -1322,13 +1322,13 @@ public sealed partial class Binder {
   }
 
   /// <summary>
-  /// pb36 coroutine: lowers a generator FUNCTION (a body containing YIELD) to a first-class
+  /// pb36 generator: lowers a generator FUNCTION (a body containing YIELD) to a first-class
   /// enumerator TYPE named after the generator. The enumerator holds the resume state ($state)
   /// and the captured parameters ($param), exposes a Current auto-property (its $Current backing
   /// holds the last yielded value), and a MoveNext / Reset built on the TYPE-member machinery.
-  /// Calling the generator (e = Gen(args)) constructs an instance (see the AssignStmt path); the
-  /// MoveNext body is the YIELD state machine (currently a stub - empty sequence - pending the
-  /// state-machine transform).
+  /// Calling the generator (e = Gen(args)) only constructs an instance (see the AssignStmt path) -
+  /// the body does not run until the first MoveNext. MoveNext is the YIELD state machine
+  /// (<see cref="BuildMoveNextBody"/>): it resumes after the last YIELD and runs to the next one.
   /// </summary>
   private void SynthesizeGenerator(FunctionDecl f) {
     this._generatorNames.Add(f.Name);
@@ -1409,12 +1409,17 @@ public sealed partial class Binder {
     // a construction call seeds the parameter fields from its arguments (parameters only, in order)
     this._generatorParams[f.Name] = seededParams;
     if (this._model.Procedures.TryGetValue(f.Name + ".MoveNext", out var moveNext))
-      moveNext.CoroutineCaptures = captures;
+      moveNext.GeneratorCaptures = captures;
   }
+
+  /// <summary>True for the synthesized MoveNext of a generator's enumerator TYPE (<c>Gen.MoveNext</c>).</summary>
+  private bool IsGeneratorMoveNext(ProcedureSymbol proc)
+    => proc.Name.EndsWith(".MoveNext", StringComparison.OrdinalIgnoreCase)
+      && this._generatorNames.Contains(proc.Name[..^".MoveNext".Length]);
 
   /// <summary>
   /// Prefix for every compiler-synthesized name that shares the user's variable / field
-  /// namespace (property backing fields, coroutine state-machine fields, ...). A user
+  /// namespace (property backing fields, generator state-machine fields, ...). A user
   /// identifier must START with an ASCII letter (see <c>Lexer.IsIdentifierStart</c>), so a
   /// leading <c>$</c> can never be typed in source - these names cannot clash with user code.
   /// Procedure names use a different guard (an embedded '.', also non-typeable).
@@ -2752,7 +2757,7 @@ public sealed partial class Binder {
         }
         if (a.Value is CallOrIndexExpr seqCall && this.TryBindSequenceAssignment(a, seqCall, scope))
           break;
-        // pb36 coroutine: e = Gen(args) constructs the enumerator - reset its resume state and seed
+        // pb36 generator: e = Gen(args) constructs the enumerator - reset its resume state and seed
         // the captured-parameter fields from the arguments (instead of calling a function)
         if (a is { Target: NameExpr enumTarget, Value: CallOrIndexExpr gen } && this._generatorNames.Contains(gen.Name)) {
           var inits = new List<Statement> {
@@ -2803,8 +2808,8 @@ public sealed partial class Binder {
           this._model.DesugaredStatements[a] = call;
           break;
         }
-        // pb36 coroutine: inside MoveNext, a write to a captured generator parameter/local -> THIS.$name
-        if (a.Target is NameExpr capTarget && scope.Proc?.CoroutineCaptures is { } caps && caps.TryGetValue(capTarget.Name, out var capWrite)) {
+        // pb36 generator: inside MoveNext, a write to a captured generator parameter/local -> THIS.$name
+        if (a.Target is NameExpr capTarget && scope.Proc?.GeneratorCaptures is { } caps && caps.TryGetValue(capTarget.Name, out var capWrite)) {
           var lowered = new AssignStmt(a.Position, ThisField(a.Position, capWrite), a.Value);
           this.BindStatement(lowered, scope);
           this._model.DesugaredStatements[a] = lowered;
@@ -3018,9 +3023,9 @@ public sealed partial class Binder {
         break;
 
       case IncrDecrStmt id: {
-        // pb36 coroutine: INCR/DECR of a captured generator parameter/local persists across resumes
+        // pb36 generator: INCR/DECR of a captured generator parameter/local persists across resumes
         // as the enumerator field (THIS.$name = THIS.$name +/- amount), so lower it like a write.
-        if (id.Target is NameExpr incrTarget && scope.Proc?.CoroutineCaptures is { } incrCaps && incrCaps.TryGetValue(incrTarget.Name, out var incrField)) {
+        if (id.Target is NameExpr incrTarget && scope.Proc?.GeneratorCaptures is { } incrCaps && incrCaps.TryGetValue(incrTarget.Name, out var incrField)) {
           var amount = id.Amount ?? new IntegerLiteralExpr(id.Position, 1, TypeSuffix.None);
           var lowered = new AssignStmt(id.Position, ThisField(id.Position, incrField),
             new BinaryExpr(id.Position, id.Increment ? BinaryOp.Add : BinaryOp.Subtract, ThisField(id.Position, incrField), amount));
@@ -3129,8 +3134,13 @@ public sealed partial class Binder {
       case IterateStmt:
         break;
 
-      // PB 3.6 coroutines: type-check the surfaced value; suspend/resume codegen is future work.
+      // a YIELD that reaches binding was not rewritten by a generator's MoveNext lowering, so it
+      // sits outside a generator FUNCTION (an unsupported position inside one is reported there)
       case YieldStmt y:
+        if (scope.Proc is not { } yieldProc || !this.IsGeneratorMoveNext(yieldProc))
+          this.Error(y.Position, scope.Proc is { IsFunction: false }
+            ? "YIELD is allowed only in a FUNCTION: a generator's AS type is its element type and a SUB has none - write FUNCTION Name(...) AS <element type>"
+            : "YIELD is allowed only in a generator FUNCTION (a module-level FUNCTION whose body contains YIELD)");
         this.BindExpression(y.Value, scope);
         break;
 
@@ -4190,8 +4200,8 @@ public sealed partial class Binder {
       }
 
       case NameExpr n: {
-        // pb36 coroutine: inside MoveNext, a captured generator parameter reads as THIS.$param
-        if (scope.Proc?.CoroutineCaptures is { } captures && captures.TryGetValue(n.Name, out var capRead)) {
+        // pb36 generator: inside MoveNext, a captured generator parameter reads as THIS.$param
+        if (scope.Proc?.GeneratorCaptures is { } captures && captures.TryGetValue(n.Name, out var capRead)) {
           var capAccess = ThisField(n.Position, capRead);
           var capType = this.BindExpression(capAccess, scope);
           this._model.Desugared[n] = capAccess;

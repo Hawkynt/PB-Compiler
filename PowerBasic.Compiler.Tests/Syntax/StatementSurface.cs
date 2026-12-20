@@ -192,7 +192,7 @@ internal static class StatementSurface {
     new("meta.compat", "$COMPAT qb45", Dialect.Pb35, _noMicrosoft, OwnExtension: true),
     new("require", "CALL S8(1)\nEND\nSUB S8(BYVAL n%)\n  REQUIRE n% > 0, \"positive\"\nEND SUB", Dialect.Pb36, _noMicrosoft),
     // and six more: the code-pointer trio, the single-line type alias (TYPE Name AS type - no
-    // ALIAS keyword, which a guess would put there), DEFER and a coroutine YIELD
+    // ALIAS keyword, which a guess would put there), DEFER and a generator YIELD
     new("call.dword", "DIM cp AS DWORD\ncp = CODEPTR32(S7)\nCALL DWORD cp\nEND\nSUB S7()\nEND SUB", Dialect.Pb32, _noMicrosoft),
     new("goto.dword", "DIM gp AS DWORD\ngp = CODEPTR32(S6)\nGOTO DWORD gp\nEND\nSUB S6()\nEND SUB", Dialect.Pb32, _noMicrosoft),
     new("gosub.dword", "DIM sp AS DWORD\nsp = CODEPTR32(S5)\nGOSUB DWORD sp\nEND\nSUB S5()\nEND SUB", Dialect.Pb32, _noMicrosoft),

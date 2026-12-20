@@ -1,4 +1,4 @@
-' @title: Manual coroutine driver
+' @title: Manual generator driver
 ' @desc:  A generator call returns its synthesized enumerator; .MoveNext / .Current drive it by hand instead of FOR EACH.
 FUNCTION Squares(BYVAL n AS INTEGER) AS LONG
   DIM i AS INTEGER

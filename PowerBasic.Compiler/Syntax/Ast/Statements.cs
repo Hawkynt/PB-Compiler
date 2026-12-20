@@ -345,9 +345,9 @@ public sealed record ChainStmt(SourcePosition Position, Expression Target, bool 
 public sealed record EndStmt(SourcePosition Position, Expression? ExitCode) : Statement(Position);
 
 /// <summary>
-/// PB 3.6 <c>YIELD &lt;expression&gt;</c>: suspends the enclosing coroutine SUB/FUNCTION,
-/// surfacing <see cref="Value"/> to the resumer, and continues from the next statement
-/// when resumed. A pure pb36 extension (no PBC 3.50 equivalent); see docs/PB36.md (coroutines section).
+/// PB 3.6 <c>YIELD &lt;expression&gt;</c>: makes the enclosing FUNCTION a generator. Each YIELD
+/// surfaces <see cref="Value"/> as the enumerator's Current and suspends; the next MoveNext
+/// continues after it. A pure pb36 extension (no PBC 3.50 equivalent); see docs/PB36.md (generators).
 /// </summary>
 public sealed record YieldStmt(SourcePosition Position, Expression Value) : Statement(Position);
 

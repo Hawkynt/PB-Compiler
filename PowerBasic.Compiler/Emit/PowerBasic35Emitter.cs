@@ -159,7 +159,7 @@ public sealed class PowerBasic35Emitter {
         default: break;   // executable / DIM / meta come from model.MainBody below
       }
 
-    // Types the binder synthesized (monomorphized generics, coroutine enumerators, nullable/tuple
+    // Types the binder synthesized (monomorphized generics, generator enumerators, nullable/tuple
     // UDTs) have no surface declaration; emit them from the resolved type table so DIMs and lifted
     // bodies that reference them compile. Their fields include compiler backing fields ($state, ...).
     foreach (var (name, udt) in this._model.Udts)
@@ -892,7 +892,7 @@ public sealed class PowerBasic35Emitter {
         this.Line($"ON ERROR GOTO {Id(arm.CatchLabel)}");
         break;
       case HandlerRestoreStmt: this.Line("ON ERROR GOTO 0"); break;   // pb35 restores the caller's handler on return
-      case HandlerSaveStmt or HandlerReraiseStmt: break;            // synthesized coroutine plumbing
+      case HandlerSaveStmt or HandlerReraiseStmt: break;            // synthesized generator plumbing
       default: this.Line($"' [unsupported: {statement.GetType().Name}]"); break;
     }
   }

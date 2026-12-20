@@ -419,9 +419,10 @@ runs every feature below and shows each program next to the PB 3.5 source
   compile time, no runtime type info or boxing), so methods, properties and the
   trivial-method inliner all apply per instantiation.
 
-**Generators (`YIELD` coroutines)**
-- **First-class generators** — any `SUB`/`FUNCTION` whose body contains `YIELD` is
-  automatically a generator; calling it returns a synthesized **enumerator** value
+**Generators (`YIELD`)**
+- **First-class generators** — any `FUNCTION` whose body contains `YIELD` is
+  automatically a generator (its `AS` type is the element type; `YIELD` in a `SUB` is an
+  error). Calling it does not run its body: it returns a synthesized **enumerator** value
   (a UDT named after it) you can store in a variable and drive with
   `.MoveNext` / `.Current` / `.Reset`, or consume with `FOR EACH`. Parameters and
   locals persist across suspensions as enumerator fields.
@@ -1080,7 +1081,7 @@ DOSBox · retrocomputing · vintage programming languages · BASIC dialects ·
 transpiler / decompiler back to BASIC · optimizing compiler (SSA, GVN, LICM, SCCP,
 peephole, instruction scheduling) · written in C# / .NET · cross-platform DOS
 toolchain · OMF object files · PBU units · PBL libraries · EMS/XMS memory ·
-coroutines, generics and pattern matching for BASIC (the pb3.6 dialect).
+generators, generics and pattern matching for BASIC (the pb3.6 dialect).
 
 ## 🛠️ Building
 

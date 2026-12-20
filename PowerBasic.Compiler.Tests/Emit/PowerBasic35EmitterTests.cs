@@ -248,7 +248,7 @@ public sealed class PowerBasic35EmitterTests {
   }
 
   [Test]
-  public void Render_Pb36Coroutine_EmitsEnumeratorTypeStateMachineAndRecompiles() {
+  public void Render_Pb36Generator_EmitsEnumeratorTypeStateMachineAndRecompiles() {
     var basic = RenderAndRebind("FUNCTION Squares(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    YIELD i * i\n  NEXT\nEND FUNCTION\nDIM v AS LONG\nFOR EACH v IN Squares(4)\n  PRINT v\nNEXT\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("FUNCTION Squares_MoveNext"), "the generator lowers to a MoveNext state machine");
     Assert.That(basic, Does.Match(@"DIM \w+ AS Squares"), "the enumerator local is declared as the synthesized enumerator TYPE");
