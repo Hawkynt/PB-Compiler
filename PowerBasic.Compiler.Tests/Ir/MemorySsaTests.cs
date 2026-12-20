@@ -7,6 +7,35 @@ namespace PowerBasic.Compiler.Tests.Ir;
 [TestFixture]
 public sealed class MemorySsaTests {
 
+  /// <summary>
+  /// A straight run of thousands of stores is a dominator tree thousands of blocks deep. Construction
+  /// recursed once per level and overflowed the stack (which kills the process, so without the fix this
+  /// takes the test host down); it runs here on a 256 KiB thread.
+  /// </summary>
+  [Test]
+  public void Build_OverAChainOfTenThousandBlocks_DoesNotRecursePerBlock() {
+    const int blocks = 10_000;
+    var fn = new IrFunction("chain", IrType.I16);
+    var b = new IrBuilder(fn.CreateBlock("entry"));
+    var slot = b.Alloca(IrType.I16);
+    IrInstruction last = b.Store(IrBuilder.ConstInt(IrType.I16, 0), slot);
+    for (var i = 1; i <= blocks; ++i) {
+      var next = fn.CreateBlock($"b{i}");
+      b.Br(next);
+      b.Position(next);
+      last = b.Store(IrBuilder.ConstInt(IrType.I16, i), slot);
+    }
+    var load = b.Load(IrType.I16, slot);
+    b.Ret(load);
+
+    IrMemorySsa? memory = null;
+    var builder = new Thread(() => memory = IrMemorySsa.Build(fn), 256 * 1024);
+    builder.Start();
+    builder.Join();
+
+    Assert.That(((IrMemoryDef)((IrMemoryUse)memory!.AccessFor(load)!).DefiningAccess).Instruction, Is.SameAs(last));
+  }
+
   [Test]
   public void Build_PlacesPhiAtDiamondJoin() {
     var condition = new IrArgument(IrType.I1, 0, "c");

@@ -20,6 +20,16 @@ namespace PowerBasic.Compiler.Backend;
 /// </summary>
 internal static class RuntimeAbi {
 
+  /// <summary>
+  /// Why a flat back end cannot call a declaration nothing defines: either a runtime entry it does not
+  /// have yet (<c>rt_*</c>, <c>llvm.*</c>), or a procedure the program DECLAREs and no body or $LINK
+  /// provides - the source's gap, which must not read as the runtime's.
+  /// </summary>
+  internal static string MissingCallee(string runtime, string name)
+    => name.StartsWith("rt_", StringComparison.Ordinal) || name.StartsWith("llvm.", StringComparison.Ordinal)
+      ? $"the {runtime} has no {name} yet"
+      : $"'{name}' is declared but nothing defines it (an EXTERNAL procedure needs a $LINK that provides it)";
+
   /// <summary>Where one IR argument goes: registers, the x87 stack, or a target address.</summary>
   internal enum ArgKind {
 

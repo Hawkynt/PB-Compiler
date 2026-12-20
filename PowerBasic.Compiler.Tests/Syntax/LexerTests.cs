@@ -352,6 +352,22 @@ public sealed class LexerTests {
     Assert.That(t.Select(x => x.Kind), Is.EqualTo(new[] { TokenKind.EndOfFile }));
   }
 
+  /// <summary>
+  /// DOS editors and <c>COPY CON</c> close a text file with Ctrl-Z (1Ah), and DOS reads that byte as its
+  /// end. Whatever follows it is not program text. The cases spell Ctrl-Z as <c>^Z</c> and NUL as
+  /// <c>^@</c>, because control characters in a test name upset the runner.
+  /// </summary>
+  [TestCase("PRINT 1|^Z", Dialect.Pb35)]
+  [TestCase("PRINT 1|^Z^Z^@^@junk ( \" ", Dialect.Pb35)]
+  [TestCase("PRINT 1^Z", Dialect.Pb35)]
+  [TestCase("10 PRINT 1|^Zjunk", Dialect.Gw)]
+  public void Tokenize_GivenCtrlZ_WhenLexed_ThenTheFileEndsThere(string spelled, Dialect dialect) {
+    var source = spelled.Replace("|", "\r\n").Replace("^Z", "\x1A").Replace("^@", "\0");
+    var t = Lexer.Tokenize(source, "TEST.BAS", dialect).ToArray();
+    Assert.That(t.Select(x => x.Kind).TakeLast(2), Is.EqualTo(new[] { TokenKind.EndOfLine, TokenKind.EndOfFile }));
+    Assert.That(t.Count(x => x.Kind == TokenKind.EndOfLine), Is.EqualTo(1), "nothing after Ctrl-Z is lexed");
+  }
+
   [Test]
   public void Tokenize_GivenTwoLines_WhenLexed_ThenEndOfLineBetween() {
     var t = Lex("a\r\nb");
