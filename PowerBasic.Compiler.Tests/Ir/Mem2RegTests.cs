@@ -19,6 +19,30 @@ public sealed class Mem2RegTests {
 
   private static int Count<T>(IrFunction fn) => fn.AllInstructions.OfType<T>().Count();
 
+  /// <summary>
+  /// A module body of thousands of single-line IFs is a dominator tree thousands of blocks deep. The
+  /// renaming walk recursed once per level and overflowed the stack (a stack overflow kills the process,
+  /// so this test cannot fail politely: without the fix it takes the test host down). It runs here on a
+  /// 256 KiB thread, where a recursive walk of 3000 IFs could not finish.
+  /// </summary>
+  [Test]
+  public void Run_OverThousandsOfSequentialIfs_RenamesWithoutRecursingPerBlock() {
+    var source = "x% = 1\n" + string.Concat(Enumerable.Range(0, 3000).Select(i => $"IF x% = {i} THEN x% = x% + 1\n"))
+      + "y% = x%";
+    var unit = Parser.Parse(Lexer.Tokenize(source, "TEST.BAS", Dialect.Pb35), "TEST.BAS", Dialect.Pb35);
+    var fn = IrLowering.TryLowerMainBody(Binder.Bind(unit, Dialect.Pb35))!;
+
+    var promoted = 0;
+    var walker = new Thread(() => promoted = Mem2Reg.Run(fn), 256 * 1024);
+    walker.Start();
+    walker.Join();
+
+    Assert.Multiple(() => {
+      Assert.That(promoted, Is.GreaterThan(0));
+      Assert.That(Count<IrAlloca>(fn), Is.EqualTo(0));
+    });
+  }
+
   [Test]
   public void Run_RemovesAllPromotableAllocasAndKeepsVerifiable() {
     var fn = LowerAndPromote("s% = 0\nFOR i% = 1 TO 10\n  s% = s% + i%\nNEXT i%");

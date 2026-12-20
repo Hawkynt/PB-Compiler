@@ -1,3 +1,3 @@
 using PowerBasic.Compiler.Cli;
 
-return Driver.Run(args, Console.Out, Console.Error);
+return Driver.RunOnCompilerStack(args, Console.Out, Console.Error);

@@ -255,8 +255,25 @@ public sealed class IrMemorySsa {
     }
   }
 
-  private void Rename(IrBasicBlock block, IrMemoryAccess incoming,
+  /// <summary>
+  /// Walks the dominator tree in preorder, children in order, with an explicit stack: the tree is as deep
+  /// as the CFG is long, and a module body of a few thousand single-line IFs overflowed a recursive walk.
+  /// </summary>
+  private void Rename(IrBasicBlock entry, IrMemoryAccess liveOnEntry,
       Dictionary<IrBasicBlock, List<IrBasicBlock>> children) {
+    var pending = new Stack<(IrBasicBlock Block, IrMemoryAccess Incoming)>();
+    pending.Push((entry, liveOnEntry));
+    while (pending.Count > 0) {
+      var (block, incoming) = pending.Pop();
+      var current = this.RenameBlock(block, incoming);
+      if (children.TryGetValue(block, out var dominated))
+        for (var i = dominated.Count - 1; i >= 0; --i)
+          pending.Push((dominated[i], current));
+    }
+  }
+
+  /// <summary>Gives one block's memory instructions their accesses; returns the definition live at its end.</summary>
+  private IrMemoryAccess RenameBlock(IrBasicBlock block, IrMemoryAccess incoming) {
     IrMemoryAccess current = this._phis.TryGetValue(block, out var phi) ? phi : incoming;
 
     foreach (var instruction in block.Instructions) {
@@ -274,10 +291,7 @@ public sealed class IrMemorySsa {
     foreach (var successor in block.Successors)
       if (this._phis.TryGetValue(successor, out var successorPhi))
         successorPhi.AddIncoming(block, current);
-
-    if (children.TryGetValue(block, out var dominated))
-      foreach (var child in dominated)
-        this.Rename(child, current, children);
+    return current;
   }
 
   private static Dictionary<IrBasicBlock, List<IrBasicBlock>> BuildDominatorChildren(IrDominators dominators) {
