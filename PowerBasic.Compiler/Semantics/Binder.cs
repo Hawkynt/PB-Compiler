@@ -2055,6 +2055,25 @@ public sealed partial class Binder {
     return new CallOrIndexExpr(n.Position, "CODEPTR32", TypeSuffix.None, [value]);
   }
 
+  /// <summary>
+  /// pb36 <c>x += Proc</c> / <c>x -= Proc</c> with a bare procedure name on a target that is not an
+  /// EVENT: on an event the name subscribes a handler, so as plain arithmetic (<c>x = x + Proc</c>,
+  /// silently calling it) it reads as something else. Returns the diagnostic, or null. Only the
+  /// parser's compound desugaring reuses the target node as the left operand, so a hand-written
+  /// <c>x = x + Proc</c> is unaffected.
+  /// </summary>
+  private string? ProcedureNameInArithmeticCompound(AssignStmt a, Scope scope) {
+    if (a.Value is not BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract, Right: NameExpr name } compound
+        || !ReferenceEquals(compound.Left, a.Target) || this.TryImplicitCodePtr(name, scope) is null)
+      return null;
+    var op = compound.Op == BinaryOp.Add ? "+=" : "-=";
+    var target = a.Target is NameExpr t ? $"'{t.Name}{t.Suffix.KeyText()}'" : "this target";
+    var fix = this._model.Procedures[name.Name].IsFunction
+      ? $"write {name.Name}() to use its result, or CODEPTR32({name.Name}) for its address"
+      : $"write CODEPTR32({name.Name}) for its address";
+    return $"'{op}' takes a bare procedure name only on an EVENT, and {target} is not one: {fix}";
+  }
+
   /// <summary>The conversion intrinsic (CINT/CLNG/...) that forces a value to a scalar type, so a RAISE argument is pushed at the delegate parameter's width; null for non-scalar / string (passed as-is).</summary>
   private static string? ConversionIntrinsic(PbType t) => t switch {
     ScalarType { Kind: ScalarKind.Integer } => "CINT", ScalarType { Kind: ScalarKind.Long } => "CLNG",
@@ -2780,6 +2799,10 @@ public sealed partial class Binder {
 
       case AssignStmt a: {
         this.CheckRemovedResultKeyword(a.Target, scope);
+        if (this.ProcedureNameInArithmeticCompound(a, scope) is { } misuse) {
+          this.Error(a.Position, misuse);
+          break;
+        }
         if (this._deferredSequenceCounts.Contains(a.Value))
           this.ValidateSequenceCount(a.Value, scope);
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;

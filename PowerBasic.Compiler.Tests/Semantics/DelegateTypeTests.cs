@@ -52,6 +52,27 @@ public sealed class DelegateTypeTests {
       "ClickProc is a procedure, not a type: declare a delegate type with TYPE <Name> AS SUB(BYVAL x AS LONG)"));
   }
 
+  private const string _ticks = "FUNCTION Ticks() AS LONG\n  Ticks = 7\nEND FUNCTION\nSUB Log1(BYVAL x AS LONG)\nEND SUB\nDIM d AS DWORD\n";
+
+  [TestCase("d += Ticks", "'+=' takes a bare procedure name only on an EVENT, and 'd' is not one: write Ticks() to use its result, or CODEPTR32(Ticks) for its address")]
+  [TestCase("d -= Log1", "'-=' takes a bare procedure name only on an EVENT, and 'd' is not one: write CODEPTR32(Log1) for its address")]
+  public void Bind_GivenProcedureNameInArithmeticCompound_ThenErrorNamesTheIntent(string statement, string message) {
+    Assert.That(Errors(_ticks + statement + "\n"), Has.Some.EqualTo(message));
+  }
+
+  [TestCase("d += Ticks()")]
+  [TestCase("d += CODEPTR32(Log1)")]
+  [TestCase("d = d + Ticks")]
+  [TestCase("DIM k AS DWORD\nk = 1\nd += k")]
+  public void Bind_GivenCompoundWithAValue_ThenAccepted(string statement) {
+    Assert.That(Errors(_ticks + statement + "\n"), Is.Empty);
+  }
+
+  [Test]
+  public void Bind_GivenEventCompoundWithProcedureName_ThenSubscribes() {
+    Assert.That(Errors("TYPE Act AS SUB(BYVAL x AS LONG)\nEVENT OnTick AS Act\nSUB Log1(BYVAL x AS LONG)\nEND SUB\nOnTick += Log1\nOnTick -= Log1\n"), Is.Empty);
+  }
+
   [Test]
   public void Bind_GivenFunctionDelegateAsEventType_ThenErrorNeedsSub() {
     var errors = Errors("TYPE F AS FUNCTION(LONG) AS LONG\nEVENT E AS F\n");
