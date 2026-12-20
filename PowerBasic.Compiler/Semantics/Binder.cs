@@ -3035,6 +3035,7 @@ public sealed partial class Binder {
           this._codeOnlyLambdas.Add((codeOnly, a.Target is CallOrIndexExpr { Name: var evh } && evh.EndsWith("__evh", StringComparison.Ordinal)
             ? "an EVENT handler list (which holds DWORD code pointers)" : "a DWORD"));
         this.CheckAssignable(targetType, valueType, a.Position);
+        this.NarrowStoredArithmetic(a.Value, targetType);
         if (targetType is ProcPtrType pp && a.Value is LambdaExpr lam && this._model.LambdaProcs.TryGetValue(lam, out var lifted))
           this.CheckProcPtrCompatible(pp, lifted, a.Position);
         break;
@@ -4658,6 +4659,9 @@ public sealed partial class Binder {
 
       case UnaryExpr u: {
         var operand = NumericValueType(this.BindExpression(u.Operand, scope));
+        // -9223372036854775808 is QUAD's own minimum, although its magnitude alone needs a wide literal
+        if (u is { Op: UnaryOp.Negate, Operand: WideIntegerLiteralExpr { Value: var magnitude } } && magnitude == QuadMinMagnitude)
+          return this.BindQuadMinimum(u, scope);
         // a wide integer negates and inverts at its own width
         if (operand is WideIntType wideOperand)
           return wideOperand;
@@ -4665,6 +4669,18 @@ public sealed partial class Binder {
           this.Error(u.Position, "unary operator needs a numeric operand");
         if (u.Op == UnaryOp.Not)
           return IntegralOf(operand);
+        // pb36 negates an integer exactly: -n% is a LONG, -n& a QUAD, -1 an INTEGER (a suffixed literal
+        // keeps its suffix's type while the negated value fits it: -1& is a LONG)
+        if (u.Op == UnaryOp.Negate && this.IsExactIntegerArithmetic && operand is ScalarType { IsFloat: false } negated) {
+          if (u.Operand is IntegerLiteralExpr literal) {
+            var value = -(Int128)literal.Value;
+            return literal.Suffix != TypeSuffix.None && Holds(negated, value) ? negated : IntegerTypeHolding(value, value);
+          }
+          if (negated.ByteSize <= 4) {
+            var (low, high) = IntegerRange(u.Operand, negated);
+            return IntegerTypeHolding(-high, -low);
+          }
+        }
         // PB computes integral negation in floating point too: with N% = -32768,
         // PRINT -N% shows 32768 (oracle-verified); TB and QB wrap in 16 bits
         if (u.Op == UnaryOp.Negate && this._dialect.IsPbAtLeast(Dialect.Pb20) && !this._checkedArithmetic
@@ -4916,6 +4932,7 @@ public sealed partial class Binder {
     right = NumericValueType(right);
 
     // pointers participate in arithmetic/comparison as raw 32-bit values
+    var pointerOperand = left is PointerType || right is PointerType;
     if (left is PointerType)
       left = PbType.Dword;
     if (right is PointerType)
@@ -4956,7 +4973,7 @@ public sealed partial class Binder {
       // its width sets the shift/rotate width, the right operand is the count
       BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical or BinaryOp.RotateLeft or BinaryOp.RotateRight => IntegralOf(left),
       BinaryOp.Equal or BinaryOp.NotEqual or BinaryOp.Less or BinaryOp.Greater or BinaryOp.LessEqual or BinaryOp.GreaterEqual => PbType.Integer,
-      _ => this.ArithmeticResultType(b, left, right),
+      _ => this.ArithmeticResultType(b, left, right, pointerOperand),
     };
   }
 
@@ -5007,7 +5024,13 @@ public sealed partial class Binder {
   /// (L&amp; = A% * B% keeps 1073676289). Wrapping happens only when storing
   /// into a narrower integral. TB and the Microsoft family wrap in-place.
   /// </summary>
-  private PbType ArithmeticResultType(BinaryExpr b, PbType left, PbType right) {
+  private PbType ArithmeticResultType(BinaryExpr b, PbType left, PbType right, bool pointerOperand) {
+    // pb36 computes integer + - * exactly, at a width that holds every result the operands allow;
+    // the value wraps only where a narrower store takes it. Pointer arithmetic keeps PB's typing.
+    if (this.IsExactIntegerArithmetic && !pointerOperand && b.Op is BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply
+        && left is ScalarType { IsFloat: false, ByteSize: <= 4 } exactLeft
+        && right is ScalarType { IsFloat: false, ByteSize: <= 4 } exactRight)
+      return ExactIntegerType(b.Op, IntegerRange(b.Left, exactLeft), IntegerRange(b.Right, exactRight));
     // EffectiveDialect: the PB 2.0+ float-promotion of integer +/-/* (32767+1 = 32768, not a 16-bit
     // wrap to -32768) is a runtime semantic, so a $COMPAT override makes a transpiled-to-pb35 program
     // wrap in-place the way its source dialect (TB / Microsoft / pb20) did.
@@ -5033,6 +5056,110 @@ public sealed partial class Binder {
     }
     return PromoteUnsigned(Widest(left, right));
   }
+
+  /// <summary>Whether integer arithmetic is exact (pb36) rather than PB's float promotion; <c>$ERROR OVERFLOW ON</c> keeps its traps.</summary>
+  private bool IsExactIntegerArithmetic
+    => !this._checkedArithmetic && DialectFacts.IsAvailable(LanguageFeature.ExactIntegerArithmetic, this.EffectiveDialect);
+
+  /// <summary>The magnitude of QUAD's minimum, 2^63 - the one negated wide literal that fits a QUAD.</summary>
+  private static readonly System.Numerics.BigInteger QuadMinMagnitude = System.Numerics.BigInteger.One << 63;
+
+  /// <summary><c>-9223372036854775808</c>: the QUAD constant, so INT64 compares and CASE values against it stay scalar.</summary>
+  private PbType BindQuadMinimum(UnaryExpr negation, Scope scope) {
+    var minimum = new IntegerLiteralExpr(negation.Position, long.MinValue, TypeSuffix.Quad);
+    this.BindExpression(minimum, scope);
+    this._model.Desugared[negation] = minimum;
+    return PbType.Quad;
+  }
+
+  /// <summary>
+  /// The values an integer operand of at most 32 bits can take: a literal's own value (so
+  /// <c>b? + 1</c> stays an INTEGER), otherwise the whole range of its type.
+  /// </summary>
+  private static (Int128 Low, Int128 High) IntegerRange(Expression operand, ScalarType type) {
+    switch (operand) {
+      case IntegerLiteralExpr literal:
+        return (literal.Value, literal.Value);
+      case UnaryExpr { Op: UnaryOp.Negate, Operand: IntegerLiteralExpr negated }:
+        return (-(Int128)negated.Value, -(Int128)negated.Value);
+      default:
+        return IntegerRange(type);
+    }
+  }
+
+  /// <summary>
+  /// pb36: integer <c>+ - *</c>, negation and the bitwise operators over them, whose value goes straight
+  /// into an integer store, are computed at the store's width (at least 16 bits) instead of the exact
+  /// one. The low bits of those operators do not depend on the width they are computed at, so the
+  /// stored value is the same; what changes is that <c>c&amp; = a&amp; + b&amp;</c> stays a 32-bit
+  /// addition on every target rather than a 64-bit one narrowed afterwards.
+  /// </summary>
+  private void NarrowStoredArithmetic(Expression value, PbType destination) {
+    if (!this.IsExactIntegerArithmetic || destination is not ScalarType { IsFloat: false } store)
+      return;
+    var width = store.ByteSize >= 2 ? store : PbType.Integer;
+    bool Narrowable(Expression e) => !this._model.Desugared.ContainsKey(e)
+      && this._model.ExpressionTypes.TryGetValue(e, out var t) && t is ScalarType { IsFloat: false } type
+      && (type.ByteSize > width.ByteSize || type == PbType.QWord && width.ByteSize == 8);
+    bool Integral(Expression e) => this._model.TypeOf(e) is ScalarType { IsFloat: false };
+    var pending = new Stack<Expression>();
+    pending.Push(value);
+    while (pending.Count > 0) {
+      var node = pending.Pop();
+      if (!Narrowable(node))
+        continue;
+      switch (node) {
+        case BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply or BinaryOp.And or BinaryOp.Or or BinaryOp.Xor } b
+            when Integral(b.Left) && Integral(b.Right):
+          this._model.ExpressionTypes[b] = width;
+          pending.Push(b.Left);
+          pending.Push(b.Right);
+          break;
+        case UnaryExpr { Op: UnaryOp.Negate or UnaryOp.Not } u when Integral(u.Operand):
+          this._model.ExpressionTypes[u] = width;
+          pending.Push(u.Operand);
+          break;
+      }
+    }
+  }
+
+  /// <summary>Whether integer <paramref name="type"/> holds <paramref name="value"/>.</summary>
+  private static bool Holds(ScalarType type, Int128 value) {
+    var (low, high) = IntegerRange(type);
+    return value >= low && value <= high;
+  }
+
+  /// <summary>The whole range of an integer type of at most 64 bits.</summary>
+  private static (Int128 Low, Int128 High) IntegerRange(ScalarType type) {
+    var bits = type.ByteSize * 8;
+    return type.Signed
+      ? (-(Int128.One << (bits - 1)), (Int128.One << (bits - 1)) - 1)
+      : (Int128.Zero, (Int128.One << bits) - 1);
+  }
+
+  /// <summary>The narrowest type holding every exact result of <c>l op r</c> for <c>+ - *</c>.</summary>
+  private static ScalarType ExactIntegerType(BinaryOp op, (Int128 Low, Int128 High) l, (Int128 Low, Int128 High) r) {
+    switch (op) {
+      case BinaryOp.Add:
+        return IntegerTypeHolding(l.Low + r.Low, l.High + r.High);
+      case BinaryOp.Subtract:
+        return IntegerTypeHolding(l.Low - r.High, l.High - r.Low);
+      default:
+        Int128[] corners = [l.Low * r.Low, l.Low * r.High, l.High * r.Low, l.High * r.High];
+        return IntegerTypeHolding(corners.Min(), corners.Max());
+    }
+  }
+
+  /// <summary>
+  /// The narrowest of INTEGER, LONG and QUAD holding <paramref name="low"/>..<paramref name="high"/>,
+  /// or QWORD for the one range none of them holds (a DWORD times a DWORD). Never narrower than
+  /// INTEGER: PB has always widened BYTE arithmetic to INTEGER.
+  /// </summary>
+  private static ScalarType IntegerTypeHolding(Int128 low, Int128 high)
+    => low >= short.MinValue && high <= short.MaxValue ? PbType.Integer
+      : low >= int.MinValue && high <= int.MaxValue ? PbType.Long
+      : low >= long.MinValue && high <= long.MaxValue ? PbType.Quad
+      : PbType.QWord;
 
   private PbType ErrorType(SourcePosition position, string message) {
     this.Error(position, message);

@@ -40,6 +40,7 @@ syntax outlines or deliberately wrong code.
   [tuples](#tuples-and-multiple-return-values) ·
   [generics](#compile-time-generics)
 - [Expressions](#expressions):
+  [exact integer arithmetic](#exact-integer-arithmetic) ·
   [compound assignment](#compound-assignment) ·
   [ternary IF()](#ternary-if) ·
   [ANDALSO / ORELSE](#andalso--orelse) ·
@@ -98,6 +99,10 @@ syntax outlines or deliberately wrong code.
 > - **`REQUIRE` at the start of a statement** is the contract statement in pb36 (see
 >   [contracts](#contracts)), even when the program defines a SUB named `REQUIRE`: `REQUIRE 4`
 >   compiles to a check instead of the call, with no diagnostic. Write `CALL REQUIRE(4)`.
+> - **Integer `+ - *` and unary `-` are exact integers** (see
+>   [exact integer arithmetic](#exact-integer-arithmetic)). pb35 computes them in SINGLE/DOUBLE:
+>   `PRINT a% * b%` shows `9E+08` there and `900000000` in pb36, and an out-of-range result stored
+>   into a narrower integer wraps in pb36 where pb35 may raise error 6 or round a 32-bit product.
 >
 > Earlier exceptions are gone: `=>` means `>=` again (there is no lambda arrow), `lo <= x <= hi`
 > keeps its pb35 meaning (there is no chained comparison), `??` glued to a name is always the
@@ -651,6 +656,43 @@ Gate: `Generics`. Examples: [Generic TYPE](PB36-DECOMPILATION.md#generic-type),
 
 ## Expressions
 
+### Exact integer arithmetic
+
+```basic
+DIM a AS DWORD, w AS WORD, l AS LONG
+a = 4294967295 : a = a * a : PRINT a      ' 1 (wraps at the store)
+w = 65535 : w = w * w : PRINT w           ' 1
+l = 2147483000
+PRINT l + 1000                            ' 2147484000: the whole sum, as an integer
+PRINT 30000 * 30000                       ' 900000000, not 9E+08
+```
+
+PB 2.0 to 3.5 compute integer `+`, `-` and `*` in floating point (SINGLE for 16-bit operands,
+DOUBLE for 32-bit ones) and narrow only at the store. pb36 computes them as integers, exactly, at a
+width that holds every result the operands allow, and wraps two's-complement only where a narrower
+store takes the value. No float is involved, so a 32-bit product is never rounded, and a store that
+wraps never raises error 6.
+
+- **Result type.** The narrowest of INTEGER, LONG and QUAD that holds the exact result: `INT8 *
+  INT8` and `BYTE + 1` are INTEGER, `INTEGER + INTEGER` and `WORD + WORD` LONG, `LONG + LONG`,
+  `LONG * INTEGER` and `DWORD - DWORD` QUAD, and `DWORD * DWORD`, which only an unsigned 64-bit type
+  holds, QWORD. A literal operand counts with its own value, so `b? + 1` stays INTEGER. An operand
+  that is already 64-bit (or wide) keeps the old rule: the result has the wider operand's type and
+  wraps at its width.
+- **Unary minus** follows the same rule: `-n%` is a LONG, `-n&` a QUAD. A negative literal has the
+  type of its value: `-1` is INTEGER (so `IF(c, 1, -1)` and `x ?? -1` stay INTEGER),
+  `-2147483648` LONG, and `-9223372036854775808` is the QUAD minimum, so INT64 compares and
+  `CASE` values against it stay scalar.
+- **Stores.** Assigned straight to an integer, the expression is computed at the store's width
+  (at least 16 bits): `c& = a& + b&` is a 32-bit addition. The low bits of `+ - *` and of the
+  bitwise operators do not depend on the width, so the stored value is the same.
+- **Unchanged.** `/` and `^` are floating-point as before. `$ERROR OVERFLOW ON` keeps PB's typing,
+  so the error 6 traps still fire at the operand's own width. Pointer arithmetic keeps its typing.
+
+`$COMPAT pb35` (or any older dialect) restores the float promotion. Gate: `ExactIntegerArithmetic`.
+`ExactIntegerArithmeticTests` checks wrapping stores and exact unstored results on the 8086
+(optimized and not), x86-32, x64 and the 6502 against `BigInteger`.
+
 ### Compound assignment
 
 ```basic
@@ -681,8 +723,8 @@ numeric types, STRING for two strings, and an error when they are mixed. A const
 to its branch at compile time. `IF` is a reserved statement keyword, so `IF(` in an expression shadows
 nothing. There is no `IIF`.
 
-A negative literal arm such as `-1` is currently typed DOUBLE, so `IF(c, 1, -1)` (and `x ?? -1`)
-produces a DOUBLE; use an INTEGER variable or `CINT(-1)` to stay integral.
+A negative literal arm has the type of its value, so `IF(c, 1, -1)` (and `x ?? -1`) is an INTEGER
+(see [exact integer arithmetic](#exact-integer-arithmetic)).
 
 Gate: `TernaryIf`. Example: [Short-circuit ternary IF()](PB36-DECOMPILATION.md#short-circuit-ternary-if).
 
