@@ -40,10 +40,10 @@ TYPE Vec2 READONLY
     THIS.y = ay
   END SUB
   OPERATOR + (o AS Vec2) AS Vec2
-    RESULT = Vec2(THIS.x + o.x, THIS.y + o.y)
+    FUNCTION = Vec2(THIS.x + o.x, THIS.y + o.y)
   END OPERATOR
   OPERATOR = (o AS Vec2) AS INTEGER
-    RESULT = (THIS.x = o.x) AND (THIS.y = o.y)
+    FUNCTION = (THIS.x = o.x) AND (THIS.y = o.y)
   END OPERATOR
 END TYPE
 DIM r AS Rect

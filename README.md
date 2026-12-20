@@ -406,7 +406,7 @@ runs every feature below and shows each program next to the PB 3.5 source
   ADC/SBB chains (carry/borrow propagates across all words); compare, multiply and decimal print
   are follow-ups.
 - **`OPERATOR` overloading** — define `OPERATOR + (other AS Vec) AS Vec` (and `=`, `<`,
-  `MOD`, …) inside a `TYPE`; `THIS` is the left operand, the body sets the `RESULT`. `a + b`
+  `MOD`, …) inside a `TYPE`; `THIS` is the left operand, the body sets its result with `FUNCTION = …`. `a + b`
   resolves to the overload at compile time (a value-type feature, no dispatch). A
   TYPE-returning operator writes through struct return (`c = a + b`); a scalar-returning
   one (`a = b`) works in any expression.

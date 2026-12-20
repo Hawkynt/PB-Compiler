@@ -118,7 +118,7 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   every call inlines — no property-specific path. **Constructors**: a `SUB` named like the `TYPE`,
   invoked `p = Point(3, 4)`. **`READONLY` types** (`TYPE Point READONLY …`): fields
   settable only inside the constructor. **`OPERATOR` overloading** (`OPERATOR + (o AS Vec)
-  AS Vec` with `THIS` the left operand and `RESULT` the result; resolved at compile time).
+  AS Vec` with `THIS` the left operand and `FUNCTION = …` the result; resolved at compile time).
   **Bit-field members** (`Mode AS BIT * 3`, 1..16 bits): consecutive bit-fields pack into a
   hidden 16-bit word; reads desugar to shift-and-mask, writes to a neighbour-preserving
   read-modify-write — no new codegen. **Layout control**: `TYPE T PACKED` / `ALIGN n` /

@@ -960,9 +960,10 @@ public sealed partial class Binder {
 
       var returnType = m.Kind == TypeMemberKind.PropertySet ? null : m.ReturnType;
       var proc = this.DefineProcedure(MemberProcName(t.Name, m), isFunction, m.Suffix, returnType, parameters, isStatic: false, body, m.Position);
-      if (isFunction)
-        // an operator body assigns its result via the RESULT keyword; other members use the member name
-        proc.ResultName = m.Kind == TypeMemberKind.Operator ? "RESULT" : m.Name;
+      if (isFunction && m.Kind != TypeMemberKind.Operator)
+        // a member body may assign its result through its simple name (Pop = ...); an OPERATOR has no
+        // usable name, so it writes FUNCTION = ... like every other FUNCTION
+        proc.ResultName = m.Name;
       if (hasBacking)
         proc.BackingField = bk.Field;   // the FIELD keyword resolves to THIS.<backing> in this accessor
       proc.ValueParamName = valueParam; // the VALUE keyword aliases the set value parameter
@@ -2619,6 +2620,7 @@ public sealed partial class Binder {
         break;
 
       case AssignStmt a: {
+        this.CheckRemovedResultKeyword(a.Target, scope);
         if (this._deferredSequenceCounts.Contains(a.Value))
           this.ValidateSequenceCount(a.Value, scope);
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;
@@ -4104,6 +4106,29 @@ public sealed partial class Binder {
       return PbType.Integer;
     }
     return this.BindExpression(target, scope);
+  }
+
+  /// <summary>
+  /// pb36 spells a function result one way, <c>FUNCTION = ...</c> / <c>FUNCTION.field = ...</c>. An
+  /// assignment to an undeclared RESULT inside a FUNCTION would create an implicit local and leave the
+  /// result 0: inside a TYPE member (pb36-only code, where RESULT once named an OPERATOR's result)
+  /// that is an error; in an ordinary FUNCTION, which pb35 accepts as is, it is a warning.
+  /// </summary>
+  private void CheckRemovedResultKeyword(Expression target, Scope scope) {
+    var name = target switch {
+      NameExpr n => n,
+      MemberExpr { Target: NameExpr m } => m,
+      _ => null,
+    };
+    if (name is not { Name: var text } || !text.Equals("RESULT", StringComparison.OrdinalIgnoreCase)
+        || scope.Proc is not { IsFunction: true } proc
+        || !DialectFacts.IsAvailable(LanguageFeature.TypeMethods, this._dialect)
+        || this.LookupVariable(VariableKey(name.Name, name.Suffix), scope) != null)
+      return;
+    if (proc.Name.Contains('.'))
+      this.Error(name.Position, "RESULT was removed in pb36: assign the result with FUNCTION = ... (or FUNCTION.field = ...)");
+    else
+      this.Warn(name.Position, $"RESULT is an implicit local here, not the result of {proc.Name}: write FUNCTION = ... to return a value");
   }
 
   private int _outcomeCounter;

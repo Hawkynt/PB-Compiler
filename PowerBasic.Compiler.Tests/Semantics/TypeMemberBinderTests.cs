@@ -185,8 +185,8 @@ public sealed class TypeMemberBinderTests {
   public void Bind_GivenOperatorOverloads_WhenBound_ThenLiftedAndBinaryDesugarsToCall() {
     var model = Bind(
       "TYPE Vec\n  x AS LONG\n" +
-      "  OPERATOR + (o AS Vec) AS Vec\n    RESULT.x = THIS.x + o.x\n  END OPERATOR\n" +
-      "  OPERATOR = (o AS Vec) AS INTEGER\n    RESULT = THIS.x = o.x\n  END OPERATOR\nEND TYPE\n" +
+      "  OPERATOR + (o AS Vec) AS Vec\n    FUNCTION.x = THIS.x + o.x\n  END OPERATOR\n" +
+      "  OPERATOR = (o AS Vec) AS INTEGER\n    FUNCTION = THIS.x = o.x\n  END OPERATOR\nEND TYPE\n" +
       "DIM a AS Vec, b AS Vec, c AS Vec\nc = a + b\nDIM e%\ne% = (a = b)\n");
     Assert.Multiple(() => {
       Assert.That(model.Procedures.ContainsKey("Vec.op_Add"), Is.True, "+ lifts to Vec.op_Add");
@@ -197,6 +197,35 @@ public sealed class TypeMemberBinderTests {
       Assert.That(eq, Is.Not.Null);
       Assert.That(((CallOrIndexExpr)model.Desugared[eq!]).Name, Is.EqualTo("Vec.op_Eq"));
     });
+  }
+
+  [Test]
+  public void Bind_GivenResultInOperator_WhenBound_ThenRemovedNamingFunctionResult() {
+    var unit = Parser.Parse(Lexer.Tokenize(
+      "TYPE Vec\n  x AS LONG\n  OPERATOR = (o AS Vec) AS INTEGER\n    RESULT = THIS.x = o.x\n  END OPERATOR\nEND TYPE\n",
+      "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    var errors = Binder.Bind(unit, Dialect.Pb36).Errors.Select(e => e.Message);
+    Assert.That(errors, Has.Some.EqualTo("RESULT was removed in pb36: assign the result with FUNCTION = ... (or FUNCTION.field = ...)"));
+  }
+
+  [Test]
+  public void Bind_GivenImplicitResultInFunction_WhenPb36_ThenWarnsTheResultStaysZero() {
+    // RESULT = 2 * x is legal pb35 (an implicit local), so pb36 keeps accepting it but warns
+    const string source = "FUNCTION Tw(BYVAL x AS LONG) AS LONG\n  RESULT = 2 * x\nEND FUNCTION\nPRINT Tw(4)\n";
+    var unit = Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb36), "t.bas", Dialect.Pb36);
+    var model = Binder.Bind(unit, Dialect.Pb36);
+    Assert.Multiple(() => {
+      Assert.That(model.Errors, Is.Empty);
+      Assert.That(model.Warnings.Select(w => w.Message), Has.Some.StartsWith("RESULT is an implicit local here, not the result of Tw"));
+    });
+    var pb35 = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "t.bas", Dialect.Pb35), "t.bas", Dialect.Pb35), Dialect.Pb35);
+    Assert.That(pb35.Warnings, Is.Empty, "pb35 is unchanged");
+  }
+
+  [Test]
+  public void Bind_GivenDeclaredResultVariable_WhenPb36_ThenNoDiagnostic() {
+    var model = Bind("FUNCTION Tw(BYVAL x AS LONG) AS LONG\n  DIM RESULT AS LONG\n  RESULT = 2 * x\n  FUNCTION = RESULT\nEND FUNCTION\n");
+    Assert.That(model.Warnings, Is.Empty);
   }
 
   [Test]

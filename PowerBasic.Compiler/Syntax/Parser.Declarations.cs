@@ -616,7 +616,7 @@ public sealed partial class Parser {
     this.Require(LanguageFeature.TypeMethods);
     var pos = this.Current.Position;
     // pb36 operator overloading: OPERATOR <op> (rhs AS T) AS RetType ... END OPERATOR. THIS is the
-    // left operand; the body assigns the result via the RESULT keyword. Lifts to Type.op_<Name>.
+    // left operand; the body sets the result with FUNCTION = ... . Lifts to Type.op_<Name>.
     if (this.TryMatchKeyword("OPERATOR")) {
       this.Require(LanguageFeature.OperatorOverloading);
       var opName = this.ParseOperatorName();
