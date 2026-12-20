@@ -43,7 +43,7 @@ public sealed partial class Binder {
   private int _sliceCounter;
   private readonly HashSet<string> _aliasResolutionStack = new(StringComparer.OrdinalIgnoreCase);
 
-  /// <summary>pb36 bit-fields: "Udt.field" (case-insensitive) -> the hidden storage word it lives in, its bit offset and width. Member access desugars to shift/mask on the storage word.</summary>
+  /// <summary>pb36 bit-fields: "Udt.field" (case-insensitive) -> the hidden container it lives in, its bit offset, width and container size in bits. Member access desugars to shift/mask on the container.</summary>
   private readonly Dictionary<string, (string Storage, int Offset, int Width, int ContainerBits)> _bitFields = new(StringComparer.OrdinalIgnoreCase);
 
   /// <summary>pb36 generic procedures: name -> the template declaration (SUB/FUNCTION ... OF T). A call infers the type arguments and instantiates a concrete procedure named with the mangle.</summary>
@@ -408,8 +408,9 @@ public sealed partial class Binder {
               && this._genericTypeTemplates.TryGetValue(origin.Template, out var template))
             this.CheckGenericConstraints(origin.Template, template.TypeParameters, template.TypeConstraints,
               origin.Args, t.Position);
-          // pb36 bit-fields: pack runs of AS BIT * n fields into hidden $bits<k> WORD storage, recording
-          // each field's (storage, offset, width) so member access desugars to shift/mask on the word
+          // pb36 bit-fields: pack runs of AS BIT * n fields densely into hidden $bits<k> BYTE/WORD
+          // containers (see PackBitFields), recording each field's (storage, offset, width, container
+          // bits) so member access desugars to shift/mask on its container
           var packed = this.PackBitFields(t);
           // pb36: each property gets a hidden backing field ($Prop) so FIELD / auto accessors have storage
           var backing = PropertyBackingFields(t);

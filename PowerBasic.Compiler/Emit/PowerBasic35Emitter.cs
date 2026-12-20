@@ -143,7 +143,7 @@ public sealed class PowerBasic35Emitter {
       switch (statement) {
         case TypeDecl { TypeParameters.Count: > 0 }: break;   // generic template - the monomorphized instances are emitted from model.Udts below
         // A layout-transformed TYPE (bit-fields, ALIGN, SIZE, explicit AT) does not match its surface
-        // fields under pb35: emit the resolved layout (packed $bits words, padding for the offsets)
+        // fields under pb35: emit the resolved layout (packed $bits containers, padding for the offsets)
         // so member access binds and LEN() agrees. Falls back to the surface form if it cannot be
         // expressed sequentially (overlapping AT offsets need union semantics).
         case TypeDecl t when IsLayoutTransformed(t) && this._model.Udts.TryGetValue(t.Name, out var rt) && this.WriteUdtTypeWithLayout(rt): emittedTypes.Add(t.Name); break;

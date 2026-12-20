@@ -712,7 +712,8 @@ public sealed partial class Parser {
       this.Expect(TokenKind.RParen, "')'");
     }
     this.ExpectKeyword("AS");
-    // pb36 bit-field: field AS BIT [* width] - packs into a hidden storage word, accessed by shift/mask
+    // pb36 bit-field: field AS BIT [* width] - the binder packs runs of them densely into hidden
+    // BYTE/WORD containers (Binder.PackBitFields), accessed by shift/mask
     if (bounds == null && this.IsKeyword(0, "BIT")) {
       this.Require(LanguageFeature.BitFields);
       this.Advance(); // BIT

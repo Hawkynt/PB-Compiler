@@ -119,9 +119,9 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   invoked `p = Point(3, 4)`. **`READONLY` types** (`TYPE Point READONLY …`): fields
   settable only inside the constructor. **`OPERATOR` overloading** (`OPERATOR + (o AS Vec)
   AS Vec` with `THIS` the left operand and `RESULT` the result; resolved at compile time).
-  **Bit-field members** (`Mode AS BIT * 3`, 1..16 bits): consecutive bit-fields pack into a
-  hidden 16-bit word; reads desugar to shift-and-mask, writes to a neighbour-preserving
-  read-modify-write — no new codegen. **Layout control**: `TYPE T PACKED` / `ALIGN n` /
+  **Bit-field members** (`Mode AS BIT * 3`, 1..16 bits): consecutive bit-fields pack densely
+  into hidden BYTE/WORD containers (never straddling); reads desugar to shift-and-mask, writes to
+  a neighbour-preserving read-modify-write — no new codegen. **Layout control**: `TYPE T PACKED` / `ALIGN n` /
   `SIZE n` and per-field `field AS T AT offset` (explicit field alignment, total size and
   byte-offset placement, with gaps/overlap) — pure binder layout, pb36-only.
 - **Nullable types** (pb36): `DIM x AS T?` is a synthesized value + INTEGER `HasValue` flag;

@@ -5,9 +5,10 @@ using PowerBasic.Compiler.Syntax.Ast;
 namespace PowerBasic.Compiler.Tests.Semantics;
 
 /// <summary>
-/// pb36 bit-field members: <c>Flags AS BIT * 3</c> packs sub-WORD fields into a hidden <c>$bits</c>
-/// WORD; reads desugar to <c>(word >> offset) AND mask</c> and writes to a read-modify-write that
-/// preserves the neighbouring fields. No new codegen — pure binder desugar over WORD storage.
+/// pb36 bit-field members: <c>Flags AS BIT * 3</c> packs densely into hidden <c>$bits</c>
+/// containers, each the smallest of BYTE/WORD holding its fields; reads desugar to
+/// <c>(container >> offset) AND mask</c> and writes to a read-modify-write that preserves the
+/// neighbouring fields. No new codegen - pure binder desugar.
 /// </summary>
 [TestFixture]
 public sealed class BitFieldBinderTests {
@@ -39,7 +40,7 @@ public sealed class BitFieldBinderTests {
     Assert.Multiple(() => {
       Assert.That(lowered.Op, Is.EqualTo(BinaryOp.And), "the read masks to the field width");
       Assert.That(((IntegerLiteralExpr)lowered.Right).Value, Is.EqualTo(0xF), "4-bit field masks with &HF");
-      Assert.That(lowered.Left, Is.InstanceOf<BinaryExpr>(), "offset 3 shifts the storage word right first");
+      Assert.That(lowered.Left, Is.InstanceOf<BinaryExpr>(), "offset 3 shifts the storage container right first");
     });
   }
 
@@ -49,7 +50,7 @@ public sealed class BitFieldBinderTests {
     var write = model.DesugaredStatements.Keys.OfType<AssignStmt>().Single(a => a.Target is MemberExpr { Member: "Mode" });
     var store = (AssignStmt)model.DesugaredStatements[write];
     Assert.Multiple(() => {
-      Assert.That(store.Target, Is.InstanceOf<MemberExpr>(), "the write targets the hidden storage word");
+      Assert.That(store.Target, Is.InstanceOf<MemberExpr>(), "the write targets the hidden storage container");
       var or = (BinaryExpr)store.Value;
       Assert.That(or.Op, Is.EqualTo(BinaryOp.Or), "cleared bits OR'd with the new value");
       var cleared = (BinaryExpr)or.Left;

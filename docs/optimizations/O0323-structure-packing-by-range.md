@@ -14,7 +14,7 @@ A field whose values provably fit fewer bits is **stored** in fewer bits. It is
 [O0057](O0057-storage-narrowing.md) applied to aggregate members, where the
 payoff is multiplied by the number of instances — and where `pb36` already has
 the storage form: bit-fields (`Mode AS BIT * 3`), which the binder desugars into
-shift-and-mask accesses over a hidden word.
+shift-and-mask accesses over hidden BYTE/WORD containers.
 
 ## Applies to
 
