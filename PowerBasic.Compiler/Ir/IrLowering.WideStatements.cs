@@ -339,18 +339,21 @@ public sealed partial class IrLowering {
   /// fixed buffer of the function's - longer than any INT512 in digits - and is parsed exactly there.
   /// </summary>
   private void WideFromText(IrValue text, Expression target, WideIntType type) {
+    var mark = this.WideMark();
+    this.WideFromTextInto(text, this.WideAddress(target), type);
+    this.WideRelease(mark);
+  }
+
+  private void WideFromTextInto(IrValue text, IrValue place, WideIntType type) {
     const int length = 192;
     this.WidePoolForThisFunction();
     var buffer = this._wideTextCell ??= this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) { Count = length, Name = "wide.text" });
     this._b.Call(IrType.Void, this.RuntimeFn("rt_str_to_fixed", IrType.Void, IrType.Ptr, IrType.I32, IrType.Ptr),
       buffer, new IrConstantInt(IrType.I32, length), text);
-    var mark = this.WideMark();
-    var place = this.WideAddress(target);
     var near = IsFarWideAddress(place) ? this.WideTemp(type) : place;
     this._b.Call(IrType.Void, WideIntegerHelpers.Val(this._module!), near, buffer,
       new IrConstantInt(IrType.I16, length), new IrConstantInt(IrType.I16, type.Words));
     if (!ReferenceEquals(near, place))
       this.CopyWide(place, near, type, type);
-    this.WideRelease(mark);
   }
 }

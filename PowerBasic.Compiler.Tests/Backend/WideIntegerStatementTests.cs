@@ -261,14 +261,16 @@ public sealed class WideIntegerStatementTests {
   private static IEnumerable<TestCaseData> ReadCases()
     => Each("Run_GivenWideDataItems_ThenReadParsesEveryDigit", "INT128", "UINT256", "INT512");
 
-  /// <summary>READ into a wide variable parses the DATA item's digits exactly, sign included.</summary>
+  /// <summary>READ and VAL into a wide variable parse the digits exactly, sign included.</summary>
   [TestCaseSource(nameof(ReadCases))]
   public void Run_GivenWideDataItems_ThenReadParsesEveryDigit(string target, string type) {
     var (bits, signed) = Shape(type);
     var big = (BigInteger.One << (bits - 3)) + 12345;
     var small = signed ? -(big / 7) : big / 7;
-    var source = $"DIM p AS {type}, q AS {type}\nREAD p, q\nPRINT p\nPRINT q\nPRINT p + q\nDATA {D(big)}\nDATA {D(small)}\nEND\n";
-    Expect(target, source, N(big) + "\n" + N(small) + "\n" + N(Wrap(big + small, type)) + "\n");
+    var source = $"DIM p AS {type}, q AS {type}\nREAD p, q\nPRINT p\nPRINT q\nPRINT p + q\n"
+      + "t$ = STR$(q)\np = VAL(t$)\nPRINT p\n"   // VAL into a wide place keeps every digit, too
+      + $"DATA {D(big)}\nDATA {D(small)}\nEND\n";
+    Expect(target, source, N(big) + "\n" + N(small) + "\n" + N(Wrap(big + small, type)) + "\n" + N(small) + "\n");
   }
 
   // --- R12: temporaries are reused --------------------------------------------------------------------

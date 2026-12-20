@@ -515,8 +515,8 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
   `MOD` takes the dividend's sign; a zero divisor is error 11. `/`, `^` and mixing in a SINGLE or
   DOUBLE are refused: a wide integer has no floating form.
 - **PRINT / STR$** write the full decimal value, up to all 155 digits of an INT512. So do `PRINT #`
-  and `WRITE` / `WRITE #` (without the leading blank); `INPUT` / `INPUT #` and `READ` parse a decimal
-  item exactly, digits past the width wrapping as any store does. `PUT` / `GET` move the raw words,
+  and `WRITE` / `WRITE #` (without the leading blank); `INPUT` / `INPUT #`, `READ` and `VAL` parse a
+  decimal item exactly, digits past the width wrapping as any store does. `PUT` / `GET` move the raw words,
   low word first (16, 32 or 64 bytes).
 - **Statements.** `SELECT CASE` takes a wide subject (values, ranges and `CASE > x` comparisons,
   each at the wider of subject and value), and a native subject meets a wide CASE value at the wide

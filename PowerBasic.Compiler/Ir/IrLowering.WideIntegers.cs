@@ -181,6 +181,14 @@ public sealed partial class IrLowering {
       return;
     }
 
+    // VAL into a wide place reads the digits exactly instead of through a DOUBLE, which keeps only
+    // 53 bits of them
+    if (expression is CallOrIndexExpr { Arguments.Count: 1 } valCall
+        && this._model.IntrinsicBindings.TryGetValue(valCall, out var valInfo) && valInfo.Name == "VAL") {
+      this.WideFromTextInto(this.LowerStringExpr(valCall.Arguments[0]), destination, wt);
+      return;
+    }
+
     switch (this._model.TypeOf(expression)) {
       case ScalarType { IsFloat: false, ByteSize: <= 8 } narrow:
         this.ExtendIntoWide(destination, wt, narrow, this.LowerExpr(expression));

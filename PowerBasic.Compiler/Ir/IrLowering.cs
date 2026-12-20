@@ -6910,6 +6910,10 @@ public sealed partial class IrLowering {
       // the bits-per-digit from ONE word, (digits << 8) | bits, so the packing is done here where a
       // constant folds away, and the direct emitter's clamp to 1..32 is reproduced exactly.
       // A NON-constant count declines, which is what the direct emitter does with it too.
+      // the radix digits of a wide integer need a routine of their own; truncating to 32 bits
+      // would print a wrong number
+      "HEX$" or "OCT$" or "BIN$" when this._model.TypeOf(ci.Arguments[0]) is WideIntType =>
+        throw new IrLoweringException($"{name} of a wide integer is not lowered yet"),
       "HEX$" or "OCT$" or "BIN$" when ci.Arguments.Count > 1 =>
         ci.Arguments[1] is IntegerLiteralExpr digits
           ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_radix", IrType.Ptr, IrType.I32, IrType.I32),
