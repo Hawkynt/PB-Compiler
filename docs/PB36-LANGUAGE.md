@@ -157,7 +157,7 @@ what differs for an unsigned value goes through generated helpers: comparisons (
 every digit). `*` is `pbU64M`, because the 8086 multiplies a QUAD through the FPU, which does not
 wrap. The helpers are written only when the program uses them. A rotate by a run-time count, which
 pb35 has no statement for, becomes a pair of `SHIFT`s ORed together (through a word helper for a
-64-bit value).
+64-bit value, as is a QUAD `>>`, which keeps the sign).
 
 The friendly duplicates pb36 once accepted were removed: `SBYTE`, `SHORT`, `DQUAD`, `QQUAD`, `OQUAD`,
 `DQWORD`, `QQWORD` and `OWORD`. Each is an error that names its replacement (`SHORT was removed in
