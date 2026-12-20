@@ -334,7 +334,7 @@ TYPE Point
   x AS INTEGER
   y AS INTEGER
 END TYPE
-DECLARE FUNCTION Combine(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
+TYPE Combine AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
 FUNCTION Square(BYVAL v AS LONG) AS LONG = v * v
 FUNCTION MakePoint(BYVAL x AS INTEGER, BYVAL y AS INTEGER) AS Point
   MakePoint.x = x
@@ -419,7 +419,6 @@ TYPE Point
   x AS INTEGER
   y AS INTEGER
 END TYPE
-DECLARE FUNCTION Combine(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
 
 TYPE S_tup_Long_Long
   Item1 AS LONG
@@ -618,17 +617,17 @@ TYPE Rect
     THIS.w = THIS.w + by
     THIS.h = THIS.h + by
   END SUB
-  PROPERTY GET Area AS LONG =&gt; CLNG(THIS.w) * THIS.h
-  PROPERTY GET Label() AS STRING
+  PROPERTY GET Area AS LONG = CLNG(THIS.w) * THIS.h
+  PROPERTY GET Label AS STRING
     Label = "rect" + LTRIM$(STR$(THIS.w)) + "x" + LTRIM$(STR$(THIS.h))
   END PROPERTY
   PROPERTY Count AS LONG
   PROPERTY GET Tag AS LONG
-  PROPERTY SET Tag
-  PROPERTY GET Scale() AS INTEGER
+  PROPERTY SET Tag AS LONG
+  PROPERTY GET Scale AS INTEGER
     Scale = FIELD
   END PROPERTY
-  PROPERTY SET Scale() =&gt; FIELD = 2 * VALUE
+  PROPERTY SET Scale AS INTEGER = 2 * VALUE
 END TYPE
 TYPE Vec2 READONLY
   x AS LONG
@@ -638,10 +637,10 @@ TYPE Vec2 READONLY
     THIS.y = ay
   END SUB
   OPERATOR + (o AS Vec2) AS Vec2
-    RESULT = Vec2(THIS.x + o.x, THIS.y + o.y)
+    FUNCTION = Vec2(THIS.x + o.x, THIS.y + o.y)
   END OPERATOR
   OPERATOR = (o AS Vec2) AS INTEGER
-    RESULT = (THIS.x = o.x) AND (THIS.y = o.y)
+    FUNCTION = (THIS.x = o.x) AND (THIS.y = o.y)
   END OPERATOR
 END TYPE
 DIM r AS Rect
@@ -752,7 +751,7 @@ SUB Vec2_op_Add(BYREF THIS AS Vec2, BYREF o AS Vec2, BYREF S_sret AS Vec2)
 END SUB
 
 FUNCTION Vec2_op_Eq(BYREF THIS AS Vec2, BYREF o AS Vec2) AS INTEGER
-  Vec2_op_Eq = THIS.x = o.x AND THIS.y = o.y
+  FUNCTION = THIS.x = o.x AND THIS.y = o.y
 END FUNCTION
 </pre>
 
@@ -953,6 +952,7 @@ IF age.HasValue THEN
 ELSE
   pbtmp1 = -1
 END IF
+IF NOT (age.HasValue) THEN ERROR 5
 PRINT pbtmp1; age.Value + 1
 age.HasValue = 0
 DIM pbtmp2 AS DOUBLE
@@ -1522,7 +1522,7 @@ Output (all three builds):
 
 ## 7. Structured exception handling
 
-TRY / CATCH / FINALLY with numbered, WHEN-guarded and catch-all clauses, an unmatched error passed to the outer TRY, DEFER (last in, first out), and a WITH ARENA scratch array.
+TRY / CATCH / FINALLY with numbered, WHEN-guarded and catch-all clauses, an unmatched error passed to the outer TRY, DEFER (last in, first out), and an ARENA scratch array.
 
 **Lifting.** Each TRY becomes ON ERROR GOTO a label that saves ERR and leaves with RESUME, so the CATCH and FINALLY code runs as ordinary code and can raise the error again for the outer handler. The CATCH clauses become an IF chain over the saved code; a WHEN guard runs only once its number matched. Each DEFER becomes a nested TRY with only a FINALLY, which is why the later DEFER prints first. The arena array becomes a REDIM-ed array released by ERASE on every exit.
 
@@ -1557,7 +1557,7 @@ END SUB
 FUNCTION SumSquares(BYVAL n AS INTEGER) AS LONG
   DIM total AS LONG
   DIM i AS INTEGER
-  WITH ARENA
+  ARENA
     DIM ARENA sq(1 TO n) AS LONG
     FOR i = 1 TO n
       sq(i) = CLNG(i) * i
@@ -1698,7 +1698,7 @@ END SUB
 FUNCTION SumSquares(BYVAL n AS INTEGER) AS LONG
   DIM total AS LONG
   DIM i AS INTEGER
-  ' WITH ARENA: scratch arrays, released on every exit
+  ' ARENA: scratch arrays, released on every exit
   Stryerr7% = 0
   ON ERROR GOTO Strycatch7
     REDIM sq(1 TO n) AS LONG
