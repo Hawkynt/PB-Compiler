@@ -406,8 +406,9 @@ public sealed partial class Parser {
     }
 
     // POKE[I|L] [seg:]offset, value - the pb36 seg:offset form carries the segment inline (a 3-arg
-    // CommandStmt [seg, offset, value]); it sets DEF SEG = seg before the write, like the classic
-    // DEF SEG / POKE pair. The ':' is only special here, so it never clashes with the statement ':'.
+    // CommandStmt [seg, offset, value]); the segment applies to this one write, and the DEF SEG in
+    // effect before it is in effect after it. The ':' is only special here, so it never clashes with
+    // the statement ':'.
     if (keyword is "POKE" or "POKEI" or "POKEL") {
       var addr = this.ParseExpression();
       if (this.Current.Kind == TokenKind.Colon) {

@@ -626,11 +626,19 @@ public sealed class PowerBasic35Emitter {
       }
       var temp = "pbtmp" + (++this._tempCounter);
       if (IsSegmentedPeek(node)) {
-        // PEEK(seg:offset) has no inline pb35 form: set DEF SEG = seg before the statement and render
-        // the read as a plain PEEK(offset). Substitutes in place (no result temp needed).
+        // PEEK(seg:offset) has no inline pb35 form: the read runs into a result temp between a switch
+        // to the segment and a switch back to the program's DEF SEG (see WriteInSegment)
         var peek = (CallOrIndexExpr)node;
-        this.Line($"DEF SEG = {this.Expr(peek.Arguments[0])}");
-        this._exprSubst[node] = $"{peek.Name}{Suffix(peek.Suffix)}({this.Expr(peek.Arguments[1])})";
+        List<Expression>? inner = null;
+        foreach (var argument in peek.Arguments)
+          this.CollectHoistable(argument, ref inner);
+        foreach (var operand in inner ?? [])
+          this.HoistNode(operand, hoisted);
+        this.WriteInSegment(peek.Arguments, operands => {
+          this.Line($"DIM {temp} AS {TypeText(this.LoweredType(peek))}");
+          this.Line($"{temp} = {peek.Name}{Suffix(peek.Suffix)}({operands[1]})");
+        });
+        this._exprSubst[node] = temp;
         return;
       }
       if (node is IfExpr ife) {
@@ -764,7 +772,45 @@ public sealed class PowerBasic35Emitter {
       this.CollectHoistable(c, ref acc);
   }
 
-  /// <summary>A segmented PEEK[I|L](seg, offset) call, which the back-emitter hoists to DEF SEG = seg + PEEK(offset).</summary>
+  /// <summary>
+  /// A pb36 segmented access - <c>PEEK(seg:offset)</c> or <c>POKE seg:offset, value</c> - as pb35:
+  /// <c>pbvDefSeg</c> saved, <c>DEF SEG = seg</c>, the plain access, and the saved segment put back, so
+  /// the program's DEF SEG is what it was before. <paramref name="operands"/> is [seg, offset, ...];
+  /// <paramref name="access"/> receives their rendered text. An offset or value that is not a literal
+  /// or a plain variable is computed into a temp BEFORE the switch - it may itself PEEK, and must read
+  /// the program's segment - and then the segment is too, so the operands keep their left-to-right
+  /// evaluation order.
+  /// </summary>
+  private void WriteInSegment(IReadOnlyList<Expression> operands, Action<string[]> access) {
+    var materialize = operands.Skip(1).Any(o => !this.IsPlainOperand(o));
+    var text = new string[operands.Count];
+    for (var i = 0; i < operands.Count; i++) {
+      if (!materialize || this.IsPlainOperand(operands[i])) {
+        text[i] = this.Expr(operands[i]);
+        continue;
+      }
+      var operand = "pbtmp" + (++this._tempCounter);
+      this.Line($"DIM {operand} AS {TypeText(this.LoweredType(operands[i]))}");
+      this.Line($"{operand} = {this.Expr(operands[i])}");
+      text[i] = operand;
+    }
+    var saved = "pbtmp" + (++this._tempCounter);
+    this.Line($"DIM {saved} AS WORD");
+    this.Line($"{saved} = pbvDefSeg");
+    this.Line($"DEF SEG = {text[0]}");
+    access(text);
+    this.Line($"DEF SEG = {saved}");
+  }
+
+  /// <summary>A literal, a plain variable or an already hoisted temp: nothing a DEF SEG switch or another operand can change.</summary>
+  private bool IsPlainOperand(Expression e)
+    => this._exprSubst.ContainsKey(e) || !this._model.Desugared.ContainsKey(e) && e switch {
+      IntegerLiteralExpr or FloatLiteralExpr => true,
+      NameExpr => !this._model.CallBindings.ContainsKey(e) && !this._model.IntrinsicBindings.ContainsKey(e),
+      _ => false,
+    };
+
+  /// <summary>A segmented PEEK[I|L](seg, offset) call, which the back-emitter hoists into a temp read under a scoped DEF SEG (WriteInSegment).</summary>
   private static bool IsSegmentedPeek(Expression e)
     => e is CallOrIndexExpr { Arguments.Count: 2 } c && c.Name.ToUpperInvariant() is "PEEK" or "PEEKI" or "PEEKL";
 
@@ -1113,11 +1159,10 @@ public sealed class PowerBasic35Emitter {
   }
 
   private void WriteCommand(CommandStmt s) {
-    // Segmented POKE (3-arg [seg, offset, value]) lowers to the classic DEF SEG = seg : POKE off, val
-    // pair - exactly its runtime semantics - so it round-trips to pb35.
+    // Segmented POKE (3-arg [seg, offset, value]) is the classic DEF SEG = seg : POKE off, val pair
+    // with the program's DEF SEG saved before it and restored after it
     if (s.Keyword is "POKE" or "POKEI" or "POKEL" && s.Arguments is [{ } seg, { } off, { } val]) {
-      this.Line($"DEF SEG = {this.Expr(seg)}");
-      this.Line($"{s.Keyword} {this.Expr(off)}, {this.Expr(val)}");
+      this.WriteInSegment([seg, off, val], operands => this.Line($"{s.Keyword} {operands[1]}, {operands[2]}"));
       return;
     }
     // NAME old$ AS new$ - the one command whose two operands are not separated by a comma
