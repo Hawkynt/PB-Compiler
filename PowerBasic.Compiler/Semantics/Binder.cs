@@ -4877,7 +4877,7 @@ public sealed partial class Binder {
         when left is ScalarType { IsFloat: false, ByteSize: 4, Signed: false }
           || right is ScalarType { IsFloat: false, ByteSize: 4, Signed: false } => PbType.Dword,
       BinaryOp.IntegerDivide or BinaryOp.Modulo => PromoteUnsigned(IntegralOf(Widest(left, right))),
-      BinaryOp.And or BinaryOp.Or or BinaryOp.Xor or BinaryOp.Eqv or BinaryOp.Imp => IntegralOf(Widest(left, right)),
+      BinaryOp.And or BinaryOp.Or or BinaryOp.Xor or BinaryOp.Eqv or BinaryOp.Imp => BitwiseType(left, right),
       // PB 3.6 shift/rotate: the result is the (integral) type of the left operand;
       // its width sets the shift/rotate width, the right operand is the count
       BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical or BinaryOp.RotateLeft or BinaryOp.RotateRight => IntegralOf(left),
@@ -4988,6 +4988,22 @@ public sealed partial class Binder {
     if (unsigned.Size == 4 && signed.Size <= 4)
       return unsigned;
     return unsigned.Size >= signed.Size ? PbType.Long : signed;
+  }
+
+  /// <summary>
+  /// The width a logical operator works at: the wider operand's integer type. A floating operand is
+  /// made an integer first, which takes the LONG unless the other side is a QUAD or a QWORD - so
+  /// <c>q&amp;&amp; XOR -1</c>, whose negated literal is floating as all PB negation is, works on all
+  /// 64 bits as genuine PBC 3.50 does, where taking the LONG cut the QUAD to its low half.
+  /// </summary>
+  private static PbType BitwiseType(PbType left, PbType right) {
+    if (Widest(left, right) is ScalarType { IsFloat: false } integral)
+      return integral;
+    return (left, right) switch {
+      (ScalarType { IsFloat: false, ByteSize: 8 } eight, _) => eight,
+      (_, ScalarType { IsFloat: false, ByteSize: 8 } eight) => eight,
+      _ => PbType.Long,
+    };
   }
 
   private static PbType IntegralOf(PbType t) => t is ScalarType { IsFloat: false } s ? s : PbType.Long;

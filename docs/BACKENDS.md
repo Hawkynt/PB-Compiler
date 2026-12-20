@@ -1508,6 +1508,14 @@ definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$p
 slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
 caller with it. The slot is eight bytes, as a source procedure's frame has it.
 
+### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
+
+PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
+operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
+bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
+otherwise, as before. `Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits` holds the
+output genuine PBC 3.50 gives in DOSBox, for pb35 and pb36.
+
 ### QWORD did not compile at all - FIXED (#932)
 
 Routing is mandatory, and the x86-16 selector declined every procedure that held an unsigned 64-bit

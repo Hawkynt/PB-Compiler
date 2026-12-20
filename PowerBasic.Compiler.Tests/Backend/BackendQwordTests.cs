@@ -190,6 +190,37 @@ public sealed class BackendQwordTests {
       Parser.Parse(Lexer.Tokenize("DIM q AS QWORD\n", "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35));
 
   /// <summary>
+  /// A logical operator with a negated literal on one side. PB negates in floating point, so `-1` is a
+  /// SINGLE, and a floating operand used to make the operator work on a LONG - cutting the QUAD to
+  /// its low half. Genuine PBC 3.50 works on all 64 bits; this is its output, captured in DOSBox.
+  /// </summary>
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits(Dialect dialect, bool optimize) {
+    const string source = """
+      DECLARE FUNCTION N&&(BYVAL k AS LONG)
+      FUNCTION N&&(BYVAL k AS LONG)
+        DIM q AS QUAD
+        q = 1203490891
+        N&& = q * 65536 * 65536 + k
+      END FUNCTION
+      DIM q AS QUAD, r AS QUAD
+      q = N&&(12345)
+      r = q XOR (-1): PRINT "x-1"; r + q
+      r = q XOR -1: PRINT "x-1b"; r + q
+      r = q AND (-1): PRINT "a-1"; r - q
+      r = q OR (-2): PRINT "o-2"; r
+      r = q XOR 5: PRINT "x5"; r - q
+      r = (-1) XOR q: PRINT "lx"; r + q
+      r = q XOR (-70000): PRINT "x-70000"; (r XOR (-70000)) - q
+      r = q EQV (-1): PRINT "eqv"; r - q
+      r = q IMP 0: PRINT "imp"; r + q
+      """;
+    Assert.That(Run(source, dialect, optimize), Is.EqualTo("x-1-1 |x-1b-1 |a-1 0 |o-2-1 |x5 3 |lx-1 |x-70000 0 |eqv 0 |imp-1"));
+  }
+
+  /// <summary>
   /// A same-width bit cast of a DWORD, `BitCast u32 -> i32`, which KnownBitsSimplify leaves when it
   /// keeps a result's type. The selector copied only the 8- and 16-bit ones, so this CRC-16 declined
   /// (#940). The answer is CRC-16/CCITT-FALSE of "123456789", 0x29B1.
