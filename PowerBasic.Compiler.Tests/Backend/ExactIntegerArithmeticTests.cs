@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using PowerBasic.Compiler.Cli;
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
@@ -139,5 +140,55 @@ public sealed class ExactIntegerArithmeticTests {
       """;
     var output = RunOn(target, source);
     Assert.That(Lines(output), Is.EqualTo("min\ncase min\nother\ncase other"));
+  }
+
+  [TestCaseSource(nameof(Targets))]
+  public void Run_GivenEquatesBeyondQuad_ThenEveryBitArrives(string target) {
+    const string source = """
+      %BIG = 170141183460469231731687303715884105727
+      %NEG = -9223372036854775808 * 4
+      DIM r AS INT128, s AS INT256
+      r = %BIG
+      PRINT r
+      s = %NEG
+      PRINT s
+      PRINT %BIG
+      """;
+    var expected = string.Join("\n", N((BigInteger.One << 127) - 1), N(-(BigInteger.One << 65)), N((BigInteger.One << 127) - 1));
+    Assert.That(Lines(RunOn(target, source)), Is.EqualTo(Lines(expected)));
+  }
+
+  /// <summary>
+  /// Wide-integer constructs the binder accepts whose lowering is a separate piece of work: until it
+  /// exists each one must end in a diagnostic, never in an exception out of the compiler.
+  /// </summary>
+  [TestCase("w = a EQV a")]
+  [TestCase("w = a IMP a")]
+  [TestCase("w = a <<> 3")]
+  [TestCase("w = a <>> n")]
+  [TestCase("f = a / a")]
+  [TestCase("f = a ^ 2")]
+  [TestCase("f = a + 1.5")]
+  [TestCase("w = f")]
+  [TestCase("FOR w = 1 TO 3: NEXT")]
+  [TestCase("BIT SET w, 100")]
+  [TestCase("BIT TOGGLE q, 63")]
+  public void Compile_GivenWideConstructAcceptedByTheBinder_ThenItCompilesOrReportsADiagnostic(string statement) {
+    var source = "DIM a AS INT128, w AS INT128, f AS DOUBLE, q AS QUAD, n AS INTEGER\n" + statement + "\n";
+    foreach (var platform in (string[])["x86-16", "x64", "6502"]) {
+      var work = Directory.CreateTempSubdirectory("pbc-exact-");
+      try {
+        var path = Path.Combine(work.FullName, "PROG.BAS");
+        File.WriteAllText(path, source);
+        var stderr = new StringWriter();
+        var code = Driver.Run(["--dialect", "pb36", "--platform", platform, path], TextWriter.Null, stderr);
+        var text = stderr.ToString();
+        Assert.That(text, Does.Not.Contain("Exception").And.Not.Contain("   at "), platform);
+        if (code != 0)
+          Assert.That(text, Does.Contain("error"), platform);
+      } finally {
+        work.Delete(recursive: true);
+      }
+    }
   }
 }

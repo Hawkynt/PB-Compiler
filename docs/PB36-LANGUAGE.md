@@ -517,8 +517,14 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
   truncates to the low word(s).
 - **Operators.** `+ - * \ MOD AND OR XOR NOT`, unary `-`, the comparisons, and `<<`, `>>` (keeps the
   sign) and `>>>` (fills with zeros), all at the wider operand's width. `\` truncates toward zero and
-  `MOD` takes the dividend's sign; a zero divisor is error 11. `/`, `^` and mixing in a SINGLE or
-  DOUBLE are refused: a wide integer has no floating form.
+  `MOD` takes the dividend's sign; a zero divisor is error 11.
+- **Accepted, not yet compiled.** `EQV`, `IMP`, the rotates `<<>` / `<>>`, `/` and `^` (EXT, or the
+  floating operand's precision for `/`), `+ - *` with a SINGLE/DOUBLE/EXT operand (DOUBLE, or EXT),
+  conversions to and from the floating types, a FOR counter and `BIT SET/RESET/TOGGLE` targets bind
+  with these types; their code generation is still missing, so such a program stops with a
+  compile error rather than computing something else.
+- **Equates** beyond QUAD hold their exact value: `%E = 170141183460469231731687303715884105727`
+  is an INT128 constant, and constant arithmetic past QUAD's range stays exact.
 - **PRINT / STR$** write the full decimal value, up to all 155 digits of an INT512.
 - **Literals.** An unsuffixed decimal literal beyond the QUAD range is exact and takes the smallest
   signed wide type that holds it (128, 256, 512), or UINT512 if only that does. Radix literals beyond
@@ -688,6 +694,8 @@ wraps never raises error 6.
   bitwise operators do not depend on the width, so the stored value is the same.
 - **Unchanged.** `/` and `^` are floating-point as before. `$ERROR OVERFLOW ON` keeps PB's typing,
   so the error 6 traps still fire at the operand's own width. Pointer arithmetic keeps its typing.
+- **Equates** are exact too: a constant expression whose value leaves QUAD's range becomes a wide
+  constant (`%BIG = 4294967296 * 4294967296 * 4294967296` is an INT128), up to 512 bits.
 
 `$COMPAT pb35` (or any older dialect) restores the float promotion. Gate: `ExactIntegerArithmetic`.
 `ExactIntegerArithmeticTests` checks wrapping stores and exact unstored results on the 8086

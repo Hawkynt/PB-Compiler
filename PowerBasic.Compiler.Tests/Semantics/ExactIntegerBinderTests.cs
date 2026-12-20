@@ -1,3 +1,4 @@
+using System.Numerics;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Syntax.Ast;
@@ -88,5 +89,64 @@ public sealed class ExactIntegerBinderTests {
     var model = Bind("DIM q AS QUAD\nq = -9223372036854775808\n", Dialect.Pb36);
     var value = ((AssignStmt)model.MainBody[^1]).Value;
     Assert.That(model.Desugared[value], Is.EqualTo(new IntegerLiteralExpr(value.Position, long.MinValue, TypeSuffix.Quad)));
+  }
+
+  [TestCase("w = w EQV w", "INT128")]
+  [TestCase("w = w IMP v", "INT256")]
+  [TestCase("w = w <<> 3", "INT128")]
+  [TestCase("w = w <>> c", "INT128")]
+  [TestCase("w = u XOR w", "UINT512")]
+  public void Bind_GivenWideBitwiseAndRotate_ThenTheyTakeTheWiderType(string statement, string type) {
+    var wide = (WideIntType)TypeOfLast(statement);
+    Assert.That((wide.Signed ? "INT" : "UINT") + wide.ByteSize * 8, Is.EqualTo(type));
+  }
+
+  [TestCase("f = w / v", "Ext")]
+  [TestCase("f = w ^ 3", "Ext")]
+  [TestCase("f = w / s", "Single")]
+  [TestCase("f = w + 1.5", "Double")]
+  [TestCase("f = e * w", "Ext")]
+  [TestCase("c = w < f", "Integer")]
+  public void Bind_GivenWideWithFloatingOperator_ThenTheResultIsFloatingPoint(string statement, string kind) {
+    Assert.That(((ScalarType)TypeOfLast(statement)).Kind.ToString(), Is.EqualTo(kind));
+  }
+
+  [TestCase("FOR w = 1 TO 10: NEXT")]
+  [TestCase("BIT SET w, 100")]
+  [TestCase("BIT TOGGLE qa, 63")]
+  [TestCase("BIT RESET u, 511")]
+  public void Bind_GivenWideOr64BitCounterOrBitTarget_ThenItIsAccepted(string statement) {
+    var model = Bind(_DECLARATIONS + "\n" + statement + "\n", Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+  }
+
+  [TestCase("%E = 170141183460469231731687303715884105727", "170141183460469231731687303715884105727", "INT128")]
+  [TestCase("%E = 9223372036854775807 + 1", "9223372036854775808", "INT128")]
+  [TestCase("%E = 4294967296 * 4294967296 * 4294967296", "79228162514264337593543950336", "INT128")]
+  [TestCase("%E = -170141183460469231731687303715884105728 - 1", "-170141183460469231731687303715884105729", "INT256")]
+  [TestCase("%E = 18446744073709551616 \\ 4294967296", "4294967296", "Quad")]
+  public void Bind_GivenPb36EquateBeyondQuad_ThenItIsTheExactWideConstant(string equate, string value, string type) {
+    var model = Bind(equate + "\nDIM r AS INT512\nr = %E\n", Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    Assert.That(model.Equates["E"].AsExactInteger, Is.EqualTo(BigInteger.Parse(value)));
+    var bound = model.TypeOf(((AssignStmt)model.MainBody[^1]).Value);
+    var name = bound switch {
+      WideIntType wide => (wide.Signed ? "INT" : "UINT") + wide.ByteSize * 8,
+      ScalarType scalar => scalar.Kind.ToString(),
+      _ => bound.ToString(),
+    };
+    Assert.That(name, Is.EqualTo(type));
+  }
+
+  [Test]
+  public void Bind_GivenEquatePastUint512_ThenItIsRefused() {
+    var model = Bind("%E = 6703903964971298549787012499102923063739682910296196688861780721860882015036773488400937149083451713845015929093243025426876941405973284973216824503042048 * 4\n", Dialect.Pb36);
+    Assert.That(model.Errors.Any(e => e.Message.Contains("exceeds 512 bits")), Is.True, string.Join("; ", model.Errors));
+  }
+
+  [Test]
+  public void Bind_GivenPb35EquateOverflow_ThenItStillWrapsAtSixtyFourBits() {
+    var model = Bind("%E = 4294967296 * 4294967296\n", Dialect.Pb35);
+    Assert.That(model.Equates["E"], Is.EqualTo(ConstantValue.Of(0L)));
   }
 }

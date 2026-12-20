@@ -87,7 +87,9 @@ public sealed partial class Binder {
     this._unit = unit;
     this._dialect = dialect;
     this._model = new() { FileName = unit.FileName, Dialect = dialect };
-    this._folder = new(this._model.Equates, this._model.EnumMembers, this.FoldDesugared);
+    // pb36 equates are exact integers of any width (a sum past QUAD becomes a wide constant)
+    this._folder = new(this._model.Equates, this._model.EnumMembers, this.FoldDesugared,
+      exactIntegers: DialectFacts.IsAvailable(LanguageFeature.WideIntegers, dialect));
   }
 
   public static SemanticModel Bind(CompilationUnit unit, Dialect dialect = Dialect.Pb35) {
@@ -621,6 +623,11 @@ public sealed partial class Binder {
   private void DefineEquate(EquateStmt e) {
     if (this._folder.TryFold(this.ApplyEquateFoldingQuirk(e.Value)) is not { } value) {
       this.Error(e.Position, $"equate %{e.Name} is not a compile-time constant");
+      return;
+    }
+    // the widest type is INT512 / UINT512: -2^511 .. 2^512-1
+    if (value.Wide is { } wide && (wide.Sign < 0 ? (-wide - 1).GetBitLength() > 511 : wide.GetBitLength() > 512)) {
+      this.Error(e.Position, $"equate %{e.Name} exceeds 512 bits");
       return;
     }
     if (this._model.Equates.TryGetValue(e.Name, out var existing) && existing != value) {
@@ -3131,7 +3138,7 @@ public sealed partial class Binder {
 
       case ForStmt f: {
         var counter = this.BindExpression(f.Variable, scope);
-        if (NumericValueType(counter) is not ScalarType)
+        if (NumericValueType(counter) is not (ScalarType or WideIntType))
           this.Error(f.Position, "FOR counter must be numeric");
         this.BindExpression(f.From, scope);
         this.BindExpression(f.To, scope);
@@ -3252,7 +3259,7 @@ public sealed partial class Binder {
 
       case BitStmt bit: {
         var targetType = this.BindAssignTarget(bit.Target, scope);
-        if (targetType is not ScalarType { IsFloat: false })
+        if (targetType is not (ScalarType { IsFloat: false } or WideIntType))
           this.Error(bit.Position, "BIT statement needs an integral variable");
         this.BindExpression(bit.Bit, scope);
         break;
@@ -4507,6 +4514,9 @@ public sealed partial class Binder {
           this.Error(c.Position, $"undefined equate %{c.Name}");
           return PbType.Integer;
         }
+        // a constant past QUAD reads as the wide literal of its value, typed the way the lexer types one
+        if (value.Wide is { } wideValue)
+          return this.BindWideConstant(c, wideValue, scope);
         return value.Text != null ? PbType.String
           : value.Integer is >= short.MinValue and <= short.MaxValue ? PbType.Integer
           : value.Integer is >= int.MinValue and <= int.MaxValue ? PbType.Long
@@ -4848,34 +4858,49 @@ public sealed partial class Binder {
 
   /// <summary>
   /// A binary operator with a wide integer on at least one side. Arithmetic, <c>\</c>, <c>MOD</c> and
-  /// the bitwise operators give the wider type (the left operand's when both are as wide); a
-  /// comparison gives BASIC's INTEGER truth; a shift keeps the left operand's type and counts with
-  /// a native integer. <c>/</c> and <c>^</c> are floating-point operators and a wide integer has no
-  /// floating form, so they are refused rather than silently narrowed.
+  /// the bitwise operators (EQV and IMP included) give the wider type (the left operand's when both
+  /// are as wide); a comparison gives BASIC's INTEGER truth; a shift or rotate keeps the left
+  /// operand's type and counts with a native integer. <c>/</c> and <c>^</c> are floating-point
+  /// operators, as for every integer: <c>^</c> gives EXT, <c>/</c> the floating operand's precision
+  /// or EXT, and <c>+ - *</c> with a floating operand compute in floating point (DOUBLE, or EXT
+  /// beside an EXT), the way a QUAD beside a float does.
   /// </summary>
   private PbType BindWideBinary(BinaryExpr b, PbType left, PbType right) {
     static bool Integral(PbType t) => t is WideIntType or ScalarType { IsFloat: false };
-    if (b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical) {
+    left = NumericValueType(left);
+    right = NumericValueType(right);
+    if (b.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical
+        or BinaryOp.RotateLeft or BinaryOp.RotateRight) {
       if (left is not WideIntType shifted || right is not ScalarType { IsFloat: false })
-        return this.ErrorType(b.Position, "a wide-integer shift takes the wide value on the left and an integer count on the right");
+        return this.ErrorType(b.Position, "a wide-integer shift or rotate takes the wide value on the left and an integer count on the right");
       return shifted;
     }
-    if (!Integral(left) || !Integral(right))
-      return this.ErrorType(b.Position, "a wide integer combines only with integers (convert a floating-point value first)");
+    var leftFloat = left is ScalarType { IsFloat: true };
+    var rightFloat = right is ScalarType { IsFloat: true };
+    if (!(Integral(left) || leftFloat) || !(Integral(right) || rightFloat))
+      return this.ErrorType(b.Position, "a wide integer combines only with numbers");
     var wide = (left, right) switch {
       (WideIntType l, WideIntType r) => r.ByteSize > l.ByteSize ? r : l,
       (WideIntType l, _) => l,
       (_, WideIntType r) => r,
       _ => throw new InvalidOperationException("one side is wide"),
     };
+    var floatOperand = leftFloat ? left : rightFloat ? right : null;
     switch (b.Op) {
+      case BinaryOp.Power:
+        return PbType.Ext;
+      // the integer operand adopts the floating operand's precision, as D!/3 is SINGLE
+      case BinaryOp.Divide:
+        return floatOperand ?? PbType.Ext;
+      case BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply when floatOperand != null:
+        return floatOperand is ScalarType { Kind: ScalarKind.Ext } ? PbType.Ext : PbType.Double;
       case BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply or BinaryOp.IntegerDivide or BinaryOp.Modulo
-          or BinaryOp.And or BinaryOp.Or or BinaryOp.Xor:
+          or BinaryOp.And or BinaryOp.Or or BinaryOp.Xor or BinaryOp.Eqv or BinaryOp.Imp:
         return wide;
       case BinaryOp.Equal or BinaryOp.NotEqual or BinaryOp.Less or BinaryOp.Greater or BinaryOp.LessEqual or BinaryOp.GreaterEqual:
         return PbType.Integer;
       default:
-        return this.ErrorType(b.Position, $"'{b.Op}' is not defined for wide integers (use \\ for division)");
+        return this.ErrorType(b.Position, $"'{b.Op}' is not defined for wide integers");
     }
   }
 
@@ -5160,6 +5185,26 @@ public sealed partial class Binder {
       : low >= int.MinValue && high <= int.MaxValue ? PbType.Long
       : low >= long.MinValue && high <= long.MaxValue ? PbType.Quad
       : PbType.QWord;
+
+  /// <summary>An equate past QUAD reads as the wide literal of its value (see <see cref="WideTypeOf"/>).</summary>
+  private PbType BindWideConstant(NamedConstantExpr reference, System.Numerics.BigInteger value, Scope scope) {
+    var type = WideTypeOf(value);
+    var literal = new WideIntegerLiteralExpr(reference.Position, value, type.ByteSize * 8, type.Signed);
+    this.BindExpression(literal, scope);
+    this._model.Desugared[reference] = literal;
+    return type;
+  }
+
+  /// <summary>
+  /// The type of a wide constant, as the lexer types a decimal literal: the narrowest signed INT128,
+  /// INT256 or INT512 that holds it, and UINT512 for a positive value only that holds.
+  /// </summary>
+  private static WideIntType WideTypeOf(System.Numerics.BigInteger value) {
+    var required = (value.Sign < 0 ? -value - 1 : value).GetBitLength() + 1;
+    if (required > 512)
+      return new WideIntType(64, Signed: false);
+    return new WideIntType(required <= 128 ? 16 : required <= 256 ? 32 : 64, Signed: true);
+  }
 
   private PbType ErrorType(SourcePosition position, string message) {
     this.Error(position, message);
@@ -5635,8 +5680,12 @@ public sealed partial class Binder {
     IntrinsicReturn.Double => PbType.Double,
     IntrinsicReturn.Ext => PbType.Ext,
     IntrinsicReturn.String => PbType.String,
-    _ => firstArg is MbfType mbf ? mbf.IsDouble ? PbType.Double : PbType.Single
-      : firstArg as ScalarType ?? PbType.Ext,
+    // MatchArg: the argument's own type - a wide integer included, for the bit intrinsics that keep it
+    _ => firstArg switch {
+      MbfType mbf => mbf.IsDouble ? PbType.Double : PbType.Single,
+      WideIntType wide => wide,
+      _ => firstArg as ScalarType ?? PbType.Ext,
+    },
   };
 
   private VariableSymbol? LookupVariable(string key, Scope scope) {

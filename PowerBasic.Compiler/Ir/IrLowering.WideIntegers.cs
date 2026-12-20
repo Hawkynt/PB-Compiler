@@ -105,6 +105,9 @@ public sealed partial class IrLowering {
   /// copied, and an operation computed at its own type and then fitted the way an assignment fits it.
   /// </summary>
   private void LowerWideInto(Expression expression, IrValue destination, WideIntType wt) {
+    // a bind-time rewrite is lowered in place of the source form (a wide equate is its literal)
+    if (this._model.Desugared.TryGetValue(expression, out var rewritten))
+      expression = rewritten;
     if (expression is WideIntegerLiteralExpr literal) {
       var value = literal.Value;
       var written = Math.Min(literal.Bits / 16, wt.Words);
