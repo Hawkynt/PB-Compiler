@@ -15,8 +15,15 @@ public static class MachineLoopRotation {
       return 0;
 
     var changed = 0;
+    GraphComponents<string>? cycles = null;
     foreach (var header in function.Blocks.ToList()) {
       if (!IsCompareGuard(header))
+        continue;
+      // A latch jumps back to a header that reaches it, so the header lies on a cycle. Asking first
+      // spares the walk from every other compare block, which on a chain of IFs ran to the end of the
+      // function and rebuilt the label map each time. Only a rotation changes the graph.
+      cycles ??= Cycles(function);
+      if (!cycles.OnCycle(header.Label))
         continue;
 
       var blocks = function.Blocks.ToDictionary(block => block.Label, StringComparer.Ordinal);
@@ -49,8 +56,15 @@ public static class MachineLoopRotation {
         blocks[loopTop].SuppressLoopAlignment = true;
       }
       ++changed;
+      cycles = null;
     }
     return changed;
+  }
+
+  private static GraphComponents<string> Cycles(X86MachineFunction function) {
+    var blocks = function.Blocks.ToDictionary(block => block.Label, StringComparer.Ordinal);
+    return new(blocks.Keys,
+      label => blocks.TryGetValue(label, out var block) ? block.Successors : [], StringComparer.Ordinal);
   }
 
   private static List<MBlock> Predecessors(X86MachineFunction function, MBlock block)

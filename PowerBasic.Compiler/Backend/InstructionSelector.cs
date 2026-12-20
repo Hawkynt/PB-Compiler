@@ -625,6 +625,16 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private bool InsertPhiCopies(IrFunction fn, Dictionary<string, MBlock> mblocks) {
     var previous = this._current;
+    // the phis naming each predecessor, in block-then-phi order: scanning every phi of the function for
+    // each predecessor made a long chain of IFs quadratic
+    var phisByPredecessor = new Dictionary<IrBasicBlock, List<IrPhi>>(ReferenceEqualityComparer.Instance);
+    foreach (var block in fn.Blocks)
+      foreach (var phi in block.Phis)
+        foreach (var incoming in phi.IncomingBlocks.Distinct())
+          if (phisByPredecessor.TryGetValue(incoming, out var named))
+            named.Add(phi);
+          else
+            phisByPredecessor[incoming] = [phi];
     foreach (var predBlock in fn.Blocks) {
       // A native-to-pair bridge emits instructions while collecting the edge's sources.
       // Capture them separately so they run in this predecessor before the parallel copies.
@@ -632,43 +642,42 @@ public sealed partial class InstructionSelector {
       this._current = bridges;
       var copies = new List<(MReg Dest, MOperand Source)>();
       var floatCopies = new List<(MOperand Destination, MOperand Source)>();
-      foreach (var block in fn.Blocks)
-        foreach (var phi in block.Phis)
-          if (phi.IncomingFrom(predBlock) is { } value) {
-            var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Counter, phi));
-            if (countdown is not null) {
-              if (ReferenceEquals(predBlock, countdown.Latch))
-                continue;
-              if (ReferenceEquals(predBlock, countdown.Preheader))
-                value = new IrConstantInt(phi.Type, unchecked((short)countdown.Trips));
-            }
-            if (phi.Type.IsFloat) {
-              // a float edge copy goes through the x87, not a register: load the incoming cell, store
-              // the phi's. There is no copy CYCLE to worry about the way there is for registers -
-              // each pair is a complete load-and-store, so nothing is half-overwritten in between
-              if (!this.TryFloatOperand(value, out var incoming))
-                return false;
-              floatCopies.Add((this.FloatCell(phi), incoming));
+      foreach (var phi in phisByPredecessor.GetValueOrDefault(predBlock) ?? [])
+        if (phi.IncomingFrom(predBlock) is { } value) {
+          var countdown = this._countdownLoops.FirstOrDefault(loop => ReferenceEquals(loop.Counter, phi));
+          if (countdown is not null) {
+            if (ReferenceEquals(predBlock, countdown.Latch))
               continue;
-            }
-            if (IsWide(phi.Type)) {
-              if (this._vregs[phi].Size == MRegSize.Dword) {
-                if (!this.TryNativeDwordOperand(value, out var nativeSource))
-                  return this.Decline("phi: a native dword loop value has a non-dword incoming edge");
-                copies.Add((this._vregs[phi], nativeSource));
-                continue;
-              }
-              // both halves of a 32-bit phi are copied on the edge, low then high
-              if (!this.TryOperandPair(value, out var lowSource, out var highSource))
-                return false;
-              copies.Add((this._vregs[phi], lowSource));
-              copies.Add((this._hiVregs[phi], highSource));
-              continue;
-            }
-            if (!this.TryOperand(value, out var source))
-              return false;
-            copies.Add((this._vregs[phi], source));
+            if (ReferenceEquals(predBlock, countdown.Preheader))
+              value = new IrConstantInt(phi.Type, unchecked((short)countdown.Trips));
           }
+          if (phi.Type.IsFloat) {
+            // a float edge copy goes through the x87, not a register: load the incoming cell, store
+            // the phi's. There is no copy CYCLE to worry about the way there is for registers -
+            // each pair is a complete load-and-store, so nothing is half-overwritten in between
+            if (!this.TryFloatOperand(value, out var incoming))
+              return false;
+            floatCopies.Add((this.FloatCell(phi), incoming));
+            continue;
+          }
+          if (IsWide(phi.Type)) {
+            if (this._vregs[phi].Size == MRegSize.Dword) {
+              if (!this.TryNativeDwordOperand(value, out var nativeSource))
+                return this.Decline("phi: a native dword loop value has a non-dword incoming edge");
+              copies.Add((this._vregs[phi], nativeSource));
+              continue;
+            }
+            // both halves of a 32-bit phi are copied on the edge, low then high
+            if (!this.TryOperandPair(value, out var lowSource, out var highSource))
+              return false;
+            copies.Add((this._vregs[phi], lowSource));
+            copies.Add((this._hiVregs[phi], highSource));
+            continue;
+          }
+          if (!this.TryOperand(value, out var source))
+            return false;
+          copies.Add((this._vregs[phi], source));
+        }
       if (copies.Count == 0 && floatCopies.Count == 0)
         continue;
 

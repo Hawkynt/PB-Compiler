@@ -237,9 +237,7 @@ public static class BasicBlockVersioning {
     if (entry.Instructions.Count > budget.Instructions)
       yield break;
 
-    var order = new Dictionary<IrBasicBlock, int>(ReferenceEqualityComparer.Instance);
-    foreach (var block in dominators.ReversePostorder)
-      order.Add(block, order.Count);
+    // the dominators already number the blocks: rebuilding that map per join was quadratic
     var pending = new Queue<IReadOnlyList<IrBasicBlock>>();
     var seen = new HashSet<string>();
     pending.Enqueue(new[] { entry });
@@ -257,7 +255,7 @@ public static class BasicBlockVersioning {
             || instructions + next.Instructions.Count > budget.Instructions)
           continue;
         var extended = region.Append(next).ToArray();
-        var key = string.Join(",", extended.Select(block => order[block]).OrderBy(index => index));
+        var key = string.Join(",", extended.Select(dominators.ReversePostorderIndex).OrderBy(index => index));
         if (seen.Add(key))
           pending.Enqueue(extended);
       }

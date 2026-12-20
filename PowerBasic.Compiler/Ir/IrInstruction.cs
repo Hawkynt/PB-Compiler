@@ -72,7 +72,7 @@ public abstract class IrInstruction : IrValue {
   /// </summary>
   public void DropOperandUses() {
     foreach (var operand in this._operands)
-      operand.RemoveUser(this);
+      operand.RemoveUserFromEitherEnd(this);   // every use goes, so the order of removal is invisible
     this._operands.Clear();
   }
 

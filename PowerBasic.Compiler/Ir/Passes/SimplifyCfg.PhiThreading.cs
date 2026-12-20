@@ -8,12 +8,13 @@ public static partial class SimplifyCfg {
   private static int ThreadBranchesThroughPhis(IrFunction fn, ref int budget, ref bool changed) {
     var threaded = 0;
     var addressed = fn.AddressTakenBlocks();
+    var cycles = new LoopBackQuery(fn);
     foreach (var block in fn.Blocks.ToList()) {
       if (block.Terminator is not IrCondBr branch || !block.Phis.Any()
           || branch.Condition is not IrInstruction decision || !ReferenceEquals(decision.Parent, block)
           || addressed.Contains(block) || block.IsSourceEmptyLoopHeader
           || addressed.Contains(branch.IfTrue) || addressed.Contains(branch.IfFalse)
-          || Reaches(branch.IfTrue, block) || Reaches(branch.IfFalse, block))
+          || cycles.LeadsBack(block, branch.IfTrue) || cycles.LeadsBack(block, branch.IfFalse))
         continue;
 
       foreach (var pred in block.Predecessors.ToList()) {
@@ -21,11 +22,49 @@ public static partial class SimplifyCfg {
           continue;
         if (!TryThreadEdge(fn, block, branch, pred, ref budget))
           continue;
+        cycles.EdgesChanged();
         ++threaded;
         changed = true;
       }
     }
     return threaded;
+  }
+
+  /// <summary>
+  /// Whether a successor leads back to its block. A target that loops back to the block being bypassed
+  /// makes that block a loop header, and a header phi's incoming value on the back edge may be the phi
+  /// itself - "unchanged this iteration" - which silently becomes the value of a DIFFERENT edge once the
+  /// bypassed edge's incoming is removed: the loop's first-iteration state is lost and the phi folds to
+  /// the exit value.
+  /// <para>
+  /// Answered from the graph's components instead of one walk per block (quadratic on a chain of IFs):
+  /// across the edge <c>block -&gt; successor</c>, the successor leads
+  /// back exactly when the two share a component. Threading an edge only ever replaces
+  /// <c>pred -&gt; block</c> by a path to one of block's successors, so it can take reachability away but
+  /// never add any. A stale "different components" therefore stays true; a stale "same component" is
+  /// recomputed before it is believed.
+  /// </para>
+  /// </summary>
+  private sealed class LoopBackQuery(IrFunction fn) {
+    private IrCfgComponents? _components;
+    private bool _stale;
+
+    public void EdgesChanged() => this._stale = true;
+
+    public bool LeadsBack(IrBasicBlock block, IrBasicBlock successor) {
+      if (ReferenceEquals(block, successor))
+        return true;
+      if (this._components is not { } components || !components.Knows(block) || !components.Knows(successor))
+        components = this.Recompute();
+      if (!components.SameComponent(block, successor))
+        return false;
+      return !this._stale || this.Recompute().SameComponent(block, successor);
+    }
+
+    private IrCfgComponents Recompute() {
+      this._stale = false;
+      return this._components = IrCfgComponents.Of(fn);
+    }
   }
 
   private static bool TryThreadEdge(

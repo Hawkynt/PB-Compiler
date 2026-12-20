@@ -69,26 +69,6 @@ public static partial class SimplifyCfg {
     return folded;
   }
 
-  /// <summary>
-  /// Whether <paramref name="to"/> is reachable from <paramref name="from"/>. A target that loops back
-  /// to the block being bypassed makes that block a loop header, and a header phi's incoming value
-  /// on the back edge may be the phi itself - "unchanged this iteration" - which silently becomes the
-  /// value of a DIFFERENT edge once the bypassed edge's incoming is removed: the loop's first-iteration
-  /// state is lost and the phi folds to the exit value.
-  /// </summary>
-  private static bool Reaches(IrBasicBlock from, IrBasicBlock to) {
-    var seen = new HashSet<IrBasicBlock>();
-    var work = new Stack<IrBasicBlock>([from]);
-    while (work.TryPop(out var block)) {
-      if (ReferenceEquals(block, to))
-        return true;
-      if (seen.Add(block))
-        foreach (var successor in block.Successors)
-          work.Push(successor);
-    }
-    return false;
-  }
-
   private static int RemoveUnreachable(IrFunction fn, ref bool changed) {
     var reachable = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
     var stack = new Stack<IrBasicBlock>();

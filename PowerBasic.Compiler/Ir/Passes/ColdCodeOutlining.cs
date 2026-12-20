@@ -185,8 +185,7 @@ public static class ColdCodeOutlining {
     if (ReferenceEquals(start, function.Entry) || addressTaken.Contains(start))
       return null;
 
-    var forbidden = ReachableWithoutCrossing(otherStart, branchBlock);
-    if (forbidden.Contains(start))
+    if (SidesMeet(start, otherStart, branchBlock))
       return null; // the two sides rejoin; that would require live-outs
 
     var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
@@ -198,7 +197,7 @@ public static class ColdCodeOutlining {
       var block = pending.Dequeue();
       if (!seen.Add(block))
         continue;
-      if (ReferenceEquals(block, branchBlock) || forbidden.Contains(block)
+      if (ReferenceEquals(block, branchBlock)
           || !ReferenceEquals(block.Parent, function) || addressTaken.Contains(block))
         return null;
       if (block.Terminator is null || block.Terminator is IrIndirectBr)
@@ -242,18 +241,38 @@ public static class ColdCodeOutlining {
       terminalBlocks.All(block => block.Terminator is IrUnreachable));
   }
 
-  private static HashSet<IrBasicBlock> ReachableWithoutCrossing(IrBasicBlock start, IrBasicBlock barrier) {
-    var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
-    var pending = new Stack<IrBasicBlock>();
-    pending.Push(start);
-    while (pending.Count > 0) {
-      var block = pending.Pop();
-      if (!seen.Add(block) || ReferenceEquals(block, barrier))
-        continue;
-      foreach (var successor in block.Successors)
-        pending.Push(successor);
+  /// <summary>
+  /// Whether a region grown from <paramref name="start"/> can be refused before it is collected: it
+  /// shares a block with what <paramref name="other"/> reaches short of the <paramref name="barrier"/>,
+  /// or it runs back into the barrier itself. Either way the region walk would have failed.
+  ///
+  /// <para>
+  /// The two closures grow in lockstep, so two sides that rejoin at once - every IF without an ELSE -
+  /// meet after a step or two. Collecting the other side's whole closure first made each branch cost
+  /// the rest of the function, which a long chain of IFs turned quadratic.
+  /// </para>
+  /// </summary>
+  private static bool SidesMeet(IrBasicBlock start, IrBasicBlock other, IrBasicBlock barrier) {
+    var ours = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    var theirs = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    var ourPending = new Stack<IrBasicBlock>([start]);
+    var theirPending = new Stack<IrBasicBlock>([other]);
+    while (ourPending.Count > 0 || theirPending.Count > 0) {
+      if (ourPending.TryPop(out var block) && ours.Add(block)) {
+        if (ReferenceEquals(block, barrier) || theirs.Contains(block))
+          return true;
+        foreach (var successor in block.Successors)
+          ourPending.Push(successor);
+      }
+      if (theirPending.TryPop(out block) && theirs.Add(block)) {
+        if (ours.Contains(block))
+          return true;
+        if (!ReferenceEquals(block, barrier))
+          foreach (var successor in block.Successors)
+            theirPending.Push(successor);
+      }
     }
-    return seen;
+    return false;
   }
 
   private static bool CanReachWithoutCrossing(IrBasicBlock start, IrBasicBlock target, IrBasicBlock stop) {
