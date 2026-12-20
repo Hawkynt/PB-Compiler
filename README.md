@@ -381,7 +381,8 @@ runs every feature below and shows each program next to the PB 3.5 source
   `o.Count` (an anonymous property) is as cheap as a field, and a hand-written
   `FUNCTION Sum() = THIS.x + THIS.y` inlines the same way — no property-specific path.
 - **Constructors** — a `SUB` named like the `TYPE` is its constructor (with `THIS`
-  access); `p = Point(3, 4)` runs it with the target as the BYREF receiver.
+  access); `DIM p = Point(3, 4)` declares `p` and runs it, and `p = Point(3, 4)` runs it
+  with the target as the BYREF receiver.
 - **`READONLY` types** — `TYPE Point READONLY … END TYPE` makes every field
   write-once: assignable only inside the type's own constructor, rejected
   elsewhere at compile time.

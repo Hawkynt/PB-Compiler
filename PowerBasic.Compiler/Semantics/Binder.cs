@@ -3596,6 +3596,27 @@ public sealed partial class Binder {
       return;
     }
 
+    // pb36 constructor: DIM p = Type(args) declares p AS Type and runs its constructor, exactly as
+    // the assignment p = Type(args) does. Only a TYPE name with no procedure, variable or generic of
+    // the same name is a constructor call here.
+    if (v.Initializer is CallOrIndexExpr { TypeArguments: null } ctor && this._model.Udts.TryGetValue(ctor.Name, out var ctorType)
+        && !this._model.Overloads.ContainsKey(ctor.Name) && !this._genericProcs.ContainsKey(ctor.Name)
+        && this.LookupArrayVariable(ctor.Name, ctor.Suffix, scope) is null) {
+      if (!this._typeConstructors.Contains(ctor.Name)) {
+        this.Error(v.Position, $"TYPE {ctor.Name} has no constructor (a member SUB {ctor.Name}): write DIM {v.Name} AS {ctor.Name}");
+        return;
+      }
+      if (v.Type != null && this.ResolveTypeName(v.Type) != ctorType) {
+        this.Error(v.Position, $"{ctor.Name}(...) constructs a {ctor.Name}, but {v.Name}'s AS clause names another type: write DIM {v.Name} = {ctor.Name}(...)");
+        return;
+      }
+      this.DeclareInitializedVariable(dim, v, ctorType, scope);
+      var construct = new AssignStmt(v.Position, new NameExpr(v.Position, v.Name, v.Suffix), ctor);
+      this.BindStatement(construct, scope);
+      this.InitListOf(dim).Add(construct);
+      return;
+    }
+
     if (v.Initializer is CallOrIndexExpr sequence && this.PrepareSequence(sequence, scope) is { } prepared) {
       var inferred = this._model.Udts[prepared.Name];
       var declared = v.Type == null ? inferred : this.ResolveTypeName(v.Type);

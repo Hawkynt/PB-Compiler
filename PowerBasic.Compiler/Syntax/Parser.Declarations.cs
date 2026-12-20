@@ -504,20 +504,31 @@ public sealed partial class Parser {
   /// close wraps in TRY ... FINALLY, so disposal runs on the fault path too. The TYPE must expose a
   /// <c>Dispose</c> method (binding the deferred call fails otherwise).
   /// </summary>
+  /// <summary>
+  /// <c>USING v = Type(args)</c> / <c>USING v AS Type</c> (pb36): declares <c>v</c> exactly as the
+  /// matching DIM would (<c>DIM v = Type(args)</c> runs the constructor, <c>DIM v AS Type</c> does
+  /// not) and schedules <c>v.Dispose()</c> for scope exit through DEFER. The former
+  /// <c>USING v AS Type(args)</c> is an error that names the <c>=</c> form, so a declaration
+  /// constructs the same way in DIM and USING.
+  /// </summary>
   private Statement ParseUsing() {
     this.Require(LanguageFeature.UsingStatement);
     var pos = this.Advance().Position; // USING
     var name = this.Expect(TokenKind.Identifier, "variable name");
-    this.ExpectKeyword("AS");
-    var typeToken = this.Expect(TokenKind.Identifier, "TYPE name");
-    var statements = new List<Statement> {
-      new DimStmt(pos, StorageClass.Dim, false, [new VariableDecl(name.Position, name.Text, name.Suffix, null, new TypeName(typeToken.Position, BuiltinType.None, typeToken.Text))]),
-    };
-    if (this.Current.Kind == TokenKind.LParen)   // constructor arguments: v = Type(args)
-      statements.Add(new AssignStmt(pos, new NameExpr(name.Position, name.Text, name.Suffix),
-        new CallOrIndexExpr(typeToken.Position, typeToken.Text, TypeSuffix.None, this.ParseArgumentList())));
-    statements.Add(new DeferStmt(pos, new MemberCallStmt(pos, new NameExpr(name.Position, name.Text, name.Suffix), "Dispose", [])));
-    return new StatementGroup(pos, statements);
+    VariableDecl decl;
+    if (this.Match(TokenKind.Equals)) {
+      decl = new VariableDecl(name.Position, name.Text, name.Suffix, null, null, this.ParseExpression());
+    } else {
+      this.ExpectKeyword("AS");
+      var typeToken = this.Expect(TokenKind.Identifier, "TYPE name");
+      if (this.Current.Kind == TokenKind.LParen)
+        throw this.Error($"USING {name.Text} AS {typeToken.Text}(...) was removed in pb36: write USING {name.Text} = {typeToken.Text}(...) to run the constructor, as DIM {name.Text} = {typeToken.Text}(...) does");
+      decl = new VariableDecl(name.Position, name.Text, name.Suffix, null, new TypeName(typeToken.Position, BuiltinType.None, typeToken.Text));
+    }
+    return new StatementGroup(pos, [
+      new DimStmt(pos, StorageClass.Dim, false, [decl]),
+      new DeferStmt(pos, new MemberCallStmt(pos, new NameExpr(name.Position, name.Text, name.Suffix), "Dispose", [])),
+    ]);
   }
 
   private Statement ParseEnum() {
