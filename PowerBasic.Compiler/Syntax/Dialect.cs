@@ -89,7 +89,7 @@ public enum LanguageFeature {
   SetEof,
   ConsInOut,
   StringPtrInType,
-  // PB 3.6 (new syntax, see docs/PB36.md)
+  // PB 3.6 (new syntax, see docs/PB36-LANGUAGE.md)
   ExpressionBodiedProc,
   CompoundAssignment,
   DimInitializer,

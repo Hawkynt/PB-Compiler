@@ -56,7 +56,7 @@ public sealed partial class LinearScanAllocator {
 
   /// <summary>
   /// Where a value that is live all the way round a loop is asked for first under
-  /// <c>$OPTIMIZE SPEED</c> - the residency preference (docs/PB36.md O5).
+  /// <c>$OPTIMIZE SPEED</c> - the residency preference (docs/PB36-OPTIMIZER.md O5).
   ///
   /// <para>
   /// The reason is not that <c>SI</c> and <c>DI</c> are faster; every general register on this target

@@ -1012,7 +1012,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ### BackendResidencyTests.cs  `C#, 339 lines`
 - namespace `PowerBasic.Compiler.Tests.Backend` — PowerBasic.Compiler.Tests/Backend/BackendResidencyTests.cs:9
-- class `BackendResidencyTests` — Register residency in the routed path (docs/X86-BACKEND.md, docs/PB36.md O5): a loop's counter and — PowerBasic.Compiler.Tests/Backend/BackendResidencyTests.cs:31
+- class `BackendResidencyTests` — Register residency in the routed path (docs/X86-BACKEND.md, docs/PB36-OPTIMIZER.md O5): a loop's counter and — PowerBasic.Compiler.Tests/Backend/BackendResidencyTests.cs:31
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendResidencyTests.cs:132
 - method `Walk(BYVAL i%)` — PowerBasic.Compiler.Tests/Backend/BackendResidencyTests.cs:134
 - field `source` — PowerBasic.Compiler.Tests/Backend/BackendResidencyTests.cs:183
@@ -2680,7 +2680,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ### OptimizerTests.cs  `C#, 3360 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/OptimizerTests.cs:4
-- class `OptimizerTests` — pb36 optimizer (docs/PB36.md): runtime trimming, wrap-correct constant folding, — PowerBasic.Compiler.Tests/CodeGen/OptimizerTests.cs:14
+- class `OptimizerTests` — pb36 optimizer (docs/PB36-OPTIMIZER.md): runtime trimming, wrap-correct constant folding, — PowerBasic.Compiler.Tests/CodeGen/OptimizerTests.cs:14
 - method `Contains` — PowerBasic.Compiler.Tests/CodeGen/OptimizerTests.cs:71
 - method `if(image.AsSpan(i, needle.Length).SequenceEqual(needle))` — PowerBasic.Compiler.Tests/CodeGen/OptimizerTests.cs:74
 - method `Resident` — PowerBasic.Compiler.Tests/CodeGen/OptimizerTests.cs:78
@@ -2987,7 +2987,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ### Pb36LanguageFeatureTests.cs  `C#, 1037 lines`
 - namespace `PowerBasic.Compiler.Tests.CodeGen` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:4
-- class `Pb36LanguageFeatureTests` — End-to-end tests for the PB 3.6 new-syntax surface (docs/PB36.md): source is — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:13
+- class `Pb36LanguageFeatureTests` — End-to-end tests for the PB 3.6 new-syntax surface (docs/PB36-LANGUAGE.md): source is — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:13
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:30
 - field `source` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:43
 - method `Show(BYVAL a AS LONG, BYVAL b AS LONG, BYVAL c AS LONG)` — PowerBasic.Compiler.Tests/CodeGen/Pb36LanguageFeatureTests.cs:44
@@ -9119,7 +9119,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ### OptPruner.cs  `C#, 326 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/OptPruner.cs:3
-- class `OptPruner` — pb36 statement-level cleanups (docs/PB36.md O2/O10), applied to the bound — PowerBasic.Compiler/CodeGen/OptPruner.cs:27
+- class `OptPruner` — pb36 statement-level cleanups (docs/PB36-OPTIMIZER.md O2/O10), applied to the bound — PowerBasic.Compiler/CodeGen/OptPruner.cs:27
 - method `Resolve` — PowerBasic.Compiler/CodeGen/OptPruner.cs:53
 - method `CollectGotoHops(block, hops)` — PowerBasic.Compiler/CodeGen/OptPruner.cs:70
 - method `if(s is LabelStmt or DataStmt or EquateStmt or DefTypeStmt or MetaStmt)` — PowerBasic.Compiler/CodeGen/OptPruner.cs:75
@@ -9198,7 +9198,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 
 ### RuntimeTrimmer.cs  `C#, 169 lines`
 - namespace `PowerBasic.Compiler.CodeGen` — PowerBasic.Compiler/CodeGen/RuntimeTrimmer.cs:3
-- class `RuntimeTrimmer` — pb36 runtime trimming (docs/PB36.md P1/P2/P4): a one-time probe emission of — PowerBasic.Compiler/CodeGen/RuntimeTrimmer.cs:14
+- class `RuntimeTrimmer` — pb36 runtime trimming (docs/PB36-OPTIMIZER.md P1/P2/P4): a one-time probe emission of — PowerBasic.Compiler/CodeGen/RuntimeTrimmer.cs:14
 - record `Section` — One runtime code/data section and the foreign labels its bytes reference. — PowerBasic.Compiler/CodeGen/RuntimeTrimmer.cs:17
 - record `Analysis` — PowerBasic.Compiler/CodeGen/RuntimeTrimmer.cs:18
 - method `OrderProcedures(IEnumerable<string> procedureNames)` — Orders the surviving procedure sections by static, symmetric label affinity (O0395). — PowerBasic.Compiler/CodeGen/RuntimeTrimmer.cs:25
@@ -16117,7 +16117,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - record `ValueElement` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:141
 - record `RangeElement` — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:142
 - record `SpreadElement` — Spread of another array: ..arr (all elements) or the slice form ..arr(lo TO hi) - — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:148
-- record `ArrayLiteralExpr` — PB 3.6 array-initializer literal: { v1, v2, lo..hi, ..arr }, used as a DIM — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:161
+- record `ArrayLiteralExpr` — PB 3.6 array-initializer literal: { v1, v2, lo TO hi, ..arr }, used as a DIM — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:161
 - record `InterpolationPart` — One part of a PB 3.6 interpolated string: a literal text run, or a {expr[:fmt]} — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:167
 - record `InterpolatedStringExpr` — PB 3.6 interpolated string $"text {expr} {expr:fmt}". The binder desugars it to — PowerBasic.Compiler/Syntax/Ast/Expressions.cs:176
 
@@ -16575,7 +16575,7 @@ with unrelated edits, so treat them as anchors, not gospel.
 - function `esc` — scripts/gen-cli-screenshot.sh:38
 
 ### gen-decompilation.sh  `Shell, 204 lines`
-> Regenerates the decompilation reference inside docs/PB36.md (between the BEGIN/END GENERATED
+> Regenerates the decompilation reference inside docs/PB36-DECOMPILATION.md (between the BEGIN/END GENERATED
 - function `run()` — scripts/gen-decompilation.sh:15
 - function `winpath()` — scripts/gen-decompilation.sh:34
 - function `run_dosbox()` — scripts/gen-decompilation.sh:35

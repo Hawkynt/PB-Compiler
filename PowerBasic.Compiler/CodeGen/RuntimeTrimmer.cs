@@ -4,7 +4,7 @@ using PowerBasic.Compiler.Runtime;
 namespace PowerBasic.Compiler.CodeGen;
 
 /// <summary>
-/// pb36 runtime trimming (docs/PB36.md P1/P2/P4): a one-time probe emission of
+/// pb36 runtime trimming (docs/PB36-OPTIMIZER.md P1/P2/P4): a one-time probe emission of
 /// the FULL runtime maps every named runtime label to the section providing it
 /// and every section to the labels it references; a reachability closure from
 /// the labels the user program actually references then selects the minimal

@@ -2,7 +2,7 @@
 
 ## Why this exists
 
-The instruction scheduler (`Assembler.RunSchedule`, docs/PB36.md) reorders the
+The instruction scheduler (`Assembler.RunSchedule`, docs/PB36-OPTIMIZER.md) reorders the
 *final* byte stream and is correct, on-pipeline and verified — but it is structurally
 limited: the scalar codegen is **AX-centric**, so independent statement chains
 serialise through `AX` and the scheduler rarely has anything to interleave. The two

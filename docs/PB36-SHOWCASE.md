@@ -9,7 +9,7 @@ ordinary PB 3.5: `Pb36ShowcaseTests` compiles each source optimized and with `--
 compiles its lifted form with `--dialect pb35`, runs all three under DOSBox and requires each to
 print the output shown below the pair. Lifted names starting with `S_`, `S` or `pbtmp` are the
 compiler's own (`$`-prefixed names in the binder). The language itself is described in
-[PB36.md](PB36.md).
+[PB36-LANGUAGE.md](PB36-LANGUAGE.md).
 
 The lifted programs are checked with this compiler's pb35 dialect, not with genuine PBC 3.5.
 Where a lift is not exact:

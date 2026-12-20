@@ -126,7 +126,7 @@ public sealed partial class IrLowering {
   /// reads it. A non-escaping capturing one points straight at the enclosing frame's record, which is
   /// what makes its captures shared BY REFERENCE. An escaping one cannot: the frame dies before the
   /// closure is called, so the record is copied to the heap and the copy is a by-value snapshot taken
-  /// at creation - the same bargain the direct emitter strikes, and the same one docs/PB36.md
+  /// at creation - the same bargain the direct emitter strikes, and the same one docs/PB36-LANGUAGE.md
   /// documents.
   /// </para>
   /// </summary>

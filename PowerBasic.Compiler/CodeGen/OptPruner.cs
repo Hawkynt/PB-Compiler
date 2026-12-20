@@ -4,7 +4,7 @@ using PowerBasic.Compiler.Syntax.Ast;
 namespace PowerBasic.Compiler.CodeGen;
 
 /// <summary>
-/// pb36 statement-level cleanups (docs/PB36.md O2/O10), applied to the bound
+/// pb36 statement-level cleanups (docs/PB36-OPTIMIZER.md O2/O10), applied to the bound
 /// tree before emission. Both passes are conservative:
 /// <list type="bullet">
 /// <item><b>Unreachable-statement elimination (O2)</b>: after an unconditional

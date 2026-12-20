@@ -291,7 +291,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     asm.Allow186ImmediateShifts = this.SelectionTarget.Cpu186OrLater;
     this._rt.EmitEntry(asm, userMain);
 
-    // pb36 (docs/PB36.md P1): the runtime is emitted AFTER user code, trimmed
+    // pb36 (docs/PB36-OPTIMIZER.md P1): the runtime is emitted AFTER user code, trimmed
     // to the sections the program actually reaches; pb35 keeps today's layout
     var trimRuntime = (this.Optimize || this._softwareX87Engine is not null) && !this._allowExternalCalls;
     if (!trimRuntime)

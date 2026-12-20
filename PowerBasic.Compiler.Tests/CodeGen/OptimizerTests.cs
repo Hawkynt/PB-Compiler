@@ -5,7 +5,7 @@ using PowerBasic.Compiler.Syntax;
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
 /// <summary>
-/// pb36 optimizer (docs/PB36.md): runtime trimming, wrap-correct constant folding,
+/// pb36 optimizer (docs/PB36-OPTIMIZER.md): runtime trimming, wrap-correct constant folding,
 /// multiply strength reduction and the zero
 /// idiom. The behavioral contract (byte-identical output to pb35/genuine
 /// PBC 3.50) is enforced by the differential harness's pb36 pass; these tests

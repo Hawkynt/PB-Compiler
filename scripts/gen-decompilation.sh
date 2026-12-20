@@ -136,7 +136,7 @@ emit_section() { # $1 = .bas file
   echo "> The optimizer column reflects the AST-level passes the back-emitter can see (dead-code"
   echo "> elimination, \`DEF SEG\` coalescing). Tier-2/3 optimizations (constant folding, CSE, the"
   echo "> peephole, the instruction scheduler, loop unrolling, inlining) operate below the source"
-  echo "> level and are documented in docs/PIPELINE.md and docs/PB36.md."
+  echo "> level and are documented in docs/PIPELINE.md and docs/PB36-OPTIMIZER.md."
   echo
 
   shopt -s nullglob
@@ -160,7 +160,7 @@ emit_section() { # $1 = .bas file
 
 The bulk of the optimizer rewrites the *generated machine code*, not the AST, so it does not surface
 in a source decompilation. For completeness, these passes run during code generation (see
-docs/PIPELINE.md for the tier model and docs/PB36.md for the per-pass detail):
+docs/PIPELINE.md for the tier model and docs/PB36-OPTIMIZER.md for the per-pass detail):
 
 | Pass | Tier | What it does |
 |------|------|--------------|
