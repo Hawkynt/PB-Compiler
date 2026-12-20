@@ -154,6 +154,14 @@ public sealed class SemanticModel {
   /// <summary>PB 3.6 from-end index (<c>arr(^n)</c>): the FromEndExpr node mapped to its bound rewrite <c>UBOUND(arr) - n + 1</c>, which codegen emits in its place.</summary>
   public Dictionary<Expression, Expression> RewrittenIndex { get; } = new(ReferenceEqualityComparer.Instance);
 
+  /// <summary>
+  /// pb36 nullable auto-unwrap: each synthesized <c>x.Value</c> read (a nullable in arithmetic, a
+  /// comparison, or assigned to a plain variable) mapped to its bound <c>x.HasValue</c> test. Codegen
+  /// raises error 5 (illegal function call) when the test fails, so an empty nullable is never read
+  /// as a silent 0 or "". An explicit <c>x.Value</c> written in the source is not in this table.
+  /// </summary>
+  public Dictionary<Expression, Expression> NullableUnwrapChecks { get; } = new(ReferenceEqualityComparer.Instance);
+
   /// <summary>PB 3.6 interpolated string (<c>$"..."</c>): the InterpolatedStringExpr node mapped to the bound concatenation it desugars to, which codegen emits in its place.</summary>
   public Dictionary<Expression, Expression> Desugared { get; } = new(ReferenceEqualityComparer.Instance);
 

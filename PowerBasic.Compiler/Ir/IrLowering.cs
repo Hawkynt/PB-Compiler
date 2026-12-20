@@ -3811,6 +3811,7 @@ public sealed partial class IrLowering {
   private IrValue LowerStringExpr(Expression expr) {
     if (expr is OutcomePropagationExpr propagation)
       return this.LowerStringExpr(this.LowerOutcomePropagation(propagation));
+    this.CheckNullableUnwrap(expr);
     if (this._module is null)
       throw new IrLoweringException("strings require whole-module lowering");
     // A bind-time rewrite is lowered through its DESUGARED form, which is where the meaning is. An
@@ -5668,6 +5669,21 @@ public sealed partial class IrLowering {
     this._b.Position(ok);
   }
 
+  /// <summary>
+  /// pb36 nullable auto-unwrap: before an implicit <c>x.Value</c> read, test <c>x.HasValue</c> and raise
+  /// error 5 (illegal function call) when the nullable is empty - see SemanticModel.NullableUnwrapChecks.
+  /// </summary>
+  private void CheckNullableUnwrap(Expression expr) {
+    if (!this._model.NullableUnwrapChecks.TryGetValue(expr, out var hasValue))
+      return;
+    var empty = this.NewBlock("nullable.empty");
+    var ok = this.NewBlock("nullable.ok");
+    this._b.CondBr(this.LowerCondition(hasValue), ok, empty);
+    this._b.Position(empty);
+    this.Raise(new IrConstantInt(IrType.I32, 5));
+    this._b.Position(ok);
+  }
+
   /// <summary>Whether contracts are checked after all of the module's <c>$ERROR CONTRACTS</c> / <c>$ERROR ALL</c> directives (the state a procedure starts from); on by default.</summary>
   internal static bool ContractsArmedForProcedures(SemanticModel model) {
     var on = true;
@@ -5881,6 +5897,7 @@ public sealed partial class IrLowering {
   private IrValue LowerExpr(Expression expr) {
     if (expr is OutcomePropagationExpr propagation)
       return this.LowerExpr(this.LowerOutcomePropagation(propagation));
+    this.CheckNullableUnwrap(expr);
     // A bind-time rewrite or a compile-time resolution is answered first, exactly as the direct
     // emitter's expression entry answers them: an interpolated string is the concatenation it was
     // bound as, and an ENUM member is the integer the binder worked out. Neither has a NameExpr the

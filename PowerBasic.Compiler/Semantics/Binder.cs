@@ -2288,6 +2288,19 @@ public sealed partial class Binder {
   private bool IsNullableType(PbType? type) => type is UdtType u && this._model.NullableUnderlying.ContainsKey(u.Name);
 
   /// <summary>
+  /// The implicit <c>nullable.Value</c> read of an auto-unwrap, registered with its <c>.HasValue</c>
+  /// test so codegen raises error 5 when the nullable is empty instead of reading a silent 0 or "".
+  /// <c>??</c> is the way to read an empty nullable with a default; an explicit <c>.Value</c> stays unchecked.
+  /// </summary>
+  private MemberExpr CheckedNullableValue(Expression nullable, Scope scope) {
+    var value = new MemberExpr(nullable.Position, nullable, "Value", TypeSuffix.None);
+    var hasValue = new MemberExpr(nullable.Position, nullable, "HasValue", TypeSuffix.None);
+    this.BindExpression(hasValue, scope);
+    this._model.NullableUnwrapChecks[value] = hasValue;
+    return value;
+  }
+
+  /// <summary>
   /// Desugars a null-conditional access <c>target?.member</c> / <c>target?[i]</c> to
   /// <c>IF(target.HasValue, target.Value.member, fallback)</c> - the fallback is the <c>??</c> default
   /// when present, else a type-matched zero (0 / "").
@@ -2693,8 +2706,8 @@ public sealed partial class Binder {
             }
             // value is also a nullable -> a plain struct copy of both fields (handled by the normal path)
           } else if (ValueIsNullableLvalue()) {
-            // pb36 auto-unwrap: assigning a nullable to a plain target reads its .Value
-            var unwrap = new AssignStmt(a.Position, a.Target, new MemberExpr(a.Position, a.Value, "Value", TypeSuffix.None));
+            // pb36 auto-unwrap: assigning a nullable to a plain target reads its .Value (error 5 when empty)
+            var unwrap = new AssignStmt(a.Position, a.Target, this.CheckedNullableValue(a.Value, scope));
             this.BindStatement(unwrap, scope);
             this._model.DesugaredStatements[a] = unwrap;
             break;
@@ -4704,8 +4717,8 @@ public sealed partial class Binder {
     // pb36 nullable auto-unwrap: a nullable operand in arithmetic/comparison reads its .Value
     // (the whole binary is rewritten so the .Value member's target is the original operand - no recursion)
     if (this.IsNullableType(left) || this.IsNullableType(right)) {
-      var unwrappedLeft = this.IsNullableType(left) ? new MemberExpr(b.Position, b.Left, "Value", TypeSuffix.None) : b.Left;
-      var unwrappedRight = this.IsNullableType(right) ? new MemberExpr(b.Position, b.Right, "Value", TypeSuffix.None) : b.Right;
+      var unwrappedLeft = this.IsNullableType(left) ? this.CheckedNullableValue(b.Left, scope) : b.Left;
+      var unwrappedRight = this.IsNullableType(right) ? this.CheckedNullableValue(b.Right, scope) : b.Right;
       var lowered = new BinaryExpr(b.Position, b.Op, unwrappedLeft, unwrappedRight);
       var loweredType = this.BindExpression(lowered, scope);
       this._model.Desugared[b] = lowered;

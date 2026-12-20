@@ -610,6 +610,13 @@ public sealed class PowerBasic35Emitter {
         this._exprSubst[node] = this.Expr(value);
         return;
       }
+      if (this._model.NullableUnwrapChecks.TryGetValue(node, out var hasValue)) {
+        // pb36 nullable auto-unwrap: an empty nullable is error 5, checked before the statement reads it
+        var read = this.Expr(node);
+        this.Line($"IF NOT ({this.Expr(hasValue)}) THEN ERROR 5");
+        this._exprSubst[node] = read;
+        return;
+      }
       if (node is LambdaExpr lambda) {
         // escaping closure creation: snapshot each captured value into the lambda's cells
         var lifted = this._model.LambdaProcs[lambda];
@@ -761,6 +768,7 @@ public sealed class PowerBasic35Emitter {
     if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
         || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
         || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
+        || this._model.NullableUnwrapChecks.ContainsKey(r)
         || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
       (acc ??= []).Add(r);
       return;   // a leaf to hoist; its branches/args are emitted at hoist time

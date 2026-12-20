@@ -962,6 +962,43 @@ public sealed class Pb36LanguageFeatureTests {
   }
 
   [Test]
+  public void Execute_GivenEmptyNullableInArithmetic_WhenRun_ThenError5NotSilentZero() {
+    // an implicit .Value read of an empty nullable is error 5, in arithmetic, a comparison and an
+    // assignment to a plain variable; ?? and an explicit .Value still read it without a check
+    const string source = """
+      DIM age AS INTEGER?
+      DIM k%
+      age = 30
+      k% = age + 5
+      PRINT k%
+      age = NOTHING
+      PRINT age ?? -1; age.Value
+      ON ERROR GOTO Trap1
+      k% = age + 5
+      PRINT "unreached"; k%
+      Back1:
+      ON ERROR GOTO Trap2
+      IF age > 1 THEN PRINT "unreached"
+      PRINT "unreached"
+      Back2:
+      ON ERROR GOTO Trap3
+      k% = age
+      PRINT "unreached"; k%
+      END
+      Trap1:
+      PRINT "err"; ERR
+      RESUME Back1
+      Trap2:
+      PRINT "err"; ERR
+      RESUME Back2
+      Trap3:
+      PRINT "err"; ERR
+      END
+      """;
+    Assert.That(Run(source), Is.EqualTo(" 35\n-1  30\nerr 5\nerr 5\nerr 5\n"), "NOTHING clears HasValue only; an explicit .Value still reads the stale 30");
+  }
+
+  [Test]
   public void Execute_GivenInterpolationWithStringHole_WhenRun_ThenStringConcatenatedDirectly() {
     const string source = """
       DIM s AS STRING
