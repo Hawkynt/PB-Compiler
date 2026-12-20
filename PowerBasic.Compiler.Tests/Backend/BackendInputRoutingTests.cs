@@ -162,10 +162,9 @@ public sealed class BackendInputRoutingTests {
     ("dword past the signed range", InputProgram("DWORD", "4000000000"), "4000000000"),
     ("dword at the top", InputProgram("DWORD", "4294967295"), "4294967295"),
     ("quad that a LONG cannot hold", InputProgram("QUAD", "8589934592"), "8589934592"),
-    // 57 significant bits: more than a DOUBLE's 53. PRINT renders a QUAD that wide in E notation at
-    // fifteen digits - genuine PBC 3.50 prints exactly this (checked with scripts/diff-one.sh). The
-    // low digits themselves are beyond Cpu8086, whose x87 is a C# double.
-    ("quad past a double's mantissa", InputProgram("QUAD", "76861433640456465"), "7.68614336404565E+16"),
+    // 57 significant bits: more than a DOUBLE's 53. pb36 prints every digit of a QUAD (pb35 keeps
+    // PBC 3.50's fifteen-digit E notation), so the low digit shows whether INPUT kept it.
+    ("quad past a double's mantissa", InputProgram("QUAD", "76861433640456465"), "76861433640456465"),
   ];
 
   private static string InputProgram(string type, string literal) => $"""
@@ -208,7 +207,7 @@ public sealed class BackendInputRoutingTests {
     foreach (var (name, source, expected) in programs)
       foreach (var optimize in new[] { false, true }) {
         var routed = new CodeGenerator(Bind(source)) { Optimize = optimize};
-        var routedOutput = Cpu8086.Run(routed.EmitExecutable()).Output;
+        var routedOutput = Cpu8086.Run(routed.EmitExecutable(), exactFloatingPoint: true).Output;
 
         Assert.That(routed.BackendRoutedNames, Does.Contain("main"),
           $"'{name}' was not routed (optimize={optimize})");
