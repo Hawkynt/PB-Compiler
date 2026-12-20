@@ -60,8 +60,7 @@ public sealed partial class IrLowering {
         && symbol.Type is ProcPtrType)
       return this.SlotFor(symbol);
     // A FUNCTION whose result is a delegate hands back the ADDRESS of the closure it built - that is
-    // what IrFunction.ReturnsClosure means - so the call's own value is already the storage. This is
-    // what COMPOSE and BIND are: each returns the thunk it synthesized, as a closure.
+    // what IrFunction.ReturnsClosure means - so the call's own value is already the storage.
     if (expr is CallOrIndexExpr or NameExpr
         && this._model.CallBindings.TryGetValue(expr, out var producer)
         && producer is { IsFunction: true, ReturnType: ProcPtrType })
@@ -76,9 +75,8 @@ public sealed partial class IrLowering {
   /// <paramref name="closure"/>.
   /// </summary>
   private void StoreClosure(Expression value, IrValue closure) {
-    // A bind-time rewrite is stored through its DESUGARED form, which is where the meaning is. BIND
-    // and COMPOSE are the shapes that need it: each synthesizes a thunk FUNCTION and is bound as
-    // CODEPTR32 of it, so by the time the value reaches here it is a bare code pointer and the
+    // A bind-time rewrite is stored through its DESUGARED form, which is where the meaning is: a
+    // rewrite to CODEPTR32 of a synthesized FUNCTION reaches here as a bare code pointer, and the
     // delegate type it wears says only what may be called through it.
     if (this._model.Desugared.TryGetValue(value, out var rewritten)) {
       this.StoreClosure(rewritten, closure);
