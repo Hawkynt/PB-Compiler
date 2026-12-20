@@ -1009,8 +1009,8 @@ public sealed partial class Binder {
   /// DWORD and 33..64 as a QWORD, each holding 0..2^n-1. Every container is unsigned, as a field is:
   /// a QWORD rather than a QUAD is what lets a BIT * 64 hold 0..2^64-1, and using it for 33..63 as
   /// well keeps one rule (the read compares and divides unsigned, as a DWORD field's does). The PB 3.5
-  /// decompilation spells the container QUAD, the nearest type it has, so a BIT * 64 value of 2^63 or
-  /// more reads negative there.
+  /// decompilation spells the container QUAD, the nearest type it has, and carries the value there
+  /// with the QWORD helpers, so it round-trips exactly.
   /// </para>
   /// </summary>
   private IReadOnlyList<TypeField> PackBitFields(TypeDecl t) {

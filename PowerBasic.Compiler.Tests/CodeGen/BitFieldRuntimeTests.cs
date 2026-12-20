@@ -137,13 +137,12 @@ public sealed class BitFieldRuntimeTests {
       Is.EqualTo(DosBoxRunner.Normalize(_FULL_EXPECTED.ReplaceLineEndings("\n")).Trim()));
 
   /// <summary>
-  /// The limit of the PB 3.5 decompilation: PB 3.5 has no unsigned 64-bit type, so the QWORD container
-  /// is spelled QUAD and a value of 2^63 or more reads back negative there. The literal 2^64 - 1 is
-  /// past every PB 3.5 integer, so it arrives as a float the QUAD store saturates to -2^63, which the
-  /// DOUBLE formatter PB 3.5 prints a QUAD through renders as -9.22337203685478E+18.
+  /// PB 3.5 has no unsigned 64-bit type, so the QWORD container is spelled QUAD; the faithful lifting
+  /// carries the QWORD in that QUAD with its unsigned helpers, so even 2^64 - 1 round-trips and prints
+  /// every digit under pb35.
   /// </summary>
   [Test]
-  public void Decompile_GivenABit64FieldAboveTwoTo63_WhenRecompiledAsPb35_ThenTheQuadReadsItSigned() {
+  public void Decompile_GivenABit64FieldAboveTwoTo63_WhenRecompiledAsPb35_ThenItPrintsTheFullValue() {
     const string source = """
       TYPE F
         full AS BIT * 64
@@ -159,7 +158,7 @@ public sealed class BitFieldRuntimeTests {
     var basic = PowerBasic35Emitter.Render(model, unit);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("AS QUAD").And.Not.Contain("QWORD"), basic);
-      Assert.That(Run(basic, optimize: false, Dialect.Pb35), Is.EqualTo("-9.22337203685478E+18"), basic);
+      Assert.That(Run(basic, optimize: false, Dialect.Pb35), Is.EqualTo("18446744073709551615"), basic);
     });
   }
 

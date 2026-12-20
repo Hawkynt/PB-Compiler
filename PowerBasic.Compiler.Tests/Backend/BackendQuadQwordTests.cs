@@ -401,9 +401,9 @@ public sealed class BackendQuadQwordTests {
   [TestCase(true)]
   public void Pb36_GivenAReturnedDelegateAssignedToAModuleVariable_ThenItIsCallable(bool optimize) {
     const string source = """
-      DECLARE FUNCTION Op(BYVAL a AS LONG) AS LONG
+      TYPE Op AS FUNCTION(BYVAL a AS LONG) AS LONG
       FUNCTION MakeAdder(BYVAL n AS LONG) AS Op
-        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG => x + n
+        MakeAdder = FUNCTION(BYVAL x AS LONG) AS LONG = x + n
       END FUNCTION
       DIM f AS Op, g AS Op
       f = MakeAdder(10)

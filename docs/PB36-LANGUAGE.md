@@ -449,8 +449,8 @@ one in a DWORD as a DWORD and one in a QWORD as a QWORD, so a `BIT * 33` holding
 `4294967301` and a `BIT * 64` holds 0..2^64−1. The 33..63-bit fields read as a QWORD too, although a
 QUAD would hold them: one rule for every wide field, and like a DWORD field's their reads compare and
 divide unsigned. The PB 3.5 decompilation spells a QWORD container `QUAD` (PB 3.5 has no unsigned
-64-bit type), so every field of up to 63 bits round-trips exactly and a `BIT * 64` holding 2^63 or
-more reads back negative there.
+64-bit type) and carries the value there with the QWORD helpers, so every field round-trips exactly,
+`BIT * 64` included.
 
 A compile-time constant outside the field's range is an error (`value 8 is out of range for bit-field
 StatusReg.Mode (BIT * 3 holds 0..7)`); so is a negative constant, a float constant that rounds out of
