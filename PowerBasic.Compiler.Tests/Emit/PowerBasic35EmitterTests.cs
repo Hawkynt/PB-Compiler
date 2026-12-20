@@ -179,7 +179,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36Arena_LiftsToDynamicArrayErasedOnEveryExit() {
-    var basic = RenderAndRebind("SUB S(BYVAL n AS INTEGER)\n  WITH ARENA\n    DIM ARENA a(1 TO n) AS INTEGER\n    a(1) = 42\n    PRINT a(1)\n  END ARENA\nEND SUB\nS 3\n", Dialect.Pb36);
+    var basic = RenderAndRebind("SUB S(BYVAL n AS INTEGER)\n  ARENA\n    DIM ARENA a(1 TO n) AS INTEGER\n    a(1) = 42\n    PRINT a(1)\n  END ARENA\nEND SUB\nS 3\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Not.Contain("unsupported"));
       Assert.That(basic, Does.Contain("REDIM a(1 TO n) AS INTEGER"));

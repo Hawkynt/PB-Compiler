@@ -567,7 +567,7 @@ public sealed partial class Binder {
   /// Module-level declarations remain global inside control-flow blocks. In particular,
   /// a nested union pattern hoists a payload DIM into its enclosing arm, not to the
   /// compilation unit. Register it before pass 2 can implicitly type the binding.
-  /// A WITH ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
+  /// An ARENA region's DIM ARENA arrays are scoped to the region and bound by BindArena.
   /// </summary>
   private void DeclareNestedModuleVariables(Statement statement) {
     foreach (var block in ChildBlocks(statement))
@@ -2905,7 +2905,7 @@ public sealed partial class Binder {
 
       case DimStmt dim:
         if (dim.Class == ArrayClass.Arena) {
-          this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of WITH ARENA");
+          this.Error(dim.Position, "DIM ARENA must be a direct declaration at the start of an ARENA block");
           break;
         }
         if (dim.Class != ArrayClass.Arena && dim.Variables.Any(v =>
@@ -3372,7 +3372,7 @@ public sealed partial class Binder {
       if (statement is LabelStmt or GotoStmt or GotoPtrStmt or GosubStmt or GosubPtrStmt
           or OnGotoStmt or ReturnStmt or ExitStmt or IterateStmt or ExitFarStmt or EndStmt
           or ChainStmt or YieldStmt or OnErrorStmt or ResumeStmt or OnEventStmt or InlineAsmStmt)
-        this.Error(statement.Position, "non-local control transfer is not supported in WITH ARENA");
+        this.Error(statement.Position, "non-local control transfer is not supported in an ARENA block");
 
     var declarations = true;
     foreach (var statement in arena.Body) {
@@ -3423,7 +3423,7 @@ public sealed partial class Binder {
     // skip cleanup across a call. Neither has a lexical target that proves the boundary is safe.
     foreach (var statement in all.OfType<Statement>())
       if (statement is OnErrorStmt or ResumeStmt or ExitFarStmt or GotoPtrStmt or GosubPtrStmt)
-        this.Error(statement.Position, "WITH ARENA requires structured error handling and control transfers");
+        this.Error(statement.Position, "an ARENA block requires structured error handling and control transfers");
     var allowed = this._arenaOwners.Values.Distinct<ArenaStmt>(ReferenceEqualityComparer.Instance)
       .ToDictionary(a => a, a => AstWalker.DescendantNodes(a.Body).OfType<Expression>()
         .ToHashSet<Expression>(ReferenceEqualityComparer.Instance), (IEqualityComparer<ArenaStmt>)ReferenceEqualityComparer.Instance);

@@ -386,6 +386,9 @@ public sealed partial class Parser {
       case "EVENT": return this.ParseEventDecl();
       case "USING": return this.ParseUsing();
       case "WITH": return this.ParseWith();
+      case "ARENA" when DialectFacts.IsAvailable(LanguageFeature.ArenaRegions, this._dialect)
+          && this.Peek().Kind is TokenKind.EndOfLine or TokenKind.Colon or TokenKind.EndOfFile:
+        return this.ParseArena();
       case "DEF": return this.ParseDef();
       case "DEFINT": return this.ParseDefType(BuiltinType.Integer);
       case "DEFLNG": this.Require(LanguageFeature.LongType); return this.ParseDefType(BuiltinType.Long);

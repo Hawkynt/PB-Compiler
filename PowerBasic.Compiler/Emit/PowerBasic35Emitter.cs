@@ -1341,14 +1341,14 @@ public sealed class PowerBasic35Emitter {
   }
 
   /// <summary>
-  /// WITH ARENA: its scratch arrays become ordinary dynamic arrays (REDIM, emitted where their DIM
+  /// ARENA: its scratch arrays become ordinary dynamic arrays (REDIM, emitted where their DIM
   /// ARENA stood) and the region's group release becomes an ERASE that runs on every exit - the
   /// normal one and a fault, which is then re-raised - exactly the TRY/FINALLY shape.
   /// </summary>
   private void WriteArena(ArenaStmt arena) {
     var arrays = arena.Body.OfType<DimStmt>().Where(d => d.Class == ArrayClass.Arena)
       .SelectMany(d => d.Variables).Select(v => new NameExpr(v.Position, v.Name, v.Suffix)).ToList();
-    this.Line("' WITH ARENA: scratch arrays, released on every exit");
+    this.Line("' ARENA: scratch arrays, released on every exit");
     this.WriteTry(new TryStmt(arena.Position, arena.Body, null, arrays.Count > 0 ? [new EraseStmt(arena.Position, arrays)] : []));
   }
 

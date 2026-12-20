@@ -465,7 +465,7 @@ public sealed partial class Parser {
     this.Require(LanguageFeature.WithBlock);
     var pos = this.Advance().Position; // WITH
     if (this.IsKeyword(0, "ARENA") && this.Peek().Kind is TokenKind.EndOfLine or TokenKind.Colon or TokenKind.EndOfFile)
-      return this.ParseArena(pos);
+      throw this.Error("WITH ARENA was removed in pb36: write ARENA ... END ARENA");
     var subject = this.ParseExpression();
     this._withSubjects.Add(subject);
     var body = this.ParseBody("END WITH");
@@ -475,14 +475,17 @@ public sealed partial class Parser {
     return new StatementGroup(pos, body);
   }
 
-  /// <summary>Preserves the allocation lifetime boundary rather than splicing the body inline.</summary>
-  private Statement ParseArena(SourcePosition pos) {
+  /// <summary>
+  /// <c>ARENA ... END ARENA</c> (pb36): a region whose DIM ARENA arrays are released together on
+  /// every exit. Preserves the allocation lifetime boundary rather than splicing the body inline. Only
+  /// END ARENA closes it - a bare END inside ends the program, as everywhere else.
+  /// </summary>
+  private Statement ParseArena() {
     this.Require(LanguageFeature.ArenaRegions);
+    var pos = this.Advance().Position; // ARENA
+    var body = this.ParseBody("END ARENA");
+    this.Advance(); // END
     this.Advance(); // ARENA
-    var body = this.ParseBody("END");
-    this.ExpectKeyword("END");
-    if (!this.TryMatchKeyword("ARENA") && !this.TryMatchKeyword("WITH") && !this.IsStatementEnd())
-      throw this.Error("expected END ARENA, END WITH or END");
     return new ArenaStmt(pos, body);
   }
 

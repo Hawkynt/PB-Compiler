@@ -301,7 +301,7 @@ public static class DialectFacts {
     [LanguageFeature.PointerArithmetic] = (Dialect.Pb36, "scaled pointer arithmetic (ptr +* index / ptr -* index)"),
     [LanguageFeature.EnumType] = (Dialect.Pb36, "ENUM declarations"),
     [LanguageFeature.WithBlock] = (Dialect.Pb36, "WITH ... END WITH blocks"),
-    [LanguageFeature.ArenaRegions] = (Dialect.Pb36, "WITH ARENA region allocation"),
+    [LanguageFeature.ArenaRegions] = (Dialect.Pb36, "ARENA ... END ARENA region allocation"),
     [LanguageFeature.DefaultParameters] = (Dialect.Pb36, "default parameter values ('param AS type = value')"),
     [LanguageFeature.NamedArguments] = (Dialect.Pb36, "named arguments ('name := value')"),
     [LanguageFeature.XmsEmsArrays] = (Dialect.Pb36, "XMS/EMS arrays ('DIM XMS/EMS a(...)')"),

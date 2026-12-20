@@ -17,11 +17,11 @@ public sealed class FlatTargetNonLocalJumpTests {
       DIM DYNAMIC keep(1 TO 4) AS INTEGER
       keep(1) = 42
       FOR i% = 1 TO 10
-        WITH ARENA
+        ARENA
           DIM ARENA a(1 TO 20) AS INTEGER
           a(1) = 12
           TRY
-            WITH ARENA
+            ARENA
               DIM ARENA b(1 TO 20) AS INTEGER
               IF b(1) <> 0 THEN ERROR 6
               b(1) = 99
