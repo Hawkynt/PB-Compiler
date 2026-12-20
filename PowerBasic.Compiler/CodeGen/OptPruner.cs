@@ -65,6 +65,10 @@ public static class OptPruner {
 
   /// <summary>Records, for every label, the target of the first executable statement after it when that statement is a plain GOTO (compile-time statements and further labels in between are skipped).</summary>
   private static void CollectGotoHops(IReadOnlyList<Statement> body, Dictionary<string, string> hops) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => CollectGotoHops(body, hops));
+      return;
+    }
     for (var i = 0; i < body.Count; ++i) {
       foreach (var block in ChildBlocks(body[i]))
         CollectGotoHops(block, hops);
@@ -82,6 +86,8 @@ public static class OptPruner {
   }
 
   private static IReadOnlyList<Statement> RewriteGotos(IReadOnlyList<Statement> body, Dictionary<string, string> final) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => RewriteGotos(body, final));
     var result = new List<Statement>(body.Count);
     foreach (var statement in body)
       result.Add(statement switch {
@@ -127,6 +133,8 @@ public static class OptPruner {
   public static IReadOnlyList<Statement> PruneBlock(IReadOnlyList<Statement> body, SemanticModel model) {
     ArgumentNullException.ThrowIfNull(body);
     ArgumentNullException.ThrowIfNull(model);
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => PruneBlock(body, model));
 
     var result = new List<Statement>(body.Count);
     foreach (var statement in body)
@@ -218,26 +226,33 @@ public static class OptPruner {
   };
 
   /// <summary>True when evaluating <paramref name="e"/> could read memory through the DEF SEG (or do anything opaque).</summary>
-  private static bool ObservesSegment(Expression e, SemanticModel model) {
-    if (model.CallBindings.ContainsKey(e))
-      return true; // user procedures are opaque
-    if (model.IntrinsicBindings.TryGetValue(e, out var intrinsic)
-        && intrinsic.Name.StartsWith("PEEK", StringComparison.OrdinalIgnoreCase))
-      return true;
+  private static bool ObservesSegment(Expression root, SemanticModel model) {
+    var pending = new Stack<Expression>([root]);   // not recursive: an expression may nest any depth
+    while (pending.TryPop(out var e)) {
+      if (model.CallBindings.ContainsKey(e))
+        return true; // user procedures are opaque
+      if (model.IntrinsicBindings.TryGetValue(e, out var intrinsic)
+          && intrinsic.Name.StartsWith("PEEK", StringComparison.OrdinalIgnoreCase))
+        return true;
 
-    return e switch {
-      BinaryExpr b => ObservesSegment(b.Left, model) || ObservesSegment(b.Right, model),
-      UnaryExpr u => ObservesSegment(u.Operand, model),
-      CallOrIndexExpr c => c.Arguments.Any(a => ObservesSegment(a, model)),
-      MemberExpr m => ObservesSegment(m.Target, model),
-      IndexExpr ix => ObservesSegment(ix.Target, model) || ix.Arguments.Any(a => ObservesSegment(a, model)),
-      PtrDerefExpr d => ObservesSegment(d.Pointer, model) || (d.Index != null && ObservesSegment(d.Index, model)),
-      ByValArgExpr bv => ObservesSegment(bv.Value, model),
-      FileNumberExpr f => ObservesSegment(f.Number, model),
-      // literals/names/equates have no children (Subexpressions empty -> false);
-      // an unmodeled node observes the segment if any nested expression does.
-      _ => AstQuery.Subexpressions(e).Any(c => ObservesSegment(c, model)),
-    };
+      IEnumerable<Expression?> children = e switch {
+        BinaryExpr b => [b.Left, b.Right],
+        UnaryExpr u => [u.Operand],
+        CallOrIndexExpr c => c.Arguments,
+        MemberExpr m => [m.Target],
+        IndexExpr ix => [ix.Target, .. ix.Arguments],
+        PtrDerefExpr d => [d.Pointer, d.Index],
+        ByValArgExpr bv => [bv.Value],
+        FileNumberExpr f => [f.Number],
+        // literals/names/equates have no children (Subexpressions empty -> false);
+        // an unmodeled node observes the segment if any nested expression does.
+        _ => AstQuery.Subexpressions(e),
+      };
+      foreach (var child in children)
+        if (child is not null)
+          pending.Push(child);
+    }
+    return false;
   }
 
   /// <summary>
@@ -311,14 +326,18 @@ public static class OptPruner {
   };
 
   /// <summary>True when evaluating <paramref name="e"/> could read cursor/screen state (or do anything opaque).</summary>
-  private static bool ObservesConsole(Expression e, SemanticModel model) {
-    if (model.CallBindings.ContainsKey(e))
-      return true; // user procedures are opaque
-    if (model.IntrinsicBindings.TryGetValue(e, out var intrinsic)
-        && intrinsic.Name is "CSRLIN" or "POS" or "SCREEN")
-      return true;
-
-    return AstQuery.Subexpressions(e).Any(c => ObservesConsole(c, model));
+  private static bool ObservesConsole(Expression root, SemanticModel model) {
+    var pending = new Stack<Expression>([root]);   // not recursive: an expression may nest any depth
+    while (pending.TryPop(out var e)) {
+      if (model.CallBindings.ContainsKey(e))
+        return true; // user procedures are opaque
+      if (model.IntrinsicBindings.TryGetValue(e, out var intrinsic)
+          && intrinsic.Name is "CSRLIN" or "POS" or "SCREEN")
+        return true;
+      foreach (var child in AstQuery.Subexpressions(e))
+        pending.Push(child);
+    }
+    return false;
   }
 
   #endregion

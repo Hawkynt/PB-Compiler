@@ -126,6 +126,8 @@ public static class OptPureFold {
     => body.All(s => StatementIsPure(s, model, callees));
 
   private static bool StatementIsPure(Statement s, SemanticModel model, List<ProcedureSymbol> callees) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => StatementIsPure(s, model, callees));
     switch (s) {
       case DimStmt d:
         // plain local scalar declarations only - no SHARED/STATIC/PUBLIC/COMMON, no arrays,
@@ -175,6 +177,8 @@ public static class OptPureFold {
        && !sym.IsShared && sym.Type is ScalarType { IsFloat: false, IsIntegral: true };
 
   private static bool ExprIsPure(Expression e, SemanticModel model, List<ProcedureSymbol> callees) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => ExprIsPure(e, model, callees));
     switch (e) {
       case IntegerLiteralExpr:
       case NamedConstantExpr:
@@ -262,6 +266,8 @@ public static class OptPureFold {
     }
 
     private Flow Exec(Statement s, Dictionary<VariableSymbol, long> env, int depth) {
+      if (StackGuard.IsShort)
+        return StackGuard.RunOnFreshStack(() => this.Exec(s, env, depth));
       if (++this._steps > StepBudget)
         throw new BailOut();
 
@@ -387,6 +393,8 @@ public static class OptPureFold {
       => model.VariableBindings.TryGetValue(e, out var sym) ? sym : throw new BailOut();
 
     private long Eval(Expression e, Dictionary<VariableSymbol, long> env, int depth) {
+      if (StackGuard.IsShort)
+        return StackGuard.RunOnFreshStack(() => this.Eval(e, env, depth));
       switch (e) {
         case IntegerLiteralExpr i:
           return this.Wrap(e, i.Value);

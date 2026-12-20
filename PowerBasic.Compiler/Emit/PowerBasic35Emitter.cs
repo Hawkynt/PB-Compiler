@@ -755,17 +755,21 @@ public sealed class PowerBasic35Emitter {
 
   /// <summary>Collects the topmost hoistable nodes (a ternary IfExpr, a code-pointer call) - not descending into a ternary's branches (preserving short-circuit).</summary>
   private void CollectHoistable(Expression e, ref List<Expression>? acc) {
-    var r = this._model.Desugared.TryGetValue(e, out var d) ? d
-      : this._model.RewrittenIndex.TryGetValue(e, out var w) ? w : e;
-    if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
-        || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
-        || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
-        || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
-      (acc ??= []).Add(r);
-      return;   // a leaf to hoist; its branches/args are emitted at hoist time
+    var pending = new Stack<Expression>([e]);   // not recursive: an expression may nest any depth
+    while (pending.TryPop(out var next)) {
+      var r = this._model.Desugared.TryGetValue(next, out var d) ? d
+        : this._model.RewrittenIndex.TryGetValue(next, out var w) ? w : next;
+      if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
+          || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
+          || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
+          || (r is BinaryExpr shift && IsShiftOrRotate(shift.Op) && !this.HasPureShiftForm(shift))) {
+        (acc ??= []).Add(r);
+        continue;   // a leaf to hoist; its branches/args are emitted at hoist time
+      }
+      var children = AstQuery.Subexpressions(r);
+      for (var i = children.Count - 1; i >= 0; --i)   // pushed last to first, so they pop in source order
+        pending.Push(children[i]);
     }
-    foreach (var c in AstQuery.Subexpressions(r))
-      this.CollectHoistable(c, ref acc);
   }
 
   /// <summary>A segmented PEEK[I|L](seg, offset) call, which the back-emitter hoists to DEF SEG = seg + PEEK(offset).</summary>
