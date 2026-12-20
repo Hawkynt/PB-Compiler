@@ -272,4 +272,32 @@ public sealed class BackendQwordTests {
       """;
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("10673"));
   }
+
+  /// <summary>
+  /// `sitofp` reads its source signed whatever the source's type: a pass that drops the bit cast of a
+  /// DWORD to a LONG leaves `sitofp` of a u32, which the selector read unsigned (#942).
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void IntToFloat_GivenALongMadeFromADword_ThenReadsItSigned(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Wrap&(BYVAL x AS EXT)
+      FUNCTION Wrap&(BYVAL x AS EXT)
+        LOCAL d AS DWORD, r AS LONG
+        d = x
+        r = d
+        Wrap& = r
+      END FUNCTION
+      DECLARE FUNCTION S#(BYVAL a AS LONG)
+      FUNCTION S#(BYVAL a AS LONG)
+        S# = Wrap&(a + 3) * 0.5#
+      END FUNCTION
+      DECLARE FUNCTION N&(BYVAL k AS LONG)
+      FUNCTION N&(BYVAL k AS LONG)
+        N& = k
+      END FUNCTION
+      PRINT S#(N&(-2147483647) - 1); S#(N&(2147483644)); CDBL(Wrap&(N&(-5)))
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("-1073741822.5  1073741823.5 -5"));
+  }
 }

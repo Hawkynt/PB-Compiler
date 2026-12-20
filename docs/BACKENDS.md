@@ -1508,6 +1508,14 @@ definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$p
 slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
 caller with it. The slot is eight bytes, as a source procedure's frame has it.
 
+### `sitofp` of a DWORD-typed value read it unsigned - FIXED (#942)
+
+The selector chose how to read the integer of an integer-to-float conversion from the source's TYPE.
+KnownBitsSimplify drops a same-width bit cast and leaves `sitofp` of a `u32`, so `CLNG(d???) / 2`
+divided 2147483651 where the LONG was -2147483645. The OPCODE says how the bits are read, as it does in
+LLVM and in IrConstFold: `sitofp` reads them signed and `uitofp` unsigned, whatever the type.
+`IntToFloat_GivenALongMadeFromADword_ThenReadsItSigned` holds the pb36 output, which DOSBox confirms.
+
 ### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
 
 PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
