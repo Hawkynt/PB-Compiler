@@ -184,6 +184,13 @@ public static class PolynomialEvaluation {
 
   private static bool TryRead(IrValue value, IrType type, ref IrValue? variable,
       HashSet<IrInstruction> region, out long[] coefficients) {
+    if (StackGuard.IsShort) {
+      var found = variable;
+      long[] read = [];
+      var isRead = StackGuard.RunOnFreshStack(() => TryRead(value, type, ref found, region, out read));
+      (variable, coefficients) = (found, read);
+      return isRead;
+    }
     coefficients = new long[_MAX_DEGREE + 1];
     switch (value) {
       case IrConstantInt constant when constant.Type.SameStorage(type):

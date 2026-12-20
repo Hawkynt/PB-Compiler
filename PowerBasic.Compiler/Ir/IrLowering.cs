@@ -3709,6 +3709,8 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-typed expression to a runtime string handle (an opaque pointer).</summary>
   private IrValue LowerStringExpr(Expression expr) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => this.LowerStringExpr(expr));
     if (expr is OutcomePropagationExpr propagation)
       return this.LowerStringExpr(this.LowerOutcomePropagation(propagation));
     if (this._module is null)
