@@ -166,7 +166,8 @@ public sealed partial class CodeGenerator {
     // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
     if (proc.IsFunction && (proc.ReturnType is not { } returnType
         || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)
-          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)))
+          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)
+          && !Ir.IrLowering.IsWideResultProcedure(proc)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {

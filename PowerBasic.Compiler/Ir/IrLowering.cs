@@ -417,6 +417,9 @@ public sealed partial class IrLowering {
         // ST(0). Returning the raw cell instead would be a second, incompatible convention - a routed
         // callee and a direct caller would disagree by a factor of ten to the pbvFixDigits power.
         ret = IrType.F80;
+      // a wide integer comes back through a hidden trailing pointer (IrLowering.WideIntegers)
+      else if (IsWideResultProcedure(proc))
+        ret = IrType.Void;
       else if (proc.ReturnType is null || !IrTypeMapper.TryMap(proc.ReturnType, out ret) || ret.IsMbf)
         return false;
     }
@@ -465,6 +468,8 @@ public sealed partial class IrLowering {
         return false;                                  // scalar parameters only
       args.Add(new IrArgument(p.ByVal ? pty : IrType.Ptr, args.Count, p.Name));  // BYREF parameters arrive as pointers
     }
+    if (IsWideResultProcedure(proc))
+      args.Add(new IrArgument(IrType.Ptr, args.Count, "wide.result"));
     fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure };
     return true;
   }
@@ -527,6 +532,8 @@ public sealed partial class IrLowering {
             this._nullInitialisedStrings.Add(fn.Parameters[argument]);
         }
       }
+
+    this.BindWideResult(proc, fn);
 
     // $ERROR STACK ON: the headroom probe, at the head of the procedure and before anything that
     // could consume more of the stack. The module body is not probed, matching the direct emitter -
@@ -675,7 +682,7 @@ public sealed partial class IrLowering {
 
   private void ReturnFromFunction() {
     this.ReleaseOwnedProcedureStrings();
-    if (this._resultVar is null || this._proc?.HasSretParam == true) {
+    if (this._resultVar is null || this._proc?.HasSretParam == true || this._resultVar.Type is WideIntType) {
       this._b.Ret();
       return;
     }
@@ -1740,6 +1747,13 @@ public sealed partial class IrLowering {
       StackGuard.RunOnFreshStack(() => this.LowerHirStatement(statement));
       return;
     }
+    // the wide-integer cells this statement takes are dead once it is done (IrLowering.WideIntegers)
+    var wideMark = this.WideMark();
+    this.LowerHirStatementCore(statement);
+    this.WideRelease(wideMark);
+  }
+
+  private void LowerHirStatementCore(HirStatement statement) {
     switch (statement) {
       case HirEndStatement end: this.LowerEnd(end.Source.ExitCode); break;
       case HirAssignmentStatement assignment: this.LowerAssign(assignment.Source); break;
@@ -2633,6 +2647,10 @@ public sealed partial class IrLowering {
     // the bit number is evaluated BEFORE the target place, which is the order the direct emitter
     // pushes them in and the only thing that distinguishes the two when either has a side effect
     var index = this.Coerce(this.LowerExpr(bit.Bit), this._model.TypeOf(bit.Bit), PbType.Long);
+    if (this._model.TypeOf(bit.Target) is WideIntType wideTarget) {
+      this.LowerWideBitStmt(bit, index, wideTarget);
+      return;
+    }
     var (address, targetType) = this.LValue(bit.Target, "BIT");
     if (targetType is not ScalarType { IsFloat: false, ByteSize: 1 or 2 or 4 })
       throw new IrLoweringException($"BIT statement on {targetType}");
@@ -2680,6 +2698,10 @@ public sealed partial class IrLowering {
   }
 
   private void LowerSwap(SwapStmt sw) {
+    if (this._model.TypeOf(sw.Left) is WideIntType || this._model.TypeOf(sw.Right) is WideIntType) {
+      this.LowerWideSwap(sw);
+      return;
+    }
     // A RECORD has no single value to load, so the exchange is three block copies through a frame
     // temporary rather than a load/store pair. That is the same observable exchange the direct
     // emitter's byte-wise rt_swap performs, and it is correct when both operands name the SAME
@@ -3382,6 +3404,8 @@ public sealed partial class IrLowering {
   /// </summary>
   private IrValue LowerWriteNumber(Expression item) {
     var stored = this._model.TypeOf(item);
+    if (stored is WideIntType wide)
+      return this.LowerWideStr(item, wide);
     if (Valued(stored) is not ScalarType s)
       throw new IrLoweringException("WRITE of a non-numeric, non-string value");
     // every real, and a QUAD, through the DOUBLE formatter - on the x87, at its own width
@@ -3578,6 +3602,10 @@ public sealed partial class IrLowering {
           this.SlotFor(fstrSym), new IrConstantInt(IrType.I32, fixedStr.Length), handle);   // pad/truncate the input into the fixed buffer
         continue;
       }
+      if (this._model.TypeOf(target) is WideIntType wideTarget) {
+        this.LowerWideInput(file, target, wideTarget);
+        continue;
+      }
       var (addr, type) = this.LValue(target, "INPUT");
       if (Valued(type) is not ScalarType s)
         throw new IrLoweringException("INPUT into a non-scalar target");
@@ -3651,6 +3679,8 @@ public sealed partial class IrLowering {
       var (memberAddress, _) = this.MemberFieldAddress(member);
       address = memberAddress;
       recordSize = this._model.TypeOf(member).Size;
+    } else if (this._model.TypeOf(s.Variable) is WideIntType wideRecord) {
+      (address, recordSize) = (this.WideRecordAddress(s.Variable), wideRecord.ByteSize);   // the words, low first
     } else {
       var (addr, type) = this.LValue(s.Variable, "GET/PUT");
       if (type is not ScalarType scalar)
@@ -4365,6 +4395,11 @@ public sealed partial class IrLowering {
       var address = target is CallOrIndexExpr fixedElement ? this.ElementAddress(fixedElement).Address : this.SlotFor(sym);
       this._b.Call(IrType.Void, this.RuntimeFn("rt_str_to_fixed", IrType.Void, IrType.Ptr, IrType.I32, IrType.Ptr),
         address, new IrConstantInt(IrType.I32, fixedString.Length), handle);
+      return;
+    }
+    // a wide item is parsed digit by digit, exactly (IrLowering.WideStatements)
+    if (elementType is WideIntType wideElement) {
+      this.WideFromText(handle, target, wideElement);
       return;
     }
     var value = this._b.Call(IrType.F64, this.RuntimeFn("rt_str_val", IrType.F64, IrType.Ptr), handle);  // parse a numeric item
@@ -5153,6 +5188,10 @@ public sealed partial class IrLowering {
   /// <c>INCR z%(1), 5</c> was a compile failure once the back end stopped having a fallback.
   /// </summary>
   private void LowerIncrDecr(IncrDecrStmt id) {
+    if (this._model.TypeOf(id.Target) is WideIntType wideTarget) {
+      this.LowerWideIncrDecr(id, wideTarget);
+      return;
+    }
     var (slot, type) = this.LValue(id.Target, "INCR/DECR");
     if (type is not ScalarType scalar)
       throw new IrLoweringException($"INCR/DECR of a {type.GetType().Name}");
@@ -5180,6 +5219,10 @@ public sealed partial class IrLowering {
   private void LowerShift(CommandStmt cmd) {
     if (cmd.Arguments is not [{ } target, { } count])
       throw new IrLoweringException($"{cmd.Keyword} with {cmd.Arguments.Count} arguments");
+    if (this._model.TypeOf(target) is WideIntType wideTarget) {
+      this.LowerWideShiftStatement(cmd, target, count, wideTarget, rotate: false);
+      return;
+    }
     if (target is not NameExpr || this._model.TypeOf(target) is not ScalarType { IsFloat: false } scalar)
       throw new IrLoweringException($"{cmd.Keyword} of a non-scalar target");
 
@@ -5230,6 +5273,10 @@ public sealed partial class IrLowering {
   private void LowerRotate(CommandStmt cmd) {
     if (cmd.Arguments is not [{ } target, { } count])
       throw new IrLoweringException($"{cmd.Keyword} with {cmd.Arguments.Count} arguments");
+    if (this._model.TypeOf(target) is WideIntType wideTarget) {
+      this.LowerWideShiftStatement(cmd, target, count, wideTarget, rotate: true);
+      return;
+    }
     if (target is not NameExpr || this._model.TypeOf(target) is not ScalarType { IsFloat: false } scalar)
       throw new IrLoweringException($"{cmd.Keyword} of a non-scalar target");
     if (this._folder.TryFold(count) is not { Integer: { } n })
@@ -5318,6 +5365,10 @@ public sealed partial class IrLowering {
 
   private void LowerFor(HirForStatement f) {
     var symbol = this.SymbolOf(f.Variable);
+    if (symbol.Type is WideIntType wideCounter) {
+      this.LowerWideFor(f, symbol, wideCounter);
+      return;
+    }
     var ty = MapType(symbol.Type);
     if (ty.IsFloat) {
       this.LowerFloatFor(f, symbol, ty);
@@ -5625,6 +5676,10 @@ public sealed partial class IrLowering {
 
   private void LowerSelect(HirSelectStatement s) {
     var subjectPb = this._model.TypeOf(s.Subject);
+    if (subjectPb is WideIntType wideSubject) {
+      this.LowerWideSelect(s, wideSubject);
+      return;
+    }
     if (subjectPb is not (ScalarType or StringType))
       throw new IrLoweringException("SELECT CASE on a non-scalar subject");
     var subject = subjectPb is StringType ? this.LowerStringExpr(s.Subject) : this.LowerExpr(s.Subject);
@@ -5708,6 +5763,8 @@ public sealed partial class IrLowering {
       return this._b.Cmp(spred, cmp, new IrConstantInt(IrType.I32, 0));
     }
     var rightPb = this._model.TypeOf(rightExpr);
+    if (rightPb is WideIntType)
+      return this.WideCaseTest(subject, subjectPb, op, rightExpr);
     var (cmpPb, isFloat, signed) = CommonCompareType(subjectPb, rightPb);
     var l = this.Coerce(subject, subjectPb, cmpPb);
     var r = this.Coerce(this.LowerExpr(rightExpr), rightPb, cmpPb);
@@ -5800,6 +5857,8 @@ public sealed partial class IrLowering {
     // looked for in the symbol table it was never going to be in.
     if (this._model.Desugared.TryGetValue(expr, out var rewritten))
       return this.LowerExpr(rewritten);
+    if (this._model.TypeOf(expr) is WideIntType wideValue)
+      return this.LowerWideAsValue(expr, wideValue);
     // ...and a from-end subscript is the arithmetic the binder worked out for it, UBOUND(a) - n + 1.
     // It is a separate table from Desugared because it is bound against the ARRAY the subscript
     // belongs to, which only the array path knows; by the time the index is an expression the answer
@@ -6578,6 +6637,8 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private IrValue LowerBit(CallOrIndexExpr call) {
+    if (this._model.TypeOf(call.Arguments[0]) is WideIntType wideValue)
+      return this.LowerWideBit(call, wideValue);
     var value = this.Coerce(this.LowerExpr(call.Arguments[0]), this._model.TypeOf(call.Arguments[0]), PbType.Long);
     var lowered = this.LowerExpr(call.Arguments[1]);
     if (lowered is IrConstantInt literal) {
@@ -6849,6 +6910,10 @@ public sealed partial class IrLowering {
       // the bits-per-digit from ONE word, (digits << 8) | bits, so the packing is done here where a
       // constant folds away, and the direct emitter's clamp to 1..32 is reproduced exactly.
       // A NON-constant count declines, which is what the direct emitter does with it too.
+      // the radix digits of a wide integer need a routine of their own; truncating to 32 bits
+      // would print a wrong number
+      "HEX$" or "OCT$" or "BIN$" when this._model.TypeOf(ci.Arguments[0]) is WideIntType =>
+        throw new IrLoweringException($"{name} of a wide integer is not lowered yet"),
       "HEX$" or "OCT$" or "BIN$" when ci.Arguments.Count > 1 =>
         ci.Arguments[1] is IntegerLiteralExpr digits
           ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_radix", IrType.Ptr, IrType.I32, IrType.I32),
@@ -7291,7 +7356,7 @@ public sealed partial class IrLowering {
     return temp;
   }
 
-  private IrValue EmitCall(IrFunction callee, HirDirectCall directCall) {
+  private IrValue EmitCall(IrFunction callee, HirDirectCall directCall, IrValue? wideResult = null) {
     var args = new List<IrValue>(directCall.Arguments.Count);
     var stringTemporaries = new List<IrValue>();
     var arrayArguments = new List<(IrValue Block, VariableSymbol Symbol, ArrayType Array)>();
@@ -7316,6 +7381,8 @@ public sealed partial class IrLowering {
           ? this.Coerce(this.LowerExpr(value), this._model.TypeOf(value), parameterType)
           : this.AddressOfArgument(value, parameterType));
     }
+    if (IsWideResultProcedure(directCall.Target))
+      args.Add(wideResult ?? this.WideTemp((WideIntType)directCall.Target.ReturnType!));
     var call = this._b.Call(callee.ReturnType, callee, IrConventionOf(directCall.CallConvention), args);
     // The descriptor handed over is a block built for this call, so a REDIM or ERASE inside the
     // callee changed THAT and not the caller's own cells. Reading it back is what makes the caller
@@ -7984,6 +8051,8 @@ public sealed partial class IrLowering {
     => this._b.Call(IrType.F80, this.RuntimeFn(routine, IrType.F80, IrType.F80), value);
 
   private IrValue Coerce(IrValue value, PbType from, PbType to) {
+    if (from is WideIntType || to is WideIntType)
+      return this.CoerceWide(value, from, to);
     if (this._model.EffectiveDialect.IsGwBasica() && to is MbfType { IsDouble: false }
         && from is MbfType { IsDouble: true } or ScalarType { Kind: ScalarKind.Double })
       return this._b.Cast(IrCastOp.FPToMbf, this.NarrowInterpreterSingle(value, from), MapType(to));

@@ -4810,6 +4810,9 @@ public sealed partial class Binder {
       return PbType.String;
     if (IsStringLike(whenTrue) || IsStringLike(whenFalse))
       return this.ErrorType(t.Position, "ternary IF() branches must be both numeric or both string");
+    // a wide integer arm makes the result wide, at the wider arm's width
+    if ((whenTrue, whenFalse) is (WideIntType, WideIntType or ScalarType { IsFloat: false }) or (ScalarType { IsFloat: false }, WideIntType))
+      return (whenTrue, whenFalse) is (WideIntType l, WideIntType r) ? (r.ByteSize > l.ByteSize ? r : l) : whenTrue as WideIntType ?? whenFalse;
     return Widest(NumericValueType(whenTrue), NumericValueType(whenFalse));
   }
 

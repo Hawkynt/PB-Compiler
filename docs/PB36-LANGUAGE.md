@@ -525,7 +525,19 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
   sign) and `>>>` (fills with zeros), all at the wider operand's width. `\` truncates toward zero and
   `MOD` takes the dividend's sign; a zero divisor is error 11. `/`, `^` and mixing in a SINGLE or
   DOUBLE are refused: a wide integer has no floating form.
-- **PRINT / STR$** write the full decimal value, up to all 155 digits of an INT512.
+- **PRINT / STR$** write the full decimal value, up to all 155 digits of an INT512. So do `PRINT #`
+  and `WRITE` / `WRITE #` (without the leading blank); `INPUT` / `INPUT #`, `READ` and `VAL` parse a
+  decimal item exactly, digits past the width wrapping as any store does. `PUT` / `GET` move the raw words,
+  low word first (16, 32 or 64 bytes).
+- **Statements.** `SELECT CASE` takes a wide subject (values, ranges and `CASE > x` comparisons,
+  each at the wider of subject and value), and a native subject meets a wide CASE value at the wide
+  width. `IF(c, a, b)` evaluates only its taken arm; `x IN lo TO hi` compares at the wide width.
+  `BIT(w, n)` reads one bit (0 outside the value). `SWAP`, `INCR` / `DECR [, amount]`,
+  `SHIFT LEFT|RIGHT` (logical) and `ROTATE LEFT|RIGHT` (any count, modulo the width) work in place on
+  wide variables and array elements.
+- **FUNCTION results.** A FUNCTION may return a wide type and be called anywhere a wide value is
+  allowed, including as an argument of itself; the result travels through a cell of the caller's, so a
+  BYREF argument that is also the destination is not overwritten early. `CALL` discards it.
 - **Literals.** An unsuffixed decimal literal beyond the QUAD range is exact and takes the smallest
   signed wide type that holds it (128, 256, 512), or UINT512 if only that does. Radix literals beyond
   64 bits follow the signed-at-width rule; a leading zero asks for an unsigned magnitude. A magnitude
@@ -536,7 +548,10 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
 
 The middle end treats wide arithmetic and bitwise operations as first-class IR instructions; scalar
 targets legalize them with `Ir/WideIntegerHelpers.cs`, while division (with error 11), shifts,
-conversions and decimal formatting keep their word-buffer helpers. `WideIntegerArithmeticTests` checks
+conversions and decimal formatting keep their word-buffer helpers. One copy of each helper serves all
+three widths and loops over the words, constants are data words copied in by one call, and the frame
+cells intermediate values pass through are reused from statement to statement, so an unoptimized
+INT512 program needs no `$STACK` on the 8086 and an INT512 program fits the C64's memory. `WideIntegerArithmeticTests` checks
 every operator on the 8086 (optimized and not), x86-32, x64 and the 6502 against `BigInteger`.
 
 `--emit-basic` lifts a wide integer faithfully. Each width becomes a `UNION pbW128` (`pbW256`,
