@@ -4389,6 +4389,10 @@ public sealed partial class Binder {
 
   private PbType BindExpressionCore(Expression expression, Scope scope) {
     switch (expression) {
+      // A decimal literal past QUAD that a QWORD holds is a QWORD, the way one inside the QUAD range
+      // is a QUAD: 18446744073709551615 passed to a BYVAL QWORD is that QWORD, not a 128-bit value.
+      case WideIntegerLiteralExpr { Value.Sign: >= 0 } wide when wide.Value <= ulong.MaxValue:
+        return PbType.QWord;
       case WideIntegerLiteralExpr wide:
         return new WideIntType(wide.Bits / 8, wide.Signed);
       case IntegerLiteralExpr i:
