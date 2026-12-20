@@ -1508,6 +1508,15 @@ definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$p
 slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
 caller with it. The slot is eight bytes, as a source procedure's frame has it.
 
+### Two BYTEs widened in turn read the second one twice - FIXED (#943)
+
+A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned
+`MOV v,AX ... MOV w,v` into `MOV w,AX` at the reader, and checked the instructions in between for writes
+to AX by NAME. The second widening writes AL and AH, which are not AX by that test, so `CLNG(a) +
+CLNG(b)` of two BYTE locals added b to itself in every optimized build: 182 for 142 + 91. The check now
+treats physical registers that share a word register as one.
+`Run_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue` holds the values, optimizer on and off.
+
 ### `sitofp` of a DWORD-typed value read it unsigned - FIXED (#942)
 
 The selector chose how to read the integer of an integer-to-float conversion from the source's TYPE.
