@@ -5579,6 +5579,9 @@ public sealed partial class Binder {
       if (DialectFacts.IntrinsicGate(intrinsic.Name) is { } gate)
         this.Require(gate, call.Position);
 
+      if (Intrinsics.IsBitIntrinsic(intrinsic.Name))
+        return this.BindBitIntrinsic(call, intrinsic, scope);
+
       // forms whose arity arrived only in 3.5
       if (intrinsic.Name == "RND" && call.Arguments.Count == 2)
         this.Require(LanguageFeature.RndRange, call.Position);
@@ -5690,11 +5693,19 @@ public sealed partial class Binder {
   /// to the program - its own FUNCTION, array or variable - exactly as the original compilers do. A name
   /// with a <see cref="LanguageFeature"/> gate that nothing of the program's claims still binds here, so
   /// the gate reports which release introduced it rather than an unknown name.
+  /// <para>
+  /// The pb36 bit intrinsics (<see cref="Intrinsics.IsBitIntrinsic"/>) are newer than every program
+  /// written before them, so a procedure of the same name keeps its meaning in EVERY dialect, pb36
+  /// included: a pb35 program with its own FUNCTION POPCNT compiles exactly as it did.
+  /// </para>
   /// </summary>
-  private bool IsIntrinsicHere(IntrinsicInfo intrinsic, string name)
-    => this._dialect.HasIntrinsic(intrinsic.Name)
-      || DialectFacts.IntrinsicGate(intrinsic.Name) is not null
-        && !this._model.Overloads.ContainsKey(name) && !this._model.Procedures.ContainsKey(name);
+  private bool IsIntrinsicHere(IntrinsicInfo intrinsic, string name) {
+    var userProcedure = this._model.Overloads.ContainsKey(name) || this._model.Procedures.ContainsKey(name);
+    if (Intrinsics.IsBitIntrinsic(intrinsic.Name))
+      return !userProcedure;
+    return this._dialect.HasIntrinsic(intrinsic.Name)
+      || DialectFacts.IntrinsicGate(intrinsic.Name) is not null && !userProcedure;
+  }
 
   /// <summary>FPU math intrinsics whose QB result precision follows the argument.</summary>
   private static readonly HashSet<string> _argTypedMath = new(StringComparer.OrdinalIgnoreCase) {
