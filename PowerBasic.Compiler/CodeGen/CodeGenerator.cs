@@ -84,6 +84,34 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     return declined;
   }
 
+  /// <summary>
+  /// Whether every routed frame fits the stack the single near segment leaves: the stack starts at
+  /// <c>FFFE</c> and grows down toward the end of the program's resident data, where the stack probe
+  /// stops 256 bytes short. A frame that does not fit is not a deep recursion the probe can catch at
+  /// run time but a single <c>SUB SP</c> that already reaches into the image: the module body's
+  /// non-shared static arrays are slots of its frame, so a large <c>DIM a%(0 TO 17200)</c> wrote over
+  /// the program's own code and data and ended it in silence or a hang (#946). Each such frame is
+  /// reported, with the dynamic array as the way out.
+  /// </summary>
+  private bool FramesFitTheStack(string container, int residentEnd) {
+    var room = 0xFFFE - (residentEnd + 256);
+    var routed = new List<(string Name, IrMachineFunction Machine)>();
+    if (this._backendMain is { } main)
+      routed.Add(("the module body", main));
+    if (this._backendProcs is { } procedures)
+      routed.AddRange(procedures.Select(pair => ($"'{pair.Key.Name}'", pair.Value.Machine)));
+    var fits = true;
+    foreach (var (name, machine) in routed) {
+      var frame = machine.Function.StackSlots.Sum(slot => (slot + 1) & ~1);
+      if (frame <= room)
+        continue;
+      this.Errors.Add(new(default, $"{container}: {name} needs a stack frame of {frame} bytes, and the single near segment leaves "
+        + $"{Math.Max(room, 0)} bytes of stack behind the {residentEnd}-byte program; DIM DYNAMIC puts a large array on the array heap"));
+      fits = false;
+    }
+    return fits;
+  }
+
   public byte[] EmitExecutable() => this.EmitExecutable([], []);
 
   /// <summary>
@@ -435,6 +463,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     if (emitCom) {
       try {
         var virtualEnd = this._rt.EnableBss ? asm.Lbl("rt_bss_end").Position : image.Length;
+        // an image past the segment is ComWriter's error to report; a frame is measured only where one fits
+        if (virtualEnd <= 0x10000 && !this.FramesFitTheStack("COM", virtualEnd))
+          return [];
         return ComWriter.Write(comImage!, virtualEnd);
       } catch (InvalidDataException e) {
         this.Errors.Add(new(default, "COM: " + e.Message
@@ -451,6 +482,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         + "at most 65536 bytes fit in the single near segment"));
       return [];
     }
+    if ((!this._allowExternalCalls || this._closedLto) && !this.FramesFitTheStack("EXE", residentEnd))
+      return [];
 
     // grow the single segment to its full 64 KiB so data + stack always fit,
     // then reserve the far string and array heap segments behind it - under
