@@ -36,9 +36,10 @@ public sealed class X86DefinitionAbiTests {
   }
 
   /// <summary>
-  /// A QUAD or QWORD parameter is eight bytes on the stack, as a source procedure's frame has it. A
-  /// generated definition - the partial-inlining clone of a procedure with one - had no slot for it
-  /// and declined, and with it every procedure that called the clone.
+  /// A QUAD or QWORD parameter is eight bytes on the stack, as a source procedure's frame has it (#940).
+  /// A generated definition - the partial-evaluation clone of a procedure with one - had no slot for it
+  /// and declined, and with it every procedure that called the clone. Next to a word, the BASIC
+  /// convention puts the QUAD at [BP+6] and the word at [BP+4]: 10 bytes.
   /// </summary>
   [TestCase(true)]
   [TestCase(false)]
@@ -52,6 +53,16 @@ public sealed class X86DefinitionAbiTests {
       Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { 6, 4 }));
       Assert.That(layout.ParameterBytes, Is.EqualTo(10));
     });
+  }
+
+  /// <summary>A register convention still declines a 64-bit parameter it has no registers for.</summary>
+  [Test]
+  public void Layout_GivenWatcallWithA64BitInteger_ThenItStillDeclines() {
+    var function = new IrFunction("f", IrType.Void, [new IrArgument(IrType.I64, 0, "q")]) {
+      Convention = IrCallConvention.Watcall,
+    };
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out _, out var decline), Is.False);
+    Assert.That(decline, Is.Not.Empty);
   }
 
   [Test]

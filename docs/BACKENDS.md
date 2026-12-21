@@ -1611,6 +1611,18 @@ VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` hol
 PBC 3.50 gives in DOSBox and sweeps `AND OR XOR EQV IMP` with negated literals on either side, for pb35
 and pb36, optimizer off and on.
 
+### A DWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
+
+Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
+type with a same-width integer bit cast, and the selector copied only the 8- and 16-bit ones (the
+64-bit one is `SelectQwordBitCast`), so a `BitCast u32 -> i32` declined its whole procedure: it is now a
+copy of the word pair. And `X86CallAbi.TryDefinitionStackLayout`, which lays out the frame of a
+definition that has no `ProcedureSymbol` - a partial-evaluation clone such as `F$o0164$partial1` - had
+no stack slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined,
+and every caller with it. The slot is eight bytes, as a source procedure's frame has it.
+`X86SameWidthBitCastTests` and `X86DefinitionAbiTests` hold the two, and `BackendQuadQwordTests` runs a
+clone with a QUAD and a QWORD parameter on the 8086 and in DOSBox.
+
 ### Every `$ERROR` trap inside a PROCEDURE was absent - FIXED
 
 Both of the lost traps this section used to describe were one defect, and it was not in the range work
