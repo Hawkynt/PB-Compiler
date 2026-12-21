@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Asm;
+
 namespace PowerBasic.Compiler.Backend;
 
 /// <summary>
@@ -452,15 +454,30 @@ public static class Peephole {
       return true;
     if (instr.Opcode is MOpcode.Call or MOpcode.CallFar or MOpcode.InlineAsm || instr.IsTerminator)
       return true;
-    if (address.Any(register => !register.IsVirtual && instr.Clobbers.Contains(register.Physical)))
+    if (address.Any(register => !register.IsVirtual
+          && instr.Clobbers.Any(clobbered => Overlaps(register, MReg.Physical_(clobbered, MRegSize.Word)))))
       return true;
     if (address.Count == 0)
       return false;
     foreach (var index in instr.Effect.WrittenRegs)
       if (index < instr.Operands.Count && instr.Operands[index] is MOperand.Register written
-          && address.Contains(written.Reg))
+          && address.Any(register => Overlaps(register, written.Reg)))
         return true;
     return false;
+  }
+
+  /// <summary>
+  /// Whether two registers share bits. A virtual is only itself; a physical one is every part of its
+  /// word register, so <c>AL</c> and <c>AH</c> both overlap <c>AX</c>. Comparing the names alone let
+  /// <c>MOV v,AX</c> fold past <c>MOV AL,.. / XOR AH,AH</c> into a later reader, which then read the
+  /// new AX: two zero-extended BYTEs added as the second one twice (#943).
+  /// </summary>
+  private static bool Overlaps(MReg left, MReg right) {
+    if (left.IsVirtual || right.IsVirtual)
+      return left.Equals(right);
+    if (!left.Physical.IsGeneralPurpose() || !right.Physical.IsGeneralPurpose())
+      return left.Physical == right.Physical;
+    return left.Physical.WordSlot() == right.Physical.WordSlot();
   }
 
   /// <summary>

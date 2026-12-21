@@ -75,16 +75,19 @@ public sealed class NonTemporalStoreTests {
       && i.Operands is [MOperand.LabelRef targetLabel] && targetLabel.Name == label), Is.True);
   }
 
+  // 16501 INTEGERs, 33002 bytes, is past the 32 KiB streaming threshold. The array is a frame
+  // allocation of the main program, and a larger one runs its stack into the image under
+  // $OPTIMIZE OFF (#946), which 17001 elements reached once the runtime grew by the QWORD routines.
   [Test]
   public void Compile_GivenExplicitWordZeroLoop_ThenTheProductionPipelineSelectsStreamingMemset() {
     const string source = """
-      DIM a%(0 TO 17000), i%
+      DIM a%(0 TO 16500), i%
       a%(0) = 7
-      a%(17000) = 9
-      FOR i% = 0 TO 17000
+      a%(16500) = 9
+      FOR i% = 0 TO 16500
         a%(i%) = 0
       NEXT i%
-      PRINT a%(0); a%(17000)
+      PRINT a%(0); a%(16500)
       END
       """;
     var image = CompileSource("$CPU SSE\n$OPTIMIZE SPEED\n" + source, out var generator);
@@ -93,7 +96,7 @@ public sealed class NonTemporalStoreTests {
       call.Callee is IrFunction { Name: "llvm.memset.p0.i32" }).ToList();
     Assert.Multiple(() => {
       Assert.That(generator.BackendRoutedNames, Does.Contain("main"));
-      Assert.That(fills.Any(call => call.Args.ElementAt(2) is IrConstantInt { Value: 34002 }), Is.True,
+      Assert.That(fills.Any(call => call.Args.ElementAt(2) is IrConstantInt { Value: 33002 }), Is.True,
         "the explicit loop, not a separate allocation, must become the full-width memset");
       Assert.That(image.AsSpan().IndexOf(new byte[] { 0x26, 0x0F, 0x2B, 0x05 }), Is.GreaterThanOrEqualTo(0));
     });

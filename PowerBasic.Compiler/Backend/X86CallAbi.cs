@@ -407,6 +407,7 @@ public sealed record X86CallAbi(
     { IsInteger: true, Bits: 32 } => 4,
     { IsIeeeFloat: true, Bits: 32 } => 4,
     { IsIeeeFloat: true, Bits: 64 } => 8,
+    { IsInteger: true, Bits: 64 } => 8,
     _ => null,
   };
 }
