@@ -1601,6 +1601,16 @@ QUAD constant above 2^53 reached an EXT variable short of its low bits. `IrFloat
 in-process 8086 with an exact x87, and dumps the cells byte by byte with `PEEK`; an operator battery
 covers `+ - * \ MOD AND OR XOR < = >` over 0, +-1, 2^31+-1, 2^32+-1, 2^53+-1, 2^63-1 and -2^63.
 
+### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
+
+PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
+operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
+bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
+otherwise, as before. pb36's exact integer arithmetic types `-1` as an INTEGER, so there only a floating
+VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` holds the output genuine
+PBC 3.50 gives in DOSBox and sweeps `AND OR XOR EQV IMP` with negated literals on either side, for pb35
+and pb36, optimizer off and on.
+
 ### Every `$ERROR` trap inside a PROCEDURE was absent - FIXED
 
 Both of the lost traps this section used to describe were one defect, and it was not in the range work
