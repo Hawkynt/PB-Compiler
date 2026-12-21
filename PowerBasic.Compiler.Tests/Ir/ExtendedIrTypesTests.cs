@@ -317,6 +317,10 @@ public sealed class ExtendedIrTypesTests {
     });
   }
 
+  /// <summary>
+  /// A QWORD result once declined rather than be truncated; since #932 it lives in an eight-byte cell
+  /// like a QUAD and is selected. That it keeps all 64 bits is `BackendQwordTests`' to show.
+  /// </summary>
   [Test]
   public void QwordFallback_GivenUnsignedQwordReturn_ThenSelectsItLikeAQuad() {
     // a QWORD result travels as a QUAD's does, FILD into ST(0) and FISTP back out, which carries all

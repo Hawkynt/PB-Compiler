@@ -65,7 +65,7 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   `STR$(q&&)` of large values appear in E notation
   (`-9223372036854775807` prints as `-9.22337203685478E+18`); values of up to
   15 digits print as plain integers. PB-Compiler replicates this byte-for-byte
-  (QUAD values ride the x87 stack).
+  (QUAD values ride the x87 stack). pb36 prints every digit of a QUAD.
 - **The ASC statement requires the position argument**: `ASC(s$) = code` is
   rejected by PBC 3.50 with `Error 411: "," expected`; only
   `ASC(s$, n) = code` compiles. Replicated.

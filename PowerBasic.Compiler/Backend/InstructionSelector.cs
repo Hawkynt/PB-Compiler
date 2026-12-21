@@ -3613,6 +3613,16 @@ public sealed partial class InstructionSelector {
         this._vregs[cast] = copy;
         return true;
       }
+      // ...and the DWORD of it, `u32 -> i32`: the same copy of the bits, as a pair of words (#940).
+      // The 64-bit one is SelectQwordBitCast below.
+      case IrCastOp.BitCast when from.IsInteger && to.IsInteger && from.Bits == to.Bits && IsWide(from): {
+        if (!this.TryOperandPair(cast.Value, out var low, out var high))
+          return false;
+        var (lowCopy, highCopy) = this.FreshPair(cast);
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowCopy, low], MovEffect(lowCopy, low)));
+        this._current.Instructions.Add(new MInstr(MOpcode.Mov, [highCopy, high], MovEffect(highCopy, high)));
+        return true;
+      }
       // BASIC's comparison result is already -1/0 in a full word, so widening it to i16 is nothing
       case IrCastOp.SExt when from.IsBool && to.IsInteger && to.Bits == 16 && this._vregs.TryGetValue(cast.Value, out var truth): {
         this._vregs[cast] = truth;
@@ -5869,6 +5879,10 @@ public sealed partial class InstructionSelector {
   /// </summary>
   private bool SelectIntToFloat(IrCast cast) {
     var from = cast.Value.Type;
+    // The OPCODE says how the bits are read, as in LLVM, not the source's type: a pass that drops a
+    // same-width bit cast leaves `sitofp` of a u32, and reading that DWORD unsigned turned a LONG
+    // result of -2147483645 into 2147483651 (#942). IrConstFold reads it the same way.
+    var signed = cast.Op == IrCastOp.SIToFP;
     // A QUAD is already in a qword cell rather than in registers - the only integer width on this
     // target that is - so FILD reads it where it lies and there is nothing to stage. This is the load
     // half of a FIX cell (its contents scaled back down by rt_fixdn afterwards), and the mirror of
@@ -5895,10 +5909,10 @@ public sealed partial class InstructionSelector {
       var word = new MOperand.Register(MReg.Virtual(id, MRegSize.Word));
       var lowByte = new MOperand.Register(MReg.Virtual(id, MRegSize.Byte));
       var zero = new MOperand.Immediate(0);
-      if (!this.TryEmitByteExtension(word, source, from.Signed)) {
+      if (!this.TryEmitByteExtension(word, source, signed)) {
         this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, zero], MovEffect(word, zero)));
         this._current.Instructions.Add(new MInstr(MOpcode.Mov, [lowByte, source], MovEffect(lowByte, source)));
-        if (from.Signed) {
+        if (signed) {
           this.Add(MOpcode.Xor, word, new MOperand.Immediate(0x80));
           this.Add(MOpcode.Sub, word, new MOperand.Immediate(0x80));
         }
@@ -5917,7 +5931,7 @@ public sealed partial class InstructionSelector {
     // the extra half zeroed - the mirror of what SelectFloatToUnsigned does going the other way. A
     // DWORD's 4294967295 is negative read as a signed dword and itself read as a signed qword; the
     // zero above it is what makes the sign bit a value bit again.
-    var unsignedWiden = !from.Signed;
+    var unsignedWiden = !signed;
     var slot = this._function.StackSlots.Count;
     var wide = IsWide(from);
     this._function.StackSlots.Add((wide ? 4 : 2) * (unsignedWiden ? 2 : 1));

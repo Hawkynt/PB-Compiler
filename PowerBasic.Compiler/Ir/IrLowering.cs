@@ -6262,6 +6262,8 @@ public sealed partial class IrLowering {
         return new IrConstantFloat(floatType, lit.Value);
       case IntegerLiteralExpr lit:
         return new IrConstantInt(MapType(this._model.TypeOf(lit)), lit.Value);
+      case WideIntegerLiteralExpr wide when this._model.TypeOf(wide) is ScalarType { Kind: ScalarKind.QWord }:
+        return new IrConstantInt(IrType.U64, unchecked((long)(ulong)wide.Value));
       case FloatLiteralExpr lit: {
         var type = this._model.TypeOf(lit);
         if (this._model.EffectiveDialect.HasMbfStorage()

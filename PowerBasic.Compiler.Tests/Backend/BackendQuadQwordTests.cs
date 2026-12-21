@@ -468,4 +468,137 @@ public sealed class BackendQuadQwordTests {
     var line = string.Join(" ", Lines(Run(source, Dialect.Pb36, optimize)).Split(' ', StringSplitOptions.RemoveEmptyEntries));
     Assert.That(line, Is.EqualTo("600 0 381 -300 200"));
   }
+
+  // ---- #940: a same-width DWORD/QWORD bit cast, and a 64-bit parameter of a generated clone -------
+
+  /// <summary>
+  /// The reduced CRC-16 driver of #940. KnownBitsSimplify kept a result's type here with a same-width
+  /// bit cast, <c>BitCast u32 -&gt; i32</c>, and the selector copied only the 8- and 16-bit ones, so the
+  /// optimized build declined <c>Compute</c>. Today's pipeline no longer leaves that cast in this
+  /// program, so <see cref="X86SameWidthBitCastTests"/> pins the selection; this keeps the driver's
+  /// value. CRC-16/CCITT-FALSE of "123456789" is the published check value 0x29B1 = 10673.
+  /// </summary>
+  private const string _crc16 = """
+    DECLARE FUNCTION Compute??(data_() AS BYTE)
+    DECLARE FUNCTION PlyWrapU16??(BYVAL x AS EXT)
+    FUNCTION Compute??(data_() AS BYTE)
+      LOCAL crc AS WORD, i AS LONG, bit_ AS LONG, tmp AS LONG, tmp2 AS LONG, tmp3 AS LONG, tmp4 AS LONG
+      crc = 65535
+      i = 0
+      DO WHILE i < UBOUND(data_) + 1
+        tmp2 = CLNG(crc)
+        tmp = CLNG(data_(i))
+        SHIFT LEFT tmp, 8
+        crc = PlyWrapU16??(tmp2 XOR CLNG(PlyWrapU16??(tmp)))
+        bit_ = 0
+        DO WHILE bit_ < 8
+          IF (CLNG(crc) AND 32768) <> 0 THEN
+            tmp3 = CLNG(crc)
+            SHIFT LEFT tmp3, 1
+            crc = PlyWrapU16??(tmp3 XOR 4129)
+          ELSE
+            tmp4 = CLNG(crc)
+            SHIFT LEFT tmp4, 1
+            crc = PlyWrapU16??(tmp4)
+          END IF
+          bit_ = bit_ + 1
+        LOOP
+        i = i + 1
+      LOOP
+      Compute?? = crc
+    END FUNCTION
+    FUNCTION PlyWrapU16??(BYVAL x AS EXT)
+      LOCAL d AS DWORD
+      d = x
+      PlyWrapU16?? = d AND &HFFFF&
+    END FUNCTION
+    DIM b() AS BYTE, i AS LONG, s AS STRING
+    s = "123456789"
+    REDIM b(0 TO LEN(s) - 1) AS BYTE
+    FOR i = 1 TO LEN(s)
+      b(i - 1) = ASC(MID$(s, i, 1))
+    NEXT i
+    PRINT Compute??(b())
+    """;
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenADwordBitCastOfTheSameWidth_ThenTheCrcIsThePublishedValue(bool optimize)
+    => Assert.That(Run(_crc16, Dialect.Pb36, optimize), Is.EqualTo("10673"));
+
+  /// <summary>
+  /// A procedure with a QUAD (or QWORD) parameter, called with the same constant divisor from two
+  /// sites, so partial evaluation (O0164) leaves a residual clone <c>Digits$o0164$partial1</c> that
+  /// takes only the 64-bit value. A clone has no ProcedureSymbol, so its frame comes from
+  /// <c>X86CallAbi.TryDefinitionStackLayout</c>, which had no 64-bit stack slot: the clone declined, and
+  /// <c>main</c> with it. The SELECT gives the clone enough body that the inliner keeps it a call; the
+  /// POKEs keep the values from the optimizer. Digit sums: 2^40+7 is 59 (13 digits), 2^63-1 is 88 (19),
+  /// and 2^40+7 is 8 in base 16 (11 digits), 2^40+8 is 9 in base 32 (9 digits).
+  /// </summary>
+  private static string Clone(string type, string print = "PRINT") => $$"""
+    DECLARE FUNCTION Digits&(BYVAL q AS {{type}}, BYVAL base_ AS LONG)
+    FUNCTION Digits&(BYVAL q AS {{type}}, BYVAL base_ AS LONG)
+      LOCAL s AS LONG, n AS LONG
+      DO WHILE q > 0
+        s = s + (q MOD base_)
+        q = q \ base_
+        n = n + 1
+      LOOP
+      SELECT CASE n
+    {{string.Join("\n", Enumerable.Range(1, 40).Select(n => $"    CASE {n}: {print} \"d{n}\";"))}}
+        CASE ELSE: {{print}} "many";
+      END SELECT
+      Digits& = s
+    END FUNCTION
+    DIM a AS {{type}}, b AS {{type}}, i AS LONG
+    a = 0: b = 0
+    DEF SEG = VARSEG(a)
+    POKE VARPTR(a), 7: POKE VARPTR(a) + 5, 1
+    POKE VARPTR(b) + 7, 127
+    FOR i = 0 TO 6: POKE VARPTR(b) + i, 255: NEXT i
+    DEF SEG
+    OPEN "RESULT.TXT" FOR OUTPUT AS #1
+    FOR i = 1 TO 2
+      {{print}} Digits&(a, 10); Digits&(b, 10); Digits&(a, i * 16)
+      a = a + 1
+    NEXT i
+    CLOSE #1
+    """;
+
+  private static byte[] CompileClone(string source, bool optimize, bool isClone = true) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    if (optimize && isClone)
+      Assert.That(generator.BackendModuleForTesting!.Functions.Select(f => f.Name), Has.Some.Contains("$o0164$partial"),
+        "the shape under test is the clone");
+    return image;
+  }
+
+  [TestCase("QUAD", false)]
+  [TestCase("QUAD", true)]
+  [TestCase("QWORD", false)]
+  [TestCase("QWORD", true)]
+  public void Pb36_GivenA64BitParameterOfAPartialEvaluationClone_ThenTheCloneIsRouted(string type, bool optimize) {
+    var output = DosBoxRunner.Normalize(Cpu8086.Run(CompileClone(Clone(type), optimize), exactFloatingPoint: true).Output).Trim();
+
+    Assert.That(output, Is.EqualTo("d13 59 d19 88 d11 8\nd13 60 d19 88 d9 9"));
+  }
+
+  [Test]
+  public void DosBox_GivenTheBitCastAndCloneDrivers_ThenTheyGiveTheSameValues() {
+    var clone = CompileClone(Clone("QUAD", "PRINT #1,"), optimize: true);
+    var crc = CompileClone(_crc16.Replace("PRINT Compute??(b())", "OPEN \"RESULT.TXT\" FOR OUTPUT AS #1: PRINT #1, Compute??(b()): CLOSE #1"),
+      optimize: true, isClone: false);
+    const string digits = "d13 59 d19 88 d11 8 \r\nd13 60 d19 88 d9 9 \r\n";
+
+    // DOSBoxRunner may Assume (skip) when no DOSBox is configured, which a multiple-assert block forbids
+    var cloneFile = DosBoxRunner.RunWithFiles(clone, ["RESULT.TXT"]).Files.GetValueOrDefault("RESULT.TXT");
+    var crcFile = DosBoxRunner.RunWithFiles(crc, ["RESULT.TXT"]).Files.GetValueOrDefault("RESULT.TXT");
+
+    Assert.That(cloneFile, Is.EqualTo(digits));
+    Assert.That(crcFile, Is.EqualTo(" 10673 \r\n"));
+  }
 }
