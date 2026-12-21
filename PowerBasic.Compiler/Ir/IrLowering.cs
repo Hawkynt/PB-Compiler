@@ -6530,6 +6530,8 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a pure numeric intrinsic that needs no runtime (ABS, SGN); declines the rest.</summary>
   private IrValue LowerIntrinsic(CallOrIndexExpr call, string name) {
+    if (Intrinsics.IsBitIntrinsic(name))
+      return this.LowerBitIntrinsic(call, name);
     if (name.Equals("INSTR", StringComparison.OrdinalIgnoreCase))
       return this.LowerInstr(call);
     // VERIFY(s$, set$) / VERIFY(start%, s$, set$): the first character NOT in the set. The set is the
@@ -7224,6 +7226,8 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-returning intrinsic (LEFT$/RIGHT$/MID$/CHR$) to a runtime call.</summary>
   private IrValue LowerStringIntrinsic(CallOrIndexExpr ci, string name) {
+    if (name.ToUpperInvariant() is "MKQ$" or "MKQWD$" or "MKBITS$")
+      return this.LowerBitString(ci, name.ToUpperInvariant());
     IrValue Str(int i) => this.LowerStringExpr(ci.Arguments[i]);
     // A VALUE keeps all 32 bits: HEX$(&HFFFF63C0) prints eight digits, and narrowing it printed four.
     IrValue Num(int i) => this.Coerce(this.LowerExpr(ci.Arguments[i]), this._model.TypeOf(ci.Arguments[i]), PbType.Long);
