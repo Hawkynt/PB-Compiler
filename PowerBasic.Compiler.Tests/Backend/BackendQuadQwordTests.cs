@@ -413,4 +413,59 @@ public sealed class BackendQuadQwordTests {
 
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("11  102"));
   }
+
+  // ---- the issue reproductions, verbatim ---------------------------------------------------------
+
+  /// <summary>#932: the issue's QWORD program compiles for x86-16 and every value is exact.</summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenTheQwordProgramOfIssue932_ThenItCompilesAndEveryValueIsExact(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Mix(BYVAL a AS QWORD, BYVAL n AS LONG) AS QWORD
+      FUNCTION Mix(BYVAL a AS QWORD, BYVAL n AS LONG) AS QWORD
+        LOCAL i AS LONG, h AS QWORD
+        h = 14695981039346656037
+        FOR i = 1 TO n
+          h = h XOR a
+          h = h * 1099511628211
+          IF h > a THEN a = a + 1 ELSE a = a - 1
+        NEXT i
+        Mix = h
+      END FUNCTION
+      DIM q AS QWORD
+      q = 18446744073709551615
+      PRINT q
+      PRINT q \ 3; q MOD 7
+      PRINT Mix(q, 3)
+      PRINT STR$(q - 1)
+      """;
+    var lines = Lines(Run(source, Dialect.Pb36, optimize)).Split('\n').Select(l => string.Join(" ", l.Split(' ', StringSplitOptions.RemoveEmptyEntries))).ToArray();
+    Assert.That(lines, Is.EqualTo(new[] { "18446744073709551615", "6148914691236517205 1", "2166297286488789719", "18446744073709551614" }));
+  }
+
+  /// <summary>#945: a BYTE or INT8 assigned straight to a QUAD or QWORD no longer declines its procedure.</summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenTheByteToQuadFunctionOfIssue945_ThenItCompilesAndWidens(bool optimize) {
+    const string source = """
+      FUNCTION Q&&(BYVAL b AS BYTE)
+        LOCAL q AS QUAD
+        q = b
+        Q&& = q * 3
+      END FUNCTION
+      FUNCTION S&&(BYVAL b AS INT8)
+        LOCAL q AS QUAD
+        q = b
+        S&& = q * 3
+      END FUNCTION
+      FUNCTION U(BYVAL b AS BYTE) AS QWORD
+        LOCAL q AS QWORD
+        q = b
+        U = q
+      END FUNCTION
+      PRINT Q&&(200); Q&&(0); Q&&(127); S&&(-100); U(200)
+      """;
+    var line = string.Join(" ", Lines(Run(source, Dialect.Pb36, optimize)).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    Assert.That(line, Is.EqualTo("600 0 381 -300 200"));
+  }
 }
