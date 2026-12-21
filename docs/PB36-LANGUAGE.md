@@ -45,6 +45,7 @@ syntax outlines or deliberately wrong code.
   [ternary IF()](#ternary-if) ·
   [ANDALSO / ORELSE](#andalso--orelse) ·
   [shift and rotate](#shift-and-rotate-operators) ·
+  [bit intrinsics](#bit-intrinsics) ·
   [scaled pointer arithmetic](#scaled-pointer-arithmetic) ·
   [IN](#in-membership-test) ·
   [interpolated strings](#interpolated-strings) ·
@@ -840,6 +841,60 @@ that names the replacement. These character sequences were never valid pb35, so 
 meaning.
 
 Gate: `ShiftRotateOps`. Example: [Shift / rotate operators](PB36-DECOMPILATION.md#shift--rotate-operators).
+
+### Bit intrinsics
+
+Built-in functions over the bits of any integer type, INT8 to UINT512 and the classic names. **The
+width W is the argument's own static type**, and a signed argument is read as its two's-complement
+pattern: `POPCNT(b)` of an INT8 holding -1 is 8, of an INT32 holding -1 it is 32. An unsuffixed
+literal has its usual type, so `&HFF00` is the INTEGER -256; write `&HFF00&` or a converter
+(`LZCNT(CDWD(x))`) to choose another width. A float, string or TYPE argument is a compile error.
+
+| function | result | at width W |
+|----------|--------|------------|
+| `POPCNT(x)` | INTEGER | number of 1 bits |
+| `ZEROCNT(x)` | INTEGER | number of 0 bits, W - POPCNT(x) |
+| `LZCNT(x)` | INTEGER | leading zeros from bit W-1 down; `LZCNT(0)` = W |
+| `TZCNT(x)` | INTEGER | trailing zeros from bit 0 up; `TZCNT(0)` = W |
+| `LOCNT(x)` | INTEGER | leading ones, `LZCNT(NOT x)`; W for all ones |
+| `TOCNT(x)` | INTEGER | trailing ones, `TZCNT(NOT x)`; W for all ones |
+| `PDEP(src, mask)` | mask's type | "stuffing": the low bits of src, in order, placed at the 1 bits of mask from the lowest up; all other bits 0. src is first converted to mask's type |
+| `PEXT(src, mask)` | src's type | "selecting": the bits of src at the 1 bits of mask, lowest first, packed into the low bits; mask is first converted to src's type |
+| `BSWAP(x)` | x's type | the W/8 bytes reversed; an 8-bit value is unchanged |
+| `BITREV(x)` | x's type | the W bits reversed (bit i to bit W-1-i) |
+| `SHUFFLE(x, sel)` | x's type | byte shuffle by the PSHUFB rule: result byte i is 0 when bit 7 of byte i of sel is set, else byte `(sel.byte(i) AND (W/8 - 1))` of x. sel is converted to x's type. For a DWORD `d`, `SHUFFLE(d, &H00010203&)` = `BSWAP(d)` |
+
+The counts never raise an error. The conversions of a second operand (PDEP's src, PEXT's mask,
+SHUFFLE's selector) are a store's: truncated to the width, or extended by the operand's own sign.
+
+**Sized converters.** `CINT8`, `CQWD` (QWORD), `CINT128`, `CINT256`, `CINT512`, `CUINT128`,
+`CUINT256`, `CUINT512` convert any numeric value to their type the way a store does: an integer wraps
+to the width (two's complement, never an overflow error), a wide value keeps its low bits, and a real
+is rounded half to even first (`CINT8(2.5)` = 2, `CINT8(-129.5)` = -130 wrapped to 126). A real
+outside the 64-bit range converted to INT8 or QWORD is unspecified; the wide converters take any real.
+The 16-, 32- and 64-bit types keep their classic converters (`CINT`, `CWRD`, `CLNG`, `CDWD`, `CQUD`).
+
+**Binary string forms.** `MKQ$(q)`/`CVQ(s$)` (QUAD) and `MKQWD$(q)`/`CVQWD(s$)` (QWORD) are the
+eight-byte members of the `MKL$`/`CVL` family. `MKBITS$(x)` writes the W/8 bytes of any integer, low
+byte first, and `CVBITS(type, s$)` reads them back as the named integer type
+(`CVBITS(INT128, s$)`). A string shorter than W/8 bytes reads as if padded with zero bytes; extra
+bytes are ignored.
+
+**Names a program already uses.** The names are pb36 built-ins only. A program's own SUB or FUNCTION
+of the same name keeps its meaning in every dialect, pb36 included, and an array or variable of that
+name is unaffected. In pb35 and older dialects a call of one with no such procedure is the error
+"bit intrinsics ... requires PowerBASIC 3.6".
+
+**Code.** Every target computes the functions over the value's 16-bit words with one helper per
+function (the 8086 and the 6502 never see a 64-bit operation for them). On x86-32 and x64 a count,
+BSWAP, PDEP or PEXT of a 16-, 32- or (x64) 64-bit value becomes the instruction itself when `$CPU`
+grants the feature and `$ISA` does not say `EMULATE`: POPCNT needs `POPCNT`, LZCNT and TZCNT need
+`BMI` (on an older CPU their encodings decode as BSR and BSF), PDEP and PEXT need `BMI2`, BSWAP a
+486. `$ISA POPCNT ERROR` on a target without the feature refuses the build instead of falling back.
+The x86-16 target never uses them. `--emit-basic` lifts each call to a generated PB 3.5 helper over a
+word UNION (`pbW64` for the types up to 64 bits).
+
+Gate: `BitIntrinsics`. Example: [Bit intrinsics](PB36-DECOMPILATION.md#bit-intrinsics-popcnt-lzcnt-pdep-bswap-).
 
 ### Scaled pointer arithmetic
 
