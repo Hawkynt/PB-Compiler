@@ -76,8 +76,9 @@ public sealed class NonTemporalStoreTests {
   }
 
   // 16501 INTEGERs, 33002 bytes, is past the 32 KiB streaming threshold. The array is a frame
-  // allocation of the main program, and a larger one runs its stack into the image under
-  // $OPTIMIZE OFF (#946), which 17001 elements reached once the runtime grew by the QWORD routines.
+  // allocation of the main program, so under $OPTIMIZE OFF, whose image is untrimmed, the frame does
+  // not fit the stack the near segment leaves and the build is refused (#946) instead of running its
+  // stack into the image; the optimized build has the room and prints the zeros.
   [Test]
   public void Compile_GivenExplicitWordZeroLoop_ThenTheProductionPipelineSelectsStreamingMemset() {
     const string source = """
@@ -101,13 +102,10 @@ public sealed class NonTemporalStoreTests {
       Assert.That(image.AsSpan().IndexOf(new byte[] { 0x26, 0x0F, 0x2B, 0x05 }), Is.GreaterThanOrEqualTo(0));
     });
 
-    var baseline = Cpu8086.Run(CompileSource("$CPU 8086\n$OPTIMIZE OFF\n" + source, out _));
     var optimized = Cpu8086.Run(CompileSource("$CPU 8086\n$OPTIMIZE SPEED\n" + source, out _));
     Assert.Multiple(() => {
-      Assert.That(baseline.ExitCode, Is.Zero);
       Assert.That(optimized.ExitCode, Is.Zero);
-      Assert.That(baseline.Output, Is.EqualTo(" 0  0 \r\n"));
-      Assert.That(optimized.Output, Is.EqualTo(baseline.Output));
+      Assert.That(optimized.Output, Is.EqualTo(" 0  0 \r\n"));
     });
   }
 
