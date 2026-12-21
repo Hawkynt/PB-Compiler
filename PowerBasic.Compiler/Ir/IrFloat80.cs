@@ -52,6 +52,26 @@ public readonly record struct IrFloat80(ushort SignExponent, ulong Significand) 
   public bool IsFinite => this.IsCanonical && this.Exponent != 0x7fff;
 
   /// <summary>
+  /// A signed 64-bit integer exactly, as <c>FILD</c> loads it: the 64-bit significand holds every
+  /// value, where a binary64 detour would round anything above 2^53.
+  /// </summary>
+  public static IrFloat80 FromInt64(long value) => value < 0
+    ? FromMagnitude(true, unchecked((ulong)-value))
+    : FromMagnitude(false, (ulong)value);
+
+  /// <summary>An unsigned 64-bit integer exactly.</summary>
+  public static IrFloat80 FromUInt64(ulong value) => FromMagnitude(false, value);
+
+  /// <summary>The normalized x87 encoding of a magnitude: shifted until its top bit is the integer bit.</summary>
+  private static IrFloat80 FromMagnitude(bool negative, ulong magnitude) {
+    var sign = negative ? (ushort)0x8000 : (ushort)0;
+    if (magnitude == 0)
+      return new(sign, 0);
+    var shift = System.Numerics.BitOperations.LeadingZeroCount(magnitude);
+    return new((ushort)(sign | (_EXPONENT_BIAS + 63 - shift)), magnitude << shift);
+  }
+
+  /// <summary>
   /// Widens one binary64 value exactly into the x87 representation. This is the compatibility path
   /// used by the existing <c>IrConstantFloat(IrType.F80, double)</c> constructor; no information is
   /// lost because every binary64 value is exactly representable in x87 extended precision.
