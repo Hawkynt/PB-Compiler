@@ -136,11 +136,12 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
 - `REDIM PRESERVE` copies into a fresh block; the old block stays in the bump
   allocator until the program ends (the heap is reclaimed wholesale at exit).
 - FIELD records are capped at 512 bytes and 32 field entries per program.
-- An expression nested more than 256 levels deep (a 257-term sum, 256 nested parentheses
-  or calls) is refused as "expression too complex", and statements nested more than 255
-  levels deep as "statements nested too deeply". The passes after the parser are
-  recursive; `pbc` runs them on a 64 MiB stack, which holds anything within these
-  limits on every host.
+- Source nesting has no depth limit: expressions and statements nest as deep as memory
+  allows (genuine PBC refuses far earlier). The parser takes operators, parentheses, signs
+  and call arguments apart without recursion; statements and the passes after the parser
+  still recurse, but move on to a fresh thread stack whenever the current one runs low, so
+  even a 1 MiB thread compiles ten thousand nested levels. Very deep nesting is slow to
+  optimize, though: some optimizer passes grow faster than linearly with it.
 - VIRTUAL (EMS) arrays allocate one spare 16 KiB page so elements straddling a
   page boundary always map; `FRE(-11)` reflects that allocation.
 - ARRAY SORT/SCAN cover dynamic-string arrays (the vendor corpus's usage);

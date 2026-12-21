@@ -71,6 +71,42 @@ public static class AstWalker {
     return deepest;
   }
 
+  /// <summary>
+  /// The statements of <paramref name="statements"/> and of the IF, FOR, DO and SELECT CASE bodies
+  /// nested inside them, in source order: a statement, then everything inside it, then its next
+  /// sibling. Iterative, so bodies nested any depth cost no stack.
+  /// </summary>
+  public static IEnumerable<Statement> BlockPreOrder(IEnumerable<Statement> statements) {
+    var pending = new Stack<IEnumerator<Statement>>();
+    pending.Push(statements.GetEnumerator());
+    try {
+      while (pending.Count > 0) {
+        var current = pending.Peek();
+        if (!current.MoveNext()) {
+          pending.Pop().Dispose();
+          continue;
+        }
+        var statement = current.Current;
+        yield return statement;
+        if (NestedBlocks(statement) is { } nested)
+          pending.Push(nested.GetEnumerator());
+      }
+    } finally {
+      while (pending.Count > 0)
+        pending.Pop().Dispose();
+    }
+  }
+
+  private static IEnumerable<Statement>? NestedBlocks(Statement statement) => statement switch {
+    IfStmt conditional => conditional.Then
+      .Concat(conditional.ElseIfs.SelectMany(clause => clause.Body))
+      .Concat(conditional.Else ?? []),
+    ForStmt loop => loop.Body,
+    DoLoopStmt loop => loop.Body,
+    SelectStmt selection => selection.Arms.SelectMany(arm => arm.Body),
+    _ => null,
+  };
+
   private const string AstNamespace = "PowerBasic.Compiler.Syntax.Ast";
 
   // flatten a property value into the candidate AST objects it holds: nodes directly, list

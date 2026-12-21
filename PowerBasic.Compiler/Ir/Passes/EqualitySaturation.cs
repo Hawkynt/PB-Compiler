@@ -13,12 +13,19 @@ public static class EqualitySaturation {
   private const int _candidateBudget = 256;
   private const int _roundBudget = 8;
 
+  /// <summary>
+  /// The most operations a root's tree may have; a bigger tree is left as it is. Normalizing, keying
+  /// and comparing a tree all recurse over it and take quadratic time in its size, so without a bound
+  /// a sum of thousands of terms overflowed the stack (and would have taken hours) instead of compiling.
+  /// </summary>
+  private const int _treeBudget = 64;
+
   /// <summary>Saturates eligible integer roots and replaces only roots with a strictly cheaper equivalent.</summary>
   public static int Run(IrFunction function) {
     ArgumentNullException.ThrowIfNull(function);
     var changed = 0;
     foreach (var root in function.AllInstructions.OfType<IrBinary>().ToArray()) {
-      if (root.Parent is null || !Eligible(root))
+      if (root.Parent is null || !Eligible(root) || !IsWithinBudget(root))
         continue;
       var context = new Context(root);
       var initial = context.Import(root, isRoot: true);
@@ -33,6 +40,20 @@ public static class EqualitySaturation {
       ++changed;
     }
     return changed;
+  }
+
+  /// <summary>Whether the tree <see cref="Context.Import"/> takes in from <paramref name="root"/> has at most <see cref="_treeBudget"/> operations.</summary>
+  private static bool IsWithinBudget(IrBinary root) {
+    var operations = 0;
+    var pending = new Stack<IrBinary>([root]);
+    while (pending.TryPop(out var binary)) {
+      if (++operations > _treeBudget)
+        return false;
+      foreach (var operand in (ReadOnlySpan<IrValue>)[binary.Lhs, binary.Rhs])
+        if (operand is IrBinary inner && Eligible(inner) && inner.Users.Count == 1)
+          pending.Push(inner);
+    }
+    return true;
   }
 
   private static Expr Saturate(Expr initial, Context context) {

@@ -118,6 +118,10 @@ internal static class Monomorphizer {
   // ---- reflection walkers over the AST node graph ----
 
   private static void CollectTypeNames(object? node, List<TypeName> sink) {
+    if (StackGuard.IsShort) {
+      StackGuard.RunOnFreshStack(() => CollectTypeNames(node, sink));
+      return;
+    }
     switch (node) {
       case null or string or bool or Enum or SourcePosition:
         return;
@@ -145,6 +149,8 @@ internal static class Monomorphizer {
 
   /// <summary>Deep-clones an AST node, replacing a bare type-parameter type name with its argument and recursing through everything else; immutable scalars pass through. Gives every node a fresh identity.</summary>
   private static object? Clone(object? node, IReadOnlyDictionary<string, TypeName> map) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => Clone(node, map));
     switch (node) {
       case null or string or bool or Enum or SourcePosition or ValueType when node is not ITuple:
         return node;                                // immutable scalar / foreign struct

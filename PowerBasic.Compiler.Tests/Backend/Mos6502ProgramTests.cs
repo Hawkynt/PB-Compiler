@@ -239,6 +239,15 @@ public sealed class Mos6502ProgramTests {
   /// out, and VICE - where the ROM is real - proves the code past <c>$A000</c> is what executes.
   /// </summary>
   [Test]
+  public void Build_GivenMoreVariablesThanTheAddressSpace_ThenItIsRefusedWithTheSizeDiagnostic() {
+    // 80 KB of array: the start-up code clears its variables a page at a time, and the page count
+    // no longer fit the one-byte immediate it is loaded from - which was an internal error
+    var (code, error, _) = this.Build("DIM a%(40000)\na%(1) = 1\nPRINT a%(1)\n");
+    Assert.That(code, Is.Not.Zero);
+    Assert.That(error, Does.Contain("bytes of variables and runs past the top of memory"));
+  }
+
+  [Test]
   public void Run_GivenAProgramReachingPastTheBasicRom_ThenTheRamUnderItHoldsTheCode() {
     var data = string.Join(", ", MathArguments.Select(value => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
     // every math group, and text a READ value nothing can predict keeps from being folded away:

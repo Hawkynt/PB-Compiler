@@ -1,115 +1,9 @@
-using System.Runtime.CompilerServices;
 using PowerBasic.Compiler.Syntax.Ast;
 
 namespace PowerBasic.Compiler.Syntax;
 
 /// <summary>Expression parsing: PowerBASIC operator precedence, atoms and postfix chains.</summary>
 public sealed partial class Parser {
-
-  /// <summary>
-  /// The deepest expression the compiler takes. Every pass after the parser walks an expression
-  /// recursively, one stack frame or more per level, so a deeper one - a thousand-term sum, nested
-  /// parentheses or calls, a run of minus signs - would overflow the stack instead of compiling. pbc
-  /// compiles on a stack of its own that holds this depth through every pass. Parsing alone takes
-  /// about 5 KiB of stack per level, more than a 1 MiB default thread stack holds at the limit, so on
-  /// a thread that runs short the parser reports the expression as too complex instead.
-  /// </summary>
-  internal const int MaxExpressionDepth = 256;
-
-  private int _expressionNesting;
-
-  // precedence low -> high: IMP, EQV, XOR, OR, AND, NOT, comparisons, ISTRUE/ISFALSE,
-  // + -, MOD, \, * /, unary -, ^, atom
-  private Expression ParseExpression() {
-    this.EnterExpression();
-    try {
-      var start = this._pos;
-      var expression = this.ParseCoalesce();
-      // A left-associative chain (a + b + c ...) grows the tree without recursing here, so measure it.
-      // An expression of fewer tokens than the limit cannot be deeper than the limit.
-      if (this._expressionNesting == 1 && this._pos - start > MaxExpressionDepth
-          && AstWalker.ExpressionDepth(expression) > MaxExpressionDepth)
-        throw new ParserException(_tooComplex, expression.Position);
-      return expression;
-    } finally {
-      --this._expressionNesting;
-    }
-  }
-
-  private static readonly string _tooComplex = $"expression too complex (nested more than {MaxExpressionDepth} deep)";
-
-  private void EnterExpression() {
-    if (++this._expressionNesting > MaxExpressionDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack()) {
-      --this._expressionNesting;
-      throw this.Error(_tooComplex);
-    }
-  }
-
-  // pb36 null-coalescing '??' - lowest precedence (below IMP), left-associative: a ?? b ?? c
-  private Expression ParseCoalesce() {
-    var left = this.ParseImp();
-    while (this.Current.Kind == TokenKind.QuestionQuestion) {
-      this.Require(LanguageFeature.NullableTypes);
-      left = new CoalesceExpr(this.Advance().Position, left, this.ParseImp());
-    }
-    return left;
-  }
-
-  private Expression ParseImp() {
-    var left = this.ParseEqv();
-    while (this.IsKeyword(0, "IMP"))
-      left = new BinaryExpr(this.Advance().Position, BinaryOp.Imp, left, this.ParseEqv());
-    return left;
-  }
-
-  private Expression ParseEqv() {
-    var left = this.ParseXor();
-    while (this.IsKeyword(0, "EQV"))
-      left = new BinaryExpr(this.Advance().Position, BinaryOp.Eqv, left, this.ParseXor());
-    return left;
-  }
-
-  private Expression ParseXor() {
-    var left = this.ParseOr();
-    while (this.IsKeyword(0, "XOR"))
-      left = new BinaryExpr(this.Advance().Position, BinaryOp.Xor, left, this.ParseOr());
-    return left;
-  }
-
-  private Expression ParseOr() {
-    var left = this.ParseAnd();
-    for (;;) {
-      if (this.IsKeyword(0, "OR")) {
-        left = new BinaryExpr(this.Advance().Position, BinaryOp.Or, left, this.ParseAnd());
-        continue;
-      }
-      if (this.Current.Kind == TokenKind.Pipe) { // PB 3.6 bitwise OR operator
-        this.Require(LanguageFeature.ShiftRotateOps);
-        left = new BinaryExpr(this.Advance().Position, BinaryOp.Or, left, this.ParseAnd());
-        continue;
-      }
-      if (this.IsKeyword(0, "ORELSE")) {
-        left = this.MakeShortCircuit(this.Advance().Position, isAnd: false, left, this.ParseAnd());
-        continue;
-      }
-      return left;
-    }
-  }
-
-  private Expression ParseAnd() {
-    var left = this.ParseNot();
-    for (;;) {
-      if (this.IsKeyword(0, "AND")) {
-        left = new BinaryExpr(this.Advance().Position, BinaryOp.And, left, this.ParseNot());
-        continue;
-      }
-      if (this.IsKeyword(0, "ANDALSO")) {
-        left = this.MakeShortCircuit(this.Advance().Position, isAnd: true, left, this.ParseNot());
-        continue;
-      }
-      return left;
-    }
-  }
 
   /// <summary>
   /// PB 3.6 short-circuit boolean operators, lowered to the ternary (so they reuse
@@ -124,81 +18,6 @@ public sealed partial class Parser {
     return isAnd
       ? new IfExpr(pos, left, rightTruth, new IntegerLiteralExpr(pos, 0, TypeSuffix.None))
       : new IfExpr(pos, left, new IntegerLiteralExpr(pos, -1, TypeSuffix.None), rightTruth);
-  }
-
-  private Expression ParseNot() {
-    if (!this.IsKeyword(0, "NOT"))
-      return this.ParseComparison();
-
-    var pos = this.Advance().Position;
-    this.EnterExpression();
-    try {
-      return new UnaryExpr(pos, UnaryOp.Not, this.ParseNot());
-    } finally {
-      --this._expressionNesting;
-    }
-  }
-
-  private Expression ParseComparison() {
-    var left = this.ParseTruth();
-    var chained = DialectFacts.IsAvailable(LanguageFeature.ChainedComparison, this._dialect);
-    Expression? prevRight = null;   // the last comparison's right operand, reused as the next link's left when chaining
-    var links = 0;
-    for (;;) {
-      // pb36 discriminated-union pattern test: subject IS Case [bindVar] - a tag comparison,
-      // plus an optional payload binding the enclosing IF hoists as a DIM + copy
-      if (this.IsKeyword(0, "IS") && this.Peek(1).Kind == TokenKind.Identifier && this._duCases.TryGetValue(this.Peek(1).Text, out var duCase)) {
-        this.Require(LanguageFeature.DiscriminatedUnions);
-        var isPos = this.Advance().Position; // IS
-        this.Advance();                      // case name
-        this.CollectPatternBinding(isPos, left, duCase);
-        left = new BinaryExpr(isPos, BinaryOp.Equal,
-          new MemberExpr(isPos, left, "$tag", TypeSuffix.None),
-          new IntegerLiteralExpr(isPos, duCase.Index, TypeSuffix.None));
-        continue;
-      }
-
-      // pb36 membership test: x IN lo TO hi / x IN {a, b, lo TO hi} - desugared right here
-      // to plain comparisons (like chained comparison), so nothing downstream ever sees IN
-      if (!this._suppressInOperator && this.IsKeyword(0, "IN")) {
-        this.Require(LanguageFeature.InOperator);
-        var inPos = this.Advance().Position;
-        left = this.ParseMembership(inPos, left);
-        continue;
-      }
-      var op = this.Current.Kind switch {
-        TokenKind.Equals => BinaryOp.Equal,
-        TokenKind.NotEquals => BinaryOp.NotEqual,
-        TokenKind.Less => BinaryOp.Less,
-        TokenKind.Greater => BinaryOp.Greater,
-        TokenKind.LessEquals => BinaryOp.LessEqual,
-        TokenKind.GreaterEquals => BinaryOp.GreaterEqual,
-        _ => (BinaryOp?)null,
-      };
-      if (op == null)
-        return left;
-
-      var position = this.Advance().Position;
-      // PB tolerates whitespace inside two-character relations: "> =", "< =", "< >"
-      op = (op, this.Current.Kind) switch {
-        (BinaryOp.Greater, TokenKind.Equals) => BinaryOp.GreaterEqual,
-        (BinaryOp.Less, TokenKind.Equals) => BinaryOp.LessEqual,
-        (BinaryOp.Less, TokenKind.Greater) => BinaryOp.NotEqual,
-        _ => op,
-      };
-      if (op is BinaryOp.GreaterEqual or BinaryOp.LessEqual or BinaryOp.NotEqual && this.Current.Kind is TokenKind.Equals or TokenKind.Greater)
-        this.Advance();
-
-      var right = this.ParseTruth();
-      // pb36 chained comparison: a < b < c is (a < b) AND (b < c), reusing the middle operand as the
-      // next link's left. The first comparison is emitted as usual; each subsequent one ANDs a new
-      // link. (The reused middle operand should be side-effect-free - it is read once per link.)
-      if (chained && ++links >= 2)
-        left = new BinaryExpr(position, BinaryOp.And, left, new BinaryExpr(position, op.Value, prevRight!, right));
-      else
-        left = new BinaryExpr(position, op.Value, left, right);
-      prevRight = right;
-    }
   }
 
   /// <summary>An optional IS-pattern payload binding (IS Case v): records DIM v AS Union_Case + v = subject.$Case for the enclosing statement to hoist.</summary>
@@ -255,134 +74,6 @@ public sealed partial class Parser {
       new BinaryExpr(pos, BinaryOp.LessEqual, value, hi));
   }
 
-  private Expression ParseTruth() {
-    if (this.TryMatchKeyword("ISTRUE"))
-      return this.ParseTruth(); // ISTRUE x is the identity in boolean context
-
-    if (this.IsKeyword(0, "ISFALSE")) {
-      var pos = this.Advance().Position;
-      return new UnaryExpr(pos, UnaryOp.Not, this.ParseTruth());
-    }
-
-    return this.ParseShift();
-  }
-
-  /// <summary>
-  /// PB 3.6 shift/rotate operators, binding looser than +/- but tighter than
-  /// comparison: &lt;&lt; / &lt;&lt;&lt; shift left, &gt;&gt; arithmetic shift right,
-  /// &gt;&gt;&gt; logical shift right, &lt;&lt;&gt; rotate left, &lt;&gt;&gt; rotate right.
-  /// </summary>
-  private Expression ParseShift() {
-    var left = this.ParseAdditive();
-    for (;;) {
-      var op = this.Current.Kind switch {
-        TokenKind.ShiftLeft or TokenKind.ShiftLeftLogical => BinaryOp.ShiftLeft,
-        TokenKind.ShiftRight => BinaryOp.ShiftRightArith,
-        TokenKind.ShiftRightLogical => BinaryOp.ShiftRightLogical,
-        TokenKind.RotateLeft => BinaryOp.RotateLeft,
-        TokenKind.RotateRight => BinaryOp.RotateRight,
-        _ => (BinaryOp?)null,
-      };
-      if (op == null)
-        return left;
-      this.Require(LanguageFeature.ShiftRotateOps);
-      left = new BinaryExpr(this.Advance().Position, op.Value, left, this.ParseAdditive());
-    }
-  }
-
-  private Expression ParseAdditive() {
-    var left = this.ParseModulo();
-    for (;;) {
-      var op = this.Current.Kind switch {
-        TokenKind.Plus => BinaryOp.Add,
-        TokenKind.Minus => BinaryOp.Subtract,
-        TokenKind.Ampersand => BinaryOp.Concat,
-        TokenKind.PlusStar => BinaryOp.PointerAdd,
-        TokenKind.MinusStar => BinaryOp.PointerSub,
-        _ => (BinaryOp?)null,
-      };
-      if (op == null)
-        return left;
-      if (op == BinaryOp.Concat)
-        this.Require(LanguageFeature.ConcatOperator);
-      if (op is BinaryOp.PointerAdd or BinaryOp.PointerSub)
-        this.Require(LanguageFeature.PointerArithmetic);
-
-      left = new BinaryExpr(this.Advance().Position, op.Value, left, this.ParseModulo());
-    }
-  }
-
-  private Expression ParseModulo() {
-    var left = this.ParseIntegerDivision();
-    while (this.IsKeyword(0, "MOD"))
-      left = new BinaryExpr(this.Advance().Position, BinaryOp.Modulo, left, this.ParseIntegerDivision());
-    return left;
-  }
-
-  private Expression ParseIntegerDivision() {
-    var left = this.ParseMultiplicative();
-    while (this.Current.Kind == TokenKind.Backslash)
-      left = new BinaryExpr(this.Advance().Position, BinaryOp.IntegerDivide, left, this.ParseMultiplicative());
-    return left;
-  }
-
-  private Expression ParseMultiplicative() {
-    var left = this.ParseUnary();
-    for (;;) {
-      var op = this.Current.Kind switch {
-        TokenKind.Star => BinaryOp.Multiply,
-        TokenKind.Slash => BinaryOp.Divide,
-        _ => (BinaryOp?)null,
-      };
-      if (op == null)
-        return left;
-
-      left = new BinaryExpr(this.Advance().Position, op.Value, left, this.ParseUnary());
-    }
-  }
-
-  private Expression ParseUnary() {
-    switch (this.Current.Kind) {
-      case TokenKind.Minus: {
-        var pos = this.Advance().Position;
-        this.EnterExpression();
-        try {
-          return new UnaryExpr(pos, UnaryOp.Negate, this.ParseUnary());
-        } finally {
-          --this._expressionNesting;
-        }
-      }
-      case TokenKind.Plus:
-        this.Advance();
-        while (this.Current.Kind == TokenKind.Plus)   // a run of unary pluses changes nothing
-          this.Advance();
-        return this.ParseUnary();
-      default:
-        return this.ParsePower();
-    }
-  }
-
-  private Expression ParsePower() {
-    var left = this.ParsePrimary();
-    while (this.Current.Kind == TokenKind.Caret)
-      left = new BinaryExpr(this.Advance().Position, BinaryOp.Power, left, this.ParseExponent());
-    return left;
-  }
-
-  // the exponent may carry its own sign: 2 ^ -3
-  private Expression ParseExponent() {
-    if (this.Current.Kind != TokenKind.Minus)
-      return this.ParsePrimary();
-
-    var pos = this.Advance().Position;
-    this.EnterExpression();
-    try {
-      return new UnaryExpr(pos, UnaryOp.Negate, this.ParseExponent());
-    } finally {
-      --this._expressionNesting;
-    }
-  }
-
   /// <summary>
   /// Default type of a bare FP literal (verified against genuine PBC 3.50):
   /// a D exponent or more than seven significant mantissa digits makes it
@@ -417,7 +108,11 @@ public sealed partial class Parser {
     return significant > 7 ? TypeSuffix.Double : TypeSuffix.Single;
   }
 
-  private Expression ParsePrimary() {
+  /// <summary>
+  /// The primaries <see cref="DescendToPrimary"/> does not take apart itself: literals, lambdas,
+  /// pointers, collection literals, WITH members and NOTHING.
+  /// </summary>
+  private Expression ParseAtom() {
     var token = this.Current;
     switch (token.Kind) {
       case TokenKind.IntegerLiteral:
@@ -433,30 +128,12 @@ public sealed partial class Parser {
         return this.ParseInterpString();
       case TokenKind.NamedConstant:
         return new NamedConstantExpr(this.Advance().Position, token.Text);
-      case TokenKind.LParen: {
-        // PB 3.6 concise lambda: (params) => expr. Only an unambiguous parameter
-        // list (empty, or with a top-level comma) is taken as a lambda - a single
-        // parenthesised value followed by '=>' stays a '>=' comparison, since the
-        // lexer maps both arrows to the same token.
-        if (this.IsConciseLambdaAhead())
-          return this.ParseConciseLambda();
-        var parenPos = this.Advance().Position;
-        var inner = this.ParseExpression();
-        // pb36 tuple literal: (e1, e2, ...) - a comma after the first value makes it a tuple
-        if (this.Current.Kind == TokenKind.Comma) {
-          this.Require(LanguageFeature.Tuples);
-          var elements = new List<Expression> { inner };
-          while (this.Match(TokenKind.Comma))
-            elements.Add(this.ParseExpression());
-          this.Expect(TokenKind.RParen, "')'");
-          return new TupleExpr(parenPos, elements);
-        }
-        this.Expect(TokenKind.RParen, "')'");
-        return this.Current.Kind == TokenKind.Question && DialectFacts.IsAvailable(LanguageFeature.OutcomePropagation, this._dialect)
-          ? this.ParsePostfix(inner) : inner;
-      }
-      case TokenKind.Hash: // file number in I/O argument position, e.g. INPUT$(2, #1)
-        return new FileNumberExpr(this.Advance().Position, this.ParsePrimary());
+      // PB 3.6 concise lambda: (params) => expr. Only an unambiguous parameter list (empty, or with a
+      // top-level comma) is taken as a lambda - a single parenthesised value followed by '=>' stays a
+      // '>=' comparison, since the lexer maps both arrows to the same token. Every other '(' opens a
+      // parenthesised expression, which DescendToPrimary takes.
+      case TokenKind.LParen:
+        return this.ParseConciseLambda();
       case TokenKind.At:
         return this.ParsePtrDeref();
       case TokenKind.LBrace:    // PB 3.6 array-initializer literal { ... }
@@ -465,15 +142,18 @@ public sealed partial class Parser {
       // PB 3.6 WITH: a leading '.member' binds to the innermost WITH subject
       case TokenKind.Period when this.Peek().Kind == TokenKind.Identifier && this._withSubjects.Count > 0:
         return this.ParseImplicitWithMember();
-      // pb36 NOTHING: the empty value of a nullable type (only when the dialect has nullables, so it stays a usable identifier elsewhere)
-      case TokenKind.Identifier when token.Suffix == TypeSuffix.None && token.Text.Equals("NOTHING", StringComparison.OrdinalIgnoreCase) && DialectFacts.IsAvailable(LanguageFeature.NullableTypes, this._dialect):
+      case TokenKind.Identifier when this.IsNothingAhead():
         return new NothingExpr(this.Advance().Position);
-      case TokenKind.Identifier:
-        return this.ParseNameExpression();
       default:
         throw this.Error($"unexpected '{token.Text}' in expression");
     }
   }
+
+  /// <summary>pb36 NOTHING: the empty value of a nullable type (only when the dialect has nullables, so it stays a usable identifier elsewhere).</summary>
+  private bool IsNothingAhead()
+    => this.Current is { Kind: TokenKind.Identifier, Suffix: TypeSuffix.None }
+       && this.Current.Text.Equals("NOTHING", StringComparison.OrdinalIgnoreCase)
+       && DialectFacts.IsAvailable(LanguageFeature.NullableTypes, this._dialect);
 
   private Expression ParseImplicitWithMember() {
     var dot = this.Advance(); // '.'
@@ -506,6 +186,21 @@ public sealed partial class Parser {
   }
 
   private Expression ParseNameExpression() {
+    if (this.ParseSpecialName(out var token) is { } special)
+      return special;
+    Expression expr = this.Current.Kind == TokenKind.LParen
+      ? new CallOrIndexExpr(token.Position, token.Text, token.Suffix, this.ParseArgumentList())
+      : new NameExpr(token.Position, token.Text, token.Suffix);
+    return this.ParsePostfix(expr);
+  }
+
+  /// <summary>
+  /// The name-led forms that are more than a name or a call: IF(), NEW, lambdas, segmented PEEK and
+  /// generic calls. Returns null, with the name consumed into <paramref name="token"/>, for a plain
+  /// name, call or array element.
+  /// </summary>
+  private Expression? ParseSpecialName(out Token token) {
+    token = default;
     // PB 3.6 ternary: IF(condition, whenTrue, whenFalse) in expression position.
     // IF is a reserved statement keyword (no valid program has a function named IF),
     // so intercepting IF( here never shadows existing code; statement-leading IF is
@@ -535,8 +230,8 @@ public sealed partial class Parser {
       return new LambdaExpr(p.Position, [new Parameter(p.Position, p.Text, p.Suffix, null, false, false, false)], null, this.ParseExpression());
     }
 
-    var token = this.Advance();
-    // pb36 segmented PEEK[I|L]: PEEK(seg:offset) reads at seg:off (sets DEF SEG = seg first), emitted
+    token = this.Advance();
+    // pb36 segmented PEEK[I|L]: PEEK(seg:offset) reads at seg:off for that one access (the program's DEF SEG is unchanged), emitted
     // as a 2-argument [seg, offset] intrinsic call. The ':' is only special inside a PEEK argument.
     if (token.Suffix == TypeSuffix.None && token.Text.ToUpperInvariant() is "PEEK" or "PEEKI" or "PEEKL" && this.Current.Kind == TokenKind.LParen) {
       this.Advance(); // '('
@@ -556,10 +251,7 @@ public sealed partial class Parser {
       var typeArgs = this.TryParseTypeArguments();
       return this.ParsePostfix(new CallOrIndexExpr(token.Position, token.Text, token.Suffix, this.ParseArgumentList(), typeArgs));
     }
-    Expression expr = this.Current.Kind == TokenKind.LParen
-      ? new CallOrIndexExpr(token.Position, token.Text, token.Suffix, this.ParseArgumentList())
-      : new NameExpr(token.Position, token.Text, token.Suffix);
-    return this.ParsePostfix(expr);
+    return null;
   }
 
   private Expression ParseNewExpr() {
@@ -865,6 +557,15 @@ public sealed partial class Parser {
   /// <c>ANY set$</c> flags a match-any character set (INSTR/EXTRACT$/...).
   /// </summary>
   private Expression ParseArgument() {
+    if (this.ParseSpecialArgument() is { } special)
+      return special;
+    var parenEnd = this._pos;
+    var parenthesized = this.Current.Kind == TokenKind.LParen && this.TrySkipBalancedParens(ref parenEnd);
+    return this.FinishArgument(this.ParseExpression(), parenthesized, parenEnd);
+  }
+
+  /// <summary>A from-end index, a slice, a named, BYVAL or ANY argument; null for an ordinary one.</summary>
+  private Expression? ParseSpecialArgument() {
     // from-end array index (PB 3.6): arr(^n) - the binder validates it is an index;
     // followed by TO it opens a slice instead: a(^3 TO), a(^5 TO ^2)
     if (this.Current.Kind == TokenKind.Caret) {
@@ -900,9 +601,14 @@ public sealed partial class Parser {
       var pos = this.Advance().Position;
       return new AnyMatchExpr(pos, this.ParseExpression());
     }
-    var parenEnd = this._pos;
-    var parenthesized = this.Current.Kind == TokenKind.LParen && this.TrySkipBalancedParens(ref parenEnd);
-    var argument = this.ParseExpression();
+    return null;
+  }
+
+  /// <summary>
+  /// An ordinary argument after its expression: a slice when TO follows, a value when the whole
+  /// argument was one parenthesised variable (<paramref name="parenthesized"/> up to <paramref name="parenEnd"/>).
+  /// </summary>
+  private Expression FinishArgument(Expression argument, bool parenthesized, int parenEnd) {
     // pb36 slice: a(lo TO hi) / a(lo TO) - the binder validates the context
     if (this.IsKeyword(0, "TO")) {
       this.Require(LanguageFeature.ArraySlices);

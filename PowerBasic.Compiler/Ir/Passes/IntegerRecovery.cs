@@ -59,6 +59,8 @@ public static class IntegerRecovery {
   /// <summary>An integer (type <paramref name="intType"/>) equivalent of the float expression, inserting any new integer ops before <paramref name="at"/>, or null if it is not a recoverable integer tree.</summary>
   private static IrValue? TryRecover(IrValue value, IrType intType, IrBasicBlock block, IrInstruction at,
       Func<IrValue, IrBasicBlock, IrType, bool>? fitsNarrow) {
+    if (StackGuard.IsShort)
+      return StackGuard.RunOnFreshStack(() => TryRecover(value, intType, block, at, fitsNarrow));
     switch (value) {
       case IrCast { Op: IrCastOp.SIToFP } widen when widen.Value.Type.Equals(intType):
         return widen.Value;                                // sitofp(x : iN) -> x

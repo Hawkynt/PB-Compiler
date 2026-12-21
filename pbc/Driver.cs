@@ -17,11 +17,10 @@ namespace PowerBasic.Compiler.Cli;
 public static class Driver {
 
   /// <summary>
-  /// The stack the compiler runs on. Its passes walk syntax and IR recursively, and the binder alone
-  /// needs more than 10 KiB per nested statement: the host's main-thread default (1 MiB on Windows,
-  /// 8 MiB on Linux) overflowed on programs the parser accepts. The deepest program the parser lets
-  /// through (<c>Parser.MaxStatementDepth</c>, <c>Parser.MaxExpressionDepth</c>) needs under 4 MiB on
-  /// every platform; this is address space reserved, not memory committed.
+  /// The stack the compiler runs on, the same on every host (1 MiB on Windows, 8 MiB on Linux by
+  /// default). Recursive passes move on to a fresh stack when the current one runs low, so this is
+  /// not what lets deep programs compile; a big one only means ordinary programs never need to. It is
+  /// address space reserved, not memory committed.
   /// </summary>
   public const int CompilerStackBytes = 64 * 1024 * 1024;
 
