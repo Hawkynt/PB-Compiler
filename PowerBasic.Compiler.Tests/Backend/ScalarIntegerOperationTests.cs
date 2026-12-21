@@ -218,6 +218,42 @@ public sealed class ScalarIntegerOperationTests {
     Expect(target, source, expected);
   }
 
+  private static IEnumerable<TestCaseData> NestedForCases()
+    => from target in Targets
+       from depth in new[] { 2, 3 }
+       select new TestCaseData(target, depth).SetName($"Run_GivenNestedForLoopsToRunTimeLimits_ThenEachEndsAtItsEdge({target}, {depth})");
+
+  /// <summary>
+  /// Nested FOR loops to run-time limits, any of which may sit at INTEGER's top: every loop has a
+  /// range-end copy, and an outer loop's copy holds the inner loop's copy too. Each loop runs twice,
+  /// to its limit, whichever of them is at 32767.
+  /// </summary>
+  [TestCaseSource(nameof(NestedForCases))]
+  public void Run_GivenNestedForLoopsToRunTimeLimits_ThenEachEndsAtItsEdge(string target, int depth) {
+    long[][] sets = depth == 2
+      ? [[32767, 5], [5, 32767], [32767, 32767], [7, 9]]
+      : [[32767, 5, 5], [5, 32767, 5], [5, 5, 32767], [32767, 32767, 32767], [7, 8, 9]];
+    var names = new[] { "i", "j", "k" }.Take(depth).ToArray();
+    var limits = new[] { "a", "b", "d" }.Take(depth).ToArray();
+    var source = new StringBuilder("DIM i AS INTEGER, j AS INTEGER, k AS INTEGER, a AS INTEGER, b AS INTEGER, d AS INTEGER\n");
+    source.Append("DIM t AS INTEGER, c AS LONG, s AS LONG\n");
+    source.Append($"FOR t = 1 TO {sets.Length}\n");
+    source.Append($"  READ {string.Join(", ", limits)}\n  c = 0: s = 0\n");
+    for (var level = 0; level < depth; ++level)
+      source.Append($"  FOR {names[level]} = {limits[level]} - 1 TO {limits[level]}\n");
+    source.Append($"    c = c + 1: s = s + {string.Join(" + ", names)}\n");
+    for (var level = depth - 1; level >= 0; --level)
+      source.Append($"  NEXT {names[level]}\n");
+    source.Append("  PRINT c; s\nNEXT t\nEND\n");
+    foreach (var set in sets)
+      source.Append($"DATA {string.Join(", ", set)}\n");
+
+    var trips = 1L << depth;   // two passes per level
+    var expected = string.Concat(sets.Select(set =>
+      N(trips) + N(set.Sum(limit => trips / 2 * (2 * limit - 1))) + "\n"));
+    Expect(target, source.ToString(), expected);
+  }
+
   /// <summary>pb35 keeps PBC 3.5's loop: a BYTE counter to 255 wraps, as the genuine compiler's does.</summary>
   [Test]
   public void Run_GivenAPb35ByteLoopToItsMaximum_ThenItStillWraps() {

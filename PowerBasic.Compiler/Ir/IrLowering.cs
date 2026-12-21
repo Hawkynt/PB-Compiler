@@ -5572,7 +5572,7 @@ public sealed partial class IrLowering {
     var region = this.ForLoopRegion(edge);
     if (region is not null) {
       var blocks = IrCloner.Clone(this._fn, region, new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance),
-        "edge.");
+        $"edge.{this._seq++}.");   // numbered: an outer loop's copy also copies an inner loop's edge copy
       this.AddWrapExit(edge, blocks[edge.Inc], region.Select(b => blocks[b]).ToList());
       // each copy leaves through an exit of its own, as a loop the passes recognize does
       this.OwnExit(region, edge.Exit, "for.left");
@@ -8052,8 +8052,10 @@ public sealed partial class IrLowering {
     if (KnownCount(count) is { } places) {
       if (rotate)
         return this.LowerRotate(value, (int)(((places % width) + width) % width), ty, op == BinaryOp.RotateLeft);
+      // the count as a constant of the operand's type, not the widening that produced it: a
+      // selector that shifts by an immediate (the 386's SHLD/SHRD) asks for a constant
       if (places >= 0 && places < width)
-        return this._b.Binary(shiftOp, value, count);
+        return this._b.Binary(shiftOp, value, new IrConstantInt(ty, places));
       return shiftOp == IrBinaryOp.AShr
         ? this._b.Binary(IrBinaryOp.AShr, value, new IrConstantInt(ty, width - 1))
         : new IrConstantInt(ty, 0);
