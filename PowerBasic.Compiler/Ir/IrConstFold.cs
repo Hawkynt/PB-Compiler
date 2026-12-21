@@ -269,6 +269,11 @@ public static class IrConstFold {
         // raw 1, so folding straight to the target gave 1 where BASIC's TRUE is -1 - and every
         // comparison the optimizer could decide at compile time went out as 1 on all three back ends
         return new IrConstantInt(to, Wrap(Wrap(c.Value, cast.Value.Type), to));
+      // An integer into EXT is exact, as FILD is: through a double it lost every bit past the 53rd.
+      case IrCastOp.SIToFP when cast.Value is IrConstantInt c && IsExtended(to):
+        return new IrConstantFloat(IrFloat80.FromInt64(Wrap(c.Value, cast.Value.Type)));
+      case IrCastOp.UIToFP when cast.Value is IrConstantInt c && IsExtended(to):
+        return new IrConstantFloat(IrFloat80.FromUInt64(c.ZeroExtended));
       case IrCastOp.SIToFP when cast.Value is IrConstantInt c:
         return new IrConstantFloat(to, NarrowFloat(Wrap(c.Value, cast.Value.Type), to));
       case IrCastOp.UIToFP when cast.Value is IrConstantInt c:
@@ -336,5 +341,6 @@ public static class IrConstFold {
   }
 
   private static double NarrowFloat(double value, IrType type) => type.Bits == 32 ? (float)value : value;
+  private static bool IsExtended(IrType type) => type is { Kind: IrTypeKind.Float, Format: IrFloatFormat.Ieee, Bits: 80 };
   private static bool InLongRange(double v) => v is >= -9.2e18 and <= 9.2e18 && !double.IsNaN(v);
 }
