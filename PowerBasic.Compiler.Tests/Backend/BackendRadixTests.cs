@@ -25,8 +25,8 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class BackendRadixTests {
 
-  private static string Run(string source) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+  private static string Run(string source, Dialect dialect = Dialect.Pb36) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = true};
     var image = generator.EmitExecutable();
@@ -47,7 +47,9 @@ public sealed class BackendRadixTests {
       PRINT {name}(255, 8)
       END
       """;
-    Assert.That(Run(source), Is.EqualTo(expected));
+    // PB 3.5's answer: in pb36 i% * 1000 is a LONG (ExactIntegerArithmetic) and a LONG is written
+    // at its own width (ExactIntegerText), so the 16-bit fold is the pb35 contract
+    Assert.That(Run(source, Dialect.Pb35), Is.EqualTo(expected));
   }
 
   [TestCase("HEX$", "FDA8|FED4|0|12C|258")]
@@ -60,7 +62,20 @@ public sealed class BackendRadixTests {
       NEXT i%
       END
       """;
-    Assert.That(Run(source), Is.EqualTo(expected));
+    // the pb35 contract, as above
+    Assert.That(Run(source, Dialect.Pb35), Is.EqualTo(expected));
+  }
+
+  /// <summary>pb36: the same product is a LONG and is written at 32 bits, as the hardware holds it.</summary>
+  [Test]
+  public void Radix_GivenALongProductUnderPb36_ThenItRendersAtItsOwnWidth() {
+    const string source = """
+      FOR i% = -2 TO 2
+        PRINT HEX$(i% * 300); " "; HEX$(i% * 300, 6)
+      NEXT i%
+      END
+      """;
+    Assert.That(Run(source), Is.EqualTo("FFFFFDA8 FFFFFDA8|FFFFFED4 FFFFFED4|0 000000|12C 00012C|258 000258"));
   }
 
   /// <summary>The count pads and never truncates, and the negative folds to sixteen bits.</summary>

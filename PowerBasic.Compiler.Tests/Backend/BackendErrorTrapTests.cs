@@ -193,11 +193,26 @@ public sealed class BackendErrorTrapTests {
   /// </summary>
   [Test]
   public void Execute_GivenCheckedForCounterInsideAProcedure_WhenRouted_ThenTheWrappedCounterStillTraps() {
-    var output = Run(Compile(_CHECKED_COUNTER));
+    // PB 3.5's counter steps past 32767 and traps; a pb36 FOR ends at its counter's range edge
+    // (EdgeSafeForLoops), so the trap this guards exists under pb35 semantics alone - $COMPAT keeps
+    // the pb36 syntax (NOINLINE) the fixture needs
+    var output = Run(Compile("$COMPAT pb35\n" + _CHECKED_COUNTER));
 
     Assert.Multiple(() => {
       Assert.That(output, Does.Contain("RUNTIME ERROR"), "the Error 6 trap the directive armed is gone");
       Assert.That(output, Does.Not.Contain("-32768"), "the counter wrapped instead of trapping");
+    });
+  }
+
+  /// <summary>pb36: the same loop ends at 32767, its counter never steps past the edge to trap or wrap.</summary>
+  [Test]
+  public void Execute_GivenCheckedForCounterToTheEdgeUnderPb36_WhenRouted_ThenItEndsThere() {
+    var output = Run(Compile(_CHECKED_COUNTER));
+
+    Assert.Multiple(() => {
+      Assert.That(output, Does.Not.Contain("RUNTIME ERROR"));
+      Assert.That(output, Does.Not.Contain("-32768"), "the counter wrapped");
+      Assert.That(output.Replace("\r", "").Trim(), Is.EqualTo("32765 \n 32766 \n 32767"));
     });
   }
 
