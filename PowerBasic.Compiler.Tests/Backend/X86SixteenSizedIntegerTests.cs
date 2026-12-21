@@ -46,6 +46,29 @@ public sealed class X86SixteenSizedIntegerTests {
   }
 
   /// <summary>
+  /// A BYTE and an INT8 widened straight into a QUAD, which pb36's exact arithmetic asks for whenever
+  /// a byte meets a wider operand (<c>d * 256 + w</c> in O0091 computes at 64 bits). No selector arm
+  /// took a byte, so the whole program declined.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Pb36_GivenAByteWidenedIntoAQuad_ThenItIsZeroOrSignExtended(bool optimize) {
+    const string source = """
+      DIM b AS BYTE, s AS INT8, w AS WORD, d AS LONG, q AS QUAD, r AS QUAD
+      READ b, s, w
+      d = b
+      q = b
+      r = s
+      PRINT q; r; d * 256 + w; s * 4294967296 + b
+      DATA 255, -128, 65535
+      """;
+    BigInteger b = 255, s = -128, w = 65535;
+    var expected = $" {b} {s}  {b * 256 + w} {s * 4294967296 + b}";
+
+    Assert.That(RunOn8086(source, optimize), Is.EqualTo(expected.Trim()));
+  }
+
+  /// <summary>
   /// A byte times a byte, wrapped to the byte. The selector sent it to the two-operand IMUL, which has
   /// no byte form (and no form at all before the 386), and the assembler threw "CL must be a 16- or
   /// 32-bit register" out of the compiler. It is the accumulator form now: AL times r/m8 into AX.
@@ -131,14 +154,17 @@ public sealed class X86SixteenSizedIntegerTests {
   /// pb36's shift operators on a LONG and a QUAD by a count read at run time: '&gt;&gt;' (arithmetic
   /// for a signed value), '&gt;&gt;&gt;' and '&lt;&lt;'. A LONG's arithmetic one and every QUAD one
   /// declined on this target; they shift a bit per pass now, the count saturated at the width, so a
-  /// count of the width or more gives zero or the sign everywhere.
+  /// count of the width or more gives zero or the sign everywhere. (Two programs rather than one: all
+  /// ten counts unoptimized come close to the 64 KB a COM image has for code, data and stack.)
   /// </summary>
-  [TestCase(false)]
-  [TestCase(true)]
-  public void Pb36_GivenAShiftByARunTimeCount_ThenEveryCountMatchesBigInteger(bool optimize) {
+  [TestCase(false, 0)]
+  [TestCase(false, 1)]
+  [TestCase(true, 0)]
+  [TestCase(true, 1)]
+  public void Pb36_GivenAShiftByARunTimeCount_ThenEveryCountMatchesBigInteger(bool optimize, int half) {
     const long q = -4340410370284600381;
     const int l = -1010580541;
-    int[] counts = [0, 1, 15, 17, 31, 32, 33, 63, 64, 200];
+    int[] counts = half == 0 ? [0, 1, 15, 17, 31] : [32, 33, 63, 64, 200];
     var source = new StringBuilder();
     source.Append("DIM q AS INT64, s AS INT64, e AS INT64, l AS INT32, r AS INT32, f AS INT32, n AS INTEGER\n");
     source.Append("READ q, l\n");
@@ -294,5 +320,54 @@ public sealed class X86SixteenSizedIntegerTests {
 
     Assert.That(selected.AllInstructions.Count(i => i.Opcode == MOpcode.Sbb
       && i.Operands is [MOperand.Register a, MOperand.Register b] && a.Reg.Equals(b.Reg)), Is.GreaterThanOrEqualTo(2));
+  }
+
+  /// <summary>
+  /// A loop whose body ends in a conditional branch: back to the header, or into an IF arm that reads
+  /// the header's value before it too returns to the header. The header phi's copy for the back edge
+  /// used to sit before the branch, so the arm read the NEXT value instead of the current one (PRINT
+  /// USING's comma loop wrote a stray byte after every comma). The copy belongs on the edge.
+  /// </summary>
+  [Test]
+  public void TrySelect_GivenAnIfArmClosingALoopBody_ThenTheBackEdgeCopyDoesNotClobberWhatTheArmReads() {
+    var n = new IrArgument(IrType.I16, 0);
+    var function = new IrFunction("Commas", IrType.I16, [n]);
+    var entry = function.CreateBlock("entry");
+    var head = function.CreateBlock("head");
+    var body = function.CreateBlock("body");
+    var arm = function.CreateBlock("then");
+    var exit = function.CreateBlock("exit");
+    new IrBuilder(entry).Br(head);
+    var loop = new IrBuilder(head);
+    var length = loop.Phi(IrType.I16);
+    var left = loop.Phi(IrType.I16);
+    loop.CondBr(loop.Cmp(IrCmpPred.Sgt, left, IrBuilder.ConstInt(IrType.I16, 0)), body, exit);
+    var step = new IrBuilder(body);
+    var nextLeft = step.Add(left, IrBuilder.ConstInt(IrType.I16, -1));
+    var nextLength = step.Add(length, IrBuilder.ConstInt(IrType.I16, 1));
+    step.CondBr(step.Cmp(IrCmpPred.Sgt, nextLeft, IrBuilder.ConstInt(IrType.I16, 2)), arm, head);
+    var comma = new IrBuilder(arm);
+    var withComma = comma.Add(length, IrBuilder.ConstInt(IrType.I16, 2));
+    comma.Br(head);
+    length.AddIncoming(IrBuilder.ConstInt(IrType.I16, 0), entry);
+    length.AddIncoming(nextLength, body);
+    length.AddIncoming(withComma, arm);
+    left.AddIncoming(n, entry);
+    left.AddIncoming(nextLeft, body);
+    left.AddIncoming(nextLeft, arm);
+    new IrBuilder(exit).Ret(length);
+
+    var selected = SelectFor8086(function);
+
+    var read = selected.Blocks.Single(b => b.Label == "then").Instructions
+      .First(i => i.Opcode == MOpcode.Mov && i.Operands is [_, MOperand.Register]);
+    var current = ((MOperand.Register)read.Operands[1]).Reg;
+    var branching = selected.Blocks.Where(b => b.Instructions.Any(i => i.Opcode is MOpcode.Jcc or MOpcode.Jmp
+      && i.Operands is [MOperand.LabelRef { Name: "then" }])).ToList();
+    Assert.That(branching, Is.Not.Empty);
+    foreach (var block in branching)
+      Assert.That(block.Instructions.Any(i => i.Effect.WrittenRegs.Any(index =>
+        i.Operands[index] is MOperand.Register r && r.Reg.Equals(current))), Is.False,
+        $"{block.Label} overwrites the header value the IF arm reads");
   }
 }

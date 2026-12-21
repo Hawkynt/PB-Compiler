@@ -169,16 +169,6 @@ public sealed class ScalarIntegerOperationTests {
 
   // --- FOR at the range edges ---------------------------------------------------------------------
 
-  /// <summary>
-  /// The 8086 computes the minimum of a QUAD minus one wrongly (the borrow out of the low words is
-  /// lost: R14 of the sized-integer survey, a QUAD subtract in the x86-16 selector), so the downward
-  /// loop to the minimum cannot see its counter wrap there until that is fixed.
-  /// </summary>
-  private static void RequireQuadBorrow(string target, string type) {
-    if (target.StartsWith("8086", StringComparison.Ordinal) && type == "INT64")
-      Assert.Ignore("x86-16: QUAD minimum minus one loses its borrow (survey R14, x86-16 selector)");
-  }
-
   private static string ForProgram(string type, out string expected) {
     var signed = Shape(type).Signed;
     var source = new StringBuilder($"DIM i AS {type}, lo AS {type}, hi AS {type}, k AS INTEGER, st AS INTEGER\n");
@@ -217,7 +207,6 @@ public sealed class ScalarIntegerOperationTests {
   /// </summary>
   [TestCaseSource(nameof(ForCases))]
   public void Run_GivenAForLoopAtTheRangeEdge_ThenItEndsThere(string target, string type) {
-    RequireQuadBorrow(target, type);
     var source = ForProgram(type, out var expected);
     Expect(target, source, expected);
   }
@@ -225,7 +214,6 @@ public sealed class ScalarIntegerOperationTests {
   [Category("Slow")]
   [TestCaseSource(nameof(ForSweep))]
   public void Run_GivenAForLoopAtTheRangeEdgeOfEveryType_ThenItEndsThere(string target, string type) {
-    RequireQuadBorrow(target, type);
     var source = ForProgram(type, out var expected);
     Expect(target, source, expected);
   }
