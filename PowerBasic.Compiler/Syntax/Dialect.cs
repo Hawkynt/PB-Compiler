@@ -134,6 +134,12 @@ public enum LanguageFeature {
   NullableTypes,
   OutcomePropagation,
   WideIntegers,
+  /// <summary>
+  /// Integer <c>+ - *</c> and unary <c>-</c> computed exactly as integers, at a width that holds the
+  /// exact result, and wrapped only where a narrower store takes it. PB 2.0-3.5 compute the same
+  /// operators in SINGLE/DOUBLE, which rounds a 32-bit product and overflows a narrow store.
+  /// </summary>
+  ExactIntegerArithmetic,
   SizedTypeNames,
   SegmentedPeekPoke,
   NullConditional,
@@ -336,6 +342,7 @@ public static class DialectFacts {
     [LanguageFeature.OutcomePropagation] = (Dialect.Pb36, "Outcome result propagation ('PROPAGATE(expression)')"),
     [LanguageFeature.NullableTypes] = (Dialect.Pb36, "nullable types ('AS T?', NOTHING, the '??' null-coalescing operator)"),
     [LanguageFeature.WideIntegers] = (Dialect.Pb36, "wide integer types (INT128/256/512, UINT128/256/512 - emulated multi-word)"),
+    [LanguageFeature.ExactIntegerArithmetic] = (Dialect.Pb36, "exact integer arithmetic (integer '+ - *' computed as integers, wrapped at the store)"),
     [LanguageFeature.SizedTypeNames] = (Dialect.Pb36, "sized type names (INT8/INT16/INT32/INT64, UINT8/UINT16/UINT32/UINT64, QWORD - explicit-width spellings of the existing types)"),
     [LanguageFeature.SegmentedPeekPoke] = (Dialect.Pb36, "segmented PEEK/POKE ('POKE seg:offset, val' / 'PEEK(seg:offset)')"),
     [LanguageFeature.NullConditional] = (Dialect.Pb36, "null-conditional access ('obj?.field', 'arr?[i]')"),
