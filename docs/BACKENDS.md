@@ -1623,6 +1623,16 @@ and every caller with it. The slot is eight bytes, as a source procedure's frame
 `X86SameWidthBitCastTests` and `X86DefinitionAbiTests` hold the two, and `BackendQuadQwordTests` runs a
 clone with a QUAD and a QWORD parameter on the 8086 and in DOSBox.
 
+### Two BYTEs widened in turn read the second one twice - FIXED (#943)
+
+A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned
+`MOV v,AX ... MOV w,v` into `MOV w,AX` at the reader, and checked the instructions in between for writes
+to AX by NAME. The second widening writes AL and AH, which are not AX by that test, so `CLNG(a) +
+CLNG(b)` of two BYTE locals added b to itself in every optimized build: 182 for 142 + 91. The check now
+treats physical registers that share a word register as one, for operand writes and clobbers alike.
+`BackendByteWideningTests` holds the values for BYTE and INT8, optimizer on and off, pb35 and pb36, on
+the 8086 and in DOSBox.
+
 ### Every `$ERROR` trap inside a PROCEDURE was absent - FIXED
 
 Both of the lost traps this section used to describe were one defect, and it was not in the range work

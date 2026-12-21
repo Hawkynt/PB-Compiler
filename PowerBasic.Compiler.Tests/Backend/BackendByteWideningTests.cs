@@ -1,6 +1,7 @@
 using PowerBasic.Compiler.CodeGen;
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
 using PowerBasic.Compiler.Tests.Exec;
 
 namespace PowerBasic.Compiler.Tests.Backend;
@@ -125,36 +126,62 @@ public sealed class BackendByteWideningTests {
   }
 
   /// <summary>
-  /// Two BYTEs widened one after the other. Each widening is staged through AX, and the copy-chain
-  /// peephole carried the first one's <c>MOV v,AX</c> past the second one's <c>MOV AL / XOR AH</c> to its
-  /// reader: it compared the registers written in between by name, and AL and AH are not AX by name.
-  /// The sum read the second byte twice, 182 for 142 + 91 (#943). The POKEs keep the optimizer from
-  /// knowing the values.
+  /// Two BYTEs widened one after the other (#943). Each widening is staged through AX, and the
+  /// copy-chain peephole carried the first one's <c>MOV v,AX</c> past the second one's
+  /// <c>MOV AL / XOR AH</c> to its reader: it compared the registers written in between by name, and AL
+  /// and AH are not AX by name. The sum read the second byte twice, 182 for 142 + 91. The POKEs keep
+  /// the optimizer from knowing the values; the INT8 pair is the sign-extending class of the same shape.
   /// </summary>
+  private static string TwoBytes(int left, int right, bool withInt8 = true) => $$"""
+    SUB F()
+      LOCAL a AS BYTE, b AS BYTE, r AS LONG{{(withInt8 ? ", s AS INT8, t AS INT8" : "")}}
+      DEF SEG = VARSEG(a)
+      POKE VARPTR(a), {{left}}
+      POKE VARPTR(b), {{right}}
+      {{(withInt8 ? $"POKE VARPTR(s), {left}\n      POKE VARPTR(t), {right}" : "")}}
+      DEF SEG
+      r = CLNG(a) + CLNG(b)
+      PRINT r
+      PRINT CLNG(a) + CLNG(b)
+      {{(withInt8 ? "r = CLNG(s) - CLNG(t)\n      PRINT r" : "")}}
+    END SUB
+    CALL F
+    """;
+
   [TestCase(false, 142, 91, "233 | 233 |-205")]
   [TestCase(true, 142, 91, "233 | 233 |-205")]
   [TestCase(false, 0, 0, "0 | 0 | 0")]
+  [TestCase(true, 0, 0, "0 | 0 | 0")]
+  [TestCase(false, 255, 255, "510 | 510 | 0")]
   [TestCase(true, 255, 255, "510 | 510 | 0")]
   [TestCase(true, 0, 255, "255 | 255 | 1")]
   public void Run_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue(bool optimize, int left, int right, string expected) {
-    var (output, _) = Run($$"""
-      SUB F()
-        LOCAL a AS BYTE, b AS BYTE, r AS LONG, s AS INT8, t AS INT8
-        DEF SEG = VARSEG(a)
-        POKE VARPTR(a), {{left}}
-        POKE VARPTR(b), {{right}}
-        POKE VARPTR(s), {{left}}
-        POKE VARPTR(t), {{right}}
-        DEF SEG
-        r = CLNG(a) + CLNG(b)
-        PRINT r
-        PRINT CLNG(a) + CLNG(b)
-        r = CLNG(s) - CLNG(t)
-        PRINT r
-      END SUB
-      CALL F
-      """, optimize);
+    var (output, _) = Run(TwoBytes(left, right), optimize);
 
     Assert.That(output, Is.EqualTo(expected));
+  }
+
+  /// <summary>pb35 with the optimizer on runs the same peephole; pb35 has no INT8, so only the BYTEs.</summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Run_GivenTwoBytesWidenedInTurnInPb35_ThenEachKeepsItsOwnValue(bool optimize) {
+    var source = TwoBytes(142, 91, withInt8: false);
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb35), "T.BAS", Dialect.Pb35), Dialect.Pb35);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var generator = new CodeGenerator(model) { Optimize = optimize };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+
+    Assert.That(Cpu8086.Run(image).Output.Trim().Replace("\r\n", "|"), Is.EqualTo("233 | 233"));
+  }
+
+  [Test]
+  public void DosBox_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue() {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(TwoBytes(142, 91), "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+    var generator = new CodeGenerator(model) { Optimize = true };
+    var image = generator.EmitExecutable();
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(image)).Trim().Replace("\n", "|"), Is.EqualTo("233| 233|-205"));
   }
 }
