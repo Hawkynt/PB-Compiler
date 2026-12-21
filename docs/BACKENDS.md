@@ -1498,6 +1498,29 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A QUAD across a branch, a narrowing or a parameter store had no cell - FIXED (#923, #930, #931)
+
+The x86-16 selector keeps a QUAD in an 8-byte frame slot and computes it on the x87. Five shapes
+reached it without a slot and the procedure declined, or worse, compiled and read an unfilled cell:
+
+* **a QUAD `phi`** - a QUAD changed under an `IF` or carried round a loop. Each such `phi` now gets its
+  own slot; the edge copy reads the incoming value's four words first and stores them after the
+  register copies, so a swap between two QUAD `phi`s reads every old value before writing any.
+* **`trunc i64` to 8, 16 or 32 bits** - `x& = q&&` reads the low words of the slot (a BYTE is a view).
+* **`sext`/`zext i1` to `i64`** - a truth widened to a QUAD is 0 or -1 written word by word.
+* **`PRINT` of a QUAD that is not a constant**, and **a `BYVAL` QUAD parameter stored unchanged into an
+  array or a global** - both asked for the value's slot and found none. A parameter's copy into its
+  slot is now placed at the top of the entry block, after the `phi` copies are inserted, so an edge
+  leaving the entry never reads the cell before it is filled.
+
+A sixth was in the middle end: `sitofp i64` and `uitofp i64` to EXT folded through a `double`, so a
+QUAD constant above 2^53 reached an EXT variable short of its low bits. `IrFloat80.FromInt64` and
+`FromUInt64` encode the exact 64-bit significand.
+
+`BackendQuadProcedureTests` runs each shape under `pb35` and `pb36`, unoptimized and optimized, on the
+in-process 8086 with an exact x87, and dumps the cells byte by byte with `PEEK`; an operator battery
+covers `+ - * \ MOD AND OR XOR < = >` over 0, +-1, 2^31+-1, 2^32+-1, 2^53+-1, 2^63-1 and -2^63.
+
 ### Every `$ERROR` trap inside a PROCEDURE was absent - FIXED
 
 Both of the lost traps this section used to describe were one defect, and it was not in the range work

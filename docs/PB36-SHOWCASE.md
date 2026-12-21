@@ -291,7 +291,7 @@ p = p + 2 * 2
 PRINT @p;
 p = p - 1 * 2
 PRINT @p
-PRINT a(UBOUND(a) - 1 + 1); a(UBOUND(a) - 2 + 1)
+PRINT a(CQUD(UBOUND(a)) - 1 + 1); a(CQUD(UBOUND(a)) - 2 + 1)
 
 FUNCTION Noisy(BYVAL v AS INTEGER) AS INTEGER
   PRINT "[eval"; v; "]";
