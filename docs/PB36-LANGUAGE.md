@@ -150,6 +150,12 @@ wrap modulo 2^64, conversions to and from a float are exact above 2^63, and any 
 `QWORD` operand runs unsigned at 64 bits (no signed type holds a QWORD, so `q > -1` reads the −1
 unsigned and is false). An `INT8` prints signed on every back end.
 
+A `QUAD` / `INT64` add, subtract and multiply wrap modulo 2^64 as well, on every back end: the
+minimum minus one is the maximum, and the maximum squared is 1. The 8086 used to run them on the
+FPU, whose integer store gives the minimum for any result outside the QUAD range; under pb36 it adds
+and subtracts with a carry chain and multiplies through the runtime's word-by-word routine, as it
+does for a `QWORD`. The earlier dialects keep the FPU form. Gate: `WrappingQuadArithmetic`.
+
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is
 `pbS8(x)` (the signed value) and a store is `x = pbU8(value)` (wrapped to 8 bits). Its `>>` keeps the
@@ -747,7 +753,9 @@ Gate: `ShortCircuitOps`. Example: [Short-circuit ANDALSO / ORELSE](PB36-DECOMPIL
 | `<>>` | rotate right |
 
 The width is the left operand's integral type. They bind looser than `+`/`-` and tighter than the
-comparisons, and each has a compound form. The older PB 3.0 statements `SHIFT LEFT/RIGHT` and
+comparisons, and each has a compound form. The count may be computed at run time; a count of the
+width or more gives 0, or the sign in every bit for `>>` of a signed value, on every back end (the
+8086 shifts a LONG or QUAD by such a count one bit per pass, the count capped at the width). The older PB 3.0 statements `SHIFT LEFT/RIGHT` and
 `ROTATE LEFT/RIGHT` are still accepted; note that `SHIFT RIGHT n%, 1` is logical, i.e. `n% >>>= 1`.
 The aliases `<<<` (for `<<`) and `|` (for `OR`), with `<<<=` and `|=`, were removed; each is an error
 that names the replacement. These character sequences were never valid pb35, so no program changes
