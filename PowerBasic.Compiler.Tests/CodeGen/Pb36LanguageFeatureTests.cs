@@ -5,7 +5,7 @@ using PowerBasic.Compiler.Syntax;
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
 /// <summary>
-/// End-to-end tests for the PB 3.6 new-syntax surface (docs/PB36.md): source is
+/// End-to-end tests for the PB 3.6 new-syntax surface (docs/PB36-LANGUAGE.md): source is
 /// compiled with <c>--dialect pb36</c> through the full pipeline and run under
 /// DOSBox. Skipped when DOSBox is unavailable. These prove the new sugar lowers
 /// to the same observable behavior the hand-written equivalent would produce.

@@ -1,7 +1,7 @@
 # Compilation pipeline & where optimization happens
 
 How a `.BAS` becomes a DOS `.EXE`, and **what is optimized in which stage**. For the
-exhaustive per-optimization list see `docs/PB36.md`; this document is the map.
+exhaustive per-optimization list see `docs/optimizations/` and `docs/PB36-OPTIMIZER.md`; this document is the map.
 
 ## 1. The pipeline end to end
 

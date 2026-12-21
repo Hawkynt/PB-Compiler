@@ -152,7 +152,7 @@ public sealed class Pb36ShowcaseTests {
       .Append("compiles its lifted form with `--dialect pb35`, runs all three under DOSBox and requires each to\n")
       .Append("print the output shown below the pair. Lifted names starting with `S_`, `S` or `pbtmp` are the\n")
       .Append("compiler's own (`$`-prefixed names in the binder). The language itself is described in\n")
-      .Append("[PB36.md](PB36.md).\n\n")
+      .Append("[PB36-LANGUAGE.md](PB36-LANGUAGE.md).\n\n")
       .Append("The lifted programs are checked with this compiler's pb35 dialect, not with genuine PBC 3.5.\n")
       .Append("Where a lift is not exact:\n\n")
       .Append("- `INT128` … `UINT512` lift to `QUAD`, which is exact only while every value fits in 64 bits.\n")

@@ -10,7 +10,7 @@ using PowerBasic.Compiler.Tests.Exec;
 namespace PowerBasic.Compiler.Tests.Backend;
 
 /// <summary>
-/// Register residency in the routed path (docs/X86-BACKEND.md, docs/PB36.md O5): a loop's counter and
+/// Register residency in the routed path (docs/X86-BACKEND.md, docs/PB36-OPTIMIZER.md O5): a loop's counter and
 /// its accumulator stay in a register for the whole loop under <c>$OPTIMIZE SPEED</c>, in <c>SI</c>
 /// and <c>DI</c>, and the out-of-SSA copies around them are gone.
 ///

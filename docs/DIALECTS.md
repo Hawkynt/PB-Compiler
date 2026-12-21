@@ -5,7 +5,7 @@ Sources: PowerBASIC.GER FAQ (pbhq.de, sections 1.6–1.8), the PB 3.5 README
 and the original PB 3.5 Reference/User guides. The compiler selects a dialect
 via `--dialect tb10|tb11|pb20|pb21|pb30|pb31|pb32|pb35|pb36` (default `pb35`; `pb36` is
 the language-extension superset that adds new syntax and presets the optimizer on
-- the optimizer itself is a separate, dialect-agnostic axis, see docs/PB36.md);
+- the optimizer itself is a separate, dialect-agnostic axis, see docs/PB36-OPTIMIZER.md);
 features below
 are rejected with a diagnostic when used under an older dialect, and the
 selected dialect also **re-enables that version's documented bugs**
@@ -77,7 +77,7 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
   without it) and ASC/ASCII function start position
 - REDIM PRESERVE (outermost bound only; original PBC does not support VIRTUAL arrays).
   This compiler additionally supports rank-one VIRTUAL preservation; see
-  [PB36.md](PB36.md#preserving-memory-model-arrays-597) for the extension.
+  [PB36-LANGUAGE.md](PB36-LANGUAGE.md#memory-model-arrays-huge-virtual-ems-xms) for the extension.
 - RND() and RND(a, z) → LONG in [a, z]
 - TRIM$()
 - Indexed pointers: `@p[i]` (zero-based, ignores OPTION BASE)
@@ -96,12 +96,12 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
 `pb36` is a strict superset of `pb35`: every `pb35` program compiles unchanged
 with byte-identical observable behavior, plus opt-in modern syntax (each construct
 is rejected below 3.6 with a `requires PowerBASIC 3.6` diagnostic). Optimization is
-a separate axis (`--optimize`, on by default for `pb36`). Full detail in
-[PB36.md](PB36.md); the object model and generators in
-[PB36.md](PB36.md). Language highlights beyond 3.5:
+a separate axis (`--optimize`, on by default for `pb36`). Overview in
+[PB36.md](PB36.md), full detail in the [language reference](PB36-LANGUAGE.md). Language highlights
+beyond 3.5:
 
 - Declarations: `DIM x = v` / `DIM x AS T = v`, array-initializer literals
-  (`{…}`, `lo..hi`, `..arr`), object initializers (`NEW Udt { .f = v }`), `ENUM` blocks.
+  (`{…}`, `lo TO hi`, `..arr`), object initializers (`NEW Udt { .f = v }`), `ENUM` blocks.
 - Operators: compound assignment (`+= -= *= /= \= ^= &=`), short-circuit `IF()`
   ternary, `ANDALSO`/`ORELSE`, shift/rotate (`<< >> >>> <<> <>>`),
   scaled pointer arithmetic (`+*`/`-*`), from-end index `arr(^1)`.
@@ -132,8 +132,8 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   generic procedures `FUNCTION Max OF T (…) AS T` (type argument inferred from the
   call); each instantiation is vivified into concrete code at compile time (no runtime
   type info), so the object model and inliner apply per instantiation. See
-  [PB36.md](PB36.md).
-- **Generators**: any `SUB`/`FUNCTION` with `YIELD` becomes a first-class generator
+  [generics](PB36-LANGUAGE.md#compile-time-generics).
+- **Generators**: any module-level `FUNCTION` with `YIELD` becomes a first-class generator
   whose call returns an enumerator UDT (`.MoveNext`/`.Current`/`.Reset`, or `FOR
   EACH`); parameters and locals persist across suspensions. `YIELD` is supported in
   `FOR`/`WHILE`/`DO`/`IF`/`SELECT CASE`, a `FOR EACH` over another generator, and
@@ -149,7 +149,7 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   written straight into the assignment target. **Tuples / multiple return**: `AS (LONG,
   LONG)` returns an anonymous tuple (fields `Item1`…`ItemN`); `q, r = f()` destructures it.
 - Memory/control flow: `WITH … END WITH`, `FOR EACH v IN source` (array, slice
-  or generator), XMS/EMS array storage classes.
+  or generator), XMS/EMS array storage classes (`XMS` currently uses the EMS-paged allocator).
 
 ## Family gates: what the Microsoft lineage never had
 

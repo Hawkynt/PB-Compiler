@@ -93,7 +93,7 @@ common byte prefix, zero-fill new storage and release the old allocation. The
 DOS runtime copies HUGE blocks in 32 KiB chunks and EMS blocks by mapping one
 page from each handle into separate physical windows. The descriptor is updated
 only after copying; lower-bound changes raise Error 9. Regression coverage is
-in `BackendPagedArrayTests`; see [PB36.md](PB36.md) for the contract and the
+in `BackendPagedArrayTests`; see [PB36-LANGUAGE.md](PB36-LANGUAGE.md#memory-model-arrays-huge-virtual-ems-xms) for the contract and the
 historical VIRTUAL compatibility distinction.
 
 ## A. Foreign-object interop / ABI (the active frontier)

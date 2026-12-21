@@ -126,7 +126,7 @@ representation is known at compile time - no descriptors, tags, boxing, dictiona
 machinery. It does not mean the language's observable semantics become free. A `BYVAL` aggregate
 still denotes a snapshot, a `UNION` still denotes aliased storage, and a dynamic string still has
 its ordinary runtime behaviour. Generic `TYPE`s and procedures are monomorphized before IR lowering
-(docs/PB36.md) and type aliases are spellings rather than types, so neither survives into the IR to
+(docs/PB36-LANGUAGE.md) and type aliases are spellings rather than types, so neither survives into the IR to
 be optimized away in the first place.
 
 So a whole-record operation can vanish from the final IR without vanishing semantically. For a

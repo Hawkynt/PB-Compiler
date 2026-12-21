@@ -170,7 +170,7 @@ both `pbc` and the original and asserts the outputs match byte for byte. See
 
 Rank-one `REDIM PRESERVE` supports HUGE and VIRTUAL arrays, including EMS
 and XMS in `pb36`. VIRTUAL preservation is an extension to original PBC 3.50;
-see [the array preservation contract](docs/PB36.md#preserving-memory-model-arrays-597).
+see [the array preservation contract](docs/PB36-LANGUAGE.md#memory-model-arrays-huge-virtual-ems-xms).
 
 ## 📦 Installation
 
@@ -292,7 +292,7 @@ It is the **language-features** dialect — a strict superset of `pb35` that add
 opt-in modern syntax and compiler sugar while keeping the same observable behavior.
 Every `pb36` construct is rejected below 3.6 with a `requires PowerBASIC 3.6`
 diagnostic, and none of it changes the meaning of an existing `pb35` program. Full
-detail in [docs/PB36.md](docs/PB36.md); the [PB 3.6 showcase](docs/PB36-SHOWCASE.md)
+detail in [docs/PB36.md](docs/PB36.md) and the [language reference](docs/PB36-LANGUAGE.md); the [PB 3.6 showcase](docs/PB36-SHOWCASE.md)
 runs every feature below and shows each program next to the PB 3.5 source
 `--emit-basic` lifts it to. The highlights:
 
@@ -399,17 +399,16 @@ runs every feature below and shows each program next to the PB 3.5 source
   file/wire formats. Pure binder layout, so field access and block copies follow the offsets.
 - **Outcome result types** — `Outcome OF T` carries a typed value and LONG error code;
   `PROPAGATE(Fetch())` unwraps success or returns the failure from the enclosing Outcome-returning
-  function, unwinding active cleanup scopes. See [the PB36 specification](docs/PB36.md#control-flow--error-handling).
+  function, unwinding active cleanup scopes. See [Outcome and PROPAGATE](docs/PB36-LANGUAGE.md#outcome-and-propagate).
 - **Nullable types** — `DIM x AS LONG?` is a value plus a presence flag; `x = v` sets it,
   `x = NOTHING` empties it, `x ?? d` is null-coalescing (value or fallback), and a nullable
   auto-unwraps to `.Value` in arithmetic / plain assignment (`.HasValue` / `.Value` also
   explicit). `??` coalesces only with whitespace before it (`a ?? 15`); glued to a name it is the WORD suffix.
 - **Wide integer types** — `INT128`/`INT256`/`INT512` and unsigned `UINT128/256/512`,
   emulated as multi-word values (8/16/32 little-endian words) so they run on any 8086+ target.
-  Covers declaration/sizing, conversions to/from the native scalars (constant and runtime
-  sign-/zero-extension, `wide = wideVar` copy, truncation), and **add/subtract** via multi-word
-  ADC/SBB chains (carry/borrow propagates across all words); compare, multiply and decimal print
-  are follow-ups.
+  Arithmetic (`+ - * \ MOD`), bitwise operators, shifts, comparisons, conversions to and from the
+  native scalars and full decimal `PRINT`/`STR$`; literals beyond the QUAD range are exact, and arrays,
+  TYPE fields and BYREF/BYVAL parameters keep the full width.
 - **`OPERATOR` overloading** — define `OPERATOR + (other AS Vec) AS Vec` (and `=`, `<`,
   `MOD`, …) inside a `TYPE`; `THIS` is the left operand, the body sets its result with `FUNCTION = …`. `a + b`
   resolves to the overload at compile time (a value-type feature, no dispatch). A
@@ -434,7 +433,7 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **Lazy sequence adapters** — PB36's `MAP(source, f)`, `FILTER(source, predicate)`
   and `TAKE(source, count)` stream over generators without materializing the
   sequence; `REDUCE(source, f, seed)` consumes it with a left fold. Callbacks
-  are named BYVAL FUNCTIONs. See [the sequence contract](docs/PB36.md#functional--iteration).
+  are named BYVAL FUNCTIONs. See [lazy sequences](docs/PB36-LANGUAGE.md#lazy-sequences-map-filter-take-reduce).
 - **`YIELD` anywhere in structured control flow** — inside `FOR`, `WHILE`/`DO`
   loops, `IF`, `SELECT CASE`, a `FOR EACH` over *another* generator (the inner
   iterator's state is preserved across the outer yields), and `TRY`/`CATCH`/`FINALLY`
@@ -448,7 +447,7 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **`DEFER <statement>`** — scope guard: runs the statement when the enclosing block
   exits, on normal completion or while a fault unwinds; nested DEFERs run last-in-first-out.
 - **`ARENA ... END ARENA`** — scoped scratch arrays (`DIM ARENA a(1 TO n) AS INTEGER`),
-  with a saved bump boundary restored on normal or fault exit. See the [arena contract](docs/PB36.md#arena-regions-622)
+  with a saved bump boundary restored on normal or fault exit. See the [arena contract](docs/PB36-LANGUAGE.md#arena-regions)
   for supported types, lifetime restrictions and limits.
 - **Filtered / typed `CATCH`** — `CATCH <errnum>`, `CATCH WHEN <cond>`, or
   `CATCH <errnum> WHEN <cond>`; several filtered clauses are tried in order (the
@@ -464,11 +463,11 @@ runs every feature below and shows each program next to the PB 3.5 source
   enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
   names a loop explicitly.
 - **XMS / EMS arrays** — `DIM XMS a(...)` / `DIM EMS a(...)` storage classes
-  alongside `VIRTUAL`.
+  alongside `VIRTUAL` (`XMS` currently uses the EMS-paged allocator).
 
-> Closures are stack-based for now — a closure that *escapes* its defining
-> procedure (e.g. returned to outlive its frame) is roadmap, to be backed by a
-> heap environment (see [docs/PB36.md](docs/PB36.md)).
+> A closure that stays within its defining procedure's lifetime captures by reference (a stack
+> closure); one that escapes (e.g. is returned) copies its captures into a heap environment, by
+> value, which is never freed. See [lambdas](docs/PB36-LANGUAGE.md#lambdas).
 
 ## ⚡ Optimizations
 
@@ -1046,7 +1045,7 @@ next free number rather than displacing anything.
 Several passes are implemented as verified subsets with deeper forms on the
 roadmap — each page says which. The switches that select pass sets
 (`$OPTIMIZE SPEED|SIZE|OFF`, `$CPU`, `$ERROR`) are described on the pages that
-depend on them and in [docs/PB36.md](docs/PB36.md).
+depend on them and in [docs/PB36-OPTIMIZER.md](docs/PB36-OPTIMIZER.md).
 
 ## 📋 Status
 

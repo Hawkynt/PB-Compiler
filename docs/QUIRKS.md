@@ -19,7 +19,7 @@ tools/pb30/ - byte-identical as of the first oracle run).
 |---|------------------|--------------|
 | 2.1/2.2 | `w?? = &HA000` overflowed in 3.0 (radix read as signed); 3.1+ honors a leading zero (`&H0A000`) as unsigned | **Dialect-emulated, oracle-verified vs genuine PBC 3.0c**: `--dialect pb30` and older read every radix literal signed (`&H0A000` = −24576, `&H0FFFF` = −1); pb31+ honor the leading zero (`&H0A000` = 40960 LONG) |
 | 2.3 | DWORD never gets an overflow test, any version | Same: no overflow checks on DWORD arithmetic (all dialects) |
-| 2.8 | "Fixup Overflow" when >64 KiB code from units in one segment | Same diagnostic at link time (64 KiB guard on the main segment); foreign far segments beyond it link in their own paragraphs (LINKER.md "Multi-segment images"); multi-segment BASIC code planned (PB36.md C4) |
+| 2.8 | "Fixup Overflow" when >64 KiB code from units in one segment | Same diagnostic at link time (64 KiB guard on the main segment); foreign far segments beyond it link in their own paragraphs (LINKER.md "Multi-segment images"); multi-segment BASIC code planned (PB36-OPTIMIZER.md C4) |
 | 2.9 | ASCII-154 after a remark inside inline asm breaks the parser (3.0) | **Pending oracle** (currently parses fine in all dialects) |
 | 2.21 | Inline-asm operand semantics changed 3.0→3.1 (variable references) | 3.1+ semantics in all dialects (variable = memory cell, BYREF param = pointer slot); `--dialect pb30` emits a once-per-program warning that 3.0 semantics are not replicated — **pending oracle** |
 | 2.24 | PRINT bug in 3.2 | **Pending oracle** (wrong behavior not specified precisely enough); 3.5 behavior in all dialects |

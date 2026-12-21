@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates the decompilation reference inside docs/PB36.md (between the BEGIN/END GENERATED
+# Regenerates the decompilation reference inside docs/PB36-DECOMPILATION.md (between the BEGIN/END GENERATED
 # DECOMPILATION markers): for every pb36 feature/optimization example under
 # docs/decompilation/{features,optimizations}/*.bas, shows the original source next to its
 # decompilation (pbc --emit-basic) with and without the optimizer, so the lowering of each
@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 PBC="$(find pbc/bin/Release -name pbc.dll 2>/dev/null | head -1)"
 if [ -z "$PBC" ]; then dotnet build pbc -c Release -v q --nologo; PBC="$(find pbc/bin/Release -name pbc.dll 2>/dev/null | head -1)"; fi
 run() { DOTNET_ROLL_FORWARD=Major dotnet "$PBC" "$@"; }
-OUT="docs/PB36.md"
+OUT="docs/PB36-DECOMPILATION.md"
 GEN="${TMPDIR:-/tmp}/gendc-out.$$.md"
 TMP="${TMPDIR:-/tmp}/gendc.$$"; mkdir -p "$TMP/a" "$TMP/b"
 
@@ -136,7 +136,7 @@ emit_section() { # $1 = .bas file
   echo "> The optimizer column reflects the AST-level passes the back-emitter can see (dead-code"
   echo "> elimination, \`DEF SEG\` coalescing). Tier-2/3 optimizations (constant folding, CSE, the"
   echo "> peephole, the instruction scheduler, loop unrolling, inlining) operate below the source"
-  echo "> level and are documented in docs/PIPELINE.md and docs/PB36.md."
+  echo "> level and are documented in docs/PIPELINE.md and docs/PB36-OPTIMIZER.md."
   echo
 
   shopt -s nullglob
@@ -160,7 +160,7 @@ emit_section() { # $1 = .bas file
 
 The bulk of the optimizer rewrites the *generated machine code*, not the AST, so it does not surface
 in a source decompilation. For completeness, these passes run during code generation (see
-docs/PIPELINE.md for the tier model and docs/PB36.md for the per-pass detail):
+docs/PIPELINE.md for the tier model and docs/PB36-OPTIMIZER.md for the per-pass detail):
 
 | Pass | Tier | What it does |
 |------|------|--------------|
@@ -187,7 +187,7 @@ docs/PIPELINE.md for the tier model and docs/PB36.md for the per-pass detail):
 CATALOGUE
 } > "$GEN"
 
-# splice the generated block into PB36.md between the markers
+# splice the generated block into PB36-DECOMPILATION.md between the markers
 python3 - "$OUT" "$GEN" <<'PYEOF'
 import sys
 out, gen = sys.argv[1], sys.argv[2]

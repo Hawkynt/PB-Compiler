@@ -49,7 +49,7 @@ public sealed partial class Binder {
   /// <summary>pb36 generic procedures: name -> the template declaration (SUB/FUNCTION ... OF T). A call infers the type arguments and instantiates a concrete procedure named with the mangle.</summary>
   private readonly Dictionary<string, Statement> _genericProcs = new(StringComparer.OrdinalIgnoreCase);
 
-  /// <summary>pb36 events: name -> the backing handler-array/count module-variable names and the delegate's parameters (types + BYVAL flags, used to pass RAISE arguments correctly). <c>+=</c>/<c>-=</c>/RAISE desugar against these.</summary>
+  /// <summary>pb36 events: name -> the backing handler-array/count module-variable names and the delegate's parameters (types + BYVAL flags, used to pass the arguments of a raising call correctly). <c>+=</c>/<c>-=</c> and the raising call <c>name(args)</c> desugar against these.</summary>
   private readonly Dictionary<string, (string Array, string Count, IReadOnlyList<VariableSymbol> Params)> _events = new(StringComparer.OrdinalIgnoreCase);
   /// <summary>Fixed handler capacity per event (a resizable list is a later increment).</summary>
   private const int EventCapacity = 32;
@@ -1506,7 +1506,7 @@ public sealed partial class Binder {
   /// <summary>
   /// The hidden backing field synthesized for each property that has storage: name (<c>$Prop</c>) and
   /// type (GET result / SET value type). Only an auto-implemented accessor or a body that names FIELD
-  /// uses one - a computed property (<c>PROPERTY GET Area AS LONG => THIS.W * THIS.H</c>) adds nothing
+  /// uses one - a computed property (<c>PROPERTY GET Area AS LONG = THIS.W * THIS.H</c>) adds nothing
   /// to the instance.
   /// </summary>
   private static List<(string Prop, string Field, TypeName Type)> PropertyBackingFields(TypeDecl t) {
@@ -2010,7 +2010,8 @@ public sealed partial class Binder {
   /// <summary>
   /// pb36 event: synthesizes the backing storage for <c>EVENT name AS delegate</c> - a fixed-capacity
   /// DWORD handler array and an INTEGER count, declared as module variables. <c>+=</c>/<c>-=</c> and
-  /// RAISE desugar against these (see <see cref="BindEventAddRemove"/> / <see cref="BindRaise"/>).
+  /// the raising call <c>name(args)</c> desugar against these (see <see cref="BindEventAddRemove"/> /
+  /// <see cref="BuildRaiseGroup"/>).
   /// </summary>
   private void SynthesizeEvent(EventDeclStmt ev) {
     if (!this.Require(LanguageFeature.Events, ev.Position))
@@ -2028,7 +2029,7 @@ public sealed partial class Binder {
     this.DeclareModuleVariables(cntDim);
     this._model.MainBody.Add(arrDim);
     this._model.MainBody.Add(cntDim);
-    // the delegate type's parameters drive how RAISE passes each argument: BYVAL at the declared
+    // the delegate type's parameters drive how a raising call passes each argument: BYVAL at the declared
     // width, as every delegate call does
     var dparams = new List<VariableSymbol>();
     if (this.ResolveTypeName(ev.Delegate) is ProcPtrType { ReturnType: null } sig)
@@ -2074,7 +2075,7 @@ public sealed partial class Binder {
     return $"'{op}' takes a bare procedure name only on an EVENT, and {target} is not one: {fix}";
   }
 
-  /// <summary>The conversion intrinsic (CINT/CLNG/...) that forces a value to a scalar type, so a RAISE argument is pushed at the delegate parameter's width; null for non-scalar / string (passed as-is).</summary>
+  /// <summary>The conversion intrinsic (CINT/CLNG/...) that forces a value to a scalar type, so an argument of a raising event call is pushed at the delegate parameter's width; null for non-scalar / string (passed as-is).</summary>
   private static string? ConversionIntrinsic(PbType t) => t switch {
     ScalarType { Kind: ScalarKind.Integer } => "CINT", ScalarType { Kind: ScalarKind.Long } => "CLNG",
     ScalarType { Kind: ScalarKind.Single } => "CSNG", ScalarType { Kind: ScalarKind.Double } => "CDBL",
@@ -3765,7 +3766,7 @@ public sealed partial class Binder {
     }
 
     // resolve the declared type first, so a lambda initializer can infer its
-    // omitted parameter/result types from a delegate target (DIM f AS Cmp = (a,b) => ...)
+    // omitted parameter/result types from a delegate target (DIM f AS Cmp = FUNCTION(a, b) = ...)
     var declaredType = v.Type != null ? this.ResolveTypeName(v.Type) : null;
     // a type suffix declares the type exactly as AS does: DIM v# = 1.1 is a DOUBLE holding the
     // SINGLE literal, not a SINGLE inferred from the literal and merely spelled with '#'
@@ -3995,7 +3996,7 @@ public sealed partial class Binder {
 
   private void BindCallStatement(CallStmt c, Scope scope) {
     // pb36 first-class events: raising is just invoking - OnClick(42) / OnClick 42 / CALL OnClick(42)
-    // are all equivalent to RAISE OnClick(42)
+    // all call every handler (there is no RAISE keyword)
     if (this._events.TryGetValue(c.Name, out var ev)) {
       this._model.DesugaredStatements[c] = this.BuildRaiseGroup(ev, c.Arguments, c.Position, scope);
       return;
@@ -4047,10 +4048,11 @@ public sealed partial class Binder {
   }
 
   /// <summary>
-  /// PB 3.6 inline lambda: lifts <c>FUNCTION(params) =&gt; expr</c> to an anonymous
-  /// top-level function, records the mapping, and types the expression as a code
-  /// pointer (DWORD). The lifted body is bound later (capture-checked: a reference to
-  /// an outer local is rejected - capturing lambdas need the closure-env stage).
+  /// PB 3.6 inline lambda: lifts <c>FUNCTION(params) [AS T] = expr</c> (or the statement-bodied
+  /// <c>SUB(params) statement</c>) to an anonymous top-level procedure, records the mapping, and types
+  /// the expression as a code pointer. The lifted body is bound later; a reference to an outer local
+  /// becomes a capture reached through the closure environment (by reference for a stack closure, a
+  /// by-value heap snapshot for an escaping one).
   /// </summary>
   private PbType BindLambda(LambdaExpr lambda, Scope scope) {
     if (this._model.LambdaProcs.ContainsKey(lambda)) // already lifted (a DIM-initializer lambda is re-bound by its lowered assignment): no-op

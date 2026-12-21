@@ -65,7 +65,7 @@ opaque direct-emitter/foreign code. Shared cleanup is not assumed rare.
 
 ## References
 
-PB-specific semantics: [PB36](../PB36.md), IR lowering and the existing runtime.
+PB-specific semantics: [PB36](../PB36-LANGUAGE.md), IR lowering and the existing runtime.
 General background: [LLVM exception handling](https://llvm.org/docs/ExceptionHandling.html)
 and [basic-block sections with exception support](https://reviews.llvm.org/D73739).
 The placement algorithm is original and uses PB machine IR; no external
