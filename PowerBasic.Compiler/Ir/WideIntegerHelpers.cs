@@ -610,11 +610,8 @@ internal static class WideIntegerHelpers {
       left.Set(w.B.Sub(left.Get(), W16(1)));
       Emit(w.ByteAt(digits, left.Get()));
       phase.Set(w.B.Select(w.Cmp(IrCmpPred.Eq, phase.Get(), W16(0)), W16(2), w.B.Sub(phase.Get(), W16(1))));
-      // the comma is written branch-free - always stored, counted only when it belongs - because an
-      // IF closing this loop's body sent the x86-16 build back into the padding loop above
-      var comma = w.B.And(group, w.B.And(w.Cmp(IrCmpPred.Sgt, left.Get(), W16(0)), w.Cmp(IrCmpPred.Eq, phase.Get(), W16(0))));
-      w.SetByte(output, length.Get(), w.I8(','));
-      length.Set(w.B.Add(length.Get(), w.B.Select(comma, W16(1), W16(0))));
+      w.If(w.B.And(group, w.B.And(w.Cmp(IrCmpPred.Sgt, left.Get(), W16(0)), w.Cmp(IrCmpPred.Eq, phase.Get(), W16(0)))),
+        () => Emit(w.I8(',')));
     });
     w.If(w.Cmp(IrCmpPred.Sgt, decimals, W16(0)), () => {
       Emit(w.I8('.'));
