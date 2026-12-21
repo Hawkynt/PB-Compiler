@@ -20,9 +20,6 @@ semantics, compile time or low overhead.
 
 ## Surprising rules still to fix
 
-- **Should: a negative literal in `IF()` and `??`.** `IF(c, 1, -1)` and `x ?? -1` are typed DOUBLE
-  because the arm `-1` is; the common type should stay integral when both arms are integral literals
-  or values.
 - **Should: lambda result without a delegate.** With no delegate to infer from, an omitted result type
   is LONG, so `DIM f = FUNCTION(x AS LONG) = x * 1.5` truncates. Infer the result from the body, or
   require `AS T`.

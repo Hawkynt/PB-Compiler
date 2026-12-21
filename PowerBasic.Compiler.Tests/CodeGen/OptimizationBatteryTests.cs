@@ -68,6 +68,7 @@ public sealed class OptimizationBatteryTests {
     ["cmp-ax-bx"] = [0x39, 0xD8],        // CMP AX,BX - a 16-bit comparison
     ["cmp-ax-frame"] = [0x3B, 0x46],     // CMP AX,[BP+disp8] - the same comparison against an
                                          // operand left in the frame instead of staged through BX
+    ["cmp-frame-ax"] = [0x39, 0x46],     // CMP [BP+disp8],AX - the same comparison with the operands swapped
     ["cmp-dx-cx"] = [0x39, 0xCA],        // CMP DX,CX - the high-word compare of a signed 32-bit fold
     ["cmp-ax-imm"] = [0x83, 0xF8],       // CMP AX,imm8 - a comparison against a small constant
     ["cmp-frame-imm"] = [0x83, 0x7E],    // CMP WORD PTR [BP+disp8],imm8 - the same against a frame

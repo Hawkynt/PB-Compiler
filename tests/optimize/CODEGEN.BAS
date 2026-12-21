@@ -188,7 +188,7 @@ END SUB
 '           literal and the compare becomes CMP AX,imm - and takes the other
 '           arm of MIN%(-5, a%) as well.
 ' @assert   absent fild-dword
-' @assert   present cmp-ax-bx|cmp-ax-frame
+' @assert   present cmp-ax-bx|cmp-ax-frame|cmp-frame-ax
 ' @status   done
 ' ---------------------------------------------------------------------------
 SUB IntegerMaxFoldsWithoutFpu(BYVAL a%, BYVAL b%) NOINLINE

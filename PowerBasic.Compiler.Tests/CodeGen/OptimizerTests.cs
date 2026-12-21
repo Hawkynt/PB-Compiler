@@ -2489,11 +2489,12 @@ public sealed class OptimizerTests {
   [Test]
   public void Emit_GivenFloatTimesIntegerCell_WhenPb36_ThenFpuIntegerMemoryOperand() {
     // x! = x! + i% with i% a signed-integer direct cell reads it with FIADD m16 (no AX load,
-    // no FILD scratch); an expression right operand (i% + 1) must be loaded and FILD-ed. Two call
+    // no FILD scratch); an expression right operand (i% + 1, made SINGLE by CSNG - pb36 would add the
+    // integers exactly and stage the LONG sum as a cell FIADD reads too) must be loaded and FILD-ed. Two call
     // sites with different arguments, here and below: with one, constant propagation proves n% and
     // the whole body folds to a literal, leaving no operand to assert about.
     const string mem = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns 3\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  x! = n%\n  i% = n% + 1\n  x! = x! + i%\n  x! = x! + i%\n  PRINT x!\nEND SUB";
-    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns 3\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  x! = n%\n  i% = n% + 1\n  x! = x! + (i% + 1)\n  x! = x! + (i% + 1)\n  PRINT x!\nEND SUB";
+    const string staged = "$OPTIMIZE SPEED\nDECLARE SUB s(BYVAL n%)\ns 3\ns 5\nEND\nSUB s(BYVAL n%) NOINLINE\n  x! = n%\n  i% = n% + 1\n  x! = x! + CSNG(i% + 1)\n  x! = x! + CSNG(i% + 1)\n  PRINT x!\nEND SUB";
     Assert.That(CountFiaddMem(Compile(mem, Dialect.Pb36)), Is.GreaterThan(CountFiaddMem(Compile(staged, Dialect.Pb36))),
       "a signed-integer direct-cell operand is added to a float with FIADD m16; a staged operand uses FILD;FADDP");
   }
