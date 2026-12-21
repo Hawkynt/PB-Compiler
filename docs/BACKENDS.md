@@ -1498,6 +1498,86 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A DWORD or QWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
+
+Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
+type with a same-width integer bit cast, and the selector copied only the 8- and 16-bit ones, so a
+`BitCast u32 -> i32` declined its whole procedure: it is now a copy of the word pair, and the 64-bit one
+a copy of the eight-byte cell. And `X86CallAbi.TryDefinitionStackLayout`, which lays out the frame of a
+definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$partial1` - had no stack
+slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
+caller with it. The slot is eight bytes, as a source procedure's frame has it.
+
+### A BYTE widened straight to a QUAD or QWORD declined - FIXED (#945)
+
+The selector extended a WORD and a DWORD into a 64-bit cell and had no arm for a BYTE, so `q&& = b?`
+stopped its procedure. The byte is now widened to a word through AX, as the 8-to-16 arms do it, and the
+word fills the cell with its zero or sign extension.
+`Widen_GivenAByteIntoASixtyFourBitValue_ThenExtendsIt` holds it, for QUAD and QWORD, BYTE and SBYTE.
+
+### A range check after a DWORD read as a LONG lost its lower bound - FIXED (#944)
+
+The middle end's twin of #942. `FpDomainAnalysis` took every integer-to-float conversion as the
+identity on its source and evaluated it at the integer range's endpoints, which are stated in the source
+TYPE's signedness. `sitofp` of a u32 reads the bits signed, so the DWORD range [0, 2^32-1] stands for
+[-2^31, 2^31-1], and taking it as written proved `x < -2^31` false. `conversion-rangefold` folded that
+guard away, and a difference below -2^31 came back as -2147483648 instead of raising error 6. A conversion is now affine in
+its source only where its opcode reads the bits as the type states them, and a constant is read by the
+opcode. `RangeCheck_GivenALongMadeFromADword_ThenKeepsItsLowerBound` holds it.
+
+### Two BYTEs widened in turn read the second one twice - FIXED (#943)
+
+A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned
+`MOV v,AX ... MOV w,v` into `MOV w,AX` at the reader, and checked the instructions in between for writes
+to AX by NAME. The second widening writes AL and AH, which are not AX by that test, so `CLNG(a) +
+CLNG(b)` of two BYTE locals added b to itself in every optimized build: 182 for 142 + 91. The check now
+treats physical registers that share a word register as one.
+`Run_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue` holds the values, optimizer on and off.
+
+### `sitofp` of a DWORD-typed value read it unsigned - FIXED (#942)
+
+The selector chose how to read the integer of an integer-to-float conversion from the source's TYPE.
+KnownBitsSimplify drops a same-width bit cast and leaves `sitofp` of a `u32`, so `CLNG(d???) / 2`
+divided 2147483651 where the LONG was -2147483645. The OPCODE says how the bits are read, as it does in
+LLVM and in IrConstFold: `sitofp` reads them signed and `uitofp` unsigned, whatever the type.
+`IntToFloat_GivenALongMadeFromADword_ThenReadsItSigned` holds the pb36 output, which DOSBox confirms.
+
+### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
+
+PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
+operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
+bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
+otherwise, as before. `Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits` holds the
+output genuine PBC 3.50 gives in DOSBox, for pb35 and pb36.
+
+### QWORD did not compile at all - FIXED (#932)
+
+Routing is mandatory, and the x86-16 selector declined every procedure that held an unsigned 64-bit
+value, so a pb36 program that used `QWORD` anywhere stopped with "64-bit value requires word-buffer
+legalization". A QWORD now lives in the same eight-byte cell as a QUAD, and the selector asks for the
+unsigned operations by name where the x87, which reads and writes only signed integers, would get
+them wrong:
+
+| operation | QUAD | QWORD |
+|---|---|---|
+| `+ - *` | `FILD`/`F<op>P`/`FISTP` | `rt_qadd`, `rt_qsub`, `rt_qmulu` on the words, modulo 2^64 |
+| `\ MOD` | `rt_qdiv`, `rt_qmod` | `rt_qudiv`, `rt_qumod`: the same restoring core, entered past its sign handling |
+| `< <= > >=` | `FILD` both, `FCOMPP` | `rt_qucmp`, high word first, leaving the flags one `CMP` would |
+| to a float | `FILD` | each half zero-extended, `high * 2^32 + low` - both steps exact |
+| from a float | `FISTP` | `rt_qubias` rounds and subtracts 2^63, `FISTP`, then the top bit flips back |
+| `PRINT`, `STR$` | `rt_print_i64`, `rt_str_i64` | `rt_print_u64`, `rt_str_u64`: the same digits with no sign step |
+
+A 64-bit `select` became a branchless `f XOR ((t XOR f) AND c)` per word, for both types. Two front-end
+rules came with it: a decimal literal from 2^63 to 2^64-1 is a QWORD (it was a 128-bit wide integer the
+call-argument path could not lower), and a comparison with a QWORD on either side runs unsigned at 64
+bits - two QWORDs used to compare at 32. pb36 prints a QUAD through the exact formatter as well; pb35
+keeps PBC 3.50's 15-digit one.
+
+`BackendQwordTests` runs every operator over 0, 1, 2^31-1, 2^31, 2^31+1, 2^32-1, 2^32, 2^32+1,
+2^53-1, 2^53, 2^53+1, 2^63-1, 2^63 and 2^64-1 against .NET's `ulong`, optimizer off and on, plus loops,
+branches, BYREF parameters, function results, arrays, TYPE fields, conversions, `VAL`, `STR$` and the
+error 11 of a zero divisor. The operator programs give the same 2716 lines in DOSBox.
+
 ### A QUAD across a branch, a narrowing or a parameter store had no cell - FIXED (#923, #930, #931)
 
 The x86-16 selector keeps a QUAD in an 8-byte frame slot and computes it on the x87. Five shapes

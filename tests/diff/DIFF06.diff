@@ -1,0 +1,3 @@
+# pb36 prints a QUAD in full where PBC 3.50 rounds it to fifteen digits (#932).
+# Keep the genuine PBC comparison in pb35; BackendQwordTests covers the pb36 print.
+batteries: !pb36
