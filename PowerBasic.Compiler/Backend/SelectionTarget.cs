@@ -27,6 +27,13 @@ public readonly record struct SelectionTarget(
   /// names resolve to the same storage. Null means no global alias proof is available.</summary>
   public IReadOnlyDictionary<string, int>? IndependentWordCells { get; init; }
 
+  /// <summary>
+  /// Whether a QUAD's add, subtract and multiply wrap modulo 2^64 (pb36) rather than run on the x87,
+  /// whose FISTP stores the integer indefinite when the exact result leaves the QUAD range. The
+  /// earlier dialects keep the x87 form byte for byte.
+  /// </summary>
+  public bool WrappingQuadArithmetic { get; init; }
+
   /// <summary>Whether SSE instructions are explicitly available, independent of the integer floor.</summary>
   public bool HasSse { get; init; }
 

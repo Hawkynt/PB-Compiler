@@ -209,7 +209,7 @@ public sealed partial class InstructionSelector {
     var high = new MOperand.Register(this.FreshVreg(IrType.I16));
     var top = new MOperand.StackSlot(slot, MRegSize.Word, 6);
     this._current.Instructions.Add(new MInstr(MOpcode.Mov, [high, top], MovEffect(high, top)));
-    this.Add(MOpcode.Sar, high, new MOperand.Immediate(15));
+    this.SmearSign(high);
     this.Add(MOpcode.And, high, new MOperand.Immediate(0x5F80));
     var cell = new MOperand.StackSlot(correction, MRegSize.Word);
     this.StoreWord(cell, new MOperand.Immediate(0));
@@ -299,5 +299,141 @@ public sealed partial class InstructionSelector {
         ReadsMemory: false, WritesMemory: false)));
     this.StoreWord(topCell, top);
     return true;
+  }
+
+  /// <summary>
+  /// A 64-bit shift the word-wise form cannot take: an arithmetic one (pb36's <c>&gt;&gt;</c> of a
+  /// QUAD), or one whose count the program computes. The four words are loaded into registers and
+  /// shifted one bit per pass, the first word by SHL/SHR/SAR and the carry rotating through the
+  /// others, exactly as the 32-bit runtime loop does on its pair; see <see cref="EmitShiftLoop"/>.
+  /// </summary>
+  private bool SelectQwordShiftLoop(IrBinary bin, MOpcode opcode) {
+    if (!this.TryQwordSlot(bin.Lhs, out var source) || !this.TryShiftCount(bin.Rhs, out var low, out var high))
+      return false;
+    var words = new MOperand.Register[4];
+    for (var i = 0; i < 4; ++i) {
+      words[i] = new MOperand.Register(MReg.Virtual(this._nextVreg++, MRegSize.Word));
+      var cell = new MOperand.StackSlot(source, MRegSize.Word, i * 2);
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [words[i], cell], MovEffect(words[i], cell)));
+    }
+    this.EmitShiftLoop(words, opcode, low, high);
+    var result = this.NewQwordSlot();
+    this._qslots[bin] = result;
+    for (var i = 0; i < 4; ++i)
+      this.StoreWord(new MOperand.StackSlot(result, MRegSize.Word, i * 2), words[i]);
+    return true;
+  }
+
+  /// <summary>
+  /// A LONG arithmetic shift right by a count the unrolled steps do not take: the pair shifted one bit
+  /// per pass (<c>SAR hi,1 / RCR lo,1</c>). The logical shifts have the runtime's rt_shl32/rt_shr32
+  /// for this; the arithmetic one has no entry, and needs none.
+  /// </summary>
+  private bool SelectWideShiftLoop(IrBinary bin) {
+    if (!this.TryOperandPair(bin.Lhs, out var lhsLo, out var lhsHi) || !this.TryShiftCount(bin.Rhs, out var low, out var high))
+      return false;
+    var (destLo, destHi) = this.FreshPair(bin);
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destLo, lhsLo], MovEffect(destLo, lhsLo)));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destHi, lhsHi], MovEffect(destHi, lhsHi)));
+    this.EmitShiftLoop([destLo, destHi], MOpcode.Sar, low, high);
+    return true;
+  }
+
+  /// <summary>The low word of a shift count, and every word above it (empty for a 16-bit count).</summary>
+  private bool TryShiftCount(IrValue count, out MOperand low, out MOperand[] high) {
+    high = [];
+    if (IsQuad(count.Type)) {
+      low = null!;
+      if (!this.TryQwordSlot(count, out var slot))
+        return false;
+      low = new MOperand.StackSlot(slot, MRegSize.Word);
+      high = [.. new[] { 2, 4, 6 }.Select(offset => (MOperand)new MOperand.StackSlot(slot, MRegSize.Word, offset))];
+      return true;
+    }
+    if (IsWide(count.Type)) {
+      if (!this.TryOperandPair(count, out low, out var countHigh))
+        return false;
+      high = [countHigh];
+      return true;
+    }
+    if (!this.TryOperand(count, out low))
+      return false;
+    // the lowering widens a count to the shifted value's type; a narrower one is not a shape it makes
+    if (RegSize(count.Type) != MRegSize.Word)
+      return this.Decline($"shift: a {count.Type} count");
+    return true;
+  }
+
+  /// <summary>
+  /// Shifts <paramref name="words"/> (low word first, already holding the value) by a run-time count,
+  /// one bit per pass of a loop built here: SHL on the low word with RCL carrying up for a left shift,
+  /// SHR or SAR on the high word with RCR carrying down for a right one.
+  ///
+  /// <para>
+  /// The count is taken unsigned and saturated at the width first, without a branch
+  /// (<c>SUB c,w / SBB m,0 / AND c,m / ADD c,w</c>), and any non-zero word above its low one
+  /// saturates it as well (<c>NEG t / SBB t,t / OR c,t</c>). That gives every target's answer for a
+  /// count of the width or more - zero, or the sign smeared through every bit for SAR - in at most
+  /// width passes, and a count of zero skips the loop and leaves the value. Every instruction is an
+  /// 8086 one; a shift by one is the only immediate shift the 8086 has.
+  /// </para>
+  /// </summary>
+  private void EmitShiftLoop(MOperand.Register[] words, MOpcode opcode, MOperand countLow, MOperand[] countHigh) {
+    var width = words.Length * 16;
+    var count = new MOperand.Register(MReg.Virtual(this._nextVreg++, MRegSize.Word));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [count, countLow], MovEffect(count, countLow)));
+    if (countHigh.Length > 0) {
+      var any = new MOperand.Register(MReg.Virtual(this._nextVreg++, MRegSize.Word));
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [any, countHigh[0]], MovEffect(any, countHigh[0])));
+      foreach (var word in countHigh.Skip(1))
+        this.Add(MOpcode.Or, any, word);
+      this._current.Instructions.Add(new MInstr(MOpcode.Neg, [any],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false)));
+      this._current.Instructions.Add(new MInstr(MOpcode.Sbb, [any, any],
+        PairEffect(any, readsFlags: true, writesFlags: true)));
+      this.Add(MOpcode.Or, count, any);
+    }
+    // the mask register is zeroed BEFORE the subtract: a zeroing move between SUB and SBB could be
+    // rewritten to XOR, which would destroy the borrow SBB reads
+    var mask = new MOperand.Register(MReg.Virtual(this._nextVreg++, MRegSize.Word));
+    var zero = new MOperand.Immediate(0);
+    var widthOperand = new MOperand.Immediate(width);
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [mask, zero], MovEffect(mask, zero)));
+    this.Add(MOpcode.Sub, count, widthOperand);
+    this._current.Instructions.Add(new MInstr(MOpcode.Sbb, [mask, zero], PairEffect(zero, readsFlags: true, writesFlags: true)));
+    this.Add(MOpcode.And, count, mask);
+    this.Add(MOpcode.Add, count, widthOperand);
+
+    var loop = new MBlock($"{this._current.Label}.shloop{this._splitCount}");
+    var done = new MBlock($"{this._current.Label}.shdone{this._splitCount}");
+    ++this._splitCount;
+    var flagsOnly = new MInstrEffect([], [], ReadsFlags: true, WritesFlags: false, ReadsMemory: false, WritesMemory: false);
+
+    this._current.Instructions.Add(new MInstr(MOpcode.Cmp, [count, zero],
+      new MInstrEffect(WrittenRegs: [], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+        ReadsMemory: false, WritesMemory: false)));
+    this._current.Instructions.Add(new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(done.Label)], flagsOnly, Condition.Equal));
+    this._current.Successors.Add(done.Label);
+    this._current.Successors.Add(loop.Label);
+
+    this._current = loop;
+    var one = new MOperand.Immediate(1);
+    var left = opcode == MOpcode.Shl;
+    for (var step = 0; step < words.Length; ++step) {
+      var word = left ? words[step] : words[words.Length - 1 - step];
+      var op = step == 0 ? opcode : left ? MOpcode.Rcl : MOpcode.Rcr;
+      this._current.Instructions.Add(new MInstr(op, [word, one],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: step != 0, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false)));
+    }
+    this.Add(MOpcode.Sub, count, one);
+    this._current.Instructions.Add(new MInstr(MOpcode.Jcc, [new MOperand.LabelRef(loop.Label)], flagsOnly, Condition.NotEqual));
+    loop.Successors.Add(loop.Label);
+    loop.Successors.Add(done.Label);
+
+    this._function.Blocks.Add(loop);
+    this._function.Blocks.Add(done);
+    this._current = done;
   }
 }

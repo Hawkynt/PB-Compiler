@@ -58,6 +58,7 @@ public sealed partial class CodeGenerator {
     IndependentWordCells = this.Optimize && this.OptimizeSpeed ? this.IndependentWordCells() : null,
     HasSse = this._rt.Target.HasSse,
     CaseArmProfile = this.CaseArmProfile,
+    WrappingQuadArithmetic = Syntax.DialectFacts.IsAvailable(Syntax.LanguageFeature.WrappingQuadArithmetic, this._rt.Dialect),
   };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
