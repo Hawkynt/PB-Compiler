@@ -5442,20 +5442,25 @@ public sealed partial class IrLowering {
     }
     if (!ty.IsInteger)
       throw new IrLoweringException($"FOR over a {ty} counter");
-    if (DialectFacts.IsAvailable(LanguageFeature.EdgeSafeForLoops, this._model.EffectiveDialect)
-        && this.MayPassTheRangeEnd(f, (ScalarType)symbol.Type)) {
+    var signed = ((ScalarType)symbol.Type).Signed;
+    var constStep = this.TryConstStep(f.Step);
+    // pb36: a loop that can step past its counter's range end. An unsigned counter counting down,
+    // or by a run-time step, has no classic loop to keep; any other is the classic loop behind a
+    // one-time guard, with an edge-safe copy for a limit that close to the end (EdgeSafeGuard)
+    var edgeSafe = DialectFacts.IsAvailable(LanguageFeature.EdgeSafeForLoops, this._model.EffectiveDialect)
+      && this.MayPassTheRangeEnd(f, (ScalarType)symbol.Type);
+    if (edgeSafe && !signed && constStep is not >= 0) {
       this.LowerEdgeSafeFor(f, symbol, ty);
       return;
     }
-    var signed = ((ScalarType)symbol.Type).Signed;
-    var constStep = this.TryConstStep(f.Step);
     if (!signed && constStep is < 0)
       constStep = TruncateUnsignedConstant(constStep.Value, ty.Bits);
     var slot = this.SlotFor(symbol);
     var limitSlot = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(ty) { Name = symbol.Name + ".limit" });
 
     this._b.Store(this.Coerce(this.LowerExpr(f.From), this._model.TypeOf(f.From), symbol.Type), slot);
-    this._b.Store(this.Coerce(this.LowerExpr(f.To), this._model.TypeOf(f.To), symbol.Type), limitSlot);
+    var limitValue = this.Coerce(this.LowerExpr(f.To), this._model.TypeOf(f.To), symbol.Type);
+    this._b.Store(limitValue, limitSlot);
 
     // A non-constant step is captured once, even if a trap changes its source.
     IrValue? stepValue = null;
@@ -5472,6 +5477,8 @@ public sealed partial class IrLowering {
     var body = this.NewBlock("for.body");
     var inc = this.NewBlock("for.inc");
     var exit = this.NewBlock("for.exit");
+    var edge = edgeSafe ? new EdgeSafeGuard(this._b.Block!, header, inc, exit, slot, ty, signed, constStep, stepValue, stepSlot,
+      this.ForWraps(limitValue, constStep is { } guardStep ? new IrConstantInt(ty, guardStep) : stepValue!, signed, constStep)) : null;
     this._b.Br(header);
 
     this._b.Position(header);
@@ -5513,16 +5520,196 @@ public sealed partial class IrLowering {
     this._b.Br(header);
 
     this._b.Position(exit);
+    if (edge is not null)
+      this.GuardTheRangeEnd(edge);
+  }
+
+  /// <summary>What <see cref="GuardTheRangeEnd"/> needs to know about a classic integer loop it guards.</summary>
+  private sealed record EdgeSafeGuard(
+    IrBasicBlock Preheader, IrBasicBlock Header, IrBasicBlock Inc, IrBasicBlock Exit, IrValue Slot, IrType Type,
+    bool Signed, long? ConstStep, IrValue? StepValue, IrValue? StepSlot, IrValue Wraps);
+
+  /// <summary>The most instructions a loop may have and still be copied for its range-end fallback.</summary>
+  private const int _MAX_EDGE_SAFE_COPY = 512;
+
+  /// <summary>
+  /// Whether <paramref name="next"/> = <paramref name="current"/> + step wrapped past the counter's range
+  /// end: it came out below the counter going up, or above it going down. The direction is the
+  /// step's sign (a constant, or the run-time step read signed: an unsigned counter's run-time step
+  /// never reaches here).
+  /// </summary>
+  private IrValue ForWraps(IrValue current, IrValue step, bool signed, long? constStep) {
+    var next = this._b.Binary(IrBinaryOp.Add, current, step);
+    return this.ForWrapped(next, current, step, signed, constStep);
+  }
+
+  private IrValue ForWrapped(IrValue next, IrValue current, IrValue step, bool signed, long? constStep) {
+    var below = this._b.Cmp(signed ? IrCmpPred.Slt : IrCmpPred.Ult, next, current);
+    if (constStep is { } c)
+      return c >= 0 ? below : this._b.Cmp(IrCmpPred.Sgt, next, current);
+    var down = this._b.Cmp(IrCmpPred.Slt, step, new IrConstantInt(step.Type, 0));
+    var up = this._b.Xor(down, new IrConstantInt(IrType.I1, 1));
+    return this._b.Or(this._b.And(up, below), this._b.And(down, this._b.Cmp(IrCmpPred.Sgt, next, current)));
   }
 
   /// <summary>
-  /// Whether a pb36 integer FOR loop needs <see cref="LowerEdgeSafeFor"/>: whether its counter could
+  /// Makes a pb36 classic integer loop end at its counter's range end without giving up its shape.
+  /// The loop the loop optimizations recognize stays as it was; the preheader asks ONCE whether the
+  /// limit plus the step wraps, and only then - the limit within one step of the range end - runs a
+  /// copy whose increment leaves the loop when the counter wraps (keeping the wrapped value, as the
+  /// counter after any FOR holds its incremented value). When the limit plus the step does not wrap,
+  /// no counter value that passes the header test can wrap either, so the classic loop is exact.
+  ///
+  /// <para>
+  /// The copy needs a loop it can enumerate - one entry, its header, and no value used after it -
+  /// whose counter only its own increment writes (a body that sets the counter could carry it past
+  /// the guard's reasoning), and of bounded size. Otherwise the loop itself takes the wrap exit and
+  /// is the only copy.
+  /// </para>
+  /// </summary>
+  private void GuardTheRangeEnd(EdgeSafeGuard edge) {
+    var saved = this._b.Block!;
+    var region = this.ForLoopRegion(edge);
+    if (region is not null) {
+      var blocks = IrCloner.Clone(this._fn, region, new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance),
+        "edge.");
+      this.AddWrapExit(edge, blocks[edge.Inc], region.Select(b => blocks[b]).ToList());
+      // each copy leaves through an exit of its own, as a loop the passes recognize does
+      this.OwnExit(region, edge.Exit, "for.left");
+      this.OwnExit(region.Select(b => blocks[b]).ToList(), edge.Exit, "edge.for.left");
+      // the classic loop keeps a preheader of its own, which ends in a plain branch to its header
+      var classic = this.NewBlock("for.pre");
+      classic.Append(new IrBr(edge.Header));
+      var entry = (IrBr)edge.Preheader.Terminator!;
+      edge.Preheader.Remove(entry);
+      edge.Preheader.Append(new IrCondBr(edge.Wraps, blocks[edge.Header], classic));
+    } else {
+      this.AddWrapExit(edge, edge.Inc, this.ForLoopBlocks(edge));
+    }
+    this._b.Position(saved);
+  }
+
+  /// <summary>
+  /// The loop's blocks: the header and every block that reaches a back edge into it without passing
+  /// it (the increment, and the blocks a <c>$ERROR NUMERIC</c> check split it into).
+  /// </summary>
+  private List<IrBasicBlock> ForLoopBlocks(EdgeSafeGuard edge) {
+    var blocks = new List<IrBasicBlock> { edge.Header };
+    var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance) { edge.Header };
+    var work = new Stack<IrBasicBlock>();
+    foreach (var latch in this._fn.PredecessorsOf(edge.Header))
+      if (!ReferenceEquals(latch, edge.Preheader) && seen.Add(latch)) {
+        blocks.Add(latch);
+        work.Push(latch);
+      }
+    while (work.Count > 0)
+      foreach (var predecessor in this._fn.PredecessorsOf(work.Pop()))
+        if (seen.Add(predecessor)) {
+          blocks.Add(predecessor);
+          work.Push(predecessor);
+        }
+    // a trap the loop alone branches to (a bounds or overflow error) belongs to it, so each copy
+    // keeps its own and the loop passes see the shape they always saw
+    foreach (var block in blocks.ToList())
+      foreach (var successor in block.Successors)
+        if (successor.Terminator is IrUnreachable && !seen.Contains(successor)
+            && this._fn.PredecessorsOf(successor).All(seen.Contains) && seen.Add(successor))
+          blocks.Add(successor);
+    return blocks;
+  }
+
+  /// <summary>The loop's blocks if it can be copied for the range-end fallback, else null.</summary>
+  private List<IrBasicBlock>? ForLoopRegion(EdgeSafeGuard edge) {
+    if (this._fn.HasErrorHandler || this._fn.HasInlineAsm)
+      return null;
+    var blocks = this.ForLoopBlocks(edge);
+    var inside = new HashSet<IrBasicBlock>(blocks, ReferenceEqualityComparer.Instance);
+    var counterStores = 0;
+    if (blocks.Sum(b => b.Instructions.Count) > _MAX_EDGE_SAFE_COPY)
+      return null;
+    foreach (var block in blocks) {
+      if (block.Terminator is null || block.Phis.Any())
+        return null;
+      // one entry: the header from the preheader; every other edge stays inside
+      foreach (var predecessor in this._fn.PredecessorsOf(block))
+        if (!inside.Contains(predecessor) && !(ReferenceEquals(block, edge.Header) && ReferenceEquals(predecessor, edge.Preheader)))
+          return null;
+      foreach (var instruction in block.Instructions) {
+        // nothing computed in the loop is read after it
+        if (instruction.Users.Any(user => user.Parent is not { } where || !inside.Contains(where)))
+          return null;
+        // the counter is read, and written only by the increment; a call that could reach a counter
+        // which is not a private local could write it too
+        if (instruction.Operands.Any(o => ReferenceEquals(o, edge.Slot))
+            && !(instruction is IrLoad || instruction is IrStore store && ReferenceEquals(store.Pointer, edge.Slot)
+              && !ReferenceEquals(store.Value, edge.Slot) && ++counterStores == 1))
+          return null;
+        if (edge.Slot is not IrAlloca && instruction is IrCall call && call.Callee is not IrFunction { IsDeclaration: true })
+          return null;
+      }
+    }
+    // the increment is entered by plain branches the fallback can point at its wrap test
+    foreach (var predecessor in this._fn.PredecessorsOf(edge.Inc))
+      if (predecessor.Terminator is not (IrBr or IrCondBr))
+        return null;
+    return blocks;
+  }
+
+  /// <summary>Points every edge from <paramref name="copy"/> into <paramref name="exit"/> at a new block that goes on to it.</summary>
+  private void OwnExit(List<IrBasicBlock> copy, IrBasicBlock exit, string label) {
+    var own = this.NewBlock(label);
+    own.Append(new IrBr(exit));
+    foreach (var block in copy)
+      switch (block.Terminator) {
+        case IrBr br when ReferenceEquals(br.Target, exit):
+          br.Target = own;
+          break;
+        case IrCondBr cond:
+          if (ReferenceEquals(cond.IfTrue, exit))
+            cond.IfTrue = own;
+          if (ReferenceEquals(cond.IfFalse, exit))
+            cond.IfFalse = own;
+          break;
+      }
+  }
+
+  /// <summary>
+  /// Puts the wrap test in front of one copy's increment: the counter plus the step, and if that
+  /// wrapped, it is stored and the loop left; otherwise the increment runs as it always did.
+  /// </summary>
+  private void AddWrapExit(EdgeSafeGuard edge, IrBasicBlock inc, List<IrBasicBlock> copy) {
+    var check = this.NewBlock("for.wrap");
+    var leave = this.NewBlock("for.wrapped");
+    foreach (var block in copy)
+      switch (block.Terminator) {
+        case IrBr br when ReferenceEquals(br.Target, inc):
+          br.Target = check;
+          break;
+        case IrCondBr cond:
+          if (ReferenceEquals(cond.IfTrue, inc))
+            cond.IfTrue = check;
+          if (ReferenceEquals(cond.IfFalse, inc))
+            cond.IfFalse = check;
+          break;
+      }
+    this._b.Position(check);
+    var iv = this._b.Load(edge.Type, edge.Slot);
+    var step = edge.ConstStep is { } c ? (IrValue)new IrConstantInt(edge.Type, c) : this.ReloadAcrossEventPoll(edge.StepValue!, edge.StepSlot);
+    var next = this._b.Binary(IrBinaryOp.Add, iv, step);
+    this._b.CondBr(this.ForWrapped(next, iv, step, edge.Signed, edge.ConstStep), leave, inc);
+    this._b.Position(leave);
+    this._b.Store(next, edge.Slot);
+    this._b.Br(edge.Exit);
+  }
+
+  /// <summary>
+  /// Whether a pb36 integer FOR loop needs care at its counter's range end: whether its counter could
   /// step past the end of its type's range, or run the wrong way. A loop whose constant STEP is at
   /// least that far from the range end at the largest limit it can have - a constant limit, or the
   /// whole range of a narrower limit type - stops at its header test before the increment can wrap,
-  /// so the classic loop is exact there, and it keeps the counted-loop shape the loop optimizations
-  /// recognize. A run-time step, a real limit and an unsigned counter counting down always take the
-  /// edge-safe loop.
+  /// so the classic loop is exact there and is lowered exactly as before. Any other loop is the
+  /// classic loop behind a one-time guard (<see cref="GuardTheRangeEnd"/>), except an unsigned
+  /// counter counting down or by a run-time step, which has no classic loop (<see cref="LowerEdgeSafeFor"/>).
   /// </summary>
   private bool MayPassTheRangeEnd(HirForStatement f, ScalarType counter) {
     if (this.TryConstStep(f.Step) is not { } step || !counter.Signed && step < 0)

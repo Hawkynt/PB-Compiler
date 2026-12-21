@@ -166,7 +166,10 @@ three times and stops (pb35 wraps the counter back to 0 and loops forever, as PB
 `FOR q = max - 2 TO max` for every width up to 64 bits, an unsigned counter with a negative `STEP`
 counts down (`FOR w = 3 TO 0 STEP -1` over a `WORD` runs four times), and a run-time `STEP` picks the
 direction from its sign on unsigned counters too. A loop whose constant `STEP` cannot carry the
-counter past the edge keeps the classic loop shape. Gate: `EdgeSafeForLoops`.
+counter past the edge is lowered exactly as before. Any other loop keeps the classic loop, which
+the loop optimizations work on, behind a test made once on entry - whether the limit plus the step
+wraps - and only a limit within one step of the range end runs a copy of the loop that ends on the
+wrap. Gate: `EdgeSafeForLoops`.
 
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is

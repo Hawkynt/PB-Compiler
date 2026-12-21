@@ -16,12 +16,15 @@ namespace PowerBasic.Compiler.Tests.Ir;
 ///
 /// A NON-constant count still declines, deliberately: the direct emitter refused it too, and nothing
 /// has checked an answer for it against the genuine compiler.
+///
+/// These are the classic routines, which PB 3.5 runs for a LONG; pb36 writes a LONG at its own
+/// width (ExactIntegerText) through the word routine instead, checked at the end.
 /// </summary>
 [TestFixture]
 public sealed class RadixIntrinsicLoweringTests {
 
-  private static IrModule? Lower(string source, out string? why) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+  private static IrModule? Lower(string source, out string? why, Dialect dialect = Dialect.Pb35) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return IrLowering.TryLowerModule(model, out why);
   }
@@ -91,5 +94,33 @@ public sealed class RadixIntrinsicLoweringTests {
       """, out var why);
 
     Assert.That(why, Does.Contain("non-constant digit count"));
+  }
+
+  /// <summary>
+  /// pb36 writes a LONG at its own width - -1 is FFFFFFFF, where the classic routine cuts -32768..-1
+  /// to 16 bits. It stays on the classic routine: a value in that window is printed one digit short
+  /// and its last digit appended, the count less one for that digit still padding the front - and
+  /// no word routine, whose cell the PB 3.5 rendering could not express.
+  /// </summary>
+  [TestCase("HEX$", 4)]
+  [TestCase("OCT$", 3)]
+  [TestCase("BIN$", 1)]
+  public void Lower_GivenALongUnderPb36_ThenTheWindowGetsItsLastDigitAppended(string intrinsic, int bits) {
+    var module = Lower($"""
+      DIM n AS LONG
+      n = 26
+      PRINT {intrinsic}(n, 4)
+      """, out var why, Dialect.Pb36);
+
+    Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
+    var calls = CallsOf(module!);
+    var names = calls.Select(c => (c.Callee as IrFunction)?.Name).ToList();
+    Assert.That(names, Does.Not.Contain("pb_wide_radix"));
+    Assert.That(names, Does.Contain("rt_str_concat").And.Contain("rt_str_left"));
+    // the counted front: four digits, or three before the appended one
+    var count = calls.Single(c => (c.Callee as IrFunction)?.Name == "rt_str_radix").Args.Last();
+    var select = (IrSelect)((IrCast)count).Value;
+    Assert.That(new[] { select.IfTrue, select.IfFalse }.OfType<IrConstantInt>().Select(c => c.Value),
+      Is.EquivalentTo(new[] { (3L << 8) | bits, (4L << 8) | bits }));
   }
 }

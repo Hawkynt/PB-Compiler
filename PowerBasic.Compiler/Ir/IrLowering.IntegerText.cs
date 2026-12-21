@@ -80,9 +80,44 @@ public sealed partial class IrLowering {
           ? new IrConstantInt(IrType.I32, (Math.Clamp(digits, 1, 32) << 8) | bitsPerDigit)
           : new IrConstantInt(IrType.I32, (1 << 8) | bitsPerDigit));
     }
+    if (argumentType is ScalarType { ByteSize: 4 } four)
+      return this.OwnWidthRadix32(ci, four, bitsPerDigit, ci.Arguments.Count > 1 ? Math.Clamp(digits, 1, 32) : null);
     return this.WithIntegerWords(ci.Arguments[0], (words, count, _) =>
       this._b.Call(IrType.Ptr, WideIntegerHelpers.Radix(this._module!), words, count, packed));
   }
+
+  /// <summary>
+  /// HEX$/OCT$/BIN$ of a LONG or DWORD at 32 bits, through the classic routine. That routine prints
+  /// every bit of a 32-bit value except one whose top 17 bits are all set (-32768..-1 as a LONG),
+  /// which it cuts to 16 bits. For those the value is printed one digit short - shifted right
+  /// logically by a digit, its top bits are no longer all set - and its last digit after it; the
+  /// digit count, less one for that digit, still pads the front. No word routine and no cell are
+  /// involved, so a program keeps rendering as PB 3.5 source.
+  /// </summary>
+  private IrValue OwnWidthRadix32(CallOrIndexExpr ci, ScalarType type, int bitsPerDigit, int? digits) {
+    IrValue I32(long v) => new IrConstantInt(IrType.I32, v);
+    // the one-argument form keeps its own entry (rt_str_hex and the others), the counted one the
+    // packed routine, exactly as the classic lowering calls them
+    var single = this.RuntimeFn(bitsPerDigit switch { 4 => "rt_str_hex", 3 => "rt_str_oct", _ => "rt_str_bin" }, IrType.Ptr, IrType.I32);
+    var value = this.Coerce(this.LowerExpr(ci.Arguments[0]), type, PbType.Long);
+    var cut = this._b.And(
+      this._b.Cmp(IrCmpPred.Eq, this._b.Binary(IrBinaryOp.LShr, value, I32(16)), I32(0xFFFF)),
+      this._b.Cmp(IrCmpPred.Ne, this._b.And(value, I32(0x8000)), I32(0)));
+    var front = this._b.Select(cut, this._b.Binary(IrBinaryOp.LShr, value, I32(bitsPerDigit)), value);
+    var text = digits is { } count
+      ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_radix", IrType.Ptr, IrType.I32, IrType.I32), front,
+          count > 1
+            ? this._b.SExt(this._b.Select(cut, new IrConstantInt(IrType.I16, ((count - 1) << 8) | bitsPerDigit),
+                new IrConstantInt(IrType.I16, (count << 8) | bitsPerDigit)), IrType.I32)   // a WORD, as the ABI passes it
+            : I32((1 << 8) | bitsPerDigit))
+      : this._b.Call(IrType.Ptr, single, front);
+    var last = this._b.Call(IrType.Ptr, single, this._b.And(value, I32((1 << bitsPerDigit) - 1)));
+    // LEFT$'s count is a WORD, widened as every count is (WordArg)
+    var keep = this._b.SExt(this._b.Select(cut, new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 0)), IrType.I32);
+    var kept = this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_left", IrType.Ptr, IrType.Ptr, IrType.I32), last, keep);
+    return this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_concat", IrType.Ptr, IrType.Ptr, IrType.Ptr), text, kept);
+  }
+
 
   /// <summary>
   /// A numeric PRINT USING field rendered exactly, or null where the classic scaled-LONG field already
