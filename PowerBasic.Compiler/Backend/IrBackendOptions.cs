@@ -18,6 +18,8 @@ public sealed record IrBackendOptions {
   public bool PrepareParallelLoops { get; init; }
   public bool PrepareGpuOffload { get; init; }
   public RuntimeTarget RuntimeTarget { get; init; } = RuntimeTarget.Baseline;
+  /// <summary>The program's <c>$ISA</c> policy: which extension instructions a native back end may use in place of a portable helper.</summary>
+  public RuntimeIsaPolicy IsaPolicy { get; init; } = new();
 
   /// <summary>
   /// When set, the portable runtime (<c>Runtime/Portable</c>) is defined into the module with a string

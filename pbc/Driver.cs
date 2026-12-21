@@ -645,6 +645,7 @@ public static class Driver {
     var compiled = IrBackendModule.TryCompile(model, new IrBackendOptions {
       Target = machine == X86Machine.Amd64 ? IrBackendTarget.X64 : IrBackendTarget.X86_32,
       RuntimeTarget = runtimeTarget,
+      IsaPolicy = CodeGenerator.IsaPolicyOf(model.MetaStatements),
       Optimize = effectiveOptimize && profileOutput is null,
       Profile = profile,
       CollectProfile = profileOutput is not null,
