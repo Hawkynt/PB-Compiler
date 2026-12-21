@@ -5229,6 +5229,14 @@ public sealed partial class IrLowering {
     var symbol = this.SymbolOf(target);
     var ty = MapType(symbol.Type);
     var slot = this.SlotFor(symbol);
+    // pb36 defines every count, as its shift operators do: W or more shifts every bit out
+    if (DialectFacts.IsAvailable(LanguageFeature.ShiftRotateOps, this._model.EffectiveDialect)) {
+      var shifted = this.LowerShiftOperator(cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal)
+          ? BinaryOp.ShiftLeft : BinaryOp.ShiftRightLogical,
+        this._b.Load(ty, slot), count, this._model.TypeOf(count), scalar, signed: false);
+      this._b.Store(shifted, slot);
+      return;
+    }
     var amount = this.Coerce(this.LowerExpr(count), this._model.TypeOf(count), scalar);
     var value = this._b.Load(ty, slot);
     var op = cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal) ? IrBinaryOp.Shl : IrBinaryOp.LShr;
@@ -5265,10 +5273,12 @@ public sealed partial class IrLowering {
   /// <c>(v &lt;&lt; n) OR (v &gt;&gt;u (width - n))</c> - which is exact because both halves are
   /// modular in the variable's own width.
   ///
-  /// Only a compile-time count in <c>1 .. width-1</c> qualifies. Zero and width are the cases where
-  /// the complementary shift is a shift by the whole width, which is undefined in the IR (and on the
-  /// hardware differs between the 8086, which does not mask the count, and later parts, which mask it
-  /// to five bits) - so a runtime count declines rather than pick one of those behaviours.
+  /// The count turns the value by itself modulo the width, as the 8086's ROL/ROR turn it one place
+  /// per count. A compile-time count in <c>1 .. width-1</c> is the classic shift pair; any other
+  /// count - a run-time one, zero, the width or beyond, a negative one - goes through the operator's
+  /// lowering in pb36, which masks both shift counts below the width, so no target sees the
+  /// undefined shift by the whole width (the 8086 does not mask its count, later parts do). An older
+  /// dialect declines those counts, as it always has, so its programs compile byte for byte as before.
   /// </summary>
   private void LowerRotate(CommandStmt cmd) {
     if (cmd.Arguments is not [{ } target, { } count])
@@ -5279,17 +5289,26 @@ public sealed partial class IrLowering {
     }
     if (target is not NameExpr || this._model.TypeOf(target) is not ScalarType { IsFloat: false } scalar)
       throw new IrLoweringException($"{cmd.Keyword} of a non-scalar target");
-    if (this._folder.TryFold(count) is not { Integer: { } n })
-      throw new IrLoweringException($"{cmd.Keyword} by a runtime count");
-
     var ty = MapType(scalar);
     var width = ty.Bits;
-    if (n <= 0 || n >= width)
-      throw new IrLoweringException($"{cmd.Keyword} by {n} over a {width}-bit value");
+    var left = cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal);
+    var folded = this._folder.TryFold(count) is { Integer: { } constant } ? constant : (long?)null;
+    if (!DialectFacts.IsAvailable(LanguageFeature.ShiftRotateOps, this._model.EffectiveDialect)) {
+      // an older dialect keeps the classic statement's reach: a run-time or out-of-range count declines
+      if (folded is not { } classic)
+        throw new IrLoweringException($"{cmd.Keyword} by a runtime count");
+      if (classic <= 0 || classic >= width)
+        throw new IrLoweringException($"{cmd.Keyword} by {classic} over a {width}-bit value");
+    }
+    if (folded is not { } n || n <= 0 || n >= width) {
+      var place = this.SlotFor(this.SymbolOf(target));
+      this._b.Store(this.LowerShiftOperator(left ? BinaryOp.RotateLeft : BinaryOp.RotateRight,
+        this._b.Load(ty, place), count, this._model.TypeOf(count), scalar, signed: false), place);
+      return;
+    }
 
     var slot = this.SlotFor(this.SymbolOf(target));
     var value = this._b.Load(ty, slot);
-    var left = cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal);
     var up = this._b.Binary(IrBinaryOp.Shl, value, new IrConstantInt(ty, left ? n : width - n));
     var down = this._b.Binary(IrBinaryOp.LShr, value, new IrConstantInt(ty, left ? width - n : n));
     this._b.Store(this._b.Or(up, down), slot);
@@ -7624,6 +7643,65 @@ public sealed partial class IrLowering {
       this._b.Binary(IrBinaryOp.LShr, value, new IrConstantInt(type, type.Bits - up)));
   }
 
+  /// <summary>
+  /// The pb36 shift and rotate OPERATORS over an integer of width W. Arithmetic or logical right
+  /// shift is the operand's own signedness, exactly as the direct emitter picks SAR or SHR.
+  ///
+  /// <para>
+  /// Every count is defined, whatever the target does with one: a shift by W or more (or by a
+  /// negative count, read unsigned) shifts every bit out - <c>&lt;&lt;</c> and <c>&gt;&gt;&gt;</c>
+  /// give 0, an arithmetic <c>&gt;&gt;</c> gives the sign fill - and a rotate turns by the count
+  /// modulo W. No IR shift this emits is by W or more, which is the case targets disagree about (the
+  /// 8086 does not mask its count, a 186 and later mask it to five bits, x64 to six): a run-time
+  /// count is masked to W-1 and the out-of-range answer selected beside it. A rotate needs no select
+  /// at all, because <c>(x &lt;&lt; n) OR (x &gt;&gt;&gt; ((W - n) AND (W - 1)))</c> is x itself for
+  /// n = 0.
+  /// </para>
+  /// </summary>
+  private IrValue LowerShiftOperator(BinaryOp op, IrValue value, Expression countExpression, PbType countPb,
+      PbType arithPb, bool signed) {
+    var ty = value.Type;
+    var width = ty.Bits;
+    var raw = this.LowerExpr(countExpression);
+    var count = this.Coerce(raw, countPb, arithPb);
+    var rotate = op is BinaryOp.RotateLeft or BinaryOp.RotateRight;
+    var shiftOp = op switch {
+      BinaryOp.ShiftLeft => IrBinaryOp.Shl,
+      BinaryOp.ShiftRightArith when signed => IrBinaryOp.AShr,
+      _ => IrBinaryOp.LShr,
+    };
+    if (KnownCount(count) is { } places) {
+      if (rotate)
+        return this.LowerRotate(value, (int)(((places % width) + width) % width), ty, op == BinaryOp.RotateLeft);
+      if (places >= 0 && places < width)
+        return this._b.Binary(shiftOp, value, count);
+      return shiftOp == IrBinaryOp.AShr
+        ? this._b.Binary(IrBinaryOp.AShr, value, new IrConstantInt(ty, width - 1))
+        : new IrConstantInt(ty, 0);
+    }
+    var mask = new IrConstantInt(ty, width - 1);
+    var n = this._b.And(count, mask);
+    if (rotate) {
+      var back = this._b.And(this._b.Sub(new IrConstantInt(ty, 0), n), mask);
+      var (up, down) = op == BinaryOp.RotateLeft ? ((IrValue)n, (IrValue)back) : (back, n);
+      return this._b.Or(this._b.Binary(IrBinaryOp.Shl, value, up), this._b.Binary(IrBinaryOp.LShr, value, down));
+    }
+    return this._b.Select(this.CountAtLeastWidth(raw, countPb, count, width), shiftOp == IrBinaryOp.AShr
+        ? this._b.Binary(IrBinaryOp.AShr, value, mask)
+        : new IrConstantInt(ty, 0),
+      this._b.Binary(shiftOp, value, n));
+  }
+
+  /// <summary>
+  /// Whether a run-time shift count is W or more, read UNSIGNED in the count's own integer type, so a
+  /// negative count is out of range too and a count wider than the shifted value is not truncated
+  /// into range first. A non-integral count is asked after its conversion to the operand's type.
+  /// </summary>
+  private IrValue CountAtLeastWidth(IrValue raw, PbType countPb, IrValue converted, int width) {
+    var probe = countPb is ScalarType { IsFloat: false } && raw.Type.IsInteger ? raw : converted;
+    return this._b.Cmp(IrCmpPred.Uge, probe, new IrConstantInt(probe.Type, width));
+  }
+
   private IrValue LowerUnary(UnaryExpr u) {
     var pb = this._model.TypeOf(u);
     if (this._model.EffectiveDialect.HasMbfStorage() && pb is ScalarType { IsFloat: true })
@@ -7668,6 +7746,9 @@ public sealed partial class IrLowering {
     var resultTy = MapType(arithPb);
     var signed = resultPb is ScalarType { Signed: true };
     var l = this.Coerce(this.LowerExpr(expr.Left), leftPb, arithPb);
+    if (resultTy.IsInteger && expr.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical
+          or BinaryOp.RotateLeft or BinaryOp.RotateRight)
+      return this.LowerShiftOperator(expr.Op, l, expr.Right, rightPb, arithPb, signed);
     var r = this.Coerce(this.LowerExpr(expr.Right), rightPb, arithPb);
 
     switch (expr.Op) {
@@ -7681,15 +7762,6 @@ public sealed partial class IrLowering {
         return this.RoundInterpreterFloat(
           this._b.Call(resultTy, this.RuntimeFn($"llvm.pow.f{resultTy.Bits}", resultTy, resultTy, resultTy), l, r),
           resultPb);
-      // The pb36 ROTATE operators. The IR has no rotate instruction and does not need one: by a KNOWN
-      // amount a rotate is a pair of shifts ORed together, which is what a target without the
-      // instruction would decompose it to anyway and what the x87-less 32-bit path already does by
-      // hand. A VARIABLE amount still declines - the second shift is width-minus-count, which is a
-      // shift by the whole width when the count is zero, and that is the one case no two targets agree
-      // about (the 8086 does not mask its count; a 186 and later mask it to five bits).
-      case BinaryOp.RotateLeft or BinaryOp.RotateRight when resultTy.IsInteger && KnownCount(r) is { } places:
-        return this.LowerRotate(l, (int)(((places % resultTy.Bits) + resultTy.Bits) % resultTy.Bits),
-          resultTy, expr.Op == BinaryOp.RotateLeft);
     }
 
     var op = expr.Op switch {
@@ -7702,12 +7774,6 @@ public sealed partial class IrLowering {
       BinaryOp.And => IrBinaryOp.And,
       BinaryOp.Or => IrBinaryOp.Or,
       BinaryOp.Xor => IrBinaryOp.Xor,
-      // The pb36 shift OPERATORS, which are the SHIFT statement written as an expression. Arithmetic
-      // or logical is the operand's own signedness, exactly as the direct emitter picks SAR or SHR:
-      // a right shift of a signed value keeps its sign, and of an unsigned one does not.
-      BinaryOp.ShiftLeft => IrBinaryOp.Shl,
-      BinaryOp.ShiftRightArith => signed ? IrBinaryOp.AShr : IrBinaryOp.LShr,
-      BinaryOp.ShiftRightLogical => IrBinaryOp.LShr,
       _ => throw new IrLoweringException($"unsupported binary op {expr.Op}"),
     };
     // A zero divisor raises Error 11, and that guard belongs to the LANGUAGE rather than to an
