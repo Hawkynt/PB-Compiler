@@ -377,44 +377,66 @@ internal static class WideIntegerHelpers {
   /// <c>pb_wide_val(d, text, length, words)</c>: the number at the start of a text, as INPUT reads one -
   /// leading blanks, an optional sign, then decimal digits up to the first character that is not one.
   /// Each digit is the value times ten plus the digit, carried word by word; digits past the width
-  /// wrap, as every other store into the type does.
+  /// wrap, as every other store into the type does. An <c>&amp;H</c>, <c>&amp;O</c> (or bare
+  /// <c>&amp;</c>) or <c>&amp;B</c> prefix reads the digits in that base instead, as the plain bit
+  /// pattern they spell. The answer is 0 when the text goes on as a REAL number does - a point or an
+  /// exponent letter right after the digits - so a caller that cares can read it as one instead, and
+  /// 1 otherwise.
   /// </summary>
-  public static IrFunction Val(IrModule module) => Define(module, "pb_wide_val", IrType.Void, [IrType.Ptr, IrType.Ptr, IrType.I16, IrType.I16], (w, p) => {
+  public static IrFunction Val(IrModule module) => Define(module, "pb_wide_val", IrType.I16, [IrType.Ptr, IrType.Ptr, IrType.I16, IrType.I16], (w, p) => {
     var (d, text, length, words) = (p[0], p[1], p[2], p[3]);
     var t = NewBuffer(w, MaxWords);
     ClearCall(module, w, t, words);
     var at = w.Variable(IrType.I16, W16(0));
-    IrValue Character() => w.B.ZExt(w.ByteAt(text, at.Get()), IrType.I16);
     IrValue More() => w.Cmp(IrCmpPred.Slt, at.Get(), length);
+    IrValue Character() => w.B.Select(More(), w.B.ZExt(w.ByteAt(text, w.B.Select(More(), at.Get(), W16(0))), IrType.I16), W16(0));
+    void Next() => at.Set(w.B.Add(at.Get(), W16(1)));
+    IrValue Upper(IrValue c) => w.B.Select(w.B.And(w.Cmp(IrCmpPred.Uge, c, W16('a')), w.Cmp(IrCmpPred.Ule, c, W16('z'))),
+      w.B.Sub(c, W16(32)), c);
     var blank = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
     w.While(() => w.B.And(More(), blank.Get()), () => {
       var c = Character();
       blank.Set(w.B.Or(w.Cmp(IrCmpPred.Eq, c, W16(' ')), w.Cmp(IrCmpPred.Eq, c, W16(9))));
-      w.If(blank.Get(), () => at.Set(w.B.Add(at.Get(), W16(1))));
+      w.If(blank.Get(), Next);
     });
     var negative = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
     w.If(More(), () => {
       var c = Character();
       negative.Set(w.Cmp(IrCmpPred.Eq, c, W16('-')));
-      w.If(w.B.Or(negative.Get(), w.Cmp(IrCmpPred.Eq, c, W16('+'))), () => at.Set(w.B.Add(at.Get(), W16(1))));
+      w.If(w.B.Or(negative.Get(), w.Cmp(IrCmpPred.Eq, c, W16('+'))), Next);
+    });
+    var radix = w.Variable(IrType.I32, w.I32(10));
+    w.If(w.Cmp(IrCmpPred.Eq, Character(), W16('&')), () => {
+      Next();
+      var letter = Upper(Character());
+      radix.Set(w.I32(8));
+      w.If(w.Cmp(IrCmpPred.Eq, letter, W16('H')), () => { radix.Set(w.I32(16)); Next(); },
+        () => w.If(w.Cmp(IrCmpPred.Eq, letter, W16('B')), () => { radix.Set(w.I32(2)); Next(); },
+          () => w.If(w.Cmp(IrCmpPred.Eq, letter, W16('O')), Next)));
     });
     var digits = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
     w.While(() => w.B.And(More(), digits.Get()), () => {
-      var digit = w.B.Sub(Character(), W16('0'));
-      digits.Set(w.Cmp(IrCmpPred.Ult, digit, W16(10)));
+      var c = Upper(Character());
+      var value = w.B.Select(w.Cmp(IrCmpPred.Uge, c, W16('A')), w.B.Sub(c, W16('A' - 10)), w.B.Sub(c, W16('0')));
+      var digit = w.B.Select(w.B.And(w.Cmp(IrCmpPred.Uge, c, W16('0')),
+        w.B.Or(w.Cmp(IrCmpPred.Ule, c, W16('9')), w.Cmp(IrCmpPred.Uge, c, W16('A')))), value, W16(99));
+      digits.Set(w.Cmp(IrCmpPred.Ult, U32(w, digit), radix.Get()));
       w.If(digits.Get(), () => {
         var carry = w.Variable(IrType.I32, U32(w, digit));
         For(w, W16(0), words, k => {
-          var v = w.B.Add(w.B.Mul(U32(w, Word(w, t, k)), w.I32(10)), carry.Get());
+          var v = w.B.Add(w.B.Mul(U32(w, Word(w, t, k)), radix.Get()), carry.Get());
           SetWord(w, t, k, Low(w, v));
           carry.Set(w.B.Binary(IrBinaryOp.LShr, v, w.I32(16)));
         });
-        at.Set(w.B.Add(at.Get(), W16(1)));
+        Next();
       });
     });
     w.If(negative.Get(), () => NegateCall(module, w, t, words));
     CopyCall(module, w, d, t, words);
-    w.B.Ret();
+    var stop = Upper(Character());
+    var real = w.B.And(w.Cmp(IrCmpPred.Eq, radix.Get(), w.I32(10)),
+      w.B.Or(w.Cmp(IrCmpPred.Eq, stop, W16('.')), w.B.Or(w.Cmp(IrCmpPred.Eq, stop, W16('E')), w.Cmp(IrCmpPred.Eq, stop, W16('D')))));
+    w.B.Ret(w.B.Select(real, W16(0), W16(1)));
   });
 
   /// <summary>
@@ -467,5 +489,141 @@ internal static class WideIntegerHelpers {
       ?? module.AddFunction(new IrFunction("rt_str_from_fixed", IrType.Ptr, [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
     var length = w.B.SExt(w.B.Sub(W16(digits), at.Get()), IrType.I32);
     w.B.Ret(w.B.Call(IrType.Ptr, fromFixed, w.B.Gep(text, at.Get()), length));
+  });
+
+  /// <summary>The string handle of <paramref name="length"/> bytes at <paramref name="text"/>.</summary>
+  private static IrValue MakeString(IrModule module, IrWriter w, IrValue text, IrValue length) {
+    var fromFixed = module.FindFunction("rt_str_from_fixed")
+      ?? module.AddFunction(new IrFunction("rt_str_from_fixed", IrType.Ptr, [new IrArgument(IrType.Ptr, 0), new IrArgument(IrType.I32, 1)]));
+    return w.B.Call(IrType.Ptr, fromFixed, text, w.B.SExt(length, IrType.I32));
+  }
+
+  /// <summary>
+  /// <c>pb_wide_radix(a, words, packed)</c>: <c>HEX$</c>, <c>OCT$</c> or <c>BIN$</c> of the value at its
+  /// own width - the two's-complement pattern of all <c>16 * words</c> bits, so a negative value shows
+  /// every bit of its type and no more. <paramref name="packed"/> is <c>(minimum digits &lt;&lt; 8) |
+  /// bits per digit</c>, the runtime's own packing: leading zeros are dropped down to the minimum,
+  /// which pads and never truncates. A digit straddling two words reads both.
+  /// </summary>
+  public static IrFunction Radix(IrModule module) => Define(module, "pb_wide_radix", IrType.Ptr, [IrType.Ptr, IrType.I16, IrType.I32], (w, p) => {
+    var (a, words, packed) = (p[0], p[1], p[2]);
+    var bits = w.B.Trunc(w.B.And(packed, w.I32(0xFF)), IrType.I16);
+    var least = w.B.Trunc(w.B.And(w.B.Binary(IrBinaryOp.LShr, packed, w.I32(8)), w.I32(0xFF)), IrType.I16);
+    var mask = w.B.Sub(w.B.Shl(w.I32(1), w.B.ZExt(bits, IrType.I32)), w.I32(1));
+    // the digits the whole width takes, counted rather than divided: a word division the optimizer
+    // proves small is one the 16-bit selector has no form for
+    var allDigits = w.Variable(IrType.I16, W16(0));
+    var covered = w.Variable(IrType.I16, W16(0));
+    w.While(() => w.Cmp(IrCmpPred.Slt, covered.Get(), w.B.Mul(words, W16(16))), () => {
+      covered.Set(w.B.Add(covered.Get(), bits));
+      allDigits.Set(w.B.Add(allDigits.Get(), W16(1)));
+    });
+    var all = allDigits.Get();
+    // digit k counted from the low end; past the value's own digits it is a zero of padding
+    IrValue Digit(IrValue k) {
+      var result = w.Variable(IrType.I32, w.I32(0));
+      w.If(w.Cmp(IrCmpPred.Slt, k, all), () => {
+        var position = w.B.Mul(k, bits);
+        var index = w.B.Binary(IrBinaryOp.LShr, position, W16(4));
+        var window = w.Variable(IrType.I32, U32(w, Word(w, a, index)));
+        var above = w.B.Add(index, W16(1));
+        w.If(w.Cmp(IrCmpPred.Slt, above, words), () => window.Set(w.B.Or(window.Get(), w.B.Shl(U32(w, Word(w, a, above)), w.I32(16)))));
+        result.Set(w.B.And(w.B.Binary(IrBinaryOp.LShr, window.Get(), w.B.ZExt(w.B.And(position, W16(15)), IrType.I32)), mask));
+      });
+      return result.Get();
+    }
+    var count = w.Variable(IrType.I16, all);
+    w.While(() => w.B.And(w.Cmp(IrCmpPred.Sgt, count.Get(), W16(1)),
+        w.Cmp(IrCmpPred.Eq, Digit(w.B.Sub(count.Get(), W16(1))), w.I32(0))),
+      () => count.Set(w.B.Sub(count.Get(), W16(1))));
+    w.If(w.Cmp(IrCmpPred.Slt, count.Get(), least), () => count.Set(least));
+    var text = w.Buffer(512);
+    var at = w.Variable(IrType.I16, W16(0));
+    w.While(() => w.Cmp(IrCmpPred.Slt, at.Get(), count.Get()), () => {
+      var digit = w.B.Trunc(Digit(w.B.Sub(w.B.Sub(count.Get(), W16(1)), at.Get())), IrType.I8);
+      w.SetByte(text, at.Get(), w.B.Select(w.Cmp(IrCmpPred.Ult, digit, w.I8(10)),
+        w.B.Add(digit, w.I8('0')), w.B.Add(digit, w.I8('A' - 10))));
+      at.Set(w.B.Add(at.Get(), W16(1)));
+    });
+    w.B.Ret(MakeString(module, w, text, count.Get()));
+  });
+
+  /// <summary>
+  /// <c>pb_wide_using(a, words, signed, spec)</c>: one numeric <c>PRINT USING</c> field of an integer,
+  /// exactly - the runtime's own field rendering (right-aligned in the width, a minus sign, optional
+  /// thousands commas, the decimals as zeros) over every digit of the value instead of over a
+  /// 32-bit integer. <paramref name="spec"/> is the field's packed word: the width in its second byte,
+  /// the decimals in the low seven bits and grouping in bit 7.
+  /// </summary>
+  public static IrFunction Using(IrModule module) => Define(module, "pb_wide_using", IrType.Ptr, [IrType.Ptr, IrType.I16, IrType.I16, IrType.I32], (w, p) => {
+    var (a, words, signed, spec) = (p[0], p[1], p[2], p[3]);
+    var width = w.B.Trunc(w.B.And(w.B.Binary(IrBinaryOp.LShr, spec, w.I32(8)), w.I32(0xFF)), IrType.I16);
+    var decimals = w.B.Trunc(w.B.And(spec, w.I32(0x7F)), IrType.I16);
+    var group = w.Cmp(IrCmpPred.Ne, w.B.And(spec, w.I32(0x80)), w.I32(0));
+    var t = NewBuffer(w, MaxWords);
+    CopyCall(module, w, t, a, words);
+    var negative = w.B.And(w.Cmp(IrCmpPred.Ne, signed, W16(0)), Negative(w, t, words));
+    w.If(negative, () => NegateCall(module, w, t, words));
+    // the digits, least significant first: one division by ten per digit, from the top word down
+    var digits = w.Buffer(160);
+    var count = w.Variable(IrType.I16, W16(0));
+    var more = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
+    w.While(() => more.Get(), () => {
+      var remainder = w.Variable(IrType.I32, w.I32(0));
+      Down(w, w.B.Sub(words, W16(1)), k => {
+        var current = w.B.Or(w.B.Shl(remainder.Get(), w.I32(16)), U32(w, Word(w, t, k)));
+        var quotient = w.B.Binary(IrBinaryOp.UDiv, current, w.I32(10));
+        SetWord(w, t, k, Low(w, quotient));
+        remainder.Set(w.B.Sub(current, w.B.Mul(quotient, w.I32(10))));
+      });
+      w.SetByte(digits, count.Get(), w.B.Add(w.B.Trunc(remainder.Get(), IrType.I8), w.I8('0')));
+      count.Set(w.B.Add(count.Get(), W16(1)));
+      var any = w.Variable(IrType.I16, W16(0));
+      For(w, W16(0), words, k => any.Set(w.B.Or(any.Get(), Word(w, t, k))));
+      more.Set(w.Cmp(IrCmpPred.Ne, any.Get(), W16(0)));
+    });
+    // the groups of three, counted rather than divided (see pb_wide_radix): phase is the number of
+    // digits still to come, modulo three
+    var commas = w.Variable(IrType.I16, W16(0));
+    var phase = w.Variable(IrType.I16, count.Get());
+    w.While(() => w.Cmp(IrCmpPred.Sge, phase.Get(), W16(3)), () => {
+      phase.Set(w.B.Sub(phase.Get(), W16(3)));
+      w.If(group, () => commas.Set(w.B.Add(commas.Get(), W16(1))));
+    });
+    w.If(w.B.And(group, w.Cmp(IrCmpPred.Eq, phase.Get(), W16(0))), () => commas.Set(w.B.Sub(commas.Get(), W16(1))));
+    var fraction = w.B.Select(w.Cmp(IrCmpPred.Sgt, decimals, W16(0)), w.B.Add(decimals, W16(1)), W16(0));
+    var printed = w.B.Add(w.B.Add(count.Get(), commas.Get()), w.B.Add(w.B.Select(negative, W16(1), W16(0)), fraction));
+    var output = w.Buffer(512);
+    var length = w.Variable(IrType.I16, W16(0));
+    void Emit(IrValue character) {
+      w.SetByte(output, length.Get(), character);
+      length.Set(w.B.Add(length.Get(), W16(1)));
+    }
+    var pad = w.Variable(IrType.I16, w.B.Sub(width, printed));
+    w.While(() => w.Cmp(IrCmpPred.Sgt, pad.Get(), W16(0)), () => {
+      Emit(w.I8(' '));
+      pad.Set(w.B.Sub(pad.Get(), W16(1)));
+    });
+    w.If(negative, () => Emit(w.I8('-')));
+    var left = w.Variable(IrType.I16, count.Get());
+    w.While(() => w.Cmp(IrCmpPred.Sgt, left.Get(), W16(0)), () => {
+      left.Set(w.B.Sub(left.Get(), W16(1)));
+      Emit(w.ByteAt(digits, left.Get()));
+      phase.Set(w.B.Select(w.Cmp(IrCmpPred.Eq, phase.Get(), W16(0)), W16(2), w.B.Sub(phase.Get(), W16(1))));
+      // the comma is written branch-free - always stored, counted only when it belongs - because an
+      // IF closing this loop's body sent the x86-16 build back into the padding loop above
+      var comma = w.B.And(group, w.B.And(w.Cmp(IrCmpPred.Sgt, left.Get(), W16(0)), w.Cmp(IrCmpPred.Eq, phase.Get(), W16(0))));
+      w.SetByte(output, length.Get(), w.I8(','));
+      length.Set(w.B.Add(length.Get(), w.B.Select(comma, W16(1), W16(0))));
+    });
+    w.If(w.Cmp(IrCmpPred.Sgt, decimals, W16(0)), () => {
+      Emit(w.I8('.'));
+      var zeros = w.Variable(IrType.I16, decimals);
+      w.While(() => w.Cmp(IrCmpPred.Sgt, zeros.Get(), W16(0)), () => {
+        Emit(w.I8('0'));
+        zeros.Set(w.B.Sub(zeros.Get(), W16(1)));
+      });
+    });
+    w.B.Ret(MakeString(module, w, output, length.Get()));
   });
 }

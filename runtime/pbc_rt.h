@@ -101,6 +101,7 @@ void *rt_str_from_u16(uint16_t v);
 void *rt_str_from_i32(int32_t v);
 void *rt_str_from_u32(uint32_t v);
 void *rt_str_from_i64(int64_t v);
+void *rt_str_from_i64x(int64_t v);
 void *rt_str_from_single(long double v);
 void *rt_str_from_double(long double v);
 void *rt_str_from_ext(long double v);
@@ -135,6 +136,7 @@ void rt_print_u16(uint16_t v);
 void rt_print_i32(int32_t v);
 void rt_print_u32(uint32_t v);
 void rt_print_i64(int64_t v);
+void rt_print_i64x(int64_t v);
 /* Both take a long double, and that is the IR's contract rather than an oversight: a float is
    handed to the formatter at the x87's own width whatever its declared type, and the NAME picks
    the significant-digit count. Declaring these at their nominal widths made the emitted C
@@ -186,6 +188,7 @@ void rt_fprint_u16(int32_t n, uint16_t v);
 void rt_fprint_i32(int32_t n, int32_t v);
 void rt_fprint_u32(int32_t n, uint32_t v);
 void rt_fprint_i64(int32_t n, int64_t v);
+void rt_fprint_i64x(int32_t n, int64_t v);
 void rt_fprint_single(int32_t n, long double v);
 void rt_fprint_double(int32_t n, long double v);
 void *rt_finput_line(int32_t n);

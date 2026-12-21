@@ -40,6 +40,7 @@ syntax outlines or deliberately wrong code.
   [tuples](#tuples-and-multiple-return-values) ·
   [generics](#compile-time-generics)
 - [Expressions](#expressions):
+  [exact integer arithmetic](#exact-integer-arithmetic) ·
   [compound assignment](#compound-assignment) ·
   [ternary IF()](#ternary-if) ·
   [ANDALSO / ORELSE](#andalso--orelse) ·
@@ -98,6 +99,10 @@ syntax outlines or deliberately wrong code.
 > - **`REQUIRE` at the start of a statement** is the contract statement in pb36 (see
 >   [contracts](#contracts)), even when the program defines a SUB named `REQUIRE`: `REQUIRE 4`
 >   compiles to a check instead of the call, with no diagnostic. Write `CALL REQUIRE(4)`.
+> - **Integer `+ - *` and unary `-` are exact integers** (see
+>   [exact integer arithmetic](#exact-integer-arithmetic)). pb35 computes them in SINGLE/DOUBLE:
+>   `PRINT a% * b%` shows `9E+08` there and `900000000` in pb36, and an out-of-range result stored
+>   into a narrower integer wraps in pb36 where pb35 may raise error 6 or round a 32-bit product.
 >
 > Earlier exceptions are gone: `=>` means `>=` again (there is no lambda arrow), `lo <= x <= hi`
 > keeps its pb35 meaning (there is no chained comparison), `??` glued to a name is always the
@@ -155,6 +160,24 @@ minimum minus one is the maximum, and the maximum squared is 1. The 8086 used to
 FPU, whose integer store gives the minimum for any result outside the QUAD range; under pb36 it adds
 and subtracts with a carry chain and multiplies through the runtime's word-by-word routine, as it
 does for a `QWORD`. The earlier dialects keep the FPU form. Gate: `WrappingQuadArithmetic`.
+
+A `QUAD` is exact in pb36 too: `PRINT`, `PRINT #`, `STR$` and `WRITE` write every digit
+(`-9223372036854775808`) where pb35 keeps PB 3.5's DOUBLE text (`-9.22337203685478E+18`), and `VAL`,
+`INPUT #` and `READ` into a `QUAD` or `QWORD` parse the digits exactly (text with a fraction or an
+exponent still goes through the real parser). `VAL` also reads `&H`, `&O` and `&B` text at the
+target's width, so `VAL("&HFFFFFFFFFFFFFFFF")` into a QUAD is −1. `HEX$`, `OCT$` and `BIN$` write a
+value at its own width: an `INT8` −128 is `80`, a `LONG` −1 `FFFFFFFF`, a `QUAD` −1 sixteen `F`s
+(pb35 keeps its 16- and 32-bit radix text). `PRINT USING` of a `DWORD`, `QUAD` or `QWORD` writes the
+exact digits (with commas when the field asks for them) instead of rounding through a DOUBLE, and
+`BIT(q, n)`, `BIT SET`, `BIT RESET` and `BIT TOGGLE` reach all 64 bits of a QUAD or QWORD, bit 63
+included. Gate: `ExactIntegerText`.
+
+A pb36 integer `FOR` loop ends at its counter's range edge: `FOR b = 253 TO 255` over a `BYTE` runs
+three times and stops (pb35 wraps the counter back to 0 and loops forever, as PB 3.5 does), so does
+`FOR q = max - 2 TO max` for every width up to 64 bits, an unsigned counter with a negative `STEP`
+counts down (`FOR w = 3 TO 0 STEP -1` over a `WORD` runs four times), and a run-time `STEP` picks the
+direction from its sign on unsigned counters too. A loop whose constant `STEP` cannot carry the
+counter past the edge keeps the classic loop shape. Gate: `EdgeSafeForLoops`.
 
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is
@@ -535,8 +558,12 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
   truncates to the low word(s).
 - **Operators.** `+ - * \ MOD AND OR XOR NOT`, unary `-`, the comparisons, and `<<`, `>>` (keeps the
   sign) and `>>>` (fills with zeros), all at the wider operand's width. `\` truncates toward zero and
-  `MOD` takes the dividend's sign; a zero divisor is error 11. `/`, `^` and mixing in a SINGLE or
-  DOUBLE are refused: a wide integer has no floating form.
+  `MOD` takes the dividend's sign; a zero divisor is error 11. `EQV`, `IMP` and the rotates `<<>` /
+  `<>>` take the wider operand's type. `/`, `^` and any operator with a SINGLE/DOUBLE/EXT operand
+  compute in EXT, whose 64-bit mantissa is the closest a float comes (comparisons stay INTEGER);
+  a wide value converts to and from the floating types.
+- **Equates** beyond QUAD hold their exact value: `%E = 170141183460469231731687303715884105727`
+  is an INT128 constant, and constant arithmetic past QUAD's range stays exact.
 - **PRINT / STR$** write the full decimal value, up to all 155 digits of an INT512. So do `PRINT #`
   and `WRITE` / `WRITE #` (without the leading blank); `INPUT` / `INPUT #`, `READ` and `VAL` parse a
   decimal item exactly, digits past the width wrapping as any store does. `PUT` / `GET` move the raw words,
@@ -545,8 +572,12 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
   each at the wider of subject and value), and a native subject meets a wide CASE value at the wide
   width. `IF(c, a, b)` evaluates only its taken arm; `x IN lo TO hi` compares at the wide width.
   `BIT(w, n)` reads one bit (0 outside the value). `SWAP`, `INCR` / `DECR [, amount]`,
-  `SHIFT LEFT|RIGHT` (logical) and `ROTATE LEFT|RIGHT` (any count, modulo the width) work in place on
-  wide variables and array elements.
+  `SHIFT LEFT|RIGHT` (logical), `ROTATE LEFT|RIGHT` (any count, modulo the width) and
+  `BIT SET|RESET|TOGGLE` work in place on wide variables and array elements, and a wide variable can
+  count a `FOR` loop.
+- **Radix and USING text.** `HEX$`, `OCT$` and `BIN$` write every digit of the value at its width
+  (an INT128 −1 is 32 `F`s), with the optional digit count padding or keeping the low digits as for a
+  narrow value; `PRINT USING` writes the exact digits; `VAL` reads `&H`, `&O` and `&B` text.
 - **FUNCTION results.** A FUNCTION may return a wide type and be called anywhere a wide value is
   allowed, including as an argument of itself; the result travels through a cell of the caller's, so a
   BYREF argument that is also the destination is not overwritten early. `CALL` discards it.
@@ -698,6 +729,48 @@ Gate: `Generics`. Examples: [Generic TYPE](PB36-DECOMPILATION.md#generic-type),
 
 ## Expressions
 
+### Exact integer arithmetic
+
+```basic
+DIM a AS DWORD, w AS WORD, l AS LONG
+a = 4294967295 : a = a * a : PRINT a      ' 1 (wraps at the store)
+w = 65535 : w = w * w : PRINT w           ' 1
+l = 2147483000
+PRINT l + 1000                            ' 2147484000: the whole sum, as an integer
+PRINT 30000 * 30000                       ' 900000000, not 9E+08
+```
+
+PB 2.0 to 3.5 compute integer `+`, `-` and `*` in floating point (SINGLE for 16-bit operands,
+DOUBLE for 32-bit ones) and narrow only at the store. pb36 computes them as integers, exactly, at a
+width that holds every result the operands allow, and wraps two's-complement only where a narrower
+store takes the value. No float is involved, so a 32-bit product is never rounded, and a store that
+wraps never raises error 6.
+
+- **Result type.** The narrowest of INTEGER, LONG and QUAD that holds the exact result: `INT8 *
+  INT8` and `BYTE + 1` are INTEGER, `INTEGER + INTEGER` and `WORD + WORD` LONG, `LONG + LONG`,
+  `LONG * INTEGER` and `DWORD - DWORD` QUAD, and `DWORD * DWORD`, which only an unsigned 64-bit type
+  holds, QWORD. A literal operand counts with its own value, so `b? + 1` stays INTEGER. An operand
+  that is already 64-bit (or wide) keeps the old rule: the result has the wider operand's type and
+  wraps at its width.
+- **Unary minus** follows the same rule: `-n%` is a LONG, `-n&` a QUAD. A negative literal has the
+  type of its value: `-1` is INTEGER (so `IF(c, 1, -1)` and `x ?? -1` stay INTEGER),
+  `-2147483648` LONG, and `-9223372036854775808` is the QUAD minimum, so INT64 compares and
+  `CASE` values against it stay scalar.
+- **Stores.** Assigned straight to an integer, the expression is computed at the store's width
+  (at least 16 bits): `c& = a& + b&` is a 32-bit addition. The low bits of `+ - *` and of the
+  bitwise operators do not depend on the width, so the stored value is the same. Arguments passed to a
+  parameter take the parameter's width the same way. Array subscripts, and the address, position,
+  count and channel arguments of intrinsics (`PEEK`, `MID$`, `LEFT$`, `INSTR`, `SEEK`, ...), take
+  LONG width, and a `CHR$` code INTEGER width.
+- **Unchanged.** `/` and `^` are floating-point as before. `$ERROR OVERFLOW ON` keeps PB's typing,
+  so the error 6 traps still fire at the operand's own width. Pointer arithmetic keeps its typing.
+- **Equates** are exact too: a constant expression whose value leaves QUAD's range becomes a wide
+  constant (`%BIG = 4294967296 * 4294967296 * 4294967296` is an INT128), up to 512 bits.
+
+`$COMPAT pb35` (or any older dialect) restores the float promotion. Gate: `ExactIntegerArithmetic`.
+`ExactIntegerArithmeticTests` checks wrapping stores and exact unstored results on the 8086
+(optimized and not), x86-32, x64 and the 6502 against `BigInteger`.
+
 ### Compound assignment
 
 ```basic
@@ -728,8 +801,8 @@ numeric types, STRING for two strings, and an error when they are mixed. A const
 to its branch at compile time. `IF` is a reserved statement keyword, so `IF(` in an expression shadows
 nothing. There is no `IIF`.
 
-A negative literal arm such as `-1` is currently typed DOUBLE, so `IF(c, 1, -1)` (and `x ?? -1`)
-produces a DOUBLE; use an INTEGER variable or `CINT(-1)` to stay integral.
+A negative literal arm has the type of its value, so `IF(c, 1, -1)` (and `x ?? -1`) is an INTEGER
+(see [exact integer arithmetic](#exact-integer-arithmetic)).
 
 Gate: `TernaryIf`. Example: [Short-circuit ternary IF()](PB36-DECOMPILATION.md#short-circuit-ternary-if).
 
@@ -752,10 +825,12 @@ Gate: `ShortCircuitOps`. Example: [Short-circuit ANDALSO / ORELSE](PB36-DECOMPIL
 | `<<>` | rotate left |
 | `<>>` | rotate right |
 
-The width is the left operand's integral type. They bind looser than `+`/`-` and tighter than the
-comparisons, and each has a compound form. The count may be computed at run time; a count of the
-width or more gives 0, or the sign in every bit for `>>` of a signed value, on every back end (the
-8086 shifts a LONG or QUAD by such a count one bit per pass, the count capped at the width). The older PB 3.0 statements `SHIFT LEFT/RIGHT` and
+The width is the left operand's integral type. Every count is defined, constant or run-time: a
+rotate turns by the count modulo the width, `<<` and `>>>` by a count at or past the width give 0,
+and `>>` gives 0 or −1 by the sign (a negative count reads as a large unsigned one). The `SHIFT` and
+`ROTATE` statements follow the same rules in pb36. The 8086 shifts a LONG or QUAD by a run-time
+count one bit per pass, the count capped at the width. They bind looser than `+`/`-` and tighter than the
+comparisons, and each has a compound form. The older PB 3.0 statements `SHIFT LEFT/RIGHT` and
 `ROTATE LEFT/RIGHT` are still accepted; note that `SHIFT RIGHT n%, 1` is logical, i.e. `n% >>>= 1`.
 The aliases `<<<` (for `<<`) and `|` (for `OR`), with `<<<=` and `|=`, were removed; each is an error
 that names the replacement. These character sequences were never valid pb35, so no program changes

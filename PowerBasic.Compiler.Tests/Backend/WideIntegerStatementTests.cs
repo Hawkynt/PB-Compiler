@@ -86,14 +86,10 @@ public sealed class WideIntegerStatementTests {
   private static void Expect(string target, string source, string expected)
     => Assert.That(Lines(Run(target, source)), Is.EqualTo(Lines(expected)));
 
-  /// <summary>
-  /// A construct the binder of this branch still refuses for a wide operand: the test stands aside
-  /// with the binder's reason until the binder accepts it, and holds the lowering to BigInteger then.
-  /// </summary>
+  /// <summary>The binder accepts the wide construct: a refusal fails the test with the binder's reason.</summary>
   private static void RequireBinderSupport(string source) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
-    if (model.Errors.Count > 0)
-      Assert.Ignore("the binder does not accept this wide-integer form yet: " + string.Join("; ", model.Errors.Take(2)));
+    Assert.That(model.Errors, Is.Empty, "the binder refuses this wide-integer form: " + string.Join("; ", model.Errors.Take(2)));
   }
 
   /// <summary>Operands near the top of the type: x * 2^(bits - 70) + y, from DATA.</summary>

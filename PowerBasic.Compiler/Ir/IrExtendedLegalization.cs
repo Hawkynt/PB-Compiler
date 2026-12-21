@@ -53,6 +53,11 @@ public static class IrExtendedLegalization {
     ArgumentNullException.ThrowIfNull(module);
     static bool IsQword(IrType type) => type.IsInteger && type.Bits == 64;
     var changed = 0;
+    // pb36 only: an older dialect's program keeps the shape the fallbacks below give it, byte for byte
+    if (Syntax.DialectFacts.IsAvailable(Syntax.LanguageFeature.ShiftRotateOps, module.EffectiveDialect))
+      foreach (var function in module.Functions.ToArray())
+        if (!function.IsDeclaration)
+          RewriteQwordShifts(module, function);
     foreach (var function in module.Functions.ToArray()) {
       if (function.IsDeclaration || !function.AllInstructions.Any(i =>
           i is IrBinary or IrPhi or IrSelect && IsQword(i.Type)
@@ -68,6 +73,59 @@ public static class IrExtendedLegalization {
       ++changed;
     }
     return changed;
+  }
+
+  /// <summary>
+  /// The 64-bit shifts the word machine has no instruction sequence for, and its 32-bit arithmetic
+  /// shift by a run-time count or a constant above 8, rewritten into ones it has.
+  /// An arithmetic right shift by a constant is the logical one - which it does word by word - between
+  /// two XORs with the sign mask (<c>s = 0 - (x &gt;&gt;&gt; 63)</c>, all ones for a negative x):
+  /// <c>((x XOR s) &gt;&gt;&gt; n) XOR s</c>. A shift by a RUN-TIME count goes through memory to the
+  /// word-run shift the wide integers use (<see cref="WideIntegerHelpers.Shift"/>), one routine for
+  /// every such shift in the program; a count of 64 or more (or a negative one, read unsigned) leaves
+  /// only the fill, which is what the 8086's own count loop gives. The answer is the same on every
+  /// input; only the shape changes.
+  /// </summary>
+  private static void RewriteQwordShifts(IrModule module, IrFunction function) {
+    var entry = function.Blocks[0];
+    var cells = 0;
+    IrAlloca Cell(IrType type) => entry.InsertAt(cells++, new IrAlloca(type) { Name = "qshift" });
+    foreach (var block in function.Blocks.ToArray())
+      foreach (var shift in block.Instructions.OfType<IrBinary>().Where(b => b.Type.IsInteger
+          && (b.Type.Bits == 64 && (b.Op == IrBinaryOp.AShr || b.Op is IrBinaryOp.Shl or IrBinaryOp.LShr && b.Rhs is not IrConstantInt)
+            || b.Type.Bits == 32 && b.Op == IrBinaryOp.AShr && b.Rhs is not IrConstantInt { Value: >= 0 and <= 8 })).ToArray()) {
+        var ty = shift.Type;
+        IrValue Before(IrInstruction instruction) => block.InsertBefore(instruction, shift);
+        IrValue Constant(long value) => new IrConstantInt(ty, value);
+        IrValue result;
+        if (ty.Bits == 32) {
+          // a 32-bit arithmetic shift by a run-time count or by more than the eight places the
+          // word machine unrolls: the logical one, which it shifts by any count, between the
+          // sign-mask XORs
+          var sign32 = Before(new IrBinary(IrBinaryOp.Sub, Constant(0), Before(new IrBinary(IrBinaryOp.LShr, shift.Lhs, Constant(31)))));
+          result = Before(new IrBinary(IrBinaryOp.Xor,
+            Before(new IrBinary(IrBinaryOp.LShr, Before(new IrBinary(IrBinaryOp.Xor, shift.Lhs, sign32)), shift.Rhs)), sign32));
+        } else if (shift.Rhs is IrConstantInt count) {
+          // an arithmetic shift by a constant: the logical shift between the sign-mask XORs
+          var sign = Before(new IrBinary(IrBinaryOp.Sub, Constant(0), Before(new IrBinary(IrBinaryOp.LShr, shift.Lhs, Constant(63)))));
+          var places = count.Value is >= 0 and < 64 ? count : Constant(63);
+          result = Before(new IrBinary(IrBinaryOp.Xor,
+            Before(new IrBinary(IrBinaryOp.LShr, Before(new IrBinary(IrBinaryOp.Xor, shift.Lhs, sign)), places)), sign));
+        } else {
+          var (value, amount, answer) = (Cell(ty), Cell(ty), Cell(ty));
+          Before(new IrStore(shift.Lhs, value));
+          Before(new IrStore(shift.Rhs, amount));
+          var low = Before(new IrLoad(IrType.I16, amount));   // the count's low word, little-endian
+          var beyond = Before(new IrCmp(IrCmpPred.Uge, shift.Rhs, Constant(64)));
+          var places = Before(new IrSelect(beyond, IrBuilder.ConstInt(IrType.I16, 64), low));
+          Before(new IrCall(IrType.Void, WideIntegerHelpers.Shift(module), [answer, value, places,
+            IrBuilder.ConstInt(IrType.I16, 4),
+            IrBuilder.ConstInt(IrType.I16, shift.Op switch { IrBinaryOp.Shl => 0, IrBinaryOp.AShr => 1, _ => 2 })]));
+          result = Before(new IrLoad(ty, answer));
+        }
+        shift.ReplaceAllUsesWith(result);
+        shift.EraseFromParent();
+      }
   }
 
   private static string? ValidateFunction(IrFunction function, Func<IrType, bool> matches) {

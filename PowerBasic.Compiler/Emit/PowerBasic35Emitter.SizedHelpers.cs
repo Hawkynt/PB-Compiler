@@ -38,7 +38,7 @@ public sealed partial class PowerBasic35Emitter {
     "S8" => "pbS8",
     "U8" => "pbU8",
     "X" => $"pbWX{h.Bits}_{h.Bits2}",
-    "U64C" or "U64Q" or "U64R" or "U64S" or "U64F" or "U64Sh" or "U64Rot" or "U64M" => "pb" + h.Kind,
+    "U64C" or "U64Q" or "U64R" or "U64S" or "U64F" or "U64Sh" or "U64Rot" or "U64M" or "I64S" => "pb" + h.Kind,
     _ when h.Kind.StartsWith("U64N", StringComparison.Ordinal) => "pbU64" + h.Kind[4..],
     _ => $"pbW{h.Kind}{h.Bits}",
   };
@@ -140,6 +140,16 @@ public sealed partial class PowerBasic35Emitter {
             LOCAL x AS pbW64
             x.q = a
             pbU64S = pbWS64(x, 0)
+          END FUNCTION
+
+          """;
+      case "I64S":                     // pb36 prints a QUAD with every digit; PB 3.5's PRINT would not
+        this.Need("S", 64);
+        return """
+          FUNCTION pbI64S(BYREF a AS QUAD) AS STRING
+            LOCAL x AS pbW64
+            x.q = a
+            pbI64S = pbWS64(x, 1)
           END FUNCTION
 
           """;

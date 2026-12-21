@@ -134,6 +134,12 @@ public enum LanguageFeature {
   NullableTypes,
   OutcomePropagation,
   WideIntegers,
+  /// <summary>
+  /// Integer <c>+ - *</c> and unary <c>-</c> computed exactly as integers, at a width that holds the
+  /// exact result, and wrapped only where a narrower store takes it. PB 2.0-3.5 compute the same
+  /// operators in SINGLE/DOUBLE, which rounds a 32-bit product and overflows a narrow store.
+  /// </summary>
+  ExactIntegerArithmetic,
   SizedTypeNames,
   WrappingQuadArithmetic,
   SegmentedPeekPoke,
@@ -251,6 +257,10 @@ public enum LanguageFeature {
   /// <summary>User-defined event registration and control (UEVENT).</summary>
   UserEventTrapping,
   ForceInline,
+  /// <summary>pb36: a FOR loop whose limit is its counter type's range end stops there instead of wrapping; unsigned counters count down.</summary>
+  EdgeSafeForLoops,
+  /// <summary>pb36: 64-bit integers print, convert and parse with every digit; HEX$/OCT$/BIN$ and PRINT USING work at the value's own width; BIT() of a QUAD reads all 64 bits.</summary>
+  ExactIntegerText,
 }
 
 /// <summary>
@@ -333,6 +343,7 @@ public static class DialectFacts {
     [LanguageFeature.OutcomePropagation] = (Dialect.Pb36, "Outcome result propagation ('PROPAGATE(expression)')"),
     [LanguageFeature.NullableTypes] = (Dialect.Pb36, "nullable types ('AS T?', NOTHING, the '??' null-coalescing operator)"),
     [LanguageFeature.WideIntegers] = (Dialect.Pb36, "wide integer types (INT128/256/512, UINT128/256/512 - emulated multi-word)"),
+    [LanguageFeature.ExactIntegerArithmetic] = (Dialect.Pb36, "exact integer arithmetic (integer '+ - *' computed as integers, wrapped at the store)"),
     [LanguageFeature.SizedTypeNames] = (Dialect.Pb36, "sized type names (INT8/INT16/INT32/INT64, UINT8/UINT16/UINT32/UINT64, QWORD - explicit-width spellings of the existing types)"),
     [LanguageFeature.WrappingQuadArithmetic] = (Dialect.Pb36, "QUAD/INT64 '+', '-' and '*' wrap modulo 2^64 on every target (the x86-16 x87 path stored the integer indefinite on overflow)"),
     [LanguageFeature.SegmentedPeekPoke] = (Dialect.Pb36, "segmented PEEK/POKE ('POKE seg:offset, val' / 'PEEK(seg:offset)')"),
@@ -341,6 +352,8 @@ public static class DialectFacts {
     [LanguageFeature.UsingStatement] = (Dialect.Pb36, "USING statement ('USING v AS Type' - Dispose runs on scope exit)"),
     [LanguageFeature.NoInline] = (Dialect.Pb36, "NOINLINE procedure modifier ('SUB Name(...) NOINLINE' - the optimizer keeps a real call)"),
     [LanguageFeature.ForceInline] = (Dialect.Pb36, "FORCEINLINE procedure modifier ('SUB Name(...) FORCEINLINE' - bypasses the inlining heuristic)"),
+    [LanguageFeature.EdgeSafeForLoops] = (Dialect.Pb36, "FOR loops that end at their counter type's range edge and count unsigned counters down"),
+    [LanguageFeature.ExactIntegerText] = (Dialect.Pb36, "exact 64-bit integer text (PRINT/STR$/WRITE/VAL/INPUT) and radix/USING text at the value's own width; BIT() of a QUAD reads all 64 bits"),
     [LanguageFeature.IncrDecrStatements] = (Dialect.Tb10, "INCR / DECR"),
     [LanguageFeature.DelayStatement] = (Dialect.Tb10, "DELAY"),
     [LanguageFeature.SharedTypeClause] = (Dialect.Tb10, "SHARED / STATIC inside a DIM type clause ('DIM x AS SHARED type')"),

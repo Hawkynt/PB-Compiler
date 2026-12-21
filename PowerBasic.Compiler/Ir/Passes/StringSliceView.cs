@@ -66,7 +66,7 @@ public static class StringSliceView {
     "rt_str_space", "rt_str_string", "rt_str_string_s", "rt_str_chr",
     "rt_str_hex", "rt_str_oct", "rt_str_bin", "rt_str_radix", "rt_str_repeat",
     "rt_str_from_i8", "rt_str_from_u8", "rt_str_from_i16", "rt_str_from_u16",
-    "rt_str_from_i32", "rt_str_from_u32", "rt_str_from_i64", "rt_str_from_u64",
+    "rt_str_from_i32", "rt_str_from_u32", "rt_str_from_i64", "rt_str_from_i64x", "rt_str_from_u64",
     "rt_str_from_single", "rt_str_from_double", "rt_str_from_fixed",
     "rt_str_len", "rt_str_len_borrow", "rt_str_asc", "rt_str_char_at",
     "rt_str_instr", "rt_str_instr_start", "rt_str_val", "rt_str_compare", "rt_str_compare_eq",

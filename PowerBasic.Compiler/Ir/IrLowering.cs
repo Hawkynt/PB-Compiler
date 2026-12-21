@@ -2423,6 +2423,14 @@ public sealed partial class IrLowering {
       this._b.Store(this.LowerWideTruncation(a.Value, narrowed), this.LValue(a.Target).Address);
       return;
     }
+    // VAL into a QWORD, or under pb36 a QUAD, reads every digit rather than a DOUBLE's 53 bits
+    if (a.Value is CallOrIndexExpr { Arguments.Count: 1 } valCall
+        && this._model.IntrinsicBindings.TryGetValue(valCall, out var valInfo) && valInfo.Name == "VAL"
+        && this.TargetTypeOf(a.Target) is ScalarType quadTarget && this.ReadsQuadExactly(quadTarget)) {
+      var parsed = this.QuadFromText(this.LowerStringExpr(valCall.Arguments[0]), quadTarget);
+      this._b.Store(parsed, this.LValue(a.Target).Address);
+      return;
+    }
     // p = VARPTR32(x) / p = q: a pointer variable takes a pointer, never a number. The value is
     // lowered as an ADDRESS rather than coerced, because there is no conversion between the two.
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var ptrSym) && ptrSym.Type is PointerType) {
@@ -2652,9 +2660,23 @@ public sealed partial class IrLowering {
       return;
     }
     var (address, targetType) = this.LValue(bit.Target, "BIT");
-    if (targetType is not ScalarType { IsFloat: false, ByteSize: 1 or 2 or 4 })
+    if (targetType is not ScalarType { IsFloat: false, ByteSize: 1 or 2 or 4 or 8 })
       throw new IrLoweringException($"BIT statement on {targetType}");
     var ty = MapType(targetType);
+    if (ty.Bits == 64) {
+      // a QUAD/QWORD has bits 0..63 to address; the mask is built at 64 bits, the same guard beside it
+      var at = this._b.SExt(index, ty);
+      var single = this._b.Select(this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 64)),
+        this._b.Binary(IrBinaryOp.Shl, new IrConstantInt(ty, 1), this._b.And(at, new IrConstantInt(ty, 63))),
+        new IrConstantInt(ty, 0));
+      var current = this._b.Load(ty, address);
+      this._b.Store(bit.Op switch {
+        BitOp.Set => this._b.Or(current, single),
+        BitOp.Reset => this._b.And(current, this._b.Xor(single, new IrConstantInt(ty, -1))),
+        _ => this._b.Xor(current, single),
+      }, address);
+      return;
+    }
 
     var wide = this._b.Select(this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 32)),
       this._b.Binary(IrBinaryOp.Shl, new IrConstantInt(IrType.I32, 1), index), new IrConstantInt(IrType.I32, 0));
@@ -3285,6 +3307,10 @@ public sealed partial class IrLowering {
         continue;
       }
 
+      if (this.ExactUsingField(value, new IrConstantInt(IrType.I32, field.Spec)) is { } exactField) {
+        this.EmitIo(file, "print", "strvar", IrType.Void, [IrType.Ptr], exactField);
+        continue;
+      }
       var valueType = this._model.TypeOf(value);
       var effective = valueType is MbfType mbf ? IeeeFormOf(mbf) : valueType;
       if (effective is not ScalarType)
@@ -3408,6 +3434,10 @@ public sealed partial class IrLowering {
       return this.LowerWideStr(item, wide);
     if (Valued(stored) is not ScalarType s)
       throw new IrLoweringException("WRITE of a non-numeric, non-string value");
+    // pb36 writes a QUAD or QWORD with every digit
+    if (!s.IsFloat && s.ByteSize == 8 && this.ExactIntegerText)
+      return this._b.Call(IrType.Ptr, this.RuntimeFn(s.Signed ? "rt_str_from_i64x" : "rt_str_from_u64", IrType.Ptr,
+        IrType.Integer(64, s.Signed)), this.Coerce(this.LowerExpr(item), stored, s));
     // every real, and a QUAD, through the DOUBLE formatter - on the x87, at its own width
     if (s.IsFloat || s.ByteSize == 8)
       return this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_from_double", IrType.Ptr, IrType.F80),
@@ -3565,6 +3595,8 @@ public sealed partial class IrLowering {
     // share a body and differ only in the significant digits they set. Narrowing here would undo
     // exactly the precision LowerArithmetic keeps.
     var (suffix, ty) = NumericSuffix(s);
+    if (suffix == "i64" && this.ExactIntegerText)
+      suffix = "i64x";                               // pb36: every digit, not the DOUBLE formatter's 15
     var printedAt = s.IsFloat ? PbType.Ext : s;
     this.EmitIo(file, "print", suffix, IrType.Void, [s.IsFloat ? IrType.F80 : ty],
       this.Coerce(this.LowerExpr(expr), this._model.TypeOf(expr), printedAt));
@@ -3609,6 +3641,16 @@ public sealed partial class IrLowering {
       var (addr, type) = this.LValue(target, "INPUT");
       if (Valued(type) is not ScalarType s)
         throw new IrLoweringException("INPUT into a non-scalar target");
+      // a QWORD, and under pb36 a QUAD, is read as text and parsed exactly (IrLowering.IntegerText)
+      if (this.ReadsQuadExactly(s)) {
+        this._b.Store(this.Coerce(this.QuadFromText(this.EmitIo(file, "input", "str", IrType.Ptr, []), s), s, type), addr);
+        continue;
+      }
+      // an INT8 is read as the INTEGER the runtime has a reader for, and narrowed like any store
+      if (s is { IsFloat: false, ByteSize: 1, Signed: true }) {
+        this._b.Store(this.Coerce(this.EmitIo(file, "input", "i16", IrType.I16, []), PbType.Integer, type), addr);
+        continue;
+      }
       var (suffix, ty) = NumericSuffix(s);
       this._b.Store(this.Coerce(this.EmitIo(file, "input", suffix, ty, []), s, type), addr);
     }
@@ -4400,6 +4442,11 @@ public sealed partial class IrLowering {
     // a wide item is parsed digit by digit, exactly (IrLowering.WideStatements)
     if (elementType is WideIntType wideElement) {
       this.WideFromText(handle, target, wideElement);
+      return;
+    }
+    if (this.ReadsQuadExactly(elementType)) {
+      var (quadAddress, quadType) = this.LValue(target, "READ");
+      this._b.Store(this.Coerce(this.QuadFromText(handle, (ScalarType)elementType), elementType, quadType), quadAddress);
       return;
     }
     var value = this._b.Call(IrType.F64, this.RuntimeFn("rt_str_val", IrType.F64, IrType.Ptr), handle);  // parse a numeric item
@@ -5229,6 +5276,14 @@ public sealed partial class IrLowering {
     var symbol = this.SymbolOf(target);
     var ty = MapType(symbol.Type);
     var slot = this.SlotFor(symbol);
+    // pb36 defines every count, as its shift operators do: W or more shifts every bit out
+    if (DialectFacts.IsAvailable(LanguageFeature.ShiftRotateOps, this._model.EffectiveDialect)) {
+      var shifted = this.LowerShiftOperator(cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal)
+          ? BinaryOp.ShiftLeft : BinaryOp.ShiftRightLogical,
+        this._b.Load(ty, slot), count, this._model.TypeOf(count), scalar, signed: false);
+      this._b.Store(shifted, slot);
+      return;
+    }
     var amount = this.Coerce(this.LowerExpr(count), this._model.TypeOf(count), scalar);
     var value = this._b.Load(ty, slot);
     var op = cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal) ? IrBinaryOp.Shl : IrBinaryOp.LShr;
@@ -5265,10 +5320,12 @@ public sealed partial class IrLowering {
   /// <c>(v &lt;&lt; n) OR (v &gt;&gt;u (width - n))</c> - which is exact because both halves are
   /// modular in the variable's own width.
   ///
-  /// Only a compile-time count in <c>1 .. width-1</c> qualifies. Zero and width are the cases where
-  /// the complementary shift is a shift by the whole width, which is undefined in the IR (and on the
-  /// hardware differs between the 8086, which does not mask the count, and later parts, which mask it
-  /// to five bits) - so a runtime count declines rather than pick one of those behaviours.
+  /// The count turns the value by itself modulo the width, as the 8086's ROL/ROR turn it one place
+  /// per count. A compile-time count in <c>1 .. width-1</c> is the classic shift pair; any other
+  /// count - a run-time one, zero, the width or beyond, a negative one - goes through the operator's
+  /// lowering in pb36, which masks both shift counts below the width, so no target sees the
+  /// undefined shift by the whole width (the 8086 does not mask its count, later parts do). An older
+  /// dialect declines those counts, as it always has, so its programs compile byte for byte as before.
   /// </summary>
   private void LowerRotate(CommandStmt cmd) {
     if (cmd.Arguments is not [{ } target, { } count])
@@ -5279,17 +5336,26 @@ public sealed partial class IrLowering {
     }
     if (target is not NameExpr || this._model.TypeOf(target) is not ScalarType { IsFloat: false } scalar)
       throw new IrLoweringException($"{cmd.Keyword} of a non-scalar target");
-    if (this._folder.TryFold(count) is not { Integer: { } n })
-      throw new IrLoweringException($"{cmd.Keyword} by a runtime count");
-
     var ty = MapType(scalar);
     var width = ty.Bits;
-    if (n <= 0 || n >= width)
-      throw new IrLoweringException($"{cmd.Keyword} by {n} over a {width}-bit value");
+    var left = cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal);
+    var folded = this._folder.TryFold(count) is { Integer: { } constant } ? constant : (long?)null;
+    if (!DialectFacts.IsAvailable(LanguageFeature.ShiftRotateOps, this._model.EffectiveDialect)) {
+      // an older dialect keeps the classic statement's reach: a run-time or out-of-range count declines
+      if (folded is not { } classic)
+        throw new IrLoweringException($"{cmd.Keyword} by a runtime count");
+      if (classic <= 0 || classic >= width)
+        throw new IrLoweringException($"{cmd.Keyword} by {classic} over a {width}-bit value");
+    }
+    if (folded is not { } n || n <= 0 || n >= width) {
+      var place = this.SlotFor(this.SymbolOf(target));
+      this._b.Store(this.LowerShiftOperator(left ? BinaryOp.RotateLeft : BinaryOp.RotateRight,
+        this._b.Load(ty, place), count, this._model.TypeOf(count), scalar, signed: false), place);
+      return;
+    }
 
     var slot = this.SlotFor(this.SymbolOf(target));
     var value = this._b.Load(ty, slot);
-    var left = cmd.Keyword.EndsWith("LEFT", StringComparison.Ordinal);
     var up = this._b.Binary(IrBinaryOp.Shl, value, new IrConstantInt(ty, left ? n : width - n));
     var down = this._b.Binary(IrBinaryOp.LShr, value, new IrConstantInt(ty, left ? width - n : n));
     this._b.Store(this._b.Or(up, down), slot);
@@ -5376,6 +5442,11 @@ public sealed partial class IrLowering {
     }
     if (!ty.IsInteger)
       throw new IrLoweringException($"FOR over a {ty} counter");
+    if (DialectFacts.IsAvailable(LanguageFeature.EdgeSafeForLoops, this._model.EffectiveDialect)
+        && this.MayPassTheRangeEnd(f, (ScalarType)symbol.Type)) {
+      this.LowerEdgeSafeFor(f, symbol, ty);
+      return;
+    }
     var signed = ((ScalarType)symbol.Type).Signed;
     var constStep = this.TryConstStep(f.Step);
     if (!signed && constStep is < 0)
@@ -5440,6 +5511,126 @@ public sealed partial class IrLowering {
       ? this.CheckedArithmetic(IrBinaryOp.Add, iv, increment, ty, ty.Signed)
       : this._b.Binary(IrBinaryOp.Add, iv, increment), slot);
     this._b.Br(header);
+
+    this._b.Position(exit);
+  }
+
+  /// <summary>
+  /// Whether a pb36 integer FOR loop needs <see cref="LowerEdgeSafeFor"/>: whether its counter could
+  /// step past the end of its type's range, or run the wrong way. A loop whose constant STEP is at
+  /// least that far from the range end at the largest limit it can have - a constant limit, or the
+  /// whole range of a narrower limit type - stops at its header test before the increment can wrap,
+  /// so the classic loop is exact there, and it keeps the counted-loop shape the loop optimizations
+  /// recognize. A run-time step, a real limit and an unsigned counter counting down always take the
+  /// edge-safe loop.
+  /// </summary>
+  private bool MayPassTheRangeEnd(HirForStatement f, ScalarType counter) {
+    if (this.TryConstStep(f.Step) is not { } step || !counter.Signed && step < 0)
+      return true;
+    var bits = counter.ByteSize * 8;
+    var (min, max) = counter.Signed
+      ? (-(Int128.One << (bits - 1)), (Int128.One << (bits - 1)) - 1)
+      : (Int128.Zero, (Int128.One << bits) - 1);
+    Int128 low, high;
+    if (this._folder.TryFold(f.To) is { Integer: { } limit })
+      (low, high) = (limit, limit);
+    else if (this._model.TypeOf(f.To) is ScalarType { IsFloat: false } limitType && limitType.ByteSize < 8) {
+      var limitBits = limitType.ByteSize * 8;
+      (low, high) = limitType.Signed
+        ? (-(Int128.One << (limitBits - 1)), (Int128.One << (limitBits - 1)) - 1)
+        : (Int128.Zero, (Int128.One << limitBits) - 1);
+    } else
+      return true;
+    if (low < min || high > max)
+      return true;
+    return step >= 0 ? high + step > max : low + step < min;
+  }
+
+  /// <summary>
+  /// The pb36 integer FOR loop, which ends at the edge of its counter's range. The classic loop adds
+  /// the step and then compares, so <c>FOR b? = 253 TO 255</c> never ends: 255 + 1 is 0 again, which
+  /// is still below the limit. Here the increment asks whether it WRAPPED - the counter came out below
+  /// where it was going up, or above it going down - and a wrap ends the loop, since every value
+  /// beyond the range end is past the limit too. The test before the first pass is the classic one,
+  /// and the counter after the loop holds the incremented value, as it always did (wrapped, at a
+  /// range end). <c>$ERROR NUMERIC</c> has nothing to trap here: the wrap is the loop's exit.
+  ///
+  /// <para>
+  /// The direction is the STEP's own sign, read in the step's own type, so an unsigned counter with
+  /// <c>STEP -1</c> counts DOWN (the classic loop read -1 as the type's maximum and ran upwards, zero
+  /// times), and a run-time step over an unsigned counter works: its two's-complement pattern is the
+  /// counter's step either way, and only the direction needs the sign.
+  /// </para>
+  /// </summary>
+  private void LowerEdgeSafeFor(HirForStatement f, VariableSymbol symbol, IrType ty) {
+    var counterType = (ScalarType)symbol.Type;
+    var signed = counterType.Signed;
+    var constStep = this.TryConstStep(f.Step);
+    var slot = this.SlotFor(symbol);
+    var limitSlot = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(ty) { Name = symbol.Name + ".limit" });
+
+    this._b.Store(this.Coerce(this.LowerExpr(f.From), this._model.TypeOf(f.From), symbol.Type), slot);
+    this._b.Store(this.Coerce(this.LowerExpr(f.To), this._model.TypeOf(f.To), symbol.Type), limitSlot);
+
+    // A non-constant step is captured once, even if a trap changes its source; so is its direction.
+    IrValue? stepValue = null, stepSlot = null, downValue = null, downSlot = null;
+    if (constStep is null) {
+      var stepPb = this._model.TypeOf(f.Step!);
+      var raw = this.LowerExpr(f.Step!);
+      IrValue negative;
+      if (signed) {
+        stepValue = this.Coerce(raw, stepPb, symbol.Type);
+        negative = this._b.Cmp(IrCmpPred.Slt, stepValue, new IrConstantInt(ty, 0));
+      } else if (stepPb is ScalarType { IsFloat: false } integral && raw.Type.IsInteger) {
+        stepValue = this.Coerce(raw, stepPb, symbol.Type);
+        negative = integral.Signed ? this._b.Cmp(IrCmpPred.Slt, raw, new IrConstantInt(raw.Type, 0)) : IrBuilder.ConstBool(false);
+      } else {
+        // a real step: rounded as a QUAD, whose low bits are the counter's two's-complement step
+        var whole = this.Coerce(raw, stepPb, PbType.Quad);
+        stepValue = ty.Bits == 64 ? whole : this._b.Trunc(whole, ty);
+        negative = this._b.Cmp(IrCmpPred.Slt, whole, new IrConstantInt(IrType.I64, 0));
+      }
+      stepSlot = this.CaptureAcrossEventPoll(stepValue, symbol.Name + ".step");
+      downValue = this._b.Select(negative, new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 0));
+      downSlot = this.CaptureAcrossEventPoll(downValue, symbol.Name + ".down");
+    }
+    var (le, ge, lt, gt) = signed
+      ? (IrCmpPred.Sle, IrCmpPred.Sge, IrCmpPred.Slt, IrCmpPred.Sgt)
+      : (IrCmpPred.Ule, IrCmpPred.Uge, IrCmpPred.Ult, IrCmpPred.Ugt);
+    // ascending ? asc(a, b) : desc(a, b), with the direction known now or asked at run time
+    IrValue Directed(IrCmpPred ascending, IrCmpPred descending, IrValue a, IrValue b) {
+      if (constStep is { } cs)
+        return this._b.Cmp(cs >= 0 ? ascending : descending, a, b);
+      var down = this._b.Cmp(IrCmpPred.Ne, this.ReloadAcrossEventPoll(downValue!, downSlot), new IrConstantInt(IrType.I16, 0));
+      var up = this._b.Xor(down, new IrConstantInt(IrType.I1, 1));
+      return this._b.Or(this._b.And(up, this._b.Cmp(ascending, a, b)), this._b.And(down, this._b.Cmp(descending, a, b)));
+    }
+
+    var header = this.NewBlock("for.head");
+    header.IsSourceEmptyLoopHeader = f.IsSourceEmpty;
+    var body = this.NewBlock("for.body");
+    var inc = this.NewBlock("for.inc");
+    var exit = this.NewBlock("for.exit");
+    this._b.Br(header);
+
+    this._b.Position(header);
+    this.PollEventTraps();
+    this._b.CondBr(Directed(le, ge, this._b.Load(ty, slot), this._b.Load(ty, limitSlot)), body, exit);
+
+    this._b.Position(body);
+    this._loops.Push(new LoopContext(ExitKind.For, exit, inc));
+    this.LowerHirStatements(f.Body);
+    this._loops.Pop();
+    if (!this.Terminated)
+      this._b.Br(inc);
+
+    this._b.Position(inc);
+    var iv = this._b.Load(ty, slot);
+    var increment = constStep is { } c2 ? (IrValue)new IrConstantInt(ty, signed ? c2 : TruncateUnsignedConstant(c2, ty.Bits))
+      : this.ReloadAcrossEventPoll(stepValue!, stepSlot);
+    var next = this._b.Binary(IrBinaryOp.Add, iv, increment);
+    this._b.Store(next, slot);
+    this._b.CondBr(Directed(lt, gt, next, iv), exit, header);
 
     this._b.Position(exit);
   }
@@ -6639,6 +6830,8 @@ public sealed partial class IrLowering {
   private IrValue LowerBit(CallOrIndexExpr call) {
     if (this._model.TypeOf(call.Arguments[0]) is WideIntType wideValue)
       return this.LowerWideBit(call, wideValue);
+    if (this._model.TypeOf(call.Arguments[0]) is ScalarType { IsFloat: false, ByteSize: 8 } quad && this.ExactIntegerText)
+      return this.LowerQuadBit(call, quad);
     var value = this.Coerce(this.LowerExpr(call.Arguments[0]), this._model.TypeOf(call.Arguments[0]), PbType.Long);
     var lowered = this.LowerExpr(call.Arguments[1]);
     if (lowered is IrConstantInt literal) {
@@ -6656,6 +6849,23 @@ public sealed partial class IrLowering {
     var inRange = this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 32));
     return this.Coerce(this._b.Select(inRange, bit, new IrConstantInt(IrType.I32, 0)),
       PbType.Long, this._model.TypeOf(call));
+  }
+
+  /// <summary>
+  /// <c>BIT(q, n)</c> of a QUAD or QWORD: bits 0..63 of the value's own pattern, so bit 63 is the sign
+  /// bit of a QUAD rather than a bit of the LONG the value was cut down to. A bit number outside
+  /// 0..63, a negative one included, reads 0, as the narrower form's guard reads it.
+  /// </summary>
+  private IrValue LowerQuadBit(CallOrIndexExpr call, ScalarType type) {
+    var value = this.Coerce(this.LowerExpr(call.Arguments[0]), type, type);
+    var ty = value.Type;
+    var index = this.Coerce(this.LowerExpr(call.Arguments[1]), this._model.TypeOf(call.Arguments[1]), PbType.Long);
+    var bit = this._b.And(this._b.Binary(IrBinaryOp.LShr, value,
+      this._b.And(this._b.SExt(index, ty), new IrConstantInt(ty, 63))), new IrConstantInt(ty, 1));
+    var set = this._b.And(this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 64)),
+      this._b.Cmp(IrCmpPred.Ne, bit, new IrConstantInt(ty, 0)));
+    var answer = this._b.Select(set, new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 0));
+    return this.Coerce(answer, PbType.Integer, this._model.TypeOf(call));
   }
 
   /// <summary>
@@ -6910,10 +7120,9 @@ public sealed partial class IrLowering {
       // the bits-per-digit from ONE word, (digits << 8) | bits, so the packing is done here where a
       // constant folds away, and the direct emitter's clamp to 1..32 is reproduced exactly.
       // A NON-constant count declines, which is what the direct emitter does with it too.
-      // the radix digits of a wide integer need a routine of their own; truncating to 32 bits
-      // would print a wrong number
-      "HEX$" or "OCT$" or "BIN$" when this._model.TypeOf(ci.Arguments[0]) is WideIntType =>
-        throw new IrLoweringException($"{name} of a wide integer is not lowered yet"),
+      // a wide value, and under pb36 any integer whose classic rendering is not its own width,
+      // goes to the routine that reads every bit of it (IrLowering.IntegerText)
+      "HEX$" or "OCT$" or "BIN$" when this.LowerOwnWidthRadix(ci, name) is { } ownWidth => ownWidth,
       "HEX$" or "OCT$" or "BIN$" when ci.Arguments.Count > 1 =>
         ci.Arguments[1] is IntegerLiteralExpr digits
           ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_radix", IrType.Ptr, IrType.I32, IrType.I32),
@@ -6989,6 +7198,8 @@ public sealed partial class IrLowering {
     var (name, ty) = s.IsFloat
       ? (s.ByteSize == 4 ? ("rt_str_from_single", IrType.F80) : ("rt_str_from_double", IrType.F80))
       : ($"rt_str_from_{(s.Signed ? "i" : "u")}{s.ByteSize * 8}", IrType.Integer(s.ByteSize * 8));
+    if (name == "rt_str_from_i64" && this.ExactIntegerText)
+      name = "rt_str_from_i64x";                     // pb36: every digit
     var value = this.Coerce(this.LowerExpr(arg), stored, s.IsFloat ? PbType.Ext : s);
     return this._b.Call(IrType.Ptr, this.RuntimeFn(name, IrType.Ptr, ty), value);
   }
@@ -7624,6 +7835,65 @@ public sealed partial class IrLowering {
       this._b.Binary(IrBinaryOp.LShr, value, new IrConstantInt(type, type.Bits - up)));
   }
 
+  /// <summary>
+  /// The pb36 shift and rotate OPERATORS over an integer of width W. Arithmetic or logical right
+  /// shift is the operand's own signedness, exactly as the direct emitter picks SAR or SHR.
+  ///
+  /// <para>
+  /// Every count is defined, whatever the target does with one: a shift by W or more (or by a
+  /// negative count, read unsigned) shifts every bit out - <c>&lt;&lt;</c> and <c>&gt;&gt;&gt;</c>
+  /// give 0, an arithmetic <c>&gt;&gt;</c> gives the sign fill - and a rotate turns by the count
+  /// modulo W. No IR shift this emits is by W or more, which is the case targets disagree about (the
+  /// 8086 does not mask its count, a 186 and later mask it to five bits, x64 to six): a run-time
+  /// count is masked to W-1 and the out-of-range answer selected beside it. A rotate needs no select
+  /// at all, because <c>(x &lt;&lt; n) OR (x &gt;&gt;&gt; ((W - n) AND (W - 1)))</c> is x itself for
+  /// n = 0.
+  /// </para>
+  /// </summary>
+  private IrValue LowerShiftOperator(BinaryOp op, IrValue value, Expression countExpression, PbType countPb,
+      PbType arithPb, bool signed) {
+    var ty = value.Type;
+    var width = ty.Bits;
+    var raw = this.LowerExpr(countExpression);
+    var count = this.Coerce(raw, countPb, arithPb);
+    var rotate = op is BinaryOp.RotateLeft or BinaryOp.RotateRight;
+    var shiftOp = op switch {
+      BinaryOp.ShiftLeft => IrBinaryOp.Shl,
+      BinaryOp.ShiftRightArith when signed => IrBinaryOp.AShr,
+      _ => IrBinaryOp.LShr,
+    };
+    if (KnownCount(count) is { } places) {
+      if (rotate)
+        return this.LowerRotate(value, (int)(((places % width) + width) % width), ty, op == BinaryOp.RotateLeft);
+      if (places >= 0 && places < width)
+        return this._b.Binary(shiftOp, value, count);
+      return shiftOp == IrBinaryOp.AShr
+        ? this._b.Binary(IrBinaryOp.AShr, value, new IrConstantInt(ty, width - 1))
+        : new IrConstantInt(ty, 0);
+    }
+    var mask = new IrConstantInt(ty, width - 1);
+    var n = this._b.And(count, mask);
+    if (rotate) {
+      var back = this._b.And(this._b.Sub(new IrConstantInt(ty, 0), n), mask);
+      var (up, down) = op == BinaryOp.RotateLeft ? ((IrValue)n, (IrValue)back) : (back, n);
+      return this._b.Or(this._b.Binary(IrBinaryOp.Shl, value, up), this._b.Binary(IrBinaryOp.LShr, value, down));
+    }
+    return this._b.Select(this.CountAtLeastWidth(raw, countPb, count, width), shiftOp == IrBinaryOp.AShr
+        ? this._b.Binary(IrBinaryOp.AShr, value, mask)
+        : new IrConstantInt(ty, 0),
+      this._b.Binary(shiftOp, value, n));
+  }
+
+  /// <summary>
+  /// Whether a run-time shift count is W or more, read UNSIGNED in the count's own integer type, so a
+  /// negative count is out of range too and a count wider than the shifted value is not truncated
+  /// into range first. A non-integral count is asked after its conversion to the operand's type.
+  /// </summary>
+  private IrValue CountAtLeastWidth(IrValue raw, PbType countPb, IrValue converted, int width) {
+    var probe = countPb is ScalarType { IsFloat: false } && raw.Type.IsInteger ? raw : converted;
+    return this._b.Cmp(IrCmpPred.Uge, probe, new IrConstantInt(probe.Type, width));
+  }
+
   private IrValue LowerUnary(UnaryExpr u) {
     var pb = this._model.TypeOf(u);
     if (this._model.EffectiveDialect.HasMbfStorage() && pb is ScalarType { IsFloat: true })
@@ -7668,6 +7938,9 @@ public sealed partial class IrLowering {
     var resultTy = MapType(arithPb);
     var signed = resultPb is ScalarType { Signed: true };
     var l = this.Coerce(this.LowerExpr(expr.Left), leftPb, arithPb);
+    if (resultTy.IsInteger && expr.Op is BinaryOp.ShiftLeft or BinaryOp.ShiftRightArith or BinaryOp.ShiftRightLogical
+          or BinaryOp.RotateLeft or BinaryOp.RotateRight)
+      return this.LowerShiftOperator(expr.Op, l, expr.Right, rightPb, arithPb, signed);
     var r = this.Coerce(this.LowerExpr(expr.Right), rightPb, arithPb);
 
     switch (expr.Op) {
@@ -7681,15 +7954,6 @@ public sealed partial class IrLowering {
         return this.RoundInterpreterFloat(
           this._b.Call(resultTy, this.RuntimeFn($"llvm.pow.f{resultTy.Bits}", resultTy, resultTy, resultTy), l, r),
           resultPb);
-      // The pb36 ROTATE operators. The IR has no rotate instruction and does not need one: by a KNOWN
-      // amount a rotate is a pair of shifts ORed together, which is what a target without the
-      // instruction would decompose it to anyway and what the x87-less 32-bit path already does by
-      // hand. A VARIABLE amount still declines - the second shift is width-minus-count, which is a
-      // shift by the whole width when the count is zero, and that is the one case no two targets agree
-      // about (the 8086 does not mask its count; a 186 and later mask it to five bits).
-      case BinaryOp.RotateLeft or BinaryOp.RotateRight when resultTy.IsInteger && KnownCount(r) is { } places:
-        return this.LowerRotate(l, (int)(((places % resultTy.Bits) + resultTy.Bits) % resultTy.Bits),
-          resultTy, expr.Op == BinaryOp.RotateLeft);
     }
 
     var op = expr.Op switch {
@@ -7702,12 +7966,6 @@ public sealed partial class IrLowering {
       BinaryOp.And => IrBinaryOp.And,
       BinaryOp.Or => IrBinaryOp.Or,
       BinaryOp.Xor => IrBinaryOp.Xor,
-      // The pb36 shift OPERATORS, which are the SHIFT statement written as an expression. Arithmetic
-      // or logical is the operand's own signedness, exactly as the direct emitter picks SAR or SHR:
-      // a right shift of a signed value keeps its sign, and of an unsigned one does not.
-      BinaryOp.ShiftLeft => IrBinaryOp.Shl,
-      BinaryOp.ShiftRightArith => signed ? IrBinaryOp.AShr : IrBinaryOp.LShr,
-      BinaryOp.ShiftRightLogical => IrBinaryOp.LShr,
       _ => throw new IrLoweringException($"unsupported binary op {expr.Op}"),
     };
     // A zero divisor raises Error 11, and that guard belongs to the LANGUAGE rather than to an

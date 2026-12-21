@@ -351,7 +351,7 @@ public sealed partial class IrLowering {
     this._b.Call(IrType.Void, this.RuntimeFn("rt_str_to_fixed", IrType.Void, IrType.Ptr, IrType.I32, IrType.Ptr),
       buffer, new IrConstantInt(IrType.I32, length), text);
     var near = IsFarWideAddress(place) ? this.WideTemp(type) : place;
-    this._b.Call(IrType.Void, WideIntegerHelpers.Val(this._module!), near, buffer,
+    this._b.Call(IrType.I16, WideIntegerHelpers.Val(this._module!), near, buffer,
       new IrConstantInt(IrType.I16, length), new IrConstantInt(IrType.I16, type.Words));
     if (!ReferenceEquals(near, place))
       this.CopyWide(place, near, type, type);
