@@ -3791,6 +3791,10 @@ public sealed partial class InstructionSelector {
       // is the same one instcombine performs, done here so the shape does not depend on it.
       case IrCastOp.SExt or IrCastOp.ZExt when IsQuad(to) && from.IsInteger && from.Bits == 16:
         return this.SelectWordToQword(cast);
+      // A BYTE straight into a QUAD or QWORD, which a translated `long x = b` asks for (#945): the
+      // byte widened to a word through AX as the 16-bit arms do it, then the word into the cell.
+      case IrCastOp.SExt or IrCastOp.ZExt when IsQuad(to) && from.IsInteger && from.Bits == 8:
+        return this.SelectByteToQword(cast);
       // A BYTE is the low half of the word already holding the value, so narrowing to one is a
       // change of VIEW rather than of content: the same virtual register, named at byte width. That
       // is the same reinterpretation the runtime-call staging does when it needs AL out of AX, and
@@ -6065,6 +6069,48 @@ public sealed partial class InstructionSelector {
     else {
       var sign = new MOperand.Register(this.FreshVreg(IrType.I16));
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [sign, source], MovEffect(sign, source)));
+      this._current.Instructions.Add(new MInstr(MOpcode.Sar, [sign, new MOperand.Immediate(15)],
+        new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
+          ReadsMemory: false, WritesMemory: false)));
+      extension = sign;
+    }
+    this.StoreWord(Shifted(cell, 2), extension);
+    this.StoreWord(Shifted(cell, 4), extension);
+    this.StoreWord(Shifted(cell, 6), extension);
+    return true;
+  }
+
+  private bool SelectByteToQword(IrCast cast) {
+    if (!this.TryOperand(cast.Value, out var source))
+      return false;
+    var ax = new MOperand.Register(MReg.Physical_(Reg.AX, MRegSize.Word));
+    var al = new MOperand.Register(MReg.Physical_(Reg.AL, MRegSize.Byte));
+    var ah = new MOperand.Register(MReg.Physical_(Reg.AH, MRegSize.Byte));
+    if (!this.TryEmitByteExtension(cast, source, ax)) {
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [al, source], MovEffect(al, source)));
+      if (cast.Op == IrCastOp.SExt)
+        this._current.Instructions.Add(new MInstr(MOpcode.Cbw, [],
+          new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
+            ReadsMemory: false, WritesMemory: false), condition: null, clobbers: [Reg.AX]));
+      else
+        this._current.Instructions.Add(new MInstr(MOpcode.Xor, [ah, ah],
+          new MInstrEffect(WrittenRegs: [0], ReadRegs: [0, 1], ReadsFlags: false, WritesFlags: true,
+            ReadsMemory: false, WritesMemory: false)));
+    }
+    var word = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [word, ax], MovEffect(word, ax)));
+
+    var slot = this._function.StackSlots.Count;
+    this._function.StackSlots.Add(8);
+    this._qslots[cast] = slot;
+    var cell = new MOperand.StackSlot(slot, MRegSize.Word);
+    this.StoreWord(cell, word);
+    MOperand extension;
+    if (this.KnownExtensionWord(cast) is { } known)
+      extension = known;
+    else {
+      var sign = new MOperand.Register(this.FreshVreg(IrType.I16));
+      this._current.Instructions.Add(new MInstr(MOpcode.Mov, [sign, word], MovEffect(sign, word)));
       this._current.Instructions.Add(new MInstr(MOpcode.Sar, [sign, new MOperand.Immediate(15)],
         new MInstrEffect(WrittenRegs: [0], ReadRegs: [0], ReadsFlags: false, WritesFlags: true,
           ReadsMemory: false, WritesMemory: false)));

@@ -338,4 +338,38 @@ public sealed class BackendQwordTests {
       """;
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("5 |trap 6 |-2147483647"));
   }
+
+  /// <summary>
+  /// A BYTE or SBYTE straight into a QUAD or QWORD: the selector had arms from a word and from a dword
+  /// and declined from a byte, so the procedure was not routed (#945). 200 has the top bit set, so a
+  /// sign-extension of the BYTE would show.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Widen_GivenAByteIntoASixtyFourBitValue_ThenExtendsIt(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Q&&(BYVAL b AS BYTE)
+      DECLARE FUNCTION W(BYVAL b AS BYTE) AS QWORD
+      DECLARE FUNCTION S&&(BYVAL b AS SBYTE)
+      FUNCTION Q&&(BYVAL b AS BYTE)
+        LOCAL q AS QUAD
+        q = b
+        Q&& = q * 3
+      END FUNCTION
+      FUNCTION W(BYVAL b AS BYTE) AS QWORD
+        LOCAL q AS QWORD
+        q = b
+        W = q - 201
+      END FUNCTION
+      FUNCTION S&&(BYVAL b AS SBYTE)
+        LOCAL q AS QUAD
+        q = b
+        S&& = q * 3
+      END FUNCTION
+      DIM x AS BYTE, y AS SBYTE
+      x = 200: y = -100
+      PRINT Q&&(x); W(x); S&&(y); Q&&(0); S&&(127)
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("600  18446744073709551615 -300  0  381"));
+  }
 }

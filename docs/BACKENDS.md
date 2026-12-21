@@ -1508,6 +1508,13 @@ definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$p
 slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
 caller with it. The slot is eight bytes, as a source procedure's frame has it.
 
+### A BYTE widened straight to a QUAD or QWORD declined - FIXED (#945)
+
+The selector extended a WORD and a DWORD into a 64-bit cell and had no arm for a BYTE, so `q&& = b?`
+stopped its procedure. The byte is now widened to a word through AX, as the 8-to-16 arms do it, and the
+word fills the cell with its zero or sign extension.
+`Widen_GivenAByteIntoASixtyFourBitValue_ThenExtendsIt` holds it, for QUAD and QWORD, BYTE and SBYTE.
+
 ### A range check after a DWORD read as a LONG lost its lower bound - FIXED (#944)
 
 The middle end's twin of #942. `FpDomainAnalysis` took every integer-to-float conversion as the
