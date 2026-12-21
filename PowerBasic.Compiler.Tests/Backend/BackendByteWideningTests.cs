@@ -139,7 +139,7 @@ public sealed class BackendByteWideningTests {
   public void Run_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue(bool optimize, int left, int right, string expected) {
     var (output, _) = Run($$"""
       SUB F()
-        LOCAL a AS BYTE, b AS BYTE, r AS LONG, s AS SBYTE, t AS SBYTE
+        LOCAL a AS BYTE, b AS BYTE, r AS LONG, s AS INT8, t AS INT8
         DEF SEG = VARSEG(a)
         POKE VARPTR(a), {{left}}
         POKE VARPTR(b), {{right}}

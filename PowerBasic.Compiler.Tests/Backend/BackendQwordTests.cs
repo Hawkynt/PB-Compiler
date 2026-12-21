@@ -340,7 +340,7 @@ public sealed class BackendQwordTests {
   }
 
   /// <summary>
-  /// A BYTE or SBYTE straight into a QUAD or QWORD: the selector had arms from a word and from a dword
+  /// A BYTE or INT8 straight into a QUAD or QWORD: the selector had arms from a word and from a dword
   /// and declined from a byte, so the procedure was not routed (#945). 200 has the top bit set, so a
   /// sign-extension of the BYTE would show.
   /// </summary>
@@ -350,7 +350,7 @@ public sealed class BackendQwordTests {
     const string source = """
       DECLARE FUNCTION Q&&(BYVAL b AS BYTE)
       DECLARE FUNCTION W(BYVAL b AS BYTE) AS QWORD
-      DECLARE FUNCTION S&&(BYVAL b AS SBYTE)
+      DECLARE FUNCTION S&&(BYVAL b AS INT8)
       FUNCTION Q&&(BYVAL b AS BYTE)
         LOCAL q AS QUAD
         q = b
@@ -361,12 +361,12 @@ public sealed class BackendQwordTests {
         q = b
         W = q - 201
       END FUNCTION
-      FUNCTION S&&(BYVAL b AS SBYTE)
+      FUNCTION S&&(BYVAL b AS INT8)
         LOCAL q AS QUAD
         q = b
         S&& = q * 3
       END FUNCTION
-      DIM x AS BYTE, y AS SBYTE
+      DIM x AS BYTE, y AS INT8
       x = 200: y = -100
       PRINT Q&&(x); W(x); S&&(y); Q&&(0); S&&(127)
       """;
