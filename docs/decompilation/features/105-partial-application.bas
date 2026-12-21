@@ -7,9 +7,9 @@ SUB Demo
   DIM n AS LONG
   n = 5
   DIM add5 AS FUNCTION(LONG) AS LONG
-  add5 = FUNCTION(BYVAL x AS LONG) AS LONG => Add(n, x)
+  add5 = FUNCTION(BYVAL x AS LONG) AS LONG = Add(n, x)
   DIM h AS FUNCTION(LONG) AS LONG
-  h = FUNCTION(BYVAL x AS LONG) AS LONG => Inc2(Twice(x))
+  h = FUNCTION(BYVAL x AS LONG) AS LONG = Inc2(Twice(x))
   PRINT add5(10); h(20)
 END SUB
 Demo

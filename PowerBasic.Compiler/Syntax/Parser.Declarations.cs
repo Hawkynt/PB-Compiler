@@ -61,10 +61,11 @@ public sealed partial class Parser {
         break;
     }
 
-    // expression-bodied function (PB 3.6): FUNCTION F(...) [AS T] = expression (or => expression,
-    // the arrow PROPERTY and lambdas use) desugars to a single FUNCTION-result assignment, mirroring
-    // DEF FN's '= expr'.
-    if (this.Current.Kind is TokenKind.Equals or TokenKind.FatArrow) {
+    // expression-bodied function (PB 3.6): FUNCTION F(...) [AS T] = expression desugars to a single
+    // FUNCTION-result assignment, mirroring DEF FN's '= expr'
+    if (this.IsRetiredArrow())
+      throw this.Error($"'=>' was removed from expression-bodied FUNCTIONs in pb36: write FUNCTION {name.Text}(...) [AS <type>] = <expression>");
+    if (this.Current.Kind == TokenKind.Equals) {
       this.Require(LanguageFeature.ExpressionBodiedProc);
       var eq = this.Advance();
       var result = new NameExpr(eq.Position, "FUNCTION", TypeSuffix.None);
@@ -661,9 +662,10 @@ public sealed partial class Parser {
       var name = this.Expect(TokenKind.Identifier, "method name");
       var parameters = this.Current.Kind == TokenKind.LParen ? this.ParseParameterList() : [];
       var returnType = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;
-      // expression-bodied method, the same two spellings a top-level FUNCTION accepts:
-      // FUNCTION Sum() AS LONG = THIS.x + THIS.y  /  FUNCTION Sum() AS LONG => THIS.x + THIS.y
-      if (this.Current.Kind is TokenKind.Equals or TokenKind.FatArrow) {
+      // expression-bodied method, the spelling a top-level FUNCTION takes: FUNCTION Sum() AS LONG = THIS.x + THIS.y
+      if (this.IsRetiredArrow())
+        throw this.Error($"'=>' was removed from expression-bodied methods in pb36: write FUNCTION {name.Text}(...) [AS <type>] = <expression>");
+      if (this.Current.Kind == TokenKind.Equals) {
         this.Require(LanguageFeature.ExpressionBodiedProc);
         var arrow = this.Advance();
         IReadOnlyList<Statement> exprBody = [new AssignStmt(arrow.Position, new NameExpr(arrow.Position, "FUNCTION", TypeSuffix.None), this.ParseExpression())];
@@ -704,7 +706,7 @@ public sealed partial class Parser {
     }
     var propReturn = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;   // GET: result type; SET: value type
 
-    if (this.Current.Kind == TokenKind.FatArrow)
+    if (this.IsRetiredArrow())
       throw this.Error(isGet
         ? $"'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY GET {propName.Text} AS <type> = <expression>"
         : $"'=>' was removed from PROPERTY one-liners in pb36: write PROPERTY SET {propName.Text} AS <type> = <expression> (the expression, in terms of VALUE, is what gets stored)");

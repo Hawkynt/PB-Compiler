@@ -237,7 +237,7 @@ public sealed class DialectGateTests {
 
   [Test]
   public void Gate_GivenLambda_WhenPb35_ThenRejectedButPb36Accepts() {
-    const string source = "DIM f???\nf??? = FUNCTION(BYVAL x AS LONG) AS LONG => x * x";
+    const string source = "DIM f???\nf??? = FUNCTION(BYVAL x AS LONG) AS LONG = x * x";
     AssertRejected(source, Dialect.Pb35, "3.6");
     AssertAccepted(source, Dialect.Pb36);
   }
@@ -246,7 +246,7 @@ public sealed class DialectGateTests {
   public void Bind_GivenCapturingLambdaIntoDelegate_WhenPb36_ThenBindsWithoutError() {
     // a lambda that references an outer local is now a stack closure (its env is the
     // enclosing frame, reached through the env pointer of the fat delegate value)
-    var tokens = Lexer.Tokenize("SUB Outer()\n  DIM base AS LONG\n  DIM f AS FUNCTION(LONG) AS LONG\n  f = FUNCTION(BYVAL x AS LONG) AS LONG => x + base\nEND SUB", "T.BAS", Dialect.Pb36);
+    var tokens = Lexer.Tokenize("SUB Outer()\n  DIM base AS LONG\n  DIM f AS FUNCTION(LONG) AS LONG\n  f = FUNCTION(BYVAL x AS LONG) AS LONG = x + base\nEND SUB", "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(Parser.Parse(tokens, "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors.Select(e => e.Message)));
   }
@@ -335,15 +335,9 @@ public sealed class DialectGateTests {
     AssertAccepted(source, Dialect.Pb36);
   }
 
-  [TestCase("DIM a%() = [1 TO 4]")]
-  public void Gate_GivenCollectionLiteral_WhenPb35_ThenRejectedButPb36Accepts(string source) {
-    AssertRejected(source, Dialect.Pb35, "3.6");
-    AssertAccepted(source, Dialect.Pb36);
-  }
-
   [Test]
   public void Gate_GivenForEach_WhenPb35_ThenRejectedButPb36Accepts() {
-    const string source = "FOR EACH i% IN [1 TO 4]\n  PRINT i%\nNEXT";
+    const string source = "DIM a%(3)\nFOR EACH i% IN a%()\n  PRINT i%\nNEXT";
     AssertRejected(source, Dialect.Pb35, "3.6");
     AssertAccepted(source, Dialect.Pb36);
   }
@@ -376,9 +370,7 @@ public sealed class DialectGateTests {
   [TestCase("x = a >> 2")]
   [TestCase("x = a <<> 2")]
   [TestCase("x = a <>> 2")]
-  [TestCase("x = a | b")]
   [TestCase("x <<= 2")]
-  [TestCase("x |= 4")]
   public void Gate_GivenShiftRotateOps_WhenPb35_ThenRejectedButPb36Accepts(string source) {
     AssertRejected(source, Dialect.Pb35, "3.6");
     AssertAccepted(source, Dialect.Pb36);

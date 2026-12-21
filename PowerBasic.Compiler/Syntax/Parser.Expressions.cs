@@ -47,11 +47,11 @@ public sealed partial class Parser {
   /// <summary>
   /// The right side of a membership test: a collection literal (OR chain of per-element tests,
   /// a range element testing its bounds) or a bare <c>lo TO hi</c> range (bounds AND). The tested
-  /// value is reused per element - like chained comparison it should be side-effect-free.
+  /// value is reused per element, so it should be side-effect-free.
   /// </summary>
   private Expression ParseMembership(SourcePosition pos, Expression value) {
     if (this.Current.Kind is TokenKind.LBrace or TokenKind.LBracket) {
-      var literal = (ArrayLiteralExpr)this.ParseArrayLiteral();
+      var literal = (ArrayLiteralExpr)this.ParseAtom();
       Expression? result = null;
       foreach (var element in literal.Elements) {
         var test = element switch {
@@ -128,17 +128,12 @@ public sealed partial class Parser {
         return this.ParseInterpString();
       case TokenKind.NamedConstant:
         return new NamedConstantExpr(this.Advance().Position, token.Text);
-      // PB 3.6 concise lambda: (params) => expr. Only an unambiguous parameter list (empty, or with a
-      // top-level comma) is taken as a lambda - a single parenthesised value followed by '=>' stays a
-      // '>=' comparison, since the lexer maps both arrows to the same token. Every other '(' opens a
-      // parenthesised expression, which DescendToPrimary takes.
-      case TokenKind.LParen:
-        return this.ParseConciseLambda();
       case TokenKind.At:
         return this.ParsePtrDeref();
-      case TokenKind.LBrace:    // PB 3.6 array-initializer literal { ... }
-      case TokenKind.LBracket:  // PB 3.6 collection/range literal [ ... ] (Require gates it per dialect)
+      case TokenKind.LBrace:    // PB 3.6 collection literal { ... }
         return this.ParseArrayLiteral();
+      case TokenKind.LBracket when DialectFacts.IsAvailable(LanguageFeature.ArrayInitializer, this._dialect):
+        throw this.Error("'[ ]' collection literals were removed in pb36: write { ... }");
       // PB 3.6 WITH: a leading '.member' binds to the innermost WITH subject
       case TokenKind.Period when this.Peek().Kind == TokenKind.Identifier && this._withSubjects.Count > 0:
         return this.ParseImplicitWithMember();
@@ -213,22 +208,24 @@ public sealed partial class Parser {
     if (this.IsKeyword(0, "NEW") && (this.Peek().Kind == TokenKind.Identifier && this.Peek(2).Kind == TokenKind.LBrace || this.Peek().Kind == TokenKind.LBrace))
       return this.ParseNewExpr();
 
-    // PB 3.6 inline lambda: FUNCTION(params) [AS type] => expr (in expression position)
+    // pb36 Outcome propagation: PROPAGATE(expr) yields the payload, or returns the error code from
+    // the enclosing Outcome FUNCTION. A reserved word in pb36, like NOTHING and NEW.
+    if (this.IsKeyword(0, "PROPAGATE") && this.Peek().Kind == TokenKind.LParen
+        && DialectFacts.IsAvailable(LanguageFeature.OutcomePropagation, this._dialect)) {
+      var propagate = this.Advance().Position;
+      this.Advance(); // '('
+      var operand = this.ParseExpression();
+      this.Expect(TokenKind.RParen, "')'");
+      return this.ParsePostfix(new OutcomePropagationExpr(propagate, operand));
+    }
+
+    // PB 3.6 inline lambda: FUNCTION(params) [AS type] = expr (in expression position)
     if (this.IsKeyword(0, "FUNCTION") && this.Peek().Kind == TokenKind.LParen)
       return this.ParseLambda();
 
     // PB 3.6 statement-bodied SUB lambda: SUB(params) statement (in expression position)
     if (this.IsKeyword(0, "SUB") && this.Peek().Kind == TokenKind.LParen)
       return this.ParseSubLambda();
-
-    // PB 3.6 bare single-parameter lambda: x => expr. The '=>' arrow is its own token
-    // (distinct from the '>=' comparison), so this is unambiguous.
-    if (this.Current.Kind == TokenKind.Identifier && this.Peek().Kind == TokenKind.FatArrow) {
-      this.Require(LanguageFeature.Lambdas);
-      var p = this.Advance();
-      this.Advance(); // '=>'
-      return new LambdaExpr(p.Position, [new Parameter(p.Position, p.Text, p.Suffix, null, false, false, false)], null, this.ParseExpression());
-    }
 
     token = this.Advance();
     // pb36 segmented PEEK[I|L]: PEEK(seg:offset) reads at seg:off for that one access (the program's DEF SEG is unchanged), emitted
@@ -272,27 +269,33 @@ public sealed partial class Parser {
     return new NewExpr(pos, typeName, fields);
   }
 
+  /// <summary>
+  /// PB 3.6 inline lambda <c>FUNCTION(params) [AS type] = expr</c>, the <c>=</c> of DEF FN and of an
+  /// expression-bodied FUNCTION. The result type and the parameter types may be omitted when the
+  /// delegate the lambda is assigned to supplies them (the binder fills them in).
+  /// </summary>
   private Expression ParseLambda() {
     this.Require(LanguageFeature.Lambdas);
     var pos = this.Advance().Position; // FUNCTION
     var parameters = this.ParseParameterList();
     var returnType = this.TryMatchKeyword("AS") ? this.ParseTypeName() : null;
-    if (this.Current.Kind != TokenKind.FatArrow)
-      throw this.Error("expected '=>' in lambda expression");
-    this.Advance();
+    if (this.IsRetiredArrow())
+      throw this.Error("'=>' was removed from lambdas in pb36: write FUNCTION(<params>) [AS <type>] = <expression>");
+    this.Expect(TokenKind.Equals, "'=' before the lambda's expression");
     return new LambdaExpr(pos, parameters, returnType, this.ParseExpression());
   }
 
   /// <summary>
   /// PB 3.6 statement-bodied SUB lambda: <c>SUB(params) statement</c> in expression position - the
-  /// body is one statement (ending at ':' or end of line), optionally introduced by '=>'. The value
-  /// is the lifted anonymous SUB's code pointer.
+  /// body is one statement (ending at ':' or end of line). The value is the lifted anonymous SUB's
+  /// code pointer.
   /// </summary>
   private Expression ParseSubLambda() {
     this.Require(LanguageFeature.Lambdas);
     var pos = this.Advance().Position; // SUB
     var parameters = this.ParseParameterList();
-    this.Match(TokenKind.FatArrow);    // optional '=>' for symmetry with the FUNCTION form
+    if (this.IsRetiredArrow())
+      throw this.Error("'=>' was removed from SUB lambdas in pb36: write SUB(<params>) <statement>, with no arrow");
     var body = this.ParseStatement();
     if (body is StatementGroup)
       throw this.Error("an IS payload binding is not allowed in a lambda body statement");
@@ -300,54 +303,25 @@ public sealed partial class Parser {
   }
 
   /// <summary>
-  /// PB 3.6 concise lambda <c>(params) => expr</c>: the <c>FUNCTION</c> keyword and
-  /// the result type are omitted; parameter types may be omitted too and are then
-  /// inferred from the delegate the lambda is assigned to (the binder fills them).
+  /// True at a <c>=&gt;</c> in a pb36 position only a retired lambda or expression-body arrow could
+  /// take. pb36 has no arrow: <c>=&gt;</c> is <c>&gt;=</c>, as in pb35, so these spots get a diagnostic
+  /// naming the <c>=</c> form instead of a puzzling comparison error.
   /// </summary>
-  private Expression ParseConciseLambda() {
-    this.Require(LanguageFeature.Lambdas);
-    var pos = this.Current.Position;
-    var parameters = this.ParseParameterList();
-    if (this.Current.Kind != TokenKind.FatArrow)
-      throw this.Error("expected '=>' in lambda expression");
-    this.Advance();
-    return new LambdaExpr(pos, parameters, null, this.ParseExpression());
+  private bool IsRetiredArrow()
+    => this.Current is { Kind: TokenKind.GreaterEquals, Text: "=>" } && DialectFacts.IsAvailable(LanguageFeature.Lambdas, this._dialect);
+
+  /// <summary>The diagnostic for a retired concise lambda <c>(a, b) =&gt; e</c> / <c>() =&gt; e</c>, naming the keyword-led form.</summary>
+  private ParserException RetiredConciseLambda(IReadOnlyList<Expression> parameters) {
+    var names = parameters.All(p => p is NameExpr) ? string.Join(", ", parameters.Select(p => ((NameExpr)p).Name)) : "<params>";
+    return this.Error($"'({names}) => expression' lambdas were removed in pb36 ('=>' is '>=' again): write FUNCTION({names}) = <expression>");
   }
 
-  /// <summary>
-  /// True when the '(' at the cursor opens a concise-lambda parameter list - a
-  /// balanced parenthesis group immediately followed by the '=>' arrow. The arrow is
-  /// its own token (distinct from '>='), so this never collides with a parenthesised
-  /// comparison.
-  /// </summary>
-  private bool IsConciseLambdaAhead() {
-    if (!DialectFacts.IsAvailable(LanguageFeature.Lambdas, this._dialect))
-      return false;
-    var depth = 0;
-    for (var i = 0; ; ++i) {
-      switch (this.Peek(i).Kind) {
-        case TokenKind.LParen:
-          ++depth;
-          break;
-        case TokenKind.RParen:
-          if (--depth == 0)
-            return this.Peek(i + 1).Kind == TokenKind.FatArrow;
-          break;
-        case TokenKind.EndOfLine or TokenKind.Colon or TokenKind.EndOfFile:
-          return false;
-      }
-    }
-  }
-
+  /// <summary>PB 3.6 collection literal <c>{ v, lo TO hi, ..arr, ..arr(lo TO hi) }</c>: array initializers, IN sets, spreads.</summary>
   private Expression ParseArrayLiteral() {
-    // '{ ... }' is the array-initializer literal; '[ ... ]' is the (equivalent)
-    // bracketed collection/range literal (PB 3.6), also usable as a FOR EACH source.
-    var bracketed = this.Current.Kind == TokenKind.LBracket;
-    this.Require(bracketed ? LanguageFeature.CollectionLiteral : LanguageFeature.ArrayInitializer);
-    var close = bracketed ? TokenKind.RBracket : TokenKind.RBrace;
-    var pos = this.Advance().Position; // '{' or '['
+    this.Require(LanguageFeature.ArrayInitializer);
+    var pos = this.Advance().Position; // '{'
     var elements = new List<CollectionElement>();
-    if (this.Current.Kind != close)
+    if (this.Current.Kind != TokenKind.RBrace)
       do {
         if (this.Match(TokenKind.DotDot)) { // ..arr / ..arr() spread | ..arr(lo TO hi) slice spread
           var srcName = this.Expect(TokenKind.Identifier, "array name");
@@ -381,7 +355,7 @@ public sealed partial class Parser {
           ? new RangeElement(first.Position, first, this.ParseExpression()) // lo TO hi range
           : new ValueElement(first.Position, first));
       } while (this.Match(TokenKind.Comma));
-    this.Expect(close, bracketed ? "']'" : "'}'");
+    this.Expect(TokenKind.RBrace, "'}'");
     return new ArrayLiteralExpr(pos, elements);
   }
 
@@ -515,10 +489,10 @@ public sealed partial class Parser {
         continue;
       }
 
+      // the retired postfix Outcome propagation 'expr ?' (a glued '?' after a name is a BYTE suffix)
       if (this.Current.Kind == TokenKind.Question) {
         this.Require(LanguageFeature.OutcomePropagation);
-        expr = new OutcomePropagationExpr(this.Advance().Position, expr);
-        continue;
+        throw this.Error("postfix '?' was removed in pb36: write PROPAGATE(<expression>)");
       }
 
       if (this.Current.Kind == TokenKind.Period && this.Peek().Kind == TokenKind.Identifier) {

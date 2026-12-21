@@ -792,8 +792,10 @@ public sealed partial class Parser {
     // and read positions - structurally correct (it is genuinely read+written).
     if (CompoundOp(this.Current.Kind) is { } op && this.Peek().Kind == TokenKind.Equals) {
       this.Require(LanguageFeature.CompoundAssignment);
-      if (IsShiftRotateToken(this.Current.Kind)) // <<= >>= <<<= >>>= <<>= <>>= |=
+      if (IsShiftRotateToken(this.Current.Kind)) // <<= >>= >>>= <<>= <>>= (and the retired <<<= |=)
         this.Require(LanguageFeature.ShiftRotateOps);
+      if (this.Current.Kind is TokenKind.Pipe or TokenKind.ShiftLeftLogical)
+        throw this.Error(RetiredOperatorMessage(this.Current.Kind, compound: true));
       this.Advance(); // operator
       this.Advance(); // '='
       var value = this.ParseExpression();
@@ -827,6 +829,17 @@ public sealed partial class Parser {
     }
     return new AssignStmt(target.Position, target, assigned);
   }
+
+  /// <summary>
+  /// The diagnostic for a pb36 operator alias that was removed: <c>|</c> spelled OR and <c>&lt;&lt;&lt;</c>
+  /// spelled <c>&lt;&lt;</c> (a logical left shift is the arithmetic one).
+  /// </summary>
+  private static string RetiredOperatorMessage(TokenKind kind, bool compound = false) => (kind, compound) switch {
+    (TokenKind.Pipe, false) => "'|' was removed in pb36: write OR",
+    (TokenKind.Pipe, true) => "'|=' was removed in pb36: write target = target OR value",
+    (_, false) => "'<<<' was removed in pb36: write '<<' (it is the same shift)",
+    _ => "'<<<=' was removed in pb36: write '<<=' (it is the same shift)",
+  };
 
   /// <summary>Binary operator behind a compound-assignment token (when followed by '='), else null.</summary>
   private static BinaryOp? CompoundOp(TokenKind kind) => kind switch {

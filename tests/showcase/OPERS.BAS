@@ -1,7 +1,7 @@
 ' PB 3.6 showcase: Expressions and operators
-' @feature Compound assignment, the short-circuit IF() ternary, ANDALSO / ORELSE, the shift, rotate and
-'   bitwise-OR operators (including their compound forms), scaled pointer arithmetic and the
-'   from-end index.
+' @feature Compound assignment, the short-circuit IF() ternary, ANDALSO / ORELSE, the shift and rotate
+'   operators (including their compound forms), scaled pointer arithmetic and the from-end
+'   index.
 ' @lifting Compound assignments expand to n = n OP value. A ternary or a short-circuit operator becomes
 '   an IF block that computes a temporary, so only the taken operand runs - the [eval] markers
 '   print the same. Shift and rotate operators become PB 3.5's SHIFT and ROTATE statements on a
@@ -29,13 +29,13 @@ k = 0
 PRINT (k <> 0) ANDALSO (100 \ k > 1)
 PRINT (k = 0) ORELSE (Noisy(3) > 0)
 PRINT (k = 0) ANDALSO (Noisy(4) > 0)
-' shift / rotate / bitwise OR at the operand's width
+' shift / rotate at the operand's width
 n = -16
-PRINT n << 1; n >> 2; n >>> 12; &H1 <<> 1; &H1 <>> 1; 5 | 2
+PRINT n << 1; n >> 2; n >>> 12; &H1 <<> 1; &H1 <>> 1; 5 OR 2
 n = 1: n <<= 4: PRINT n;
-n <<<= 1: PRINT n;
+n <<= 1: PRINT n;
 n >>= 1: PRINT n;
-n |= 1: PRINT n
+n = n OR 1: PRINT n
 ' scaled pointer arithmetic steps by element size
 DIM a(3) AS INTEGER
 DIM p AS INTEGER PTR

@@ -53,9 +53,9 @@ public sealed class PartialApplicationTests {
         DIM n AS LONG
         n = 5
         DIM add5 AS FUNCTION(LONG) AS LONG
-        add5 = FUNCTION(BYVAL x AS LONG) AS LONG => Add(n, x)
+        add5 = FUNCTION(BYVAL x AS LONG) AS LONG = Add(n, x)
         DIM h AS FUNCTION(LONG) AS LONG
-        h = FUNCTION(BYVAL x AS LONG) AS LONG => Inc(Twice(x))
+        h = FUNCTION(BYVAL x AS LONG) AS LONG = Inc(Twice(x))
         PRINT add5(10); add5(37); h(20)
       END SUB
       Demo
@@ -67,14 +67,14 @@ public sealed class PartialApplicationTests {
   public void Bind_GivenBind_WhenBound_ThenRemovedNamingTheLambda() {
     var model = Bind(_PROCS + "DIM add5 AS FUNCTION(LONG) AS LONG\nadd5 = BIND(Add, 5)\n");
     Assert.That(model.Errors.Select(e => e.Message),
-      Has.Some.EqualTo("BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => Add(5, x)"));
+      Has.Some.EqualTo("BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG = Add(5, x)"));
   }
 
   [Test]
   public void Bind_GivenCompose_WhenBound_ThenRemovedNamingTheLambda() {
     var model = Bind(_PROCS + "DIM h AS FUNCTION(LONG) AS LONG\nh = COMPOSE(Twice, Inc)\n");
     Assert.That(model.Errors.Select(e => e.Message),
-      Has.Some.EqualTo("COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => Inc(Twice(x))"));
+      Has.Some.EqualTo("COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG = Inc(Twice(x))"));
   }
 
   [Test]

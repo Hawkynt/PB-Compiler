@@ -302,7 +302,7 @@ public sealed record DoLoopStmt(SourcePosition Position, LoopTestKind PreTest, E
 
 /// <summary>
 /// FOR EACH variable IN collection (PB 3.6): the binder lowers it per the collection's static
-/// type - an array/range to a counted loop, a generator call to the MoveNext/Current iterator loop.
+/// type - an array or slice to a counted loop, a generator call to the MoveNext/Current iterator loop.
 /// </summary>
 public sealed record ForEachStmt(SourcePosition Position, Expression Variable, Expression Collection, IReadOnlyList<Statement> Body) : Statement(Position);
 

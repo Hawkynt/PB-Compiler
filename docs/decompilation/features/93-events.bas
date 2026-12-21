@@ -1,5 +1,5 @@
-' @title: Events (EVENT / RAISE with += / -=)
-' @desc:  EVENT lowers to a DWORD handler array + count; += appends, -= compacts, RAISE loops CALL DWORD.
+' @title: Events (EVENT with += / -=, raised by a call)
+' @desc:  EVENT lowers to a DWORD handler array + count; += appends, -= compacts, and calling the event (OnClick(42)) loops CALL DWORD over the handlers.
 TYPE ClickProc AS SUB(BYVAL x AS LONG)
 DECLARE SUB Log1(BYVAL x AS LONG)
 EVENT OnClick AS ClickProc

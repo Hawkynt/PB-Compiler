@@ -307,8 +307,8 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **`DIM` with initializer** — `DIM x = value` (type inferred) or
   `DIM x AS type = value`.
 - **Array initializer literals** — `DIM a%() = {10, 20, 30}`, with inclusive
-  ranges (`lo TO hi`) and spread of a static array (`..arr()`); the same literal in
-  square brackets — `DIM a%() = [99 TO 105]` — doubles as a range/collection literal.
+  ranges (`lo TO hi`) and spread of a static array (`..arr()`). `{ }` is the one
+  collection literal; it also lists the set of an `x IN {a, b, lo TO hi}` test.
 - **Object initializers** — `DIM p = NEW Udt { .field = value, ... }`.
 - **`ENUM` blocks** — named compile-time integer constants in their own
   namespace; the enum name aliases its underlying integer type.
@@ -320,8 +320,8 @@ runs every feature below and shows each program next to the PB 3.5 source
   only the taken branch.
 - **`ANDALSO` / `ORELSE`** — short-circuiting boolean operators (vs. PB's bitwise
   `AND`/`OR`).
-- **Shift / rotate / bitwise operators** — `<<`, `>>`, `<<<`, `>>>`, `<<>`,
-  `<>>`, `|`, each with a compound-assignment form (`n% <<= 1`). These are the
+- **Shift / rotate operators** — `<<`, `>>`, `>>>`, `<<>`, `<>>`, each with a
+  compound-assignment form (`n% <<= 1`); bitwise OR is PB's word `OR`. These are the
   3.6 spelling; the wordy `SHIFT LEFT`/`SHIFT RIGHT` and `ROTATE LEFT`/`ROTATE
   RIGHT` statements are older (PB 3.0) and still accepted. They are not quite
   synonyms: the statements shift **logically**, so `SHIFT RIGHT n%, 1` is
@@ -345,10 +345,10 @@ runs every feature below and shows each program next to the PB 3.5 source
 - **Default and named parameters** — `SUB Foo(x%, y% = 10)` and `Foo(y := 5)`.
 - **Nested local SUB/FUNCTION** — defined inside another proc, with true
   stack capture of the enclosing proc's locals (lifted, captured BYREF).
-- **Lambdas and closures** — `FUNCTION(params) AS T => expr`, with concise
-  `(a, b) => a + b` and single-parameter `x => 2 * x` forms (the `=>` arrow is a
-  distinct token from `>=`), and parameter/result types inferred from the delegate
-  they're bound to. A lambda may **capture** the enclosing proc's locals by
+- **Lambdas and closures** — `FUNCTION(params) [AS T] = expr` and
+  `SUB(params) statement`, with parameter/result types inferred from the delegate
+  they're bound to (`FUNCTION(a, b) = a + b`). There is no lambda arrow: `=>` keeps
+  its pb35 meaning `>=`. A lambda may **capture** the enclosing proc's locals by
   reference (a stack closure: the environment travels with the delegate value).
 - **Typed procedure pointers (delegates)** — `DIM f AS FUNCTION(types) AS type`,
   assignable from a lambda or `CODEPTR32` and **callable directly** (`PRINT f(7)`).
@@ -398,12 +398,12 @@ runs every feature below and shows each program next to the PB 3.5 source
   placement, with gaps or overlapping/union-style views) — for hardware registers and
   file/wire formats. Pure binder layout, so field access and block copies follow the offsets.
 - **Outcome result types** — `Outcome OF T` carries a typed value and LONG error code;
-  `Fetch()?` unwraps success or returns the failure from the enclosing Outcome-returning
+  `PROPAGATE(Fetch())` unwraps success or returns the failure from the enclosing Outcome-returning
   function, unwinding active cleanup scopes. See [the PB36 specification](docs/PB36.md#control-flow--error-handling).
 - **Nullable types** — `DIM x AS LONG?` is a value plus a presence flag; `x = v` sets it,
   `x = NOTHING` empties it, `x ?? d` is null-coalescing (value or fallback), and a nullable
   auto-unwraps to `.Value` in arithmetic / plain assignment (`.HasValue` / `.Value` also
-  explicit). The lexer disambiguates `?`/`??` from the BYTE/WORD suffixes by context (an operand after `??` makes it the coalescing operator).
+  explicit). `??` coalesces only with whitespace before it (`a ?? 15`); glued to a name it is the WORD suffix.
 - **Wide integer types** — `INT128`/`INT256`/`INT512` and unsigned `UINT128/256/512`,
   emulated as multi-word values (8/16/32 little-endian words) so they run on any 8086+ target.
   Covers declaration/sizing, conversions to/from the native scalars (constant and runtime
@@ -458,8 +458,8 @@ runs every feature below and shows each program next to the PB 3.5 source
 
 **Memory and control flow**
 - **`WITH expr … END WITH`** — leading-dot member access on a subject.
-- **`FOR EACH v IN source`** — iterate an array's elements, a `[lo TO hi]` range, or
-  a generator's yielded sequence.
+- **`FOR EACH v IN source`** — iterate an array's elements, a slice `a(lo TO hi)`, or
+  a generator's yielded sequence (a counted range is `FOR v = lo TO hi`).
 - **Labeled loop transfers** — `ITERATE FOR i%` / `EXIT FOR i%` can target an
   enclosing counter loop; `outer: DO` with `ITERATE DO outer` / `EXIT DO outer`
   names a loop explicitly.

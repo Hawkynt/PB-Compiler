@@ -1,5 +1,5 @@
 ' PB 3.6 showcase: Memory and control flow
-' @feature WITH blocks, FOR EACH over an array and over a range, labeled ITERATE and EXIT for FOR and
+' @feature WITH blocks, FOR EACH over an array, labeled ITERATE and EXIT for FOR and
 '   DO loops, and XMS and EMS arrays.
 ' @lifting WITH expands each .member to the full name, and FOR EACH becomes a counted FOR loop. A
 '   labeled ITERATE or EXIT becomes a GOTO to a label at the end or after the end of the target
@@ -21,7 +21,7 @@ DIM v AS INTEGER
 FOR EACH v IN a%()
   PRINT v;
 NEXT
-FOR EACH v IN [10 TO 13]
+FOR v = 10 TO 13
   PRINT v;
 NEXT
 PRINT

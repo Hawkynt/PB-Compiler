@@ -1,12 +1,12 @@
 ' PB 3.6 showcase: Layout, results and generic types
 ' @feature Bit-fields, ALIGN, PACKED and SIZE layouts, overlapping AT fields, a generic TYPE and a
-'   generic FUNCTION, Outcome OF T with the ? propagation operator, a nullable INTEGER, and an
+'   generic FUNCTION, Outcome OF T with PROPAGATE, a nullable INTEGER, and an
 '   INT128.
 ' @lifting The layout features become explicit layouts: bit-fields share one hidden BYTE read with AND
 '   and \ and written read-modify-write, ALIGN and SIZE add padding fields, and the AT views
 '   become a UNION of two TYPEs. Each generic instantiation becomes a concrete TYPE or FUNCTION
 '   (Stack_Long, Larger_Single); the call with constant arguments is folded. Outcome and
-'   nullable values become small TYPEs, and Parse(s)? becomes an explicit check that returns the
+'   nullable values become small TYPEs, and PROPAGATE(Parse(s)) becomes an explicit check that returns the
 '   error early. The INT128 becomes a QUAD, which is exact here because every value fits in 64
 '   bits.
 
@@ -56,7 +56,7 @@ FUNCTION Parse(BYVAL s AS STRING) AS Outcome OF LONG
   END IF
 END FUNCTION
 FUNCTION DoubleIt(BYVAL s AS STRING) AS Outcome OF LONG
-  DoubleIt.Value = Parse(s)? * 2
+  DoubleIt.Value = PROPAGATE(Parse(s)) * 2
 END FUNCTION
 
 DIM r AS StatusReg

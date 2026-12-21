@@ -17,7 +17,7 @@ Where a lift is not exact:
 - `INT128` … `UINT512` lift to `QUAD`, which is exact only while every value fits in 64 bits.
 - A closure's captured local becomes one `SHARED` cell per defining procedure, so a recursive or
   re-entrant call of that procedure shares it.
-- `Fetch()?` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.
+- `PROPAGATE(Fetch())` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.
 - In a generator's `CATCH`, `ERR` reads a copy saved in a `STATIC` of `MoveNext`, shared by every
   enumerator of that generator.
 - `XMS` and `EMS` arrays become ordinary arrays in conventional memory, with PB 3.5's size limits.
@@ -35,7 +35,7 @@ Where a lift is not exact:
 
 ## 1. Declarations and initialization
 
-DIM with an initializer (type inferred from the value or given with AS), array literals with inclusive ranges and a whole-array spread, a range literal, an object initializer and an ENUM.
+DIM with an initializer (type inferred from the value or given with AS), array literals with inclusive ranges and a whole-array spread, a range-only literal, an object initializer and an ENUM.
 
 **Lifting.** Every initializer becomes a plain DIM followed by assignments: the inferred type is spelled out (100000 needs a LONG), an array literal is sized by its element count and filled element by element, ranges and the spread are expanded, NEW Point { ... } is a field-by-field store, and the ENUM folds to %Color_* equates.
 
@@ -59,7 +59,7 @@ DIM ratio AS DOUBLE = 0.25
 DIM label AS STRING = "pb36"
 DIM primes%() = {2, 3, 5, 7}
 DIM mixed%() = {1, 10 TO 12, ..primes%()}
-DIM window%() = [99 TO 102]
+DIM window%() = {99 TO 102}
 DIM p = NEW Point { .x = 3, .y = 4 }
 DIM shade AS Color = Blue
 DIM i AS INTEGER
@@ -143,7 +143,7 @@ Output (all three builds):
 
 ## 2. Expressions and operators
 
-Compound assignment, the short-circuit IF() ternary, ANDALSO / ORELSE, the shift, rotate and bitwise-OR operators (including their compound forms), scaled pointer arithmetic and the from-end index.
+Compound assignment, the short-circuit IF() ternary, ANDALSO / ORELSE, the shift and rotate operators (including their compound forms), scaled pointer arithmetic and the from-end index.
 
 **Lifting.** Compound assignments expand to n = n OP value. A ternary or a short-circuit operator becomes an IF block that computes a temporary, so only the taken operand runs - the [eval] markers print the same. Shift and rotate operators become PB 3.5's SHIFT and ROTATE statements on a temporary; >> on a signed value shifts its complement to keep the sign. p +* 2 becomes p + 2 * 2 (the element size), and a(^1) becomes a(UBOUND(a) - 1 + 1).
 
@@ -174,13 +174,13 @@ k = 0
 PRINT (k &lt;&gt; 0) ANDALSO (100 \ k &gt; 1)
 PRINT (k = 0) ORELSE (Noisy(3) &gt; 0)
 PRINT (k = 0) ANDALSO (Noisy(4) &gt; 0)
-' shift / rotate / bitwise OR at the operand's width
+' shift / rotate at the operand's width
 n = -16
-PRINT n &lt;&lt; 1; n &gt;&gt; 2; n &gt;&gt;&gt; 12; &amp;H1 &lt;&lt;&gt; 1; &amp;H1 &lt;&gt;&gt; 1; 5 | 2
+PRINT n &lt;&lt; 1; n &gt;&gt; 2; n &gt;&gt;&gt; 12; &amp;H1 &lt;&lt;&gt; 1; &amp;H1 &lt;&gt;&gt; 1; 5 OR 2
 n = 1: n &lt;&lt;= 4: PRINT n;
-n &lt;&lt;&lt;= 1: PRINT n;
+n &lt;&lt;= 1: PRINT n;
 n &gt;&gt;= 1: PRINT n;
-n |= 1: PRINT n
+n = n OR 1: PRINT n
 ' scaled pointer arithmetic steps by element size
 DIM a(3) AS INTEGER
 DIM p AS INTEGER PTR
@@ -380,7 +380,7 @@ SUB Demo
   DIM offset AS LONG
   DIM addOffset AS FUNCTION(LONG) AS LONG
   offset = 1000
-  addOffset = x =&gt; x + offset
+  addOffset = FUNCTION(x) = x + offset
   PRINT addOffset(5);
   offset = 2000
   PRINT addOffset(5)
@@ -399,10 +399,10 @@ Box 1
 Box 1, d := 9
 PRINT SumTo(4)
 DIM cube AS FUNCTION(LONG) AS LONG
-cube = FUNCTION(BYVAL v AS LONG) AS LONG =&gt; v * v * v
+cube = FUNCTION(BYVAL v AS LONG) AS LONG = v * v * v
 PRINT cube(3)
 DIM add AS Combine
-add = (a, b) =&gt; a + b
+add = FUNCTION(a, b) = a + b
 PRINT Apply(add, 20, 22); Apply(CODEPTR32(Square2), 6, 7)
 PRINT Twice(21); Half(84)
 Demo
@@ -770,9 +770,9 @@ Output (all three builds):
 
 ## 5. Layout, results and generic types
 
-Bit-fields, ALIGN, PACKED and SIZE layouts, overlapping AT fields, a generic TYPE and a generic FUNCTION, Outcome OF T with the ? propagation operator, a nullable INTEGER, and an INT128.
+Bit-fields, ALIGN, PACKED and SIZE layouts, overlapping AT fields, a generic TYPE and a generic FUNCTION, Outcome OF T with PROPAGATE, a nullable INTEGER, and an INT128.
 
-**Lifting.** The layout features become explicit layouts: bit-fields share one hidden BYTE read with AND and \ and written read-modify-write, ALIGN and SIZE add padding fields, and the AT views become a UNION of two TYPEs. Each generic instantiation becomes a concrete TYPE or FUNCTION (Stack_Long, Larger_Single); the call with constant arguments is folded. Outcome and nullable values become small TYPEs, and Parse(s)? becomes an explicit check that returns the error early. The INT128 becomes a QUAD, which is exact here because every value fits in 64 bits.
+**Lifting.** The layout features become explicit layouts: bit-fields share one hidden BYTE read with AND and \ and written read-modify-write, ALIGN and SIZE add padding fields, and the AT views become a UNION of two TYPEs. Each generic instantiation becomes a concrete TYPE or FUNCTION (Stack_Long, Larger_Single); the call with constant arguments is folded. Outcome and nullable values become small TYPEs, and PROPAGATE(Parse(s)) becomes an explicit check that returns the error early. The INT128 becomes a QUAD, which is exact here because every value fits in 64 bits.
 
 <table>
 <tr><th>PB 3.6: <a href="../tests/showcase/TYPES.BAS">tests/showcase/TYPES.BAS</a></th><th>Lifted to PB 3.5</th></tr>
@@ -826,7 +826,7 @@ FUNCTION Parse(BYVAL s AS STRING) AS Outcome OF LONG
   END IF
 END FUNCTION
 FUNCTION DoubleIt(BYVAL s AS STRING) AS Outcome OF LONG
-  DoubleIt.Value = Parse(s)? * 2
+  DoubleIt.Value = PROPAGATE(Parse(s)) * 2
 END FUNCTION
 
 DIM r AS StatusReg
@@ -1764,7 +1764,7 @@ outer caught 11
 
 ## 8. Memory and control flow
 
-WITH blocks, FOR EACH over an array and over a range, labeled ITERATE and EXIT for FOR and DO loops, and XMS and EMS arrays.
+WITH blocks, FOR EACH over an array, labeled ITERATE and EXIT for FOR and DO loops, and XMS and EMS arrays.
 
 **Lifting.** WITH expands each .member to the full name, and FOR EACH becomes a counted FOR loop. A labeled ITERATE or EXIT becomes a GOTO to a label at the end or after the end of the target loop. The XMS and EMS arrays remain ordinary arrays, which PB 3.5 keeps in conventional memory - the output is the same, only the storage differs.
 
@@ -1789,7 +1789,7 @@ DIM v AS INTEGER
 FOR EACH v IN a%()
   PRINT v;
 NEXT
-FOR EACH v IN [10 TO 13]
+FOR v = 10 TO 13
   PRINT v;
 NEXT
 PRINT

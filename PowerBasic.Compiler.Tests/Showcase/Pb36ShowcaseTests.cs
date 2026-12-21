@@ -158,7 +158,7 @@ public sealed class Pb36ShowcaseTests {
       .Append("- `INT128` … `UINT512` lift to `QUAD`, which is exact only while every value fits in 64 bits.\n")
       .Append("- A closure's captured local becomes one `SHARED` cell per defining procedure, so a recursive or\n")
       .Append("  re-entrant call of that procedure shares it.\n")
-      .Append("- `Fetch()?` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.\n")
+      .Append("- `PROPAGATE(Fetch())` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.\n")
       .Append("- In a generator's `CATCH`, `ERR` reads a copy saved in a `STATIC` of `MoveNext`, shared by every\n")
       .Append("  enumerator of that generator.\n")
       .Append("- `XMS` and `EMS` arrays become ordinary arrays in conventional memory, with PB 3.5's size limits.\n")

@@ -150,7 +150,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36CapturingLambda_MovesTheCaptureIntoASharedCell() {
-    var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = x => x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
+    var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = FUNCTION(x) = x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("DIM Scap_Demo_offset AS LONG"), "the captured local becomes a module-level cell");
       Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, "SHARED Scap_Demo_offset").Count, Is.EqualTo(2), "named SHARED by the enclosing SUB and the lambda");
@@ -161,7 +161,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36NamedDelegateParameter_IsACodePointer() {
-    var basic = RenderAndRebind("TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = (a, b) => a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Cmp AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nFUNCTION Apply(BYVAL f AS Cmp, BYVAL a AS LONG) AS LONG\n  Apply = f(a, 1)\nEND FUNCTION\nDIM c AS Cmp\nc = FUNCTION(a, b) = a - b\nPRINT Apply(c, 5)\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Contain("BYVAL f AS DWORD"));
       Assert.That(basic, Does.Not.Contain("DIM S_lambda"), "a lambda's result is its FUNCTION name, not a local of the same name");
@@ -189,7 +189,7 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36OutcomePropagation_ReturnsTheErrorEarly() {
-    var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = P(s)? * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
+    var basic = RenderAndRebind("FUNCTION P(BYVAL s AS STRING) AS Outcome OF LONG\n  IF LEN(s) = 0 THEN P.ErrorCode = 5 ELSE P.Value = VAL(s)\nEND FUNCTION\nFUNCTION D(BYVAL s AS STRING) AS Outcome OF LONG\n  D.Value = PROPAGATE(P(s)) * 2\nEND FUNCTION\nDIM o AS Outcome OF LONG\no = D(\"21\")\nPRINT o.Value\n", Dialect.Pb36);
     Assert.Multiple(() => {
       Assert.That(basic, Does.Not.Contain("OutcomePropagationExpr"));
       Assert.That(basic, Does.Contain("EXIT SUB"), "a failed Outcome returns from the enclosing (struct-return) FUNCTION");
@@ -270,14 +270,14 @@ public sealed class PowerBasic35EmitterTests {
 
   [Test]
   public void Render_Pb36InlineLambda_LiftsToThunkedCodePointer() {
-    var basic = RenderAndRebind("DIM square AS FUNCTION(LONG) AS LONG\nsquare = FUNCTION(BYVAL x AS LONG) AS LONG => x * x\nPRINT square(9)\n", Dialect.Pb36);
-    Assert.That(basic, Does.Not.Contain("=>"), "the lambda is lifted, not emitted as pb36 arrow syntax");
+    var basic = RenderAndRebind("DIM square AS FUNCTION(LONG) AS LONG\nsquare = FUNCTION(BYVAL x AS LONG) AS LONG = x * x\nPRINT square(9)\n", Dialect.Pb36);
+    Assert.That(basic, Does.Not.Contain("FUNCTION(BYVAL"), "the lambda is lifted, not emitted as pb36 lambda syntax");
     Assert.That(basic, Does.Match(@"square = CODEPTR32\(Sthunk\d+\)"), "its delegate value is a thunk's code pointer");
   }
 
   [Test]
   public void Render_Pb36NamedDelegate_RecompilesViaThunk() {
-    var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = (a, b) => a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
+    var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = FUNCTION(a, b) = a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM cmp AS DWORD"), "a named-delegate-typed variable is a DWORD code pointer");
     Assert.That(basic, Does.Contain("CALL DWORD (cmp)"), "calls dispatch through the pointer");
   }
@@ -307,17 +307,12 @@ public sealed class PowerBasic35EmitterTests {
     Assert.That(basic, Does.Match(@"DEF SEG = pbtmp\d+"), "the program's own DEF SEG is put back after each access");
   }
 
-  [Test]
-  public void Render_ChainedComparison_DesugarsToAndedRange() {
-    var basic = RenderAndRebind("DIM i AS INTEGER\ni = 5\nDIM n AS INTEGER\nn = 10\nIF 0 <= i < n THEN\n  PRINT \"ok\"\nEND IF\n", Dialect.Pb36);
-    Assert.That(basic, Does.Contain("0 <= i AND i < n"), "the chain becomes (0<=i) AND (i<n), reusing the middle operand");
-  }
-
-  [Test]
-  public void Render_ChainedComparison_Pb35KeepsLeftAssociative() {
-    // gated: under pb35 'a < b < c' stays the classic left-associative (a<b)<c - no behavior change
-    var basic = Render("DIM a AS INTEGER\nDIM b AS INTEGER\nDIM c AS INTEGER\nDIM r AS INTEGER\nr = a < b < c\n", Dialect.Pb35);
-    Assert.That(basic, Does.Not.Contain(" AND "), "pb35 does not chain - it keeps left-associative comparison");
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Render_ComparisonChain_StaysLeftAssociative(Dialect dialect) {
+    // 'a < b < c' is (a<b)<c in pb36 too: chained comparison was removed, so the pb35 meaning holds
+    var basic = Render("DIM a AS INTEGER\nDIM b AS INTEGER\nDIM c AS INTEGER\nDIM r AS INTEGER\nr = a < b < c\n", dialect);
+    Assert.That(basic, Does.Not.Contain(" AND "), "no chaining - the comparison stays left-associative");
   }
 
   [Test]

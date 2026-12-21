@@ -52,6 +52,27 @@ public sealed class DelegateTypeTests {
       "ClickProc is a procedure, not a type: declare a delegate type with TYPE <Name> AS SUB(BYVAL x AS LONG)"));
   }
 
+  private const string _ticks = "FUNCTION Ticks() AS LONG\n  Ticks = 7\nEND FUNCTION\nSUB Log1(BYVAL x AS LONG)\nEND SUB\nDIM d AS DWORD\n";
+
+  [TestCase("d += Ticks", "'+=' takes a bare procedure name only on an EVENT, and 'd' is not one: write Ticks() to use its result, or CODEPTR32(Ticks) for its address")]
+  [TestCase("d -= Log1", "'-=' takes a bare procedure name only on an EVENT, and 'd' is not one: write CODEPTR32(Log1) for its address")]
+  public void Bind_GivenProcedureNameInArithmeticCompound_ThenErrorNamesTheIntent(string statement, string message) {
+    Assert.That(Errors(_ticks + statement + "\n"), Has.Some.EqualTo(message));
+  }
+
+  [TestCase("d += Ticks()")]
+  [TestCase("d += CODEPTR32(Log1)")]
+  [TestCase("d = d + Ticks")]
+  [TestCase("DIM k AS DWORD\nk = 1\nd += k")]
+  public void Bind_GivenCompoundWithAValue_ThenAccepted(string statement) {
+    Assert.That(Errors(_ticks + statement + "\n"), Is.Empty);
+  }
+
+  [Test]
+  public void Bind_GivenEventCompoundWithProcedureName_ThenSubscribes() {
+    Assert.That(Errors("TYPE Act AS SUB(BYVAL x AS LONG)\nEVENT OnTick AS Act\nSUB Log1(BYVAL x AS LONG)\nEND SUB\nOnTick += Log1\nOnTick -= Log1\n"), Is.Empty);
+  }
+
   [Test]
   public void Bind_GivenFunctionDelegateAsEventType_ThenErrorNeedsSub() {
     var errors = Errors("TYPE F AS FUNCTION(LONG) AS LONG\nEVENT E AS F\n");
@@ -76,23 +97,23 @@ public sealed class DelegateTypeTests {
 
   [Test]
   public void Bind_GivenCapturingLambdaIntoDword_ThenError() {
-    var errors = Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG => x + k"));
+    var errors = Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG = x + k"));
     Assert.That(errors, Has.Some.StartsWith("a capturing lambda cannot be stored in a DWORD: it would lose its captured variables"));
   }
 
   [Test]
   public void Bind_GivenNonCapturingLambdaIntoDword_ThenAccepted() {
-    Assert.That(Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG => x + 1")), Is.Empty);
+    Assert.That(Errors(string.Format(_capture, "DIM d AS DWORD\n  d = FUNCTION(BYVAL x AS LONG) AS LONG = x + 1")), Is.Empty);
   }
 
   [Test]
   public void Bind_GivenCapturingLambdaIntoDelegate_ThenAccepted() {
-    Assert.That(Errors(string.Format(_capture, "DIM f AS FUNCTION(LONG) AS LONG\n  f = FUNCTION(BYVAL x AS LONG) AS LONG => x + k")), Is.Empty);
+    Assert.That(Errors(string.Format(_capture, "DIM f AS FUNCTION(LONG) AS LONG\n  f = FUNCTION(BYVAL x AS LONG) AS LONG = x + k")), Is.Empty);
   }
 
   [Test]
   public void Bind_GivenCapturingLambdaToDwordParameter_ThenErrorNamesTheParameter() {
-    var errors = Errors("DECLARE SUB Take(BYVAL p AS DWORD)\n" + string.Format(_capture, "Take FUNCTION(BYVAL x AS LONG) AS LONG => x + k") + "\n" +
+    var errors = Errors("DECLARE SUB Take(BYVAL p AS DWORD)\n" + string.Format(_capture, "Take FUNCTION(BYVAL x AS LONG) AS LONG = x + k") + "\n" +
       "SUB Take(BYVAL p AS DWORD)\nEND SUB\n");
     Assert.That(errors, Has.Some.StartsWith("a capturing lambda cannot be stored in the DWORD parameter p of Take"));
   }

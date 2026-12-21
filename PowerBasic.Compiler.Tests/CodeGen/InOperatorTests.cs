@@ -8,8 +8,8 @@ namespace PowerBasic.Compiler.Tests.CodeGen;
 /// <summary>
 /// pb36 membership test: <c>x IN lo TO hi</c> is <c>(x &gt;= lo) AND (x &lt;= hi)</c>,
 /// <c>x IN {a, b, lo TO hi}</c> an OR chain of per-element tests. Desugared entirely in the
-/// parser (like chained comparison), so the decompilation shows plain comparisons. A range
-/// also serves as a bare <c>FOR EACH v IN lo TO hi [STEP s]</c> source, no brackets needed.
+/// parser, so the decompilation shows plain comparisons. A range is no FOR EACH source: a
+/// counted loop is <c>FOR v = lo TO hi</c>.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -82,16 +82,19 @@ public sealed class InOperatorTests {
     Assert.That(Run(source), Is.EqualTo(" 3  4  5 | 1  4  9  10 end\n"));
   }
 
-  [Test]
-  public void Execute_GivenBareRangeForEach_WhenRun_ThenCountsWithStep() {
-    const string source = """
-      DIM v AS INTEGER
-      FOR EACH v IN 1 TO 9 STEP 2
-        PRINT v;
-      NEXT
-      PRINT "end"
-      """;
-    Assert.That(Run(source), Is.EqualTo(" 1  3  5  7  9 end\n"));
+  [TestCase("FOR EACH v IN 1 TO 9 STEP 2\n  PRINT v\nNEXT", "FOR v = lo TO hi [STEP s]")]
+  [TestCase("FOR EACH i% IN {1 TO 4}\n  PRINT i%\nNEXT", "FOR i% = lo TO hi [STEP s]")]
+  public void Parse_GivenRangeForEach_WhenPb36_ThenDiagnosticNamesTheCountedFor(string source, string replacement) {
+    var ex = Assert.Throws<ParserException>(() => Parse(source));
+    Assert.That(ex!.Message, Does.EndWith("FOR EACH no longer counts over a range in pb36: write " + replacement));
+  }
+
+  [TestCase("DIM a%() = [1 TO 4]")]
+  [TestCase("IF x% IN [1, 2] THEN PRINT 1")]
+  [TestCase("FOR EACH i% IN [1 TO 4]\n  PRINT i%\nNEXT")]
+  public void Parse_GivenBracketCollectionLiteral_WhenPb36_ThenDiagnosticNamesBraces(string source) {
+    var ex = Assert.Throws<ParserException>(() => Parse(source));
+    Assert.That(ex!.Message, Does.EndWith("'[ ]' collection literals were removed in pb36: write { ... }"));
   }
 
   [Test]

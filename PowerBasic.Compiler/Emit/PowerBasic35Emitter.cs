@@ -1492,7 +1492,7 @@ public sealed class PowerBasic35Emitter {
       NamedArgExpr x => $"{x.Name} := {this.Expr(x.Value)}",
       // an inline lambda lifts to a top-level FUNCTION; its delegate value is a thunk's code pointer
       LambdaExpr x when this._model.LambdaProcs.TryGetValue(x, out var lifted) => $"CODEPTR32({this.GetThunk(lifted)})",
-      LambdaExpr x => $"FUNCTION({string.Join(", ", x.Parameters.Select(this.FormatParam))})" + (x.ReturnType is { } rt ? $" AS {this.TypeNameText(rt)}" : "") + $" => {this.Expr(x.Body)}",
+      LambdaExpr x => $"FUNCTION({string.Join(", ", x.Parameters.Select(this.FormatParam))})" + (x.ReturnType is { } rt ? $" AS {this.TypeNameText(rt)}" : "") + $" = {this.Expr(x.Body)}",
       ArrayLiteralExpr x => "{" + string.Join(", ", x.Elements.Select(this.FormatElement)) + "}",
       InterpolatedStringExpr x => this.FormatInterpolation(x),
       UnaryExpr x => this.Unary(x, parentPrec),

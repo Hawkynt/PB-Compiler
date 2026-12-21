@@ -323,6 +323,13 @@ public sealed class LexerTests {
   }
 
   [Test]
+  public void Tokenize_GivenArrow_WhenPb36_ThenGreaterEqualAsInPb35() {
+    // pb36 has no lambda arrow: '=>' is the historical spelling of '>=' in every dialect
+    var t = Lexer.Tokenize("a => b", "t.bas", Dialect.Pb36).ToList();
+    Assert.That(t[1].Kind, Is.EqualTo(TokenKind.GreaterEquals));
+  }
+
+  [Test]
   public void Tokenize_GivenFileNumberHash_WhenLexed_ThenHashToken() {
     var t = LexLine("PRINT #1, x");
     Assert.That(t.Select(x => x.Kind), Is.EqualTo(new[] {

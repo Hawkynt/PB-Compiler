@@ -103,10 +103,10 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
 - Declarations: `DIM x = v` / `DIM x AS T = v`, array-initializer literals
   (`{…}`, `lo..hi`, `..arr`), object initializers (`NEW Udt { .f = v }`), `ENUM` blocks.
 - Operators: compound assignment (`+= -= *= /= \= ^= &=`), short-circuit `IF()`
-  ternary, `ANDALSO`/`ORELSE`, shift/rotate/bitwise (`<< >> <<< >>> <<> <>> |`),
+  ternary, `ANDALSO`/`ORELSE`, shift/rotate (`<< >> >>> <<> <>>`),
   scaled pointer arithmetic (`+*`/`-*`), from-end index `arr(^1)`.
 - Procedures: expression-bodied `FUNCTION F() AS T = expr`, overloading, default &
-  named parameters, nested local SUB/FUNCTION, lambdas/closures (`(a,b) => a+b`),
+  named parameters, nested local SUB/FUNCTION, lambdas/closures (`FUNCTION(a, b) = a + b`; `=>` stays `>=`),
   typed procedure pointers / named delegate types (`TYPE Cmp AS FUNCTION(...) AS T`).
 - **Object model** (compile-time, no inheritance/vtables): `SUB`/`FUNCTION`/`PROPERTY
   GET`/`PROPERTY SET` members declared inside the `TYPE` block with the **`THIS`**
@@ -127,7 +127,7 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
   byte-offset placement, with gaps/overlap) — pure binder layout, pb36-only.
 - **Nullable types** (pb36): `DIM x AS T?` is a synthesized value + INTEGER `HasValue` flag;
   `x = v` / `x = NOTHING` / `x ?? d` (null-coalescing), with auto-unwrap to `.Value` in value
-  contexts. `?`/`??` are disambiguated from the BYTE/WORD suffixes by context (an operand after `??`).
+  contexts. `??` coalesces only with whitespace before it; glued (`w??`) it is the WORD suffix.
 - **Compile-time generics** (monomorphized): generic types `TYPE Stack OF T …` and
   generic procedures `FUNCTION Max OF T (…) AS T` (type argument inferred from the
   call); each instantiation is vivified into concrete code at compile time (no runtime
@@ -148,8 +148,8 @@ a separate axis (`--optimize`, on by default for `pb36`). Full detail in
 - Functions: a `FUNCTION` may **return a TYPE by value** (`AS Point`) — struct return,
   written straight into the assignment target. **Tuples / multiple return**: `AS (LONG,
   LONG)` returns an anonymous tuple (fields `Item1`…`ItemN`); `q, r = f()` destructures it.
-- Memory/control flow: `WITH … END WITH`, `FOR EACH v IN source` (array, `[lo..hi]`
-  range, or a generator), XMS/EMS array storage classes.
+- Memory/control flow: `WITH … END WITH`, `FOR EACH v IN source` (array, slice
+  or generator), XMS/EMS array storage classes.
 
 ## Family gates: what the Microsoft lineage never had
 

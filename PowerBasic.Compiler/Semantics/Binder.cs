@@ -1741,7 +1741,7 @@ public sealed partial class Binder {
         _ => ((string?)null, TypeSuffix.None),
       };
       if (name is null) {
-        this.Error(pos, "FOR EACH expects an array, a generator, or a '[lo..hi]' range");
+        this.Error(pos, "FOR EACH expects an array, a slice or a generator");
         return;
       }
       var index = this.DeclareHidden(scope, pos, "foreach" + ++this._foreachCounter, PbType.Long);
@@ -2053,6 +2053,25 @@ public sealed partial class Binder {
     if (!this._model.Procedures.ContainsKey(n.Name))
       return null;
     return new CallOrIndexExpr(n.Position, "CODEPTR32", TypeSuffix.None, [value]);
+  }
+
+  /// <summary>
+  /// pb36 <c>x += Proc</c> / <c>x -= Proc</c> with a bare procedure name on a target that is not an
+  /// EVENT: on an event the name subscribes a handler, so as plain arithmetic (<c>x = x + Proc</c>,
+  /// silently calling it) it reads as something else. Returns the diagnostic, or null. Only the
+  /// parser's compound desugaring reuses the target node as the left operand, so a hand-written
+  /// <c>x = x + Proc</c> is unaffected.
+  /// </summary>
+  private string? ProcedureNameInArithmeticCompound(AssignStmt a, Scope scope) {
+    if (a.Value is not BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract, Right: NameExpr name } compound
+        || !ReferenceEquals(compound.Left, a.Target) || this.TryImplicitCodePtr(name, scope) is null)
+      return null;
+    var op = compound.Op == BinaryOp.Add ? "+=" : "-=";
+    var target = a.Target is NameExpr t ? $"'{t.Name}{t.Suffix.KeyText()}'" : "this target";
+    var fix = this._model.Procedures[name.Name].IsFunction
+      ? $"write {name.Name}() to use its result, or CODEPTR32({name.Name}) for its address"
+      : $"write CODEPTR32({name.Name}) for its address";
+    return $"'{op}' takes a bare procedure name only on an EVENT, and {target} is not one: {fix}";
   }
 
   /// <summary>The conversion intrinsic (CINT/CLNG/...) that forces a value to a scalar type, so a RAISE argument is pushed at the delegate parameter's width; null for non-scalar / string (passed as-is).</summary>
@@ -2780,6 +2799,10 @@ public sealed partial class Binder {
 
       case AssignStmt a: {
         this.CheckRemovedResultKeyword(a.Target, scope);
+        if (this.ProcedureNameInArithmeticCompound(a, scope) is { } misuse) {
+          this.Error(a.Position, misuse);
+          break;
+        }
         if (this._deferredSequenceCounts.Contains(a.Value))
           this.ValidateSequenceCount(a.Value, scope);
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;
@@ -3807,7 +3830,7 @@ public sealed partial class Binder {
   }
 
   /// <summary>
-  /// PB 3.6 array initializer: <c>DIM a(...) = { v, lo..hi, ..arr }</c> (or <c>a()</c> to
+  /// PB 3.6 array initializer: <c>DIM a(...) = { v, lo TO hi, ..arr }</c> (or <c>a()</c> to
   /// auto-size). Expands ranges and static-array spreads into a flat value list, declares
   /// the (static) array sized to the literal, and lowers to one element assignment each.
   /// </summary>
@@ -5163,10 +5186,10 @@ public sealed partial class Binder {
     string ArgName(int i, string fallback) => call.Arguments.Count > i && call.Arguments[i] is NameExpr n ? n.Name : fallback;
     switch (call.Name.ToUpperInvariant()) {
       case "BIND":
-        this.Error(call.Position, $"BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => {ArgName(0, "f")}(5, x)");
+        this.Error(call.Position, $"BIND was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG = {ArgName(0, "f")}(5, x)");
         return true;
       case "COMPOSE":
-        this.Error(call.Position, $"COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG => {ArgName(1, "g")}({ArgName(0, "f")}(x))");
+        this.Error(call.Position, $"COMPOSE was removed in pb36: write a lambda, FUNCTION(BYVAL x AS LONG) AS LONG = {ArgName(1, "g")}({ArgName(0, "f")}(x))");
         return true;
       default:
         return false;

@@ -41,10 +41,6 @@ public sealed partial class Parser {
     public BinaryOp Op { get; set; }
     public UnaryOp Unary { get; init; }
 
-    /// <summary>Comparison chaining (pb36 a &lt; b &lt; c): the previous right operand and the links so far.</summary>
-    public Expression? PreviousRight { get; set; }
-    public int Links { get; set; }
-
     public Token Name { get; init; }
     public List<Expression> Arguments { get; } = [];
     public bool IsParenthesized { get; set; }
@@ -106,7 +102,10 @@ public sealed partial class Parser {
         case Level.Primary when this.Current.Kind == TokenKind.Hash:     // file number in I/O argument position, e.g. INPUT$(2, #1)
           this._pending.Push(new Pending(PendingKind.FileNumber, Level.Primary, this.Advance().Position));
           break;
-        case Level.Primary when this.Current.Kind == TokenKind.LParen && !this.IsConciseLambdaAhead():
+        case Level.Primary when this.Current.Kind == TokenKind.LParen:
+          if (this.Peek().Kind == TokenKind.RParen && this.Peek(2) is { Kind: TokenKind.GreaterEquals, Text: "=>" }
+              && DialectFacts.IsAvailable(LanguageFeature.Lambdas, this._dialect))
+            throw this.RetiredConciseLambda([]);
           this._pending.Push(new Pending(PendingKind.Parenthesis, Level.Coalesce, this.Advance().Position));
           level = Level.Coalesce;
           break;
@@ -185,15 +184,6 @@ public sealed partial class Parser {
         return new CoalesceExpr(waiting.Position, waiting.Left!, right);
       case PendingKind.ShortCircuitAnd or PendingKind.ShortCircuitOr:
         return this.MakeShortCircuit(waiting.Position, waiting.Kind == PendingKind.ShortCircuitAnd, waiting.Left!, right);
-      case PendingKind.Binary when waiting.Level == Level.Comparison:
-        // pb36 chained comparison: a < b < c is (a < b) AND (b < c), reusing the middle operand as the
-        // next link's left. The first comparison is emitted as usual; each subsequent one ANDs a new
-        // link. (The reused middle operand should be side-effect-free - it is read once per link.)
-        var joined = DialectFacts.IsAvailable(LanguageFeature.ChainedComparison, this._dialect) && ++waiting.Links >= 2
-          ? new BinaryExpr(waiting.Position, BinaryOp.And, waiting.Left!, new BinaryExpr(waiting.Position, waiting.Op, waiting.PreviousRight!, right))
-          : new BinaryExpr(waiting.Position, waiting.Op, waiting.Left!, right);
-        waiting.PreviousRight = right;
-        return joined;
       default:
         return new BinaryExpr(waiting.Position, waiting.Op, waiting.Left!, right);
     }
@@ -238,9 +228,9 @@ public sealed partial class Parser {
         return (PendingKind.Binary, BinaryOp.Xor);
       case Level.Or when this.IsKeyword(0, "OR"):
         return (PendingKind.Binary, BinaryOp.Or);
-      case Level.Or when this.Current.Kind == TokenKind.Pipe:                     // PB 3.6 bitwise OR operator
+      case Level.Or when this.Current.Kind == TokenKind.Pipe:                     // the retired pb36 alias of OR
         this.Require(LanguageFeature.ShiftRotateOps);
-        return (PendingKind.Binary, BinaryOp.Or);
+        throw this.Error(RetiredOperatorMessage(TokenKind.Pipe));
       case Level.Or when this.IsKeyword(0, "ORELSE"):
         return (PendingKind.ShortCircuitOr, default);
       case Level.And when this.IsKeyword(0, "AND"):
@@ -250,7 +240,7 @@ public sealed partial class Parser {
       case Level.Shift:
         // PB 3.6 shift/rotate operators, binding looser than +/- but tighter than comparison
         BinaryOp? shift = this.Current.Kind switch {
-          TokenKind.ShiftLeft or TokenKind.ShiftLeftLogical => BinaryOp.ShiftLeft,
+          TokenKind.ShiftLeft or TokenKind.ShiftLeftLogical => BinaryOp.ShiftLeft,   // '<<<' only reaches its diagnostic
           TokenKind.ShiftRight => BinaryOp.ShiftRightArith,
           TokenKind.ShiftRightLogical => BinaryOp.ShiftRightLogical,
           TokenKind.RotateLeft => BinaryOp.RotateLeft,
@@ -260,6 +250,8 @@ public sealed partial class Parser {
         if (shift is null)
           return (null, default);
         this.Require(LanguageFeature.ShiftRotateOps);
+        if (this.Current.Kind == TokenKind.ShiftLeftLogical)
+          throw this.Error(RetiredOperatorMessage(TokenKind.ShiftLeftLogical));
         return (PendingKind.Binary, shift.Value);
       case Level.Additive:
         BinaryOp? additive = this.Current.Kind switch {
@@ -308,7 +300,7 @@ public sealed partial class Parser {
       }
 
       // pb36 membership test: x IN lo TO hi / x IN {a, b, lo TO hi} - desugared right here
-      // to plain comparisons (like chained comparison), so nothing downstream ever sees IN
+      // to plain comparisons, so nothing downstream ever sees IN
       if (!this._suppressInOperator && this.IsKeyword(0, "IN")) {
         this.Require(LanguageFeature.InOperator);
         var inPos = this.Advance().Position;
@@ -351,6 +343,8 @@ public sealed partial class Parser {
       while (this.Match(TokenKind.Comma))
         elements.Add(this.ParseExpression());
       this.Expect(TokenKind.RParen, "')'");
+      if (this.IsRetiredArrow())
+        throw this.RetiredConciseLambda(elements);
       return new TupleExpr(parenPos, elements);
     }
     this.Expect(TokenKind.RParen, "')'");
