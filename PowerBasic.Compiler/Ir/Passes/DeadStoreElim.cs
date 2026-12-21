@@ -93,7 +93,7 @@ public static class DeadStoreElim {
       "rt_print_i8" => [IrType.I8],
       "rt_print_i16" => [IrType.I16],
       "rt_print_i32" => [IrType.I32],
-      "rt_print_i64" => [IrType.I64],
+      "rt_print_i64" or "rt_print_i64x" => [IrType.I64],
       "rt_print_u8" => [IrType.U8],
       "rt_print_u16" => [IrType.U16],
       "rt_print_u32" => [IrType.U32],

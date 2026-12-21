@@ -568,7 +568,7 @@ public static class AllocationSinking {
 
   private static bool IsKnownOutput(string name) => name is
     "rt_print_str" or "rt_print_strvar" or "rt_print_strview" or "rt_print_nl" or "rt_print_comma"
-    or "rt_print_i8" or "rt_print_i16" or "rt_print_i32" or "rt_print_i64"
+    or "rt_print_i8" or "rt_print_i16" or "rt_print_i32" or "rt_print_i64" or "rt_print_i64x"
     or "rt_print_u8" or "rt_print_u16" or "rt_print_u32" or "rt_print_u64"
     or "rt_print_single" or "rt_print_double" or "rt_print_ext" or "rt_print_tab" or "rt_print_spc";
 }

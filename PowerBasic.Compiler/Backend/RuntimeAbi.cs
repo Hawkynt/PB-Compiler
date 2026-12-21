@@ -1433,6 +1433,13 @@ internal static class RuntimeAbi {
     ["rt_fprint_i64"] = new("rt_print_f64",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedQwordSt0, default)], _callerSaved, FileSelect: true),
 
+    // pb36's QUAD (ExactIntegerText) prints every digit: the DOS runtime's own rt_print_i64 is an
+    // exact four-word digit loop, which only the PB 3.5 mapping above leaves aside
+    ["rt_print_i64x"] = new("rt_print_i64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved),
+    ["rt_fprint_i64x"] = new("rt_print_i64",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.SignedQwordSt0, default)], _callerSaved, FileSelect: true),
+    ["rt_str_from_i64x"] = new("rt_str_i64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved, Result: Reg.AX),
+
     // A QWORD prints every digit of its 0..2^64-1 range: rt_print_u64 is rt_print_i64's digit loop
     // without the sign, and FILD/FISTP carry the eight bytes through the x87 unchanged.
     ["rt_print_u64"] = new("rt_print_u64", [new(ArgKind.SignedQwordSt0, default)], _callerSaved),

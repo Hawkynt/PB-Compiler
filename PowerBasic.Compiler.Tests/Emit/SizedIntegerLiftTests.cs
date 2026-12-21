@@ -378,4 +378,23 @@ public sealed class SizedIntegerLiftTests {
     var expected = "2341 81234567\n" + N((long)0x12345678 << 4) + "\n1234\n";
     AssertLifted(source, expected, optimize: false);
   }
+
+  // ---- exact QUAD text --------------------------------------------------------------------------------
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Lift_GivenQuadText_ThenPb35PrintsEveryDigitAsPb36Does(bool optimize) {
+    // pb36 prints a QUAD with every digit where PB 3.5 rounds it through a DOUBLE, so the lifted
+    // PRINT and STR$ go through pbI64S
+    const string source = """
+      DIM q AS QUAD, n AS INTEGER
+      READ n
+      q = 9223372036854775807&& - n
+      PRINT q
+      q = n - n - 9223372036854775807&& - 1
+      PRINT q; STR$(q + 1)
+      DATA 6
+      """;
+    AssertLifted(source, " 9223372036854775801 \n-9223372036854775808 -9223372036854775807\n", optimize);
+  }
 }

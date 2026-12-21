@@ -2423,6 +2423,14 @@ public sealed partial class IrLowering {
       this._b.Store(this.LowerWideTruncation(a.Value, narrowed), this.LValue(a.Target).Address);
       return;
     }
+    // VAL into a QWORD, or under pb36 a QUAD, reads every digit rather than a DOUBLE's 53 bits
+    if (a.Value is CallOrIndexExpr { Arguments.Count: 1 } valCall
+        && this._model.IntrinsicBindings.TryGetValue(valCall, out var valInfo) && valInfo.Name == "VAL"
+        && this.TargetTypeOf(a.Target) is ScalarType quadTarget && this.ReadsQuadExactly(quadTarget)) {
+      var parsed = this.QuadFromText(this.LowerStringExpr(valCall.Arguments[0]), quadTarget);
+      this._b.Store(parsed, this.LValue(a.Target).Address);
+      return;
+    }
     // p = VARPTR32(x) / p = q: a pointer variable takes a pointer, never a number. The value is
     // lowered as an ADDRESS rather than coerced, because there is no conversion between the two.
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var ptrSym) && ptrSym.Type is PointerType) {
@@ -2652,9 +2660,23 @@ public sealed partial class IrLowering {
       return;
     }
     var (address, targetType) = this.LValue(bit.Target, "BIT");
-    if (targetType is not ScalarType { IsFloat: false, ByteSize: 1 or 2 or 4 })
+    if (targetType is not ScalarType { IsFloat: false, ByteSize: 1 or 2 or 4 or 8 })
       throw new IrLoweringException($"BIT statement on {targetType}");
     var ty = MapType(targetType);
+    if (ty.Bits == 64) {
+      // a QUAD/QWORD has bits 0..63 to address; the mask is built at 64 bits, the same guard beside it
+      var at = this._b.SExt(index, ty);
+      var single = this._b.Select(this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 64)),
+        this._b.Binary(IrBinaryOp.Shl, new IrConstantInt(ty, 1), this._b.And(at, new IrConstantInt(ty, 63))),
+        new IrConstantInt(ty, 0));
+      var current = this._b.Load(ty, address);
+      this._b.Store(bit.Op switch {
+        BitOp.Set => this._b.Or(current, single),
+        BitOp.Reset => this._b.And(current, this._b.Xor(single, new IrConstantInt(ty, -1))),
+        _ => this._b.Xor(current, single),
+      }, address);
+      return;
+    }
 
     var wide = this._b.Select(this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 32)),
       this._b.Binary(IrBinaryOp.Shl, new IrConstantInt(IrType.I32, 1), index), new IrConstantInt(IrType.I32, 0));
@@ -3285,6 +3307,10 @@ public sealed partial class IrLowering {
         continue;
       }
 
+      if (this.ExactUsingField(value, new IrConstantInt(IrType.I32, field.Spec)) is { } exactField) {
+        this.EmitIo(file, "print", "strvar", IrType.Void, [IrType.Ptr], exactField);
+        continue;
+      }
       var valueType = this._model.TypeOf(value);
       var effective = valueType is MbfType mbf ? IeeeFormOf(mbf) : valueType;
       if (effective is not ScalarType)
@@ -3408,6 +3434,10 @@ public sealed partial class IrLowering {
       return this.LowerWideStr(item, wide);
     if (Valued(stored) is not ScalarType s)
       throw new IrLoweringException("WRITE of a non-numeric, non-string value");
+    // pb36 writes a QUAD or QWORD with every digit
+    if (!s.IsFloat && s.ByteSize == 8 && this.ExactIntegerText)
+      return this._b.Call(IrType.Ptr, this.RuntimeFn(s.Signed ? "rt_str_from_i64x" : "rt_str_from_u64", IrType.Ptr,
+        IrType.Integer(64, s.Signed)), this.Coerce(this.LowerExpr(item), stored, s));
     // every real, and a QUAD, through the DOUBLE formatter - on the x87, at its own width
     if (s.IsFloat || s.ByteSize == 8)
       return this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_from_double", IrType.Ptr, IrType.F80),
@@ -3565,6 +3595,8 @@ public sealed partial class IrLowering {
     // share a body and differ only in the significant digits they set. Narrowing here would undo
     // exactly the precision LowerArithmetic keeps.
     var (suffix, ty) = NumericSuffix(s);
+    if (suffix == "i64" && this.ExactIntegerText)
+      suffix = "i64x";                               // pb36: every digit, not the DOUBLE formatter's 15
     var printedAt = s.IsFloat ? PbType.Ext : s;
     this.EmitIo(file, "print", suffix, IrType.Void, [s.IsFloat ? IrType.F80 : ty],
       this.Coerce(this.LowerExpr(expr), this._model.TypeOf(expr), printedAt));
@@ -3609,6 +3641,16 @@ public sealed partial class IrLowering {
       var (addr, type) = this.LValue(target, "INPUT");
       if (Valued(type) is not ScalarType s)
         throw new IrLoweringException("INPUT into a non-scalar target");
+      // a QWORD, and under pb36 a QUAD, is read as text and parsed exactly (IrLowering.IntegerText)
+      if (this.ReadsQuadExactly(s)) {
+        this._b.Store(this.Coerce(this.QuadFromText(this.EmitIo(file, "input", "str", IrType.Ptr, []), s), s, type), addr);
+        continue;
+      }
+      // an INT8 is read as the INTEGER the runtime has a reader for, and narrowed like any store
+      if (s is { IsFloat: false, ByteSize: 1, Signed: true }) {
+        this._b.Store(this.Coerce(this.EmitIo(file, "input", "i16", IrType.I16, []), PbType.Integer, type), addr);
+        continue;
+      }
       var (suffix, ty) = NumericSuffix(s);
       this._b.Store(this.Coerce(this.EmitIo(file, "input", suffix, ty, []), s, type), addr);
     }
@@ -4400,6 +4442,11 @@ public sealed partial class IrLowering {
     // a wide item is parsed digit by digit, exactly (IrLowering.WideStatements)
     if (elementType is WideIntType wideElement) {
       this.WideFromText(handle, target, wideElement);
+      return;
+    }
+    if (this.ReadsQuadExactly(elementType)) {
+      var (quadAddress, quadType) = this.LValue(target, "READ");
+      this._b.Store(this.Coerce(this.QuadFromText(handle, (ScalarType)elementType), elementType, quadType), quadAddress);
       return;
     }
     var value = this._b.Call(IrType.F64, this.RuntimeFn("rt_str_val", IrType.F64, IrType.Ptr), handle);  // parse a numeric item
@@ -6783,6 +6830,8 @@ public sealed partial class IrLowering {
   private IrValue LowerBit(CallOrIndexExpr call) {
     if (this._model.TypeOf(call.Arguments[0]) is WideIntType wideValue)
       return this.LowerWideBit(call, wideValue);
+    if (this._model.TypeOf(call.Arguments[0]) is ScalarType { IsFloat: false, ByteSize: 8 } quad && this.ExactIntegerText)
+      return this.LowerQuadBit(call, quad);
     var value = this.Coerce(this.LowerExpr(call.Arguments[0]), this._model.TypeOf(call.Arguments[0]), PbType.Long);
     var lowered = this.LowerExpr(call.Arguments[1]);
     if (lowered is IrConstantInt literal) {
@@ -6800,6 +6849,23 @@ public sealed partial class IrLowering {
     var inRange = this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 32));
     return this.Coerce(this._b.Select(inRange, bit, new IrConstantInt(IrType.I32, 0)),
       PbType.Long, this._model.TypeOf(call));
+  }
+
+  /// <summary>
+  /// <c>BIT(q, n)</c> of a QUAD or QWORD: bits 0..63 of the value's own pattern, so bit 63 is the sign
+  /// bit of a QUAD rather than a bit of the LONG the value was cut down to. A bit number outside
+  /// 0..63, a negative one included, reads 0, as the narrower form's guard reads it.
+  /// </summary>
+  private IrValue LowerQuadBit(CallOrIndexExpr call, ScalarType type) {
+    var value = this.Coerce(this.LowerExpr(call.Arguments[0]), type, type);
+    var ty = value.Type;
+    var index = this.Coerce(this.LowerExpr(call.Arguments[1]), this._model.TypeOf(call.Arguments[1]), PbType.Long);
+    var bit = this._b.And(this._b.Binary(IrBinaryOp.LShr, value,
+      this._b.And(this._b.SExt(index, ty), new IrConstantInt(ty, 63))), new IrConstantInt(ty, 1));
+    var set = this._b.And(this._b.Cmp(IrCmpPred.Ult, index, new IrConstantInt(IrType.I32, 64)),
+      this._b.Cmp(IrCmpPred.Ne, bit, new IrConstantInt(ty, 0)));
+    var answer = this._b.Select(set, new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 0));
+    return this.Coerce(answer, PbType.Integer, this._model.TypeOf(call));
   }
 
   /// <summary>
@@ -7054,10 +7120,9 @@ public sealed partial class IrLowering {
       // the bits-per-digit from ONE word, (digits << 8) | bits, so the packing is done here where a
       // constant folds away, and the direct emitter's clamp to 1..32 is reproduced exactly.
       // A NON-constant count declines, which is what the direct emitter does with it too.
-      // the radix digits of a wide integer need a routine of their own; truncating to 32 bits
-      // would print a wrong number
-      "HEX$" or "OCT$" or "BIN$" when this._model.TypeOf(ci.Arguments[0]) is WideIntType =>
-        throw new IrLoweringException($"{name} of a wide integer is not lowered yet"),
+      // a wide value, and under pb36 any integer whose classic rendering is not its own width,
+      // goes to the routine that reads every bit of it (IrLowering.IntegerText)
+      "HEX$" or "OCT$" or "BIN$" when this.LowerOwnWidthRadix(ci, name) is { } ownWidth => ownWidth,
       "HEX$" or "OCT$" or "BIN$" when ci.Arguments.Count > 1 =>
         ci.Arguments[1] is IntegerLiteralExpr digits
           ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_radix", IrType.Ptr, IrType.I32, IrType.I32),
@@ -7133,6 +7198,8 @@ public sealed partial class IrLowering {
     var (name, ty) = s.IsFloat
       ? (s.ByteSize == 4 ? ("rt_str_from_single", IrType.F80) : ("rt_str_from_double", IrType.F80))
       : ($"rt_str_from_{(s.Signed ? "i" : "u")}{s.ByteSize * 8}", IrType.Integer(s.ByteSize * 8));
+    if (name == "rt_str_from_i64" && this.ExactIntegerText)
+      name = "rt_str_from_i64x";                     // pb36: every digit
     var value = this.Coerce(this.LowerExpr(arg), stored, s.IsFloat ? PbType.Ext : s);
     return this._b.Call(IrType.Ptr, this.RuntimeFn(name, IrType.Ptr, ty), value);
   }

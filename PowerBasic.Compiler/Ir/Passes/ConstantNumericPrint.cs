@@ -70,7 +70,7 @@ public static class ConstantNumericPrint {
     var suffix = name.StartsWith("rt_print_", StringComparison.Ordinal) ? name["rt_print_".Length..]
       : name.StartsWith("rt_fprint_", StringComparison.Ordinal) ? name["rt_fprint_".Length..]
       : null;
-    return suffix is "i16" or "i32" or "i64" or "u8" or "u16" or "u32" or "single" or "double" or "ext"
+    return suffix is "i16" or "i32" or "i64" or "i64x" or "u8" or "u16" or "u32" or "single" or "double" or "ext"
       ? suffix
       : null;
   }

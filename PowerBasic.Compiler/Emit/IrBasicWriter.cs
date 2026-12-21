@@ -886,7 +886,7 @@ public sealed class IrBasicWriter {
   /// </summary>
   private static readonly HashSet<string> _printItem = new(StringComparer.Ordinal) {
     "rt_print_i16", "rt_print_i32", "rt_print_u16", "rt_print_u32", "rt_print_u8", "rt_print_i8",
-    "rt_print_single", "rt_print_double", "rt_print_ext", "rt_print_i64", "rt_print_u64",
+    "rt_print_single", "rt_print_double", "rt_print_ext", "rt_print_i64", "rt_print_i64x", "rt_print_u64",
     "rt_print_strvar",
   };
 
@@ -918,7 +918,7 @@ public sealed class IrBasicWriter {
     ["rt_str_cvd"] = "CVD", ["rt_str_cve"] = "CVE",
     // STR$ of every width lowers to its own routine; they all came from the one intrinsic
     ["rt_str_from_i8"] = "STR$", ["rt_str_from_i16"] = "STR$", ["rt_str_from_i32"] = "STR$",
-    ["rt_str_from_i64"] = "STR$", ["rt_str_from_u8"] = "STR$", ["rt_str_from_u16"] = "STR$",
+    ["rt_str_from_i64"] = "STR$", ["rt_str_from_i64x"] = "STR$", ["rt_str_from_u8"] = "STR$", ["rt_str_from_u16"] = "STR$",
     ["rt_str_from_u32"] = "STR$", ["rt_str_from_u64"] = "STR$",
     ["rt_str_from_single"] = "STR$", ["rt_str_from_double"] = "STR$",
   };
@@ -1075,7 +1075,7 @@ public sealed class IrBasicWriter {
       case "rt_fprint_strview" when args.Count == 4:
         this.Line($"  PRINT #{this.Ref(args[0])}, {this.Substring(args[1], args[2], args[3])};");
         return true;
-      case "rt_fprint_i16" or "rt_fprint_i32" or "rt_fprint_i64" or "rt_fprint_u8" or "rt_fprint_u16"
+      case "rt_fprint_i16" or "rt_fprint_i32" or "rt_fprint_i64" or "rt_fprint_i64x" or "rt_fprint_u8" or "rt_fprint_u16"
         or "rt_fprint_u32" or "rt_fprint_u64" or "rt_fprint_single" or "rt_fprint_double"
         or "rt_fprint_ext" or "rt_fprint_strvar"
         when args.Count == 2:

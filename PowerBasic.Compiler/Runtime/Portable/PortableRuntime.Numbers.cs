@@ -25,7 +25,8 @@ public static partial class PortableRuntime {
     private IrGlobalVariable? _powers;
 
     private Action<IrWriter>? NumberRoutine(string name) => name switch {
-      "rt_print_i8" or "rt_print_i16" or "rt_print_i32" => w => this.PrintNumber(w, this.Widened(w, signed: true), this.FormatSigned),
+      // pb36's QUAD (ExactIntegerText) prints every digit, through the integer formatter
+      "rt_print_i8" or "rt_print_i16" or "rt_print_i32" or "rt_print_i64x" => w => this.PrintNumber(w, this.Widened(w, signed: true), this.FormatSigned),
       // a QUAD prints as the DOS runtime prints it - through the DOUBLE formatter, so exact digits
       // only below 10^15 and 9.22337203685478E+18 above
       "rt_print_i64" => w => this.PrintNumber(w, w.B.Cast(IrCastOp.SIToFP, w.Function.Parameters[0], IrType.F80), this.FormatFloat(15)),
@@ -42,7 +43,7 @@ public static partial class PortableRuntime {
       "rt_round_places" => this.RoundPlaces,
       "rt_str_reuse_i32" => w => this.ReuseIntegerString(w, prefix: false),
       "rt_str_reuse_prefix_i32" => w => this.ReuseIntegerString(w, prefix: true),
-      "rt_str_from_i8" or "rt_str_from_i16" or "rt_str_from_i32" => w => this.NumberString(w, this.Widened(w, signed: true), this.FormatSigned),
+      "rt_str_from_i8" or "rt_str_from_i16" or "rt_str_from_i32" or "rt_str_from_i64x" => w => this.NumberString(w, this.Widened(w, signed: true), this.FormatSigned),
       "rt_str_from_i64" => w => this.NumberString(w, w.B.Cast(IrCastOp.SIToFP, w.Function.Parameters[0], IrType.F80), this.FormatFloat(15)),
       "rt_str_from_u8" or "rt_str_from_u16" or "rt_str_from_u32" or "rt_str_from_u64"
         => w => this.NumberString(w, this.Widened(w, signed: false), this.FormatUnsigned),

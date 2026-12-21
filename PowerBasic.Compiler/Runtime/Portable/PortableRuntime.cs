@@ -62,7 +62,7 @@ public static partial class PortableRuntime {
          or "rt_str_refill" or "rt_str_reuse_fill" or "rt_str_reuse_i32" or "rt_str_reuse_prefix_i32"
        || (name.StartsWith("rt_print_", StringComparison.Ordinal) || name.StartsWith("rt_fprint_", StringComparison.Ordinal))
           && name[(name.IndexOf("print_", StringComparison.Ordinal) + "print_".Length)..]
-            is "i16" or "i32" or "i64" or "u8" or "u16" or "u32" or "single" or "double" or "ext";
+            is "i16" or "i32" or "i64" or "i64x" or "u8" or "u16" or "u32" or "single" or "double" or "ext";
 
   private sealed partial class Definer(IrModule module, int heapBytes, bool cleanUp, IrType index, bool softMath) {
 

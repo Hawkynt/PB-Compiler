@@ -252,6 +252,8 @@ public enum LanguageFeature {
   ForceInline,
   /// <summary>pb36: a FOR loop whose limit is its counter type's range end stops there instead of wrapping; unsigned counters count down.</summary>
   EdgeSafeForLoops,
+  /// <summary>pb36: 64-bit integers print, convert and parse with every digit; HEX$/OCT$/BIN$ and PRINT USING work at the value's own width; BIT() of a QUAD reads all 64 bits.</summary>
+  ExactIntegerText,
 }
 
 /// <summary>
@@ -342,6 +344,7 @@ public static class DialectFacts {
     [LanguageFeature.NoInline] = (Dialect.Pb36, "NOINLINE procedure modifier ('SUB Name(...) NOINLINE' - the optimizer keeps a real call)"),
     [LanguageFeature.ForceInline] = (Dialect.Pb36, "FORCEINLINE procedure modifier ('SUB Name(...) FORCEINLINE' - bypasses the inlining heuristic)"),
     [LanguageFeature.EdgeSafeForLoops] = (Dialect.Pb36, "FOR loops that end at their counter type's range edge and count unsigned counters down"),
+    [LanguageFeature.ExactIntegerText] = (Dialect.Pb36, "exact 64-bit integer text (PRINT/STR$/WRITE/VAL/INPUT) and radix/USING text at the value's own width; BIT() of a QUAD reads all 64 bits"),
     [LanguageFeature.IncrDecrStatements] = (Dialect.Tb10, "INCR / DECR"),
     [LanguageFeature.DelayStatement] = (Dialect.Tb10, "DELAY"),
     [LanguageFeature.SharedTypeClause] = (Dialect.Tb10, "SHARED / STATIC inside a DIM type clause ('DIM x AS SHARED type')"),

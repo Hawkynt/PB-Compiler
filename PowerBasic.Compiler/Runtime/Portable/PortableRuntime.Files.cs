@@ -121,7 +121,7 @@ public static partial class PortableRuntime {
         w.B.Ret();
       },
       "rt_fprint_comma" => this.FilePrintZone,
-      "rt_fprint_i8" or "rt_fprint_i16" or "rt_fprint_i32" => w => this.FilePrintNumber(w, this.FileWidened(w, signed: true), this.FormatSigned),
+      "rt_fprint_i8" or "rt_fprint_i16" or "rt_fprint_i32" or "rt_fprint_i64x" => w => this.FilePrintNumber(w, this.FileWidened(w, signed: true), this.FormatSigned),
       // a QUAD goes through the DOUBLE formatter, as PRINT of one does
       "rt_fprint_i64" => w => this.FilePrintNumber(w, w.B.Cast(IrCastOp.SIToFP, w.Function.Parameters[1], IrType.F80), this.FormatFloat(15)),
       "rt_fprint_u8" or "rt_fprint_u16" or "rt_fprint_u32" or "rt_fprint_u64" => w => this.FilePrintNumber(w, this.FileWidened(w, signed: false), this.FormatUnsigned),
