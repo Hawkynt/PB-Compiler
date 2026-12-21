@@ -207,7 +207,7 @@ public sealed class BackendInputRoutingTests {
     foreach (var (name, source, expected) in programs)
       foreach (var optimize in new[] { false, true }) {
         var routed = new CodeGenerator(Bind(source)) { Optimize = optimize};
-        var routedOutput = Cpu8086.Run(routed.EmitExecutable()).Output;
+        var routedOutput = Cpu8086.Run(routed.EmitExecutable(), exactFloatingPoint: true).Output;
 
         Assert.That(routed.BackendRoutedNames, Does.Contain("main"),
           $"'{name}' was not routed (optimize={optimize})");
