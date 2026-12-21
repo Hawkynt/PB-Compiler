@@ -5395,6 +5395,11 @@ public sealed partial class IrLowering {
     }
     if (!ty.IsInteger)
       throw new IrLoweringException($"FOR over a {ty} counter");
+    if (DialectFacts.IsAvailable(LanguageFeature.EdgeSafeForLoops, this._model.EffectiveDialect)
+        && this.MayPassTheRangeEnd(f, (ScalarType)symbol.Type)) {
+      this.LowerEdgeSafeFor(f, symbol, ty);
+      return;
+    }
     var signed = ((ScalarType)symbol.Type).Signed;
     var constStep = this.TryConstStep(f.Step);
     if (!signed && constStep is < 0)
@@ -5459,6 +5464,126 @@ public sealed partial class IrLowering {
       ? this.CheckedArithmetic(IrBinaryOp.Add, iv, increment, ty, ty.Signed)
       : this._b.Binary(IrBinaryOp.Add, iv, increment), slot);
     this._b.Br(header);
+
+    this._b.Position(exit);
+  }
+
+  /// <summary>
+  /// Whether a pb36 integer FOR loop needs <see cref="LowerEdgeSafeFor"/>: whether its counter could
+  /// step past the end of its type's range, or run the wrong way. A loop whose constant STEP is at
+  /// least that far from the range end at the largest limit it can have - a constant limit, or the
+  /// whole range of a narrower limit type - stops at its header test before the increment can wrap,
+  /// so the classic loop is exact there, and it keeps the counted-loop shape the loop optimizations
+  /// recognize. A run-time step, a real limit and an unsigned counter counting down always take the
+  /// edge-safe loop.
+  /// </summary>
+  private bool MayPassTheRangeEnd(HirForStatement f, ScalarType counter) {
+    if (this.TryConstStep(f.Step) is not { } step || !counter.Signed && step < 0)
+      return true;
+    var bits = counter.ByteSize * 8;
+    var (min, max) = counter.Signed
+      ? (-(Int128.One << (bits - 1)), (Int128.One << (bits - 1)) - 1)
+      : (Int128.Zero, (Int128.One << bits) - 1);
+    Int128 low, high;
+    if (this._folder.TryFold(f.To) is { Integer: { } limit })
+      (low, high) = (limit, limit);
+    else if (this._model.TypeOf(f.To) is ScalarType { IsFloat: false } limitType && limitType.ByteSize < 8) {
+      var limitBits = limitType.ByteSize * 8;
+      (low, high) = limitType.Signed
+        ? (-(Int128.One << (limitBits - 1)), (Int128.One << (limitBits - 1)) - 1)
+        : (Int128.Zero, (Int128.One << limitBits) - 1);
+    } else
+      return true;
+    if (low < min || high > max)
+      return true;
+    return step >= 0 ? high + step > max : low + step < min;
+  }
+
+  /// <summary>
+  /// The pb36 integer FOR loop, which ends at the edge of its counter's range. The classic loop adds
+  /// the step and then compares, so <c>FOR b? = 253 TO 255</c> never ends: 255 + 1 is 0 again, which
+  /// is still below the limit. Here the increment asks whether it WRAPPED - the counter came out below
+  /// where it was going up, or above it going down - and a wrap ends the loop, since every value
+  /// beyond the range end is past the limit too. The test before the first pass is the classic one,
+  /// and the counter after the loop holds the incremented value, as it always did (wrapped, at a
+  /// range end). <c>$ERROR NUMERIC</c> has nothing to trap here: the wrap is the loop's exit.
+  ///
+  /// <para>
+  /// The direction is the STEP's own sign, read in the step's own type, so an unsigned counter with
+  /// <c>STEP -1</c> counts DOWN (the classic loop read -1 as the type's maximum and ran upwards, zero
+  /// times), and a run-time step over an unsigned counter works: its two's-complement pattern is the
+  /// counter's step either way, and only the direction needs the sign.
+  /// </para>
+  /// </summary>
+  private void LowerEdgeSafeFor(HirForStatement f, VariableSymbol symbol, IrType ty) {
+    var counterType = (ScalarType)symbol.Type;
+    var signed = counterType.Signed;
+    var constStep = this.TryConstStep(f.Step);
+    var slot = this.SlotFor(symbol);
+    var limitSlot = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(ty) { Name = symbol.Name + ".limit" });
+
+    this._b.Store(this.Coerce(this.LowerExpr(f.From), this._model.TypeOf(f.From), symbol.Type), slot);
+    this._b.Store(this.Coerce(this.LowerExpr(f.To), this._model.TypeOf(f.To), symbol.Type), limitSlot);
+
+    // A non-constant step is captured once, even if a trap changes its source; so is its direction.
+    IrValue? stepValue = null, stepSlot = null, downValue = null, downSlot = null;
+    if (constStep is null) {
+      var stepPb = this._model.TypeOf(f.Step!);
+      var raw = this.LowerExpr(f.Step!);
+      IrValue negative;
+      if (signed) {
+        stepValue = this.Coerce(raw, stepPb, symbol.Type);
+        negative = this._b.Cmp(IrCmpPred.Slt, stepValue, new IrConstantInt(ty, 0));
+      } else if (stepPb is ScalarType { IsFloat: false } integral && raw.Type.IsInteger) {
+        stepValue = this.Coerce(raw, stepPb, symbol.Type);
+        negative = integral.Signed ? this._b.Cmp(IrCmpPred.Slt, raw, new IrConstantInt(raw.Type, 0)) : IrBuilder.ConstBool(false);
+      } else {
+        // a real step: rounded as a QUAD, whose low bits are the counter's two's-complement step
+        var whole = this.Coerce(raw, stepPb, PbType.Quad);
+        stepValue = ty.Bits == 64 ? whole : this._b.Trunc(whole, ty);
+        negative = this._b.Cmp(IrCmpPred.Slt, whole, new IrConstantInt(IrType.I64, 0));
+      }
+      stepSlot = this.CaptureAcrossEventPoll(stepValue, symbol.Name + ".step");
+      downValue = this._b.Select(negative, new IrConstantInt(IrType.I16, 1), new IrConstantInt(IrType.I16, 0));
+      downSlot = this.CaptureAcrossEventPoll(downValue, symbol.Name + ".down");
+    }
+    var (le, ge, lt, gt) = signed
+      ? (IrCmpPred.Sle, IrCmpPred.Sge, IrCmpPred.Slt, IrCmpPred.Sgt)
+      : (IrCmpPred.Ule, IrCmpPred.Uge, IrCmpPred.Ult, IrCmpPred.Ugt);
+    // ascending ? asc(a, b) : desc(a, b), with the direction known now or asked at run time
+    IrValue Directed(IrCmpPred ascending, IrCmpPred descending, IrValue a, IrValue b) {
+      if (constStep is { } cs)
+        return this._b.Cmp(cs >= 0 ? ascending : descending, a, b);
+      var down = this._b.Cmp(IrCmpPred.Ne, this.ReloadAcrossEventPoll(downValue!, downSlot), new IrConstantInt(IrType.I16, 0));
+      var up = this._b.Xor(down, new IrConstantInt(IrType.I1, 1));
+      return this._b.Or(this._b.And(up, this._b.Cmp(ascending, a, b)), this._b.And(down, this._b.Cmp(descending, a, b)));
+    }
+
+    var header = this.NewBlock("for.head");
+    header.IsSourceEmptyLoopHeader = f.IsSourceEmpty;
+    var body = this.NewBlock("for.body");
+    var inc = this.NewBlock("for.inc");
+    var exit = this.NewBlock("for.exit");
+    this._b.Br(header);
+
+    this._b.Position(header);
+    this.PollEventTraps();
+    this._b.CondBr(Directed(le, ge, this._b.Load(ty, slot), this._b.Load(ty, limitSlot)), body, exit);
+
+    this._b.Position(body);
+    this._loops.Push(new LoopContext(ExitKind.For, exit, inc));
+    this.LowerHirStatements(f.Body);
+    this._loops.Pop();
+    if (!this.Terminated)
+      this._b.Br(inc);
+
+    this._b.Position(inc);
+    var iv = this._b.Load(ty, slot);
+    var increment = constStep is { } c2 ? (IrValue)new IrConstantInt(ty, signed ? c2 : TruncateUnsignedConstant(c2, ty.Bits))
+      : this.ReloadAcrossEventPoll(stepValue!, stepSlot);
+    var next = this._b.Binary(IrBinaryOp.Add, iv, increment);
+    this._b.Store(next, slot);
+    this._b.CondBr(Directed(lt, gt, next, iv), exit, header);
 
     this._b.Position(exit);
   }

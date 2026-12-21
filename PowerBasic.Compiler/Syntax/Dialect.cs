@@ -250,6 +250,8 @@ public enum LanguageFeature {
   /// <summary>User-defined event registration and control (UEVENT).</summary>
   UserEventTrapping,
   ForceInline,
+  /// <summary>pb36: a FOR loop whose limit is its counter type's range end stops there instead of wrapping; unsigned counters count down.</summary>
+  EdgeSafeForLoops,
 }
 
 /// <summary>
@@ -339,6 +341,7 @@ public static class DialectFacts {
     [LanguageFeature.UsingStatement] = (Dialect.Pb36, "USING statement ('USING v AS Type' - Dispose runs on scope exit)"),
     [LanguageFeature.NoInline] = (Dialect.Pb36, "NOINLINE procedure modifier ('SUB Name(...) NOINLINE' - the optimizer keeps a real call)"),
     [LanguageFeature.ForceInline] = (Dialect.Pb36, "FORCEINLINE procedure modifier ('SUB Name(...) FORCEINLINE' - bypasses the inlining heuristic)"),
+    [LanguageFeature.EdgeSafeForLoops] = (Dialect.Pb36, "FOR loops that end at their counter type's range edge and count unsigned counters down"),
     [LanguageFeature.IncrDecrStatements] = (Dialect.Tb10, "INCR / DECR"),
     [LanguageFeature.DelayStatement] = (Dialect.Tb10, "DELAY"),
     [LanguageFeature.SharedTypeClause] = (Dialect.Tb10, "SHARED / STATIC inside a DIM type clause ('DIM x AS SHARED type')"),
