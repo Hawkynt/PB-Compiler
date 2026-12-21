@@ -1508,6 +1508,16 @@ definition that has no `ProcedureSymbol` - a partial-inlining clone such as `F$p
 slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined, and every
 caller with it. The slot is eight bytes, as a source procedure's frame has it.
 
+### A range check after a DWORD read as a LONG lost its lower bound - FIXED (#944)
+
+The middle end's twin of #942. `FpDomainAnalysis` took every integer-to-float conversion as the
+identity on its source and evaluated it at the integer range's endpoints, which are stated in the source
+TYPE's signedness. `sitofp` of a u32 reads the bits signed, so the DWORD range [0, 2^32-1] stands for
+[-2^31, 2^31-1], and taking it as written proved `x < -2^31` false. `conversion-rangefold` folded that
+guard away, and a difference below -2^31 came back as -2147483648 instead of raising error 6. A conversion is now affine in
+its source only where its opcode reads the bits as the type states them, and a constant is read by the
+opcode. `RangeCheck_GivenALongMadeFromADword_ThenKeepsItsLowerBound` holds it.
+
 ### Two BYTEs widened in turn read the second one twice - FIXED (#943)
 
 A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned

@@ -300,4 +300,42 @@ public sealed class BackendQwordTests {
       """;
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("-1073741822.5  1073741823.5 -5"));
   }
+
+  /// <summary>
+  /// The middle end bounds `sitofp` of a u32 by the DWORD range it was given, [0, 2^32-1], while the
+  /// conversion reads the bits signed: the lower bound of a range check after it was proved false and
+  /// the check dropped, so a difference below -2^31 passed as -2147483648 instead of raising error 6
+  /// (#944). The in-range call keeps its value.
+  /// </summary>
+  [TestCase(false)]
+  [TestCase(true)]
+  public void RangeCheck_GivenALongMadeFromADword_ThenKeepsItsLowerBound(bool optimize) {
+    const string source = """
+      DECLARE FUNCTION Wrap&(BYVAL x AS EXT)
+      DECLARE FUNCTION Chk&(BYVAL x AS EXT)
+      DECLARE FUNCTION U&(BYVAL a AS LONG, BYVAL b AS LONG)
+      FUNCTION Wrap&(BYVAL x AS EXT)
+        LOCAL d AS DWORD, r AS LONG
+        d = x
+        r = d
+        Wrap& = r
+      END FUNCTION
+      FUNCTION Chk&(BYVAL x AS EXT)
+        IF x < (-2147483648#) OR x > 2147483647# THEN ERROR 6
+        Chk& = x
+      END FUNCTION
+      FUNCTION U&(BYVAL a AS LONG, BYVAL b AS LONG)
+        U& = Chk&(Wrap&(a + b) - b)
+      END FUNCTION
+      ON ERROR GOTO T
+      PRINT U&(5, 3)
+      PRINT U&(2147483646, 1073741824)
+      PRINT U&(-2147483647, 1)
+      END
+      T:
+      PRINT "trap"; ERR
+      RESUME NEXT
+      """;
+    Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("5 |trap 6 |-2147483647"));
+  }
 }

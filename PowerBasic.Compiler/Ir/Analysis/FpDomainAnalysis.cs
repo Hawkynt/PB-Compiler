@@ -143,6 +143,17 @@ public sealed class FpDomainAnalysis {
 
   private readonly record struct Affine(IrValue Source, double Scale, double Offset);
 
+  /// <summary>The integer a conversion reads from a constant: its bits sign- or zero-extended, as the opcode says.</summary>
+  /// <remarks>Null for a 64-bit pattern read unsigned past 2^63-1, which a <c>long</c> cannot carry.</remarks>
+  private static long? Read(IrConstantInt constant, bool signed) {
+    var bits = constant.Type.Bits;
+    if (bits >= 64)
+      return signed || constant.Value >= 0 ? constant.Value : null;
+    var shift = 64 - bits;
+    var low = unchecked((ulong)constant.Value << shift);
+    return signed ? unchecked((long)low) >> shift : unchecked((long)(low >> shift));
+  }
+
   /// <summary>
   /// Proves one-dimensional affine dependence. Scale/offset are used for proof (including a negative
   /// slope) only; numerical endpoint/table values are obtained by <see cref="TryEvaluate"/> so the
@@ -150,7 +161,12 @@ public sealed class FpDomainAnalysis {
   /// </summary>
   private static bool TryAffine(IrValue value, out Affine affine) {
     switch (value) {
-      case IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP, Value.Type.IsInteger: true } cast:
+      // The integer range analysis states a value in its TYPE's signedness, and the opcode says how the
+      // conversion reads the bits. Where the two disagree - `sitofp` of a u32, left behind when a pass
+      // drops a same-width bit cast - the range's endpoints are not the converted values: a DWORD range
+      // [0, 2^32-1] read signed reaches -2^31, and taking it as written proved `x < -2^31` false (#944).
+      case IrCast { Op: IrCastOp.SIToFP or IrCastOp.UIToFP, Value.Type.IsInteger: true } cast
+          when (cast.Op == IrCastOp.SIToFP) == cast.Value.Type.Signed:
         affine = new(cast.Value, 1.0, 0.0);
         return true;
       case IrCast { Op: IrCastOp.FPExt or IrCastOp.FPTrunc } cast when TryAffine(cast.Value, out affine):
@@ -195,8 +211,8 @@ public sealed class FpDomainAnalysis {
         long integer;
         if (ReferenceEquals(cast.Value, source))
           integer = sourceValue;
-        else if (cast.Value is IrConstantInt constant)
-          integer = constant.Value;
+        else if (cast.Value is IrConstantInt constant && Read(constant, cast.Op == IrCastOp.SIToFP) is { } read)
+          integer = read;
         else {
           result = default;
           return false;
