@@ -21,7 +21,6 @@ public sealed partial class DosRuntime {
 
   private void EmitQuadProcedures(Assembler asm) {
     this.EmitFixHelpers(asm);
-    this.EmitQwordProcedures(asm);
     var q0 = asm.Lbl("rt_q0");
     var q1 = asm.Lbl("rt_q1");
 

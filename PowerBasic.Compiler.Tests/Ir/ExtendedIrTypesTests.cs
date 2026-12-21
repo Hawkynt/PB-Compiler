@@ -317,12 +317,15 @@ public sealed class ExtendedIrTypesTests {
     });
   }
 
+  /// <summary>
+  /// A QWORD result once declined rather than be truncated; since #932 it lives in an eight-byte cell
+  /// like a QUAD and is selected. That it keeps all 64 bits is `BackendQwordTests`' to show.
+  /// </summary>
   [Test]
-  public void QwordFallback_GivenUnsignedQwordReturn_ThenDeclinesRatherThanTruncates() {
+  public void QwordReturn_GivenUnsignedQwordReturn_ThenIsSelected() {
     var fn = new IrFunction("f", IrType.U64);
     var b = new IrBuilder(fn.CreateBlock("entry"));
     b.Ret(new IrConstantInt(IrType.U64, -1));
-    Assert.That(InstructionSelector.TrySelect(fn, out var reason), Is.Null);
-    Assert.That(reason, Does.Contain("64-bit"));
+    Assert.That(InstructionSelector.TrySelect(fn, out var reason), Is.Not.Null, reason);
   }
 }

@@ -32,7 +32,6 @@ public sealed partial class DosRuntime {
   private void EmitExtraProcedures(Assembler asm) {
     this.EmitPrintInt64(asm);
     this.EmitStrI64(asm);
-    this.EmitStrU64(asm);
     this.EmitAsciizProcedures(asm);
     this.EmitAscSet(asm);
     this.EmitStringCoalescingProcedures(asm);
@@ -43,7 +42,8 @@ public sealed partial class DosRuntime {
   /// <summary>ST0 (integral, popped) -> "[ |-]digits[ ]" on the current output (QUAD print).</summary>
   private void EmitPrintInt64(Assembler asm) {
     this.PrintInt64 = asm.MarkLabel("rt_print_i64");
-    var positive = asm.DefineLabel();
+    // named, so the QWORD entry in its own trimmer section can join the digit loop
+    var positive = asm.Lbl("rt_print_i64_digits");
     var digitLoop = asm.DefineLabel();
     var noSign = asm.DefineLabel();
     var output = asm.DefineLabel();
@@ -114,10 +114,15 @@ public sealed partial class DosRuntime {
     asm.Pop(Reg.BX);
     asm.Pop(Reg.AX);
     asm.Ret();
+  }
 
-    // QWORD: the same digits, with the eight bytes read as unsigned. FILD/FISTP carries any 64-bit
-    // pattern through unchanged, so the caller loads the cell as it would a QUAD and the sign step
-    // is skipped.
+  /// <summary>
+  /// PRINT and STR$ of a QWORD, in a trimmer section of their own so that a program without one
+  /// carries neither: the same digits as a QUAD, with the eight bytes read as unsigned. FILD/FISTP
+  /// carries any 64-bit pattern through unchanged, so the caller loads the cell as it would a QUAD and
+  /// the sign step is skipped.
+  /// </summary>
+  private void EmitPrintU64(Assembler asm) {
     asm.MarkLabel("rt_print_u64");
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -129,7 +134,13 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.SI, Imm.OffsetOf(this._numBuffer, 31));
     asm.Mov(Mem.Byte(Reg.SI), ' ');
     asm.Xor(Reg.DI, Reg.DI);
-    asm.Jmp(positive);
+    asm.Jmp(asm.Lbl("rt_print_i64_digits"));
+
+    asm.MarkLabel("rt_str_u64");
+    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
+    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
+    asm.Call(asm.Lbl("rt_print_u64"));
+    asm.Jmp(asm.Lbl("rt_str_cap"));
   }
 
   /// <summary>STR$ of a QUAD: capture-mode wrapper around <see cref="PrintInt64"/>.</summary>
@@ -139,15 +150,6 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
     asm.Call(this.PrintInt64);
     asm.Jmp(asm.Lbl("rt_str_cap")); // strips the trailing space, returns the handle in AX
-  }
-
-  /// <summary>STR$ of a QWORD: the same wrapper around the unsigned entry.</summary>
-  private void EmitStrU64(Assembler asm) {
-    asm.MarkLabel("rt_str_u64");
-    asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
-    asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);
-    asm.Call(asm.Lbl("rt_print_u64"));
-    asm.Jmp(asm.Lbl("rt_str_cap"));
   }
 
   private void EmitAsciizProcedures(Assembler asm) {
