@@ -144,9 +144,13 @@ batteries run through pb36 unchanged. Each type has its classic name (where one 
 `INT8` and `QWORD` are the two scalars classic PowerBASIC lacked. A signed byte sign-extends (`CBW`)
 where `BYTE` zero-extends, the constant folder wraps it as a signed byte, and `QWORD` ranks as a
 64-bit type, so it dominates a narrower signed operand (`4000000000 + 290000000` stays 4290000000).
-The x86-16 back end cannot yet `PRINT` an `INT8` or a `QWORD` value (the build fails with a missing
-`rt_print_i8`, or `64-bit value requires word-buffer legalization`); assign it to an INTEGER or QUAD
-first. Arithmetic and conversions work.
+A `QWORD` is exact over its whole range on the x86-16 back end: `+`, `-` and `*` wrap modulo 2^64,
+`\` and `MOD` divide unsigned, a comparison with a `QWORD` on either side is unsigned at 64 bits (the
+`DWORD` rule one size up), conversions to and from every integer and float type keep every bit the
+target can hold, and `PRINT`/`STR$` show all twenty digits. A decimal literal from 2^63 to 2^64−1 is a
+`QWORD`, the way a smaller one is a `QUAD`. pb36 also prints a `QUAD` in full, where pb35 keeps PBC
+3.50's 15-digit formatter (QUIRKS.md). The x86-16 back end cannot yet `PRINT` an `INT8` (the build
+fails with a missing `rt_print_i8`); assign it to an INTEGER first.
 
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is

@@ -5825,6 +5825,8 @@ public sealed partial class IrLowering {
         return new IrConstantFloat(floatType, lit.Value);
       case IntegerLiteralExpr lit:
         return new IrConstantInt(MapType(this._model.TypeOf(lit)), lit.Value);
+      case WideIntegerLiteralExpr wide when this._model.TypeOf(wide) is ScalarType { Kind: ScalarKind.QWord }:
+        return new IrConstantInt(IrType.U64, unchecked((long)(ulong)wide.Value));
       case FloatLiteralExpr lit: {
         var type = this._model.TypeOf(lit);
         if (this._model.EffectiveDialect.HasMbfStorage()
@@ -7943,6 +7945,10 @@ public sealed partial class IrLowering {
     // Getting this wrong does not fail loudly - it silently answers the other way for exactly the
     // values above the signed maximum, which is where DIFF61 lives.
     var width = Math.Max(sa.ByteSize, sb.ByteSize);
+    // A QWORD is the DWORD case one size up: no signed type holds it, so the comparison runs unsigned
+    // at 64 bits and reads the signed side as unsigned.
+    if ((!sa.Signed && sa.ByteSize == 8) || (!sb.Signed && sb.ByteSize == 8))
+      return (new ScalarType(ScalarKind.Long, 8, false, false), false, false);
     var dwordOperand = (!sa.Signed && sa.ByteSize == 4) || (!sb.Signed && sb.ByteSize == 4);
     if (dwordOperand && width <= 4)
       return (new ScalarType(ScalarKind.Long, 4, false, false), false, false);

@@ -35,6 +35,25 @@ public sealed class X86DefinitionAbiTests {
     });
   }
 
+  /// <summary>
+  /// A QUAD or QWORD parameter is eight bytes on the stack, as a source procedure's frame has it. A
+  /// generated definition - the partial-inlining clone of a procedure with one - had no slot for it
+  /// and declined, and with it every procedure that called the clone.
+  /// </summary>
+  [TestCase(true)]
+  [TestCase(false)]
+  public void Layout_GivenA64BitIntegerOnTheStack_ThenItTakesEightBytes(bool signed) {
+    var wide = signed ? IrType.I64 : IrType.U64;
+    var function = new IrFunction("f", IrType.Void, [new IrArgument(wide, 0, "q"), new IrArgument(IrType.I16, 1, "word")]) {
+      Convention = IrCallConvention.Basic,
+    };
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out var decline), Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { 6, 4 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(10));
+    });
+  }
+
   [Test]
   public void Layout_GivenFastcallWithALongInARegisterPosition_ThenItDeclines() {
     Assert.That(X86CallAbi.TryDefinitionStackLayout(

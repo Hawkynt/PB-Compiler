@@ -350,6 +350,8 @@ public sealed partial class DosRuntime {
     ("using_dyn", this.EmitUsingDyn),
     ("capture", this.EmitCaptureProcedures),
     ("quad", this.EmitQuadProcedures),
+    ("qword", this.EmitQwordProcedures),
+    ("print_u64", this.EmitPrintU64),
     ("ems", this.EmitEmsProcedures),
     ("pagedcopy", this.EmitPagedCopyProcedures),
     ("fields", this.EmitFieldProcedures),
