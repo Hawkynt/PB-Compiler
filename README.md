@@ -73,7 +73,7 @@ real optimization pipeline and a lean backend — that existing programs opt int
 ## ✨ Features
 
 - Reads unmodified DOS-era BASIC and emits DOS MZ `.EXE`, flat `.COM`, compiled units (`.PBU`/`.PBL`) and Intel OMF `.OBJ`/`.LIB`
-- Standalone MZ generation rejects physical images or virtual runtime BSS beyond its single 64-KiB near segment
+- Standalone MZ generation rejects physical images or virtual runtime BSS beyond its single 64-KiB near segment, and a stack frame that would not fit the stack the segment leaves behind the program (a large static array of the module body or a procedure is a frame slot; `DIM DYNAMIC` puts it on the array heap)
 - Pixel primitives retain direct packed mode-13 access and use BIOS-backed access for other active layouts;
   mode-12 pixel separation is checked against genuine QuickBASIC captures
 - Fidelity as a hard contract: the historic dialects are driven against the original binaries until program behaviour matches, documented bugs included
