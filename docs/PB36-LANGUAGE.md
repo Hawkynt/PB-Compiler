@@ -182,7 +182,8 @@ direction from its sign on unsigned counters too. A loop whose constant `STEP` c
 counter past the edge is lowered exactly as before. Any other loop keeps the classic loop, which
 the loop optimizations work on, behind a test made once on entry - whether the limit plus the step
 wraps - and only a limit within one step of the range end runs a copy of the loop that ends on the
-wrap. Gate: `EdgeSafeForLoops`.
+wrap. Under `$ERROR NUMERIC ON` (or `-EN`) every loop keeps PB's classic form, so the wrap raises
+error 6 as in pb35. Gate: `EdgeSafeForLoops`.
 
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is

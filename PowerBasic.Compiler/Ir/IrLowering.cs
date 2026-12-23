@@ -5446,8 +5446,10 @@ public sealed partial class IrLowering {
     var constStep = this.TryConstStep(f.Step);
     // pb36: a loop that can step past its counter's range end. An unsigned counter counting down,
     // or by a run-time step, has no classic loop to keep; any other is the classic loop behind a
-    // one-time guard, with an edge-safe copy for a limit that close to the end (EdgeSafeGuard)
+    // one-time guard, with an edge-safe copy for a limit that close to the end (EdgeSafeGuard).
+    // $ERROR NUMERIC ON asks for PB's error 6 on that wrap, so it keeps the classic loop and its trap.
     var edgeSafe = DialectFacts.IsAvailable(LanguageFeature.EdgeSafeForLoops, this._model.EffectiveDialect)
+      && !this._checkNumeric
       && this.MayPassTheRangeEnd(f, (ScalarType)symbol.Type);
     if (edgeSafe && !signed && constStep is not >= 0) {
       this.LowerEdgeSafeFor(f, symbol, ty);
