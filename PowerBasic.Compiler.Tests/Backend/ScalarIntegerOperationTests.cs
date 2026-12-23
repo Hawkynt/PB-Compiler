@@ -281,12 +281,14 @@ public sealed class ScalarIntegerOperationTests {
     foreach (var value in values) {
       source.Append(ReadInto("a", type)).Append("PRINT HEX$(a); \" \"; OCT$(a); \" \"; BIN$(a); \" \"; HEX$(a, 4)\n");
       var pattern = Pattern(value, type);
+      // a 32-bit value keeps PB 3.5's text: one whose top 17 bits are all set shows its low 16
+      if (bits == 32 && pattern >> 15 == 0x1FFFF)
+        pattern &= 0xFFFF;
       var hex = Radix(pattern, 4);
       lines.Append($"{hex} {Radix(pattern, 3)} {Radix(pattern, 1)} {hex.PadLeft(4, '0')}\n");
     }
     source.Append("END\nDATA ").Append(string.Join(", ", values.Select(v => Data(v, type)))).Append('\n');
     expected = lines.ToString();
-    _ = bits;
     return source.ToString();
   }
 
@@ -295,8 +297,8 @@ public sealed class ScalarIntegerOperationTests {
   private static IEnumerable<TestCaseData> RadixSweep() => Each("Run_GivenHexOctBinOfEveryType_ThenTheDigitsAreItsOwnWidth", Types);
 
   /// <summary>
-  /// The two's-complement pattern of the value's own W bits: an INT8 -1 is FF (not FFFF), a LONG -1
-  /// FFFFFFFF (not FFFF), a QUAD keeps its top half, and a QWORD shows all 64 bits.
+  /// The two's-complement pattern of the value's own W bits: an INT8 -1 is FF (not FFFF), a QUAD keeps
+  /// its top half, and a QWORD shows all 64 bits. A LONG or DWORD keeps PB 3.5's text, so -1 is FFFF.
   /// </summary>
   [TestCaseSource(nameof(RadixCases))]
   public void Run_GivenHexOctBinOfAValue_ThenTheDigitsAreItsOwnWidth(string target, string type) {

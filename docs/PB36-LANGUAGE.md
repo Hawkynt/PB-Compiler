@@ -166,8 +166,10 @@ A `QUAD` is exact in pb36 too: `PRINT`, `PRINT #`, `STR$` and `WRITE` write ever
 `INPUT #` and `READ` into a `QUAD` or `QWORD` parse the digits exactly (text with a fraction or an
 exponent still goes through the real parser). `VAL` also reads `&H`, `&O` and `&B` text at the
 target's width, so `VAL("&HFFFFFFFFFFFFFFFF")` into a QUAD is −1. `HEX$`, `OCT$` and `BIN$` write a
-value at its own width: an `INT8` −128 is `80`, a `LONG` −1 `FFFFFFFF`, a `QUAD` −1 sixteen `F`s
-(pb35 keeps its 16- and 32-bit radix text). `PRINT USING` of a `DWORD`, `QUAD` or `QWORD` writes the
+value at its own width: an `INT8` −128 is `80` and a `QUAD` −1 sixteen `F`s. A `LONG` or `DWORD` keeps
+PB 3.5's text, which cuts a value whose top 17 bits are all set to 16 bits (`HEX$(-1&)` is `FFFF`),
+and so does exact arithmetic over 32-bit operands (`HEX$(a& + b&)` takes a LONG, as PB 3.5's float
+result did). `PRINT USING` of a `DWORD`, `QUAD` or `QWORD` writes the
 exact digits (with commas when the field asks for them) instead of rounding through a DOUBLE, and
 `BIT(q, n)`, `BIT SET`, `BIT RESET` and `BIT TOGGLE` reach all 64 bits of a QUAD or QWORD, bit 63
 included. Gate: `ExactIntegerText`.
