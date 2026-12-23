@@ -407,6 +407,9 @@ public sealed record X86CallAbi(
     { IsInteger: true, Bits: 32 } => 4,
     { IsIeeeFloat: true, Bits: 32 } => 4,
     { IsIeeeFloat: true, Bits: 64 } => 8,
+    // a BYVAL EXT: ten bytes, as a source frame lays it out (ParamSlotSize) and a call pushes it
+    // (TryStageFloatCallArgument) - a rewritten signature keeping one declined without it (#952)
+    { IsIeeeFloat: true, Bits: 80 } => 10,
     { IsInteger: true, Bits: 64 } => 8,
     _ => null,
   };

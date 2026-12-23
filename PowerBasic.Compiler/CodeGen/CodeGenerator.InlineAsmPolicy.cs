@@ -48,7 +48,14 @@ public sealed partial class CodeGenerator {
       required = RuntimeCpuFeatures.GeneralPurpose32;
     var policy = this.RuntimeIsaPolicyForRuntime();
     var mode = x87 ? policy.ResolveX87(instruction.Mnemonic) : policy.Resolve(instruction.Mnemonic, required);
-    var nativelySupported = required == RuntimeCpuFeatures.None || target.Has(required);
+    // An x87 line under AUTO uses the floating engine the compiler's own DOUBLE arithmetic uses.
+    // ConfigureSoftwareX87 chose that engine before emission began; with no software engine the
+    // program's arithmetic is native x87, so a native FSTCW is the one that reads its control word.
+    // Treating the undeclared x87 as missing used to switch the whole remaining emission to the
+    // software engine at the first such line - an FPU emulator linked in for one FSTCW (#950), and
+    // code before that line still native.
+    var nativelySupported = required == RuntimeCpuFeatures.None || target.Has(required)
+      || x87 && mode == IsaFallbackMode.Auto && this._softwareX87Engine is null;
 
     if (mode == IsaFallbackMode.Error) {
       if (!nativelySupported) {

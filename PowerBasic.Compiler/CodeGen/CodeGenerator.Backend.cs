@@ -68,6 +68,12 @@ public sealed partial class CodeGenerator {
   // the routing itself gave. Filled by BackendProcs/BackendMain as they decide; see BackendDeclines.
   private readonly List<(string Name, string Reason)> _backendDeclines = [];
 
+  // The declines of every routing attempt that was decided again because its readers of shared data
+  // ended up split. The re-decision starts from an empty _backendDeclines, so without this copy a
+  // second attempt that fails too reports only the consequences of the split - "the shared dynamic
+  // array ... is the direct emitter's" - and never the procedure whose decline caused it (#952).
+  private readonly List<(string Name, string Reason)> _earlierRoutingDeclines = [];
+
   private bool _backendMainKnown;
 
   // the IR module the routed functions came from - a back-end reference to a string literal names the
@@ -590,6 +596,7 @@ public sealed partial class CodeGenerator {
     this._backendModule = null;
     this._backendMain = null;
     this.ResetBackendSemanticMerges();
+    this._earlierRoutingDeclines.AddRange(this._backendDeclines);
     this._backendDeclines.Clear();
     return this.RouteMain();
   }
