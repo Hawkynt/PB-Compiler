@@ -75,6 +75,10 @@ public sealed class NanCompareOperandOrderTests {
     var image = IssueProgram.Build(source, dialect, optimize);
     // exact: the default double-based x87 model answers this NaN as an ordinary number
     Assert.That(Cpu8086.Run(image, exactFloatingPoint: true).Output.Replace("\r", ""), Is.EqualTo(expected));
+    // classic DOSBox (CI, PBC_TEST_REDUCED_FPU) computes x87 in host doubles and answers an unordered
+    // compare by IEEE rules, not as a real x87's C0/C3 do; the emulator run above stays exact there
+    if (Environment.GetEnvironmentVariable("PBC_TEST_REDUCED_FPU") is not null)
+      return;
     Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(image)), Is.EqualTo(DosBoxRunner.Normalize(expected)));
   }
 
