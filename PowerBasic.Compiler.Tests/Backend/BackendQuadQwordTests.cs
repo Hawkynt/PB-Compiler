@@ -587,18 +587,30 @@ public sealed class BackendQuadQwordTests {
     Assert.That(output, Is.EqualTo("d13 59 d19 88 d11 8\nd13 60 d19 88 d9 9"));
   }
 
+  /// <summary>
+  /// The clone driver under real DOS. A QUAD moves through <c>FILD</c>/<c>FISTP qword</c>, exact on an
+  /// x87 (sixty-four mantissa bits) but not on a double-only FPU: classic DOSBox rounds 2^63 - 1 to
+  /// 2^63 and stores the integer indefinite, so the digit loop never runs (<c>many 0</c>).
+  /// </summary>
   [Test]
   public void DosBox_GivenTheBitCastAndCloneDrivers_ThenTheyGiveTheSameValues() {
+    FpuAssume.RequireExtendedPrecision();
     var clone = CompileClone(Clone("QUAD", "PRINT #1,"), optimize: true);
-    var crc = CompileClone(_crc16.Replace("PRINT Compute??(b())", "OPEN \"RESULT.TXT\" FOR OUTPUT AS #1: PRINT #1, Compute??(b()): CLOSE #1"),
-      optimize: true, isClone: false);
     const string digits = "d13 59 d19 88 d11 8 \r\nd13 60 d19 88 d9 9 \r\n";
 
     // DOSBoxRunner may Assume (skip) when no DOSBox is configured, which a multiple-assert block forbids
     var cloneFile = DosBoxRunner.RunWithFiles(clone, ["RESULT.TXT"]).Files.GetValueOrDefault("RESULT.TXT");
-    var crcFile = DosBoxRunner.RunWithFiles(crc, ["RESULT.TXT"]).Files.GetValueOrDefault("RESULT.TXT");
 
     Assert.That(cloneFile, Is.EqualTo(digits));
+  }
+
+  /// <summary>The DWORD bit-cast driver under real DOS: no 64-bit value, so any FPU gives the published CRC.</summary>
+  [Test]
+  public void DosBox_GivenTheBitCastDriver_ThenTheCrcIsThePublishedValue() {
+    var crc = CompileClone(_crc16.Replace("PRINT Compute??(b())", "OPEN \"RESULT.TXT\" FOR OUTPUT AS #1: PRINT #1, Compute??(b()): CLOSE #1"),
+      optimize: true, isClone: false);
+    var crcFile = DosBoxRunner.RunWithFiles(crc, ["RESULT.TXT"]).Files.GetValueOrDefault("RESULT.TXT");
+
     Assert.That(crcFile, Is.EqualTo(" 10673 \r\n"));
   }
 }

@@ -88,9 +88,10 @@ public sealed class BitFieldRuntimeTests {
   public void Execute_GivenWideBitFieldsUnderDosBox_WhenWrittenAndRead_ThenValuesKeepTheirFullWidth() {
     if (DosBoxRunner.Executable is null)
       Assert.Ignore("DOSBox not available");
-    // every value here prints through an integer digit loop - pb36 prints a QUAD exactly, as it
-    // prints a QWORD and a DWORD - and reaches it by FILD/FISTP of a value below 2^53, which a
-    // double-only FPU (classic DOSBox, PBC_TEST_REDUCED_FPU) carries unchanged
+    // the 64-bit containers move through FILD/FISTP qword, exact on an x87 but not on a double-only
+    // FPU: classic DOSBox rounds a container whose fields fill more than 53 bits and prints
+    // 4294967296 for 2^32+5
+    FpuAssume.RequireExtendedPrecision();
     var output = DosBoxRunner.Normalize(DosBoxRunner.Run(Compile(_WIDE, Dialect.Pb36, optimize: false)));
     Assert.That(output.Trim(), Is.EqualTo(Expected));
   }
