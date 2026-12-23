@@ -113,7 +113,6 @@ public sealed class MicrosoftIntrinsicCatalogTests {
     Assert.That(Run(rendered, Dialect.Pb35, false), Is.EqualTo(dialect == Dialect.Qb10 ? _EARLY_EXPECTED : _QB4_EXPECTED));
   }
 
-  [TestCase("X = ROUND(2.5)")]
   [TestCase("X = TALLY(\"A\", \"B\")")]
   [TestCase("X$ = TRIM$(\"A\")")]
   public void Bind_GivenAPowerBasicOnlyBuiltinWithNoDefinition_ThenItIsRefused(string statement) {
@@ -121,17 +120,30 @@ public sealed class MicrosoftIntrinsicCatalogTests {
     Assert.That(BindLines(Dialect.Pb35, statement).Errors, Is.Empty);
   }
 
-  [TestCase("X = CLNG(2.5)", Dialect.Qb30, false)]
   [TestCase("X = CLNG(2.5)", Dialect.Qb40, true)]
   [TestCase("X$ = UCASE$(\"a\")", Dialect.Qb30, false)]
   [TestCase("X$ = UCASE$(\"a\")", Dialect.Qb45, true)]
   [TestCase("X$ = DIR$(\"*.*\")", Dialect.Qb45, false)]
   [TestCase("X$ = DIR$(\"*.*\")", Dialect.Pds70, true)]
-  [TestCase("DIM A(2): X = UBOUND(A)", Dialect.Gw, false)]
   [TestCase("DIM A(2): X = UBOUND(A)", Dialect.Qb10, true)]
   public void Bind_GivenABuiltinAndARelease_ThenItExistsFromTheReleaseThatIntroducedIt(
       string statement, Dialect dialect, bool exists)
     => Assert.That(BindLines(dialect, statement).Errors, exists ? Is.Empty : Is.Not.Empty);
+
+  /// <summary>
+  /// A name that is no built-in of the release, called with numeric arguments, is an array the
+  /// Microsoft line creates on first use (#901) - subscripted, not called.
+  /// </summary>
+  [TestCase("X = ROUND(2.5)", Dialect.Qb45, "ROUND()")]
+  [TestCase("X = CLNG(2.5)", Dialect.Qb30, "CLNG()")]
+  [TestCase("DIM A(2): X = UBOUND(A)", Dialect.Gw, "UBOUND()")]
+  public void Bind_GivenANameThatIsNoBuiltinOfTheRelease_WhenSubscriptedNumerically_ThenAnImplicitArray(
+      string statement, Dialect dialect, string array) {
+    var model = BindLines(dialect, statement);
+    Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
+    Assert.That(model.IntrinsicBindings, Is.Empty);
+    Assert.That(model.ModuleVariables[array].Type, Is.InstanceOf<ArrayType>());
+  }
 
   [TestCase("X$ = STR$(1, 2)")]
   [TestCase("X$ = LTRIM$(\"A\", \"B\")")]

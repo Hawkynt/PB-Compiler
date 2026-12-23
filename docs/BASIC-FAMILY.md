@@ -117,7 +117,13 @@ differential battery before the dialect can be claimed:
   PB-only names are ordinary identifiers in every Microsoft dialect, and QB 1.0-3.0
   still lack the QB 4.0 additions (`CLNG`, `CVL`, `MKL$`, `SEEK`, `FREEFILE`, `UCASE$`,
   `LCASE$`, `LTRIM$`, `RTRIM$`, `SETMEM`, `FILEATTR`, `VARSEG`). Error-code table
-  identical enough to share.
+  identical enough to share. An array used without `DIM` is created on its first
+  reference in every Microsoft dialect: one dimension per subscript, each from
+  `OPTION BASE` to 10 (`A(3) = 5` needs no DIM; tests/diff/*/IMPLARR.BAS). A FUNCTION,
+  DEF FN or built-in of that name still wins, and PowerBASIC still refuses the
+  reference. The genuine interpreters answer a subscript above 10 with "Subscript out
+  of range"; this compiler checks Microsoft-dialect subscripts no more for an implicit
+  array than for a DIMmed one.
 - **CodeGen/Runtime**: FOR loop test order switch, overflow-check defaults,
   PRINT float formatting per dialect, RND generator per dialect, string
   length limits.
