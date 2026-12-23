@@ -1,0 +1,4 @@
+# pb36 FOR loops end at their counter's range edge (EdgeSafeForLoops, a listed pb35 compatibility
+# exception): FOR y% = -32000 TO 32000 STEP 8000 stops after 32000, where PBC 3.50 wraps the
+# INTEGER counter to -25536 and runs 40 more passes. Keep the genuine comparison in pb35.
+batteries: !pb36

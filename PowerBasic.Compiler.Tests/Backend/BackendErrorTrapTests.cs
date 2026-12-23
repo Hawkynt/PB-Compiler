@@ -193,10 +193,7 @@ public sealed class BackendErrorTrapTests {
   /// </summary>
   [Test]
   public void Execute_GivenCheckedForCounterInsideAProcedure_WhenRouted_ThenTheWrappedCounterStillTraps() {
-    // PB 3.5's counter steps past 32767 and traps; a pb36 FOR ends at its counter's range edge
-    // (EdgeSafeForLoops), so the trap this guards exists under pb35 semantics alone - $COMPAT keeps
-    // the pb36 syntax (NOINLINE) the fixture needs
-    var output = Run(Compile("$COMPAT pb35\n" + _CHECKED_COUNTER));
+    var output = Run(Compile(_CHECKED_COUNTER));
 
     Assert.Multiple(() => {
       Assert.That(output, Does.Contain("RUNTIME ERROR"), "the Error 6 trap the directive armed is gone");
@@ -204,10 +201,14 @@ public sealed class BackendErrorTrapTests {
     });
   }
 
-  /// <summary>pb36: the same loop ends at 32767, its counter never steps past the edge to trap or wrap.</summary>
+  /// <summary>
+  /// The same loop without <c>$ERROR NUMERIC ON</c>: a pb36 FOR ends at its counter's range edge
+  /// (EdgeSafeForLoops), so the counter neither traps nor wraps. With the directive pb36 keeps PB's
+  /// classic loop and its Error 6, as the test above checks.
+  /// </summary>
   [Test]
-  public void Execute_GivenCheckedForCounterToTheEdgeUnderPb36_WhenRouted_ThenItEndsThere() {
-    var output = Run(Compile(_CHECKED_COUNTER));
+  public void Execute_GivenUncheckedForCounterToTheEdgeUnderPb36_WhenRouted_ThenItEndsThere() {
+    var output = Run(Compile(_CHECKED_COUNTER.Replace("$ERROR NUMERIC ON", "")));
 
     Assert.Multiple(() => {
       Assert.That(output, Does.Not.Contain("RUNTIME ERROR"));

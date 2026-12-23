@@ -102,8 +102,13 @@ syntax outlines or deliberately wrong code.
 >   compiles to a check instead of the call, with no diagnostic. Write `CALL REQUIRE(4)`.
 > - **Integer `+ - *` and unary `-` are exact integers** (see
 >   [exact integer arithmetic](#exact-integer-arithmetic)). pb35 computes them in SINGLE/DOUBLE:
->   `PRINT a% * b%` shows `9E+08` there and `900000000` in pb36, and an out-of-range result stored
+>   `PRINT a% * b%` shows `9E+8` there and `900000000` in pb36, and an out-of-range result stored
 >   into a narrower integer wraps in pb36 where pb35 may raise error 6 or round a 32-bit product.
+> - **An integer `FOR` loop ends at its counter's range edge** (see [sized type names](#sized-type-names)).
+>   pb35 wraps the counter: `FOR b? = 1 TO 255` never ends there, `FOR i% = -32000 TO 32000 STEP 8000`
+>   runs on through the negatives until a wrapped value happens to pass the limit, and an unsigned
+>   counter with a negative `STEP` counts up by its two's complement, so `FOR w?? = 2 TO 0 STEP -1`
+>   runs no pass where pb36 runs three. `$ERROR NUMERIC ON` keeps the pb35 loop and its error 6.
 >
 > Earlier exceptions are gone: `=>` means `>=` again (there is no lambda arrow), `lo <= x <= hi`
 > keeps its pb35 meaning (there is no chained comparison), `??` glued to a name is always the
@@ -167,8 +172,10 @@ A `QUAD` is exact in pb36 too: `PRINT`, `PRINT #`, `STR$` and `WRITE` write ever
 `INPUT #` and `READ` into a `QUAD` or `QWORD` parse the digits exactly (text with a fraction or an
 exponent still goes through the real parser). `VAL` also reads `&H`, `&O` and `&B` text at the
 target's width, so `VAL("&HFFFFFFFFFFFFFFFF")` into a QUAD is −1. `HEX$`, `OCT$` and `BIN$` write a
-value at its own width: an `INT8` −128 is `80`, a `LONG` −1 `FFFFFFFF`, a `QUAD` −1 sixteen `F`s
-(pb35 keeps its 16- and 32-bit radix text). `PRINT USING` of a `DWORD`, `QUAD` or `QWORD` writes the
+value at its own width: an `INT8` −128 is `80` and a `QUAD` −1 sixteen `F`s. A `LONG` or `DWORD` keeps
+PB 3.5's text, which cuts a value whose top 17 bits are all set to 16 bits (`HEX$(-1&)` is `FFFF`),
+and so does exact arithmetic over 32-bit operands (`HEX$(a& + b&)` takes a LONG, as PB 3.5's float
+result did). `PRINT USING` of a `DWORD`, `QUAD` or `QWORD` writes the
 exact digits (with commas when the field asks for them) instead of rounding through a DOUBLE, and
 `BIT(q, n)`, `BIT SET`, `BIT RESET` and `BIT TOGGLE` reach all 64 bits of a QUAD or QWORD, bit 63
 included. Gate: `ExactIntegerText`.
@@ -181,7 +188,8 @@ direction from its sign on unsigned counters too. A loop whose constant `STEP` c
 counter past the edge is lowered exactly as before. Any other loop keeps the classic loop, which
 the loop optimizations work on, behind a test made once on entry - whether the limit plus the step
 wraps - and only a limit within one step of the range end runs a copy of the loop that ends on the
-wrap. Gate: `EdgeSafeForLoops`.
+wrap. Under `$ERROR NUMERIC ON` (or `-EN`) every loop keeps PB's classic form, so the wrap raises
+error 6 as in pb35. Gate: `EdgeSafeForLoops`.
 
 `--emit-basic` lifts both into pb35 types and keeps their behaviour. An `INT8` is stored as its `BYTE`
 pattern, so a TYPE field, an array element or a BYREF parameter keeps its size and layout; a read is
@@ -560,6 +568,22 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
 - **Conversions.** A constant stores its sign-extended words directly; a narrow runtime value is
   extended by its own signedness; `wide = wideVar` copies the low words and extends; `narrow = wide`
   truncates to the low word(s).
+- **String counts.** A count or position given to `STRING$`, `SPACE$`, `LEFT$`, `RIGHT$`, `MID$` or
+  `INSTR` may be a QWORD or a wide integer. Such a count is not truncated to its low word. It is
+  *saturated* to the INTEGER range, so `STRING$(n, 65)` with `n` a UINT512 holding 65537 (or 2^100)
+  raises Error 15 "String too long", the error any count above the `$STRING` limit raises. It never
+  returns a short string. `LEFT$` and `RIGHT$` take the whole string, `MID$` and `INSTR` start past
+  its end, and a hugely negative count behaves like any negative one. Free string memory is still
+  the runtime's own limit (Error 14). A constant count saturates at compile time. The types pb35
+  already has (WORD, LONG, DWORD, QUAD) keep pb35's low-word truncation, so a pb35 program behaves
+  the same under pb36. Where the optimizer's value facts prove a QWORD count small (`x AND 255`,
+  `y MOD 100`, a widened BYTE, a `FOR` counter with small constant bounds), no check is left: the
+  count compiles exactly as an INTEGER count does. A wide (INT128 … UINT512) count lives in words
+  those facts cannot read, so the check is a call to `pb_wide_count`. The exceptions are a direct
+  mask by a constant up to 32767 (`x AND 255`), taken from the low word alone, and a direct
+  remainder by a constant up to 32768 (`y MOD 100`). STRING$'s character code keeps only its low
+  byte at any width (300 is 44, −1 is 255), exactly as an INTEGER or LONG code does. Gate:
+  `SaturatingStringCounts`.
 - **Operators.** `+ - * \ MOD AND OR XOR NOT`, unary `-`, the comparisons, and `<<`, `>>` (keeps the
   sign) and `>>>` (fills with zeros), all at the wider operand's width. `\` truncates toward zero and
   `MOD` takes the dividend's sign; a zero divisor is error 11. `EQV`, `IMP` and the rotates `<<>` /
@@ -741,7 +765,7 @@ a = 4294967295 : a = a * a : PRINT a      ' 1 (wraps at the store)
 w = 65535 : w = w * w : PRINT w           ' 1
 l = 2147483000
 PRINT l + 1000                            ' 2147484000: the whole sum, as an integer
-PRINT 30000 * 30000                       ' 900000000, not 9E+08
+PRINT 30000 * 30000                       ' 900000000, not 9E+8
 ```
 
 PB 2.0 to 3.5 compute integer `+`, `-` and `*` in floating point (SINGLE for 16-bit operands,

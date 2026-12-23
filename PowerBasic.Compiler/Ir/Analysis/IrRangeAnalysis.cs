@@ -626,6 +626,9 @@ public sealed class IrRangeAnalysis {
     IrBinaryOp.UDiv => l.Lo >= 0 && r.Lo >= 0 ? l.Divide(r) : ValueRange.OfType(bin.Type),
     IrBinaryOp.SRem when _SignedCompatible(bin.Lhs.Type, l) && _SignedCompatible(bin.Rhs.Type, r)
       => l.Remainder(r),
+    // an unsigned remainder by a positive constant is below it whatever the dividend is - which is
+    // what bounds x MOD 100 for a QWORD, whose dividend the range space cannot hold at all
+    IrBinaryOp.URem when r.Lo == r.Hi && r.Lo > 0 => l.Lo >= 0 ? l.Remainder(r) : new ValueRange(0, r.Lo - 1),
     IrBinaryOp.URem => l.Lo >= 0 && r.Lo >= 0 ? l.Remainder(r) : ValueRange.OfType(bin.Type),
     IrBinaryOp.And => l.And(r),
     IrBinaryOp.Or or IrBinaryOp.Xor => l.MergeBits(r),

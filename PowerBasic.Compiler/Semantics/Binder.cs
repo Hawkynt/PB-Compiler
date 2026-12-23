@@ -5171,6 +5171,25 @@ public sealed partial class Binder {
     }
   }
 
+  /// <summary>
+  /// Whether <paramref name="value"/> is integer <c>+ - *</c>, negation or bitwise operators whose
+  /// operands, at every level, are integers of at most 32 bits: arithmetic pb35 computed in a float
+  /// and that pb36 widens only because it is exact.
+  /// </summary>
+  private bool IsExactArithmeticOverNarrowOperands(Expression value) {
+    if (!this.IsExactIntegerArithmetic)
+      return false;
+    bool Narrow(Expression e) => this._model.TypeOf(e) is ScalarType { IsFloat: false, ByteSize: <= 4 };
+    bool Operands(Expression e) => e switch {
+      _ when this._model.Desugared.ContainsKey(e) => Narrow(e),
+      BinaryExpr { Op: BinaryOp.Add or BinaryOp.Subtract or BinaryOp.Multiply or BinaryOp.And or BinaryOp.Or or BinaryOp.Xor } b
+        when this._model.TypeOf(b) is ScalarType { IsFloat: false } => Operands(b.Left) && Operands(b.Right),
+      UnaryExpr { Op: UnaryOp.Negate or UnaryOp.Not } u when this._model.TypeOf(u) is ScalarType { IsFloat: false } => Operands(u.Operand),
+      _ => Narrow(e),
+    };
+    return value is BinaryExpr or UnaryExpr && Operands(value);
+  }
+
   /// <summary>Intrinsics whose integer arguments are all addresses, positions, counts or channel numbers, never numeric values.</summary>
   private static bool IsPositionalIntrinsic(string name) => name.ToUpperInvariant() is
     "PEEK" or "PEEKI" or "PEEKL" or "PEEK$" or "INP" or "LEFT$" or "RIGHT$" or "MID$" or "STRING$" or "SPACE$"
@@ -5654,6 +5673,12 @@ public sealed partial class Binder {
       if (IsPositionalIntrinsic(intrinsic.Name))
         foreach (var argument in call.Arguments)
           this.NarrowStoredArithmetic(argument, PbType.Long);
+      // HEX$/OCT$/BIN$ of exact arithmetic over operands of at most 32 bits takes a LONG, as pb35's
+      // float result converted to one does: a 64-bit sum would print sixteen digits where PB 3.5
+      // prints the classic 16- or 32-bit text (a 64-bit operand keeps the 64-bit text)
+      if (intrinsic.Name.ToUpperInvariant() is "HEX$" or "OCT$" or "BIN$" && call.Arguments.Count > 0
+          && this.IsExactArithmeticOverNarrowOperands(call.Arguments[0]))
+        this.NarrowStoredArithmetic(call.Arguments[0], PbType.Long);
       // a character code is a word, as the runtime takes it
       if (intrinsic.Name.Equals("CHR$", StringComparison.OrdinalIgnoreCase))
         foreach (var argument in call.Arguments)

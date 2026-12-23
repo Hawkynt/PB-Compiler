@@ -25,8 +25,8 @@ namespace PowerBasic.Compiler.Tests.Backend;
 [TestFixture]
 public sealed class BackendRadixTests {
 
-  private static string Run(string source, Dialect dialect = Dialect.Pb36) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
+  private static string Run(string source) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = true};
     var image = generator.EmitExecutable();
@@ -47,9 +47,7 @@ public sealed class BackendRadixTests {
       PRINT {name}(255, 8)
       END
       """;
-    // PB 3.5's answer: in pb36 i% * 1000 is a LONG (ExactIntegerArithmetic) and a LONG is written
-    // at its own width (ExactIntegerText), so the 16-bit fold is the pb35 contract
-    Assert.That(Run(source, Dialect.Pb35), Is.EqualTo(expected));
+    Assert.That(Run(source), Is.EqualTo(expected));
   }
 
   [TestCase("HEX$", "FDA8|FED4|0|12C|258")]
@@ -62,20 +60,26 @@ public sealed class BackendRadixTests {
       NEXT i%
       END
       """;
-    // the pb35 contract, as above
-    Assert.That(Run(source, Dialect.Pb35), Is.EqualTo(expected));
+    Assert.That(Run(source), Is.EqualTo(expected));
   }
 
-  /// <summary>pb36: the same product is a LONG and is written at 32 bits, as the hardware holds it.</summary>
+  /// <summary>
+  /// pb36 keeps PB 3.5's text for a LONG and a DWORD (tests/diff/DIFF59), also where exact arithmetic
+  /// makes a 32-bit sum a QUAD - pb35 computed it in a float and handed the routine a LONG. A QUAD
+  /// operand, which pb36 writes at its own width, keeps all sixteen digits.
+  /// </summary>
   [Test]
-  public void Radix_GivenALongProductUnderPb36_ThenItRendersAtItsOwnWidth() {
+  public void Radix_GivenThirtyTwoBitValuesUnderPb36_ThenTheyKeepThePb35Text() {
     const string source = """
-      FOR i% = -2 TO 2
-        PRINT HEX$(i% * 300); " "; HEX$(i% * 300, 6)
-      NEXT i%
+      l& = -1
+      d??? = 4294934528???
+      m& = -2
+      q&& = -2
+      PRINT HEX$(l&); " "; OCT$(l&); " "; HEX$(d???); " "; HEX$(-255&)
+      PRINT HEX$(m& + 1); " "; HEX$(m& * 16384); " "; HEX$(q&& + 1)
       END
       """;
-    Assert.That(Run(source), Is.EqualTo("FFFFFDA8 FFFFFDA8|FFFFFED4 FFFFFED4|0 000000|12C 00012C|258 000258"));
+    Assert.That(Run(source), Is.EqualTo("FFFF 177777 8000 FF01|FFFF 8000 FFFFFFFFFFFFFFFF"));
   }
 
   /// <summary>The count pads and never truncates, and the negative folds to sixteen bits.</summary>
