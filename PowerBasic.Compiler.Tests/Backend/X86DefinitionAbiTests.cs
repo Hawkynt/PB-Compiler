@@ -54,6 +54,24 @@ public sealed class X86DefinitionAbiTests {
     });
   }
 
+  /// <summary>
+  /// A BYVAL EXT is ten bytes on the stack, as a source procedure's frame lays it out and a call
+  /// pushes it. A procedure whose signature was rewritten with one kept had no slot for it and
+  /// declined in the first routing pass (#952).
+  /// </summary>
+  [Test]
+  public void Layout_GivenByValExtParameters_ThenEachTakesTenBytes() {
+    var function = new IrFunction("f", IrType.I16, [
+      new IrArgument(IrType.F80, 0, "c"), new IrArgument(IrType.F80, 1, "x"), new IrArgument(IrType.F80, 2, "y")]) {
+      Convention = IrCallConvention.Basic,
+    };
+    Assert.That(X86CallAbi.TryDefinitionStackLayout(function, out var layout, out var decline), Is.True, decline);
+    Assert.Multiple(() => {
+      Assert.That(layout.ParameterOffsets, Is.EqualTo(new[] { 24, 14, 4 }));
+      Assert.That(layout.ParameterBytes, Is.EqualTo(30));
+    });
+  }
+
   [Test]
   public void Layout_GivenFastcallWithALongInARegisterPosition_ThenItDeclines() {
     Assert.That(X86CallAbi.TryDefinitionStackLayout(

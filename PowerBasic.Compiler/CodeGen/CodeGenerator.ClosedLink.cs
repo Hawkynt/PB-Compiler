@@ -101,6 +101,7 @@ public sealed partial class CodeGenerator {
     this._backendModule = null;
     this._backendRewrittenFrames = null;
     this._backendDeclines.Clear();
+    this._earlierRoutingDeclines.Clear();
     this._backendDataOwnershipDenied = false;
     this._backendDynArrayOwnershipDenied = false;
     this._backendAbiRewriteDenied = false;

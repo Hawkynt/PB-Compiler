@@ -1498,6 +1498,20 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A rewritten signature with a BYVAL EXT declined, and the errors named only its consequences - FIXED (#952)
+
+A procedure whose signature an interprocedural pass rewrote - the issue's `FUNCTION PlyRest%(BYVAL c AS
+EXT, BYVAL x AS EXT, BYVAL y AS EXT)` - takes its frame from the IR signature through
+`X86CallAbi.TryDefinitionStackLayout`, and that layout had no slot for an 80-bit float. The procedure
+declined in the first routing pass. With shared dynamic arrays in the program the routing was decided
+again with the arrays left to the direct emitter, that attempt failed as well, and since it started
+from an empty decline list its errors named only the arrays and the module body, never `PlyRest`. A
+BYVAL EXT now has its ten-byte slot, as a source frame lays it out and a call pushes it, so the issue's
+program builds. And when a re-decided routing fails, the declines of the earlier attempt are reported
+beside the final ones, leaving out stranded callers and repeats. `BackendByValExtRewrittenSignatureTests`
+builds a delta-debugged reduction of the issue's program and checks the wording of the earlier-attempt
+errors; `X86DefinitionAbiTests` holds the ten-byte slots.
+
 ### One x87 inline-assembler line linked the software FPU emulator - FIXED (#950)
 
 With no `$FLOAT`, `$FPU` or `$ISA X87` directive the compiler's own DOUBLE arithmetic is native x87,

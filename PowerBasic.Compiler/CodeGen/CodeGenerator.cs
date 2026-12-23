@@ -81,7 +81,31 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       this.Errors.Add(new(new("", 0, 0),
         $"routing is mandatory and '{name}' was not taken by the x86-16 back end: {reason}"));
     }
-    return declined;
+    if (!declined)
+      return false;
+    foreach (var message in EarlierRoutingDeclineMessages(this._earlierRoutingDeclines, this._backendDeclines))
+      this.Errors.Add(new(new("", 0, 0), message));
+    return true;
+  }
+
+  /// <summary>
+  /// What an earlier routing attempt declined, worded as errors, for when the attempt decided again
+  /// afterwards failed as well. The later attempt's reasons are often only the consequences of the
+  /// first one's split - shared arrays left to the other side, callers of a body that is not routed -
+  /// so the procedure that started it would otherwise appear in no error at all (#952). A stranded
+  /// caller ("calls ..., which is not routed") is a consequence in the earlier attempt too and is left
+  /// out; so is an external declaration, and a decline the final attempt reports itself.
+  /// </summary>
+  internal static IEnumerable<string> EarlierRoutingDeclineMessages(
+      IEnumerable<(string Name, string Reason)> earlier, IEnumerable<(string Name, string Reason)> final) {
+    var reported = final.ToHashSet();
+    foreach (var (name, reason) in earlier.Distinct()) {
+      if (reported.Contains((name, reason)) || reason.StartsWith("routing: calls '", StringComparison.Ordinal)
+          || reason.StartsWith("filter: external declaration", StringComparison.Ordinal))
+        continue;
+      yield return $"routing is mandatory and '{name}' was not taken by the x86-16 back end in an earlier "
+        + $"routing attempt, which split the program's shared data between the back ends: {reason}";
+    }
   }
 
   /// <summary>
