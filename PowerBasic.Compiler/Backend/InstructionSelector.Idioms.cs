@@ -487,16 +487,16 @@ public sealed partial class InstructionSelector {
   /// afterwards exactly as it is after the <c>FLD/FLD/FXCH/FCOMPP</c> sequence it replaces, and the
   /// status word it leaves is the same comparison of the same two values in the same order.
   /// </summary>
-  private bool TryEmitFloatMemoryCompare(IrCmp cmp) {
+  private bool TryEmitFloatMemoryCompare(IrValue left, IrValue rightValue) {
     if (!this._target.Optimize)
       return false;
     // the right operand where it lives: a literal in the qword pool, or a SINGLE/DOUBLE-wide cell
-    MOperand? right = cmp.Rhs is IrConstantFloat constant
+    MOperand? right = rightValue is IrConstantFloat constant
       ? FloatConstantCell(constant)
-      : this.NarrowFloatCell(cmp.Rhs);
+      : this.NarrowFloatCell(rightValue);
     if (right is MOperand.DataCell { Size: MRegSize.Tbyte })
       return false; // FCOMP has no ten-byte memory form.
-    if (right is null || !this.TryFloatOperand(cmp.Lhs, out var lhs))
+    if (right is null || !this.TryFloatOperand(left, out var lhs))
       return false;
 
     this.EmitX87(MOpcode.Fld, lhs, reads: true);

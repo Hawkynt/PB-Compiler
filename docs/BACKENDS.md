@@ -1540,11 +1540,21 @@ under IEEE rules, so a float order (`<`, `<=`, `>`, `>=`) now keeps its operands
 them. `Compare_GivenANanOnTheRight_ThenAnswersInSourceOrder` holds the issue's values for pb35 and
 pb36, optimizer on and off.
 
-Still open: the BRANCH form. Genuine PBC 3.50 takes the ELSE arm of `IF o < n` with that NaN, while
-its value `(o < n)` is -1. pbc branches on the value, so `IF o < n` takes the THEN arm. Before this fix
-the issue's program printed `nlt` only because the mirroring also reached the `IF`; with `o` read at
-run time (`o = VAL("2.5")`) the old build took the THEN arm as well. One data point does not settle how
-genuine PB branches on an unordered compare, so the branch form waits for an oracle run.
+The BRANCH form answers differently, and genuine PB says so: `IF o < n` takes the ELSE arm with that
+NaN while the value `(o < n)` is -1. A float `<` or `<=` written as the condition itself is now lowered
+as the compare the branch takes, marked as the statement's condition, and the selector asks it the
+mirrored question (`n > o`, `n >= o`), whose Above or AboveOrEqual an unordered compare answers false.
+For ordered operands both forms agree. GVN keeps such a compare apart from a value compare of the same
+operands. Before this, `IF o < n` with `o = VAL("2.5")` took the THEN arm; with `o = 2.5` it took
+the ELSE arm, but only because of the mirroring above.
+
+That rule rests on ONE genuine data point, `IF o < n`. The other branch orders are extrapolated to the
+most conservative reading of it: an unordered `<`, `<=`, `>` or `>=` is false as a statement condition,
+whichever side the NaN is on. A compare combined into a larger condition (`IF a < b AND c`) is a value
+and keeps the value answers. `=` and `<>` are unchanged.
+`Compare_GivenTheIssueProgram_ThenPrintsTheGenuineRow` and
+`Compare_GivenALeftOperandReadAtRunTime_ThenPrintsTheGenuineRow` hold the genuine row, IF line
+included, for pb35 and pb36, optimizer on and off.
 
 ### `RESTORE <label>` inside a procedure could not name a label of the main program - FIXED (#916)
 

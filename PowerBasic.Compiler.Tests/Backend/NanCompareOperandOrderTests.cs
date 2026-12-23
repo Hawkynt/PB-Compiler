@@ -11,34 +11,71 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// compares in source order and reads C0/C3, which an unordered <c>FCOM</c> sets both, so with a NaN
 /// <c>&lt;</c> and <c>=</c> answer true and <c>&gt;</c> and <c>&lt;&gt;</c> false - the answers genuine
 /// PBC 3.50 gives. Canonicalizing a constant left operand to the right mirrored <c>o &lt; n</c> into
-/// <c>n &gt; o</c>, which is only an identity under IEEE rules, and turned both answers round.
+/// <c>n &gt; o</c>, which is only an identity under IEEE rules, and turned both answers round. As a
+/// statement condition genuine PB answers the same <c>o &lt; n</c> false, so a branch asks the mirrored
+/// question, which an unordered compare answers false.
 /// </summary>
 [TestFixture]
 public sealed class NanCompareOperandOrderTests {
 
-  // The first line is the issue's program: genuine PBC 3.50 in DOSBox prints -1 0 -1 0 -1 -1 0 0 for it.
-  // The second line was not put to the oracle; it holds the same source-order rule with a left operand
-  // read at run time and with a literal one.
-  private const string _SOURCE = """
-    DIM n AS DOUBLE, o AS DOUBLE, v AS DOUBLE
+  // The issue's program (its owner's comment), with the console in place of RESULT.TXT. Genuine PBC 3.50
+  // in DOSBox prints the eight values -1 0 -1 0 -1 -1 0 0 and takes the ELSE arm of the IF.
+  private const string _ISSUE = """
+    DIM n AS DOUBLE, o AS DOUBLE
     n = CVD(CHR$(0, 0, 0, 0, 0, 0, 248, 127))
     o = 2.5
     PRINT (n < 1); (n > 1); (n = n); (n <> n); (o < n); (o = n); (o <> n); (o > n)
-    v = VAL("2.5")
-    PRINT (v < n); (v > n); (2.5 < n); (2.5 > n)
+    IF o < n THEN PRINT "lt" ELSE PRINT "nlt"
     """;
 
-  private const string _EXPECTED = "-1  0 -1  0 -1 -1  0  0 \n-1  0 -1  0 \n";
+  private const string _GENUINE = "-1  0 -1  0 -1 -1  0  0 \nnlt\n";
+
+  // The same with o read at run time, so no constant folding or operand canonicalization can decide it.
+  private static readonly string _RUNTIME = _ISSUE.Replace("o = 2.5", "o = VAL(\"2.5\")");
+
+  // Not put to the oracle: the branch forms of <= > >= and a literal left operand, which follow the
+  // model extrapolated from the one genuine IF (an unordered order is false as a statement condition).
+  private const string _EXTRAPOLATED = """
+    DIM n AS DOUBLE, o AS DOUBLE
+    n = CVD(CHR$(0, 0, 0, 0, 0, 0, 248, 127))
+    o = VAL("2.5")
+    IF o <= n THEN PRINT "le" ELSE PRINT "nle"
+    IF o > n THEN PRINT "gt" ELSE PRINT "ngt"
+    IF o >= n THEN PRINT "ge" ELSE PRINT "nge"
+    IF n < o THEN PRINT "lt" ELSE PRINT "nlt"
+    IF 2.5 < n THEN PRINT "lt" ELSE PRINT "nlt"
+    DO WHILE o < n
+      PRINT "loop": EXIT DO
+    LOOP
+    PRINT (2.5 < n); (2.5 > n); (o <= n); (o >= n)
+    """;
+
+  private const string _EXTRAPOLATED_EXPECTED = "nle\nngt\nnge\nnlt\nnlt\n-1  0 -1  0 \n";
 
   [TestCase(Dialect.Pb35, false)]
   [TestCase(Dialect.Pb35, true)]
   [TestCase(Dialect.Pb36, false)]
   [TestCase(Dialect.Pb36, true)]
-  public void Compare_GivenANanOnTheRight_ThenAnswersInSourceOrder(Dialect dialect, bool optimize) {
-    var image = IssueProgram.Build(_SOURCE, dialect, optimize);
+  public void Compare_GivenTheIssueProgram_ThenPrintsTheGenuineRow(Dialect dialect, bool optimize)
+    => AssertRuns(_ISSUE, dialect, optimize, _GENUINE);
+
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Compare_GivenALeftOperandReadAtRunTime_ThenPrintsTheGenuineRow(Dialect dialect, bool optimize)
+    => AssertRuns(_RUNTIME, dialect, optimize, _GENUINE);
+
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb36, true)]
+  public void Compare_GivenTheOtherOrdersAsConditions_ThenAnUnorderedOneIsFalse(Dialect dialect, bool optimize)
+    => AssertRuns(_EXTRAPOLATED, dialect, optimize, _EXTRAPOLATED_EXPECTED);
+
+  private static void AssertRuns(string source, Dialect dialect, bool optimize, string expected) {
+    var image = IssueProgram.Build(source, dialect, optimize);
     // exact: the default double-based x87 model answers this NaN as an ordinary number
-    Assert.That(Cpu8086.Run(image, exactFloatingPoint: true).Output.Replace("\r", ""), Is.EqualTo(_EXPECTED));
-    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(image)), Is.EqualTo(DosBoxRunner.Normalize(_EXPECTED)));
+    Assert.That(Cpu8086.Run(image, exactFloatingPoint: true).Output.Replace("\r", ""), Is.EqualTo(expected));
+    Assert.That(DosBoxRunner.Normalize(DosBoxRunner.Run(image)), Is.EqualTo(DosBoxRunner.Normalize(expected)));
   }
 
   [TestCase(IrCmpPred.Folt)]

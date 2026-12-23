@@ -5754,6 +5754,14 @@ public sealed partial class IrLowering {
 
   private IrValue LowerCondition(Expression expr) {
     var value = this.LowerExpr(expr);
+    // A float `<` or `<=` written as the condition itself is the compare the branch takes, not a -1/0
+    // value tested against zero: genuine PBC 3.50 answers it differently with a NaN (#929), and the
+    // back end can only tell the two apart on a compare marked as the statement's condition.
+    if (value is IrCast { Op: IrCastOp.SExt, Users.Count: 0, Value: IrCmp { Pred: IrCmpPred.Folt or IrCmpPred.Fole, Users.Count: 1 } order } widened) {
+      widened.EraseFromParent();
+      order.IsSourceCondition = true;
+      return order;
+    }
     if (this._model.TypeOf(expr) is MbfType mbf)
       value = this.Coerce(value, mbf, PbType.Ext);
     var comparison = value.Type.IsFloat

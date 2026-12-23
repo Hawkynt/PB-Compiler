@@ -3174,13 +3174,14 @@ public sealed partial class InstructionSelector {
   /// the caller materializes, or for a branch that consumes them directly. Null when it declines.
   /// </summary>
   private Condition? EmitFloatCompareFlags(IrCmp cmp) {
-    if (MapFloatPredicate(cmp.Pred) is not { } cc) {
-      this.Decline($"compare: float {cmp.Pred}");
+    var (left, right, predicate) = BranchOrderedForm(cmp);
+    if (MapFloatPredicate(predicate) is not { } cc) {
+      this.Decline($"compare: float {predicate}");
       return null;
     }
-    if (this.TryEmitFloatMemoryCompare(cmp))
+    if (this.TryEmitFloatMemoryCompare(left, right))
       return cc;
-    if (!this.TryFloatOperand(cmp.Lhs, out var lhs) || !this.TryFloatOperand(cmp.Rhs, out var rhs))
+    if (!this.TryFloatOperand(left, out var lhs) || !this.TryFloatOperand(right, out var rhs))
       return null;
 
     // FLD left; FLD right leaves the right operand on top. FCOMPP compares ST(0) against ST(1), so
@@ -3192,6 +3193,20 @@ public sealed partial class InstructionSelector {
     this.EmitStatusToFlags();
     return cc;
   }
+
+  /// <summary>
+  /// The operands and predicate a float compare is emitted with (#929). After <c>FSTSW AX / SAHF</c> an
+  /// unordered compare sets CF and ZF both, so a <c>&lt;</c> or <c>&lt;=</c> read in source order answers
+  /// TRUE with a NaN - which is what genuine PBC 3.50 prints for the VALUE <c>(o &lt; n)</c>. As a statement
+  /// condition the same <c>IF o &lt; n</c> takes the ELSE arm in genuine PB, so a source condition is asked
+  /// the mirrored question instead: <c>n &gt; o</c> reads Above, which an unordered compare answers false.
+  /// For ordered operands the two forms agree.
+  /// </summary>
+  private static (IrValue Left, IrValue Right, IrCmpPred Predicate) BranchOrderedForm(IrCmp cmp) => cmp switch {
+    { IsSourceCondition: true, Pred: IrCmpPred.Folt } => (cmp.Rhs, cmp.Lhs, IrCmpPred.Fogt),
+    { IsSourceCondition: true, Pred: IrCmpPred.Fole } => (cmp.Rhs, cmp.Lhs, IrCmpPred.Foge),
+    _ => (cmp.Lhs, cmp.Rhs, cmp.Pred),
+  };
 
   /// <summary><c>FSTSW AX / SAHF</c>: the x87 condition codes C0/C3 into CF/ZF, where an unsigned Jcc reads them.</summary>
   private void EmitStatusToFlags() {
