@@ -778,6 +778,12 @@ copy between distinct logical pages mapped at physical windows zero and one,
 invalidating the normal two-page cache before remapping. The runtime ABI
 declares both copy routines as reading and writing memory.
 
+An array of these classes that a procedure also reaches (#949) keeps its segment and handle words
+in module cells beside the bounds, under the `.dyn.` names a shared dynamic array's descriptor
+already uses (`SharedPagedDescriptor`): a `REDIM PRESERVE` in a `SUB` moves the block for the module
+body too, and `SharedDynArrayUsersRouteTogether` keeps every user of the array on the routed path,
+since a directly emitted procedure reads the direct emitter's own DGROUP descriptor.
+
 What still declines inside those classes, each measured rather than assumed:
 
 | refused | why |
@@ -785,7 +791,6 @@ What still declines inside those classes, each measured rather than assumed:
 | elements other than scalars or inline records | their storage requirements differ from the paged inline layout |
 | `REDIM PRESERVE` above rank one | the prefix copy is defined for rank one only |
 | `ERASE` of an `EMS`/`XMS` array | the direct emitter has arms for `HUGE` and `VIRTUAL` and none for these two, so one falls through to the conventional reclaim and gives a 20-byte HV descriptor to the heap allocator. Reproducing that would copy a defect into a second place |
-| an array a PROCEDURE also reaches | the routed descriptor is two frame slots and the direct one is a DGROUP cell; two descriptors for one array agree about nothing. This is the only decline the shared-storage boundary causes, and it is the same one dynamic arrays have — though *that* half was a claim rather than a fact until `DynDescriptor` was made to ask. It mints its slots directly and never went through `SlotFor`/`GlobalFor`, where the guard lives, so a module-level dynamic array a `SUB` re-DIMed got one private descriptor per procedure: `REDIM PRESERVE a(1 TO 6)` inside the SUB allocated a new block and wrote the new bounds where nothing else read them, and the module body went on answering `UBOUND` 3 and addressing the freed block. The escape analysis could not have said otherwise either — a `REDIM` names its array through a `VariableDecl` and the walk only looked at expressions, so a SUB whose only mention of the array is the REDIM read as one that never touched it |
 | the ADDRESS of an element (BYREF, VARPTR, a record copy) | `IrFarPtr`'s own rule, unchanged: a far pointer used as a near one loses its segment silently |
 | `FRE` other than `FRE(-11)` | `FRE(-11)` is the free EMS byte count and is real information; every other spelling answers an advisory 32767 after CONSUMING a string argument, which is an ownership rule the IR does not model |
 
