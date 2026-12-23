@@ -2558,14 +2558,25 @@ public sealed partial class IrLowering {
   /// whatever the frame did, so freeing the previous value of a variable that has never been
   /// assigned hands the allocator a garbage handle. The first attempt at this did exactly that and
   /// took 15 tests with it.
+  ///
+  /// A module or STATIC string's cell is a global, and a global starts zeroed - the null handle - so
+  /// its previous value is just as readable. Leaving it out leaked every value a SHARED string was
+  /// given inside a procedure (#919).
   /// </summary>
   private void FreeReplacedString(IrValue slot) {
-    if (!this._nullInitialisedStrings.Contains(slot))
+    if (!this._nullInitialisedStrings.Contains(slot) && !this.IsZeroedSharedString(slot))
       return;
     this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr),
       this._b.Load(IrType.Ptr, slot));
   }
 
+
+  /// <summary>Whether a slot is the zero-initialised global cell of one shared or STATIC string.</summary>
+  private bool IsZeroedSharedString(IrValue slot)
+    => slot is IrGlobalVariable { IsZeroInitialized: true, Count: 1, Bytes: null } global
+      && global.ValueType.Equals(IrType.Ptr)
+      && this._sharedStorage is { } shared
+      && shared.Any(entry => ReferenceEquals(entry.Value, global) && entry.Key.Type is StringType or FlexType);
 
   /// <summary>MID$(target$, start[, length]) = value$ - replace a substring in place (strings are handles, so store a new one back).</summary>
   private void LowerMidAssign(MidAssignStmt m) {

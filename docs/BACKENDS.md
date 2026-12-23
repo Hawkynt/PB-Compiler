@@ -1498,6 +1498,17 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A SHARED string assigned inside a procedure leaked string space - FIXED (#919)
+
+`FreeReplacedString` released the old value only from slots the lowering had null-initialised, which
+are frame slots. A module string a procedure uses, and a STATIC string, live in a global cell instead,
+so every assignment to one leaked the value it replaced, and 5000 calls of a `SUB` that set a SHARED
+string ended in OUT OF STRING SPACE. A global starts zeroed, which is the null handle, so its previous
+value is as readable as a null-initialised slot's, and it is now released the same way.
+`Assign_GivenASharedOrStaticStringInAProcedure_ThenTheOldValueIsReleased` holds it for pb35 and pb36,
+optimizer on and off. The issue's second question, whether OUT OF STRING SPACE should reach an active
+`ON ERROR` handler instead of ending the program, is not answered here: it needs the vintage oracle.
+
 ### `LINE INPUT #` into a string that held a value leaked the old value - FIXED (#920)
 
 An assignment to a string variable releases the handle it replaces (`FreeReplacedString`); `INPUT` and
