@@ -2551,6 +2551,11 @@ public sealed partial class Binder {
     public bool CapturesByEnv => capturesByEnv;
     public string LabelKey => proc?.Name ?? "";
     public List<(string Target, SourcePosition Position)> PendingLabelRefs { get; } = [];
+    /// <summary>
+    /// <c>RESTORE</c> targets. The DATA pool is program-wide and its labels are the main program's, so a
+    /// <c>RESTORE</c> inside a procedure may name a label of the main program as well as one of its own.
+    /// </summary>
+    public List<(string Target, SourcePosition Position)> PendingDataLabelRefs { get; } = [];
   }
 
   private void BindAllBodies() {
@@ -2750,6 +2755,10 @@ public sealed partial class Binder {
     var labels = this._model.Labels[scope.LabelKey];
     foreach (var (target, position) in scope.PendingLabelRefs)
       if (target != "0" && !labels.Contains(target))
+        this.Error(position, $"undefined label {target}");
+    var mainLabels = this._model.Labels.GetValueOrDefault("") ?? [];
+    foreach (var (target, position) in scope.PendingDataLabelRefs)
+      if (!labels.Contains(target) && !mainLabels.Contains(target))
         this.Error(position, $"undefined label {target}");
   }
 
@@ -3387,7 +3396,7 @@ public sealed partial class Binder {
         break;
 
       case RestoreStmt restore when restore.Target != null:
-        scope.PendingLabelRefs.Add((restore.Target, restore.Position));
+        scope.PendingDataLabelRefs.Add((restore.Target, restore.Position));
         break;
 
       case ChainStmt chain:

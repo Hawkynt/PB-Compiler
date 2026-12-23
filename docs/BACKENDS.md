@@ -1498,6 +1498,15 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### `RESTORE <label>` inside a procedure could not name a label of the main program - FIXED (#916)
+
+The binder checked a `RESTORE` target against the labels of the scope it was written in, as it does a
+`GOTO`'s. But the DATA pool is program-wide and its labels are the main program's, so `RESTORE Second`
+in a `SUB` stopped with `undefined label` while a bare `RESTORE` there worked. A `RESTORE` target now
+resolves among the procedure's own labels and the main program's; the IR lowering already looked the
+label up in the program-wide pool. `Restore_GivenAMainProgramLabelInsideAProcedure_ThenTheReadStartsThere`
+holds it for pb35 and pb36, optimizer on and off.
+
 ### A DWORD or QWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
 
 Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
@@ -2071,7 +2080,8 @@ direct emitter today and a compile failure the day `CodeGen/` goes:
 **And what neither path implements**, found the same way and reported rather than fixed: `DATE$`,
 `TIME$` and `FORMAT$` do not exist (`DATE$` binds as an undeclared string variable and prints empty);
 `$SEGMENT` does not parse; `SELECT CASE` over a QUAD subject ends the compilation with
-`not yet generated: SelectStmt`; and `RESTORE <label>` from inside a `SUB` is `undefined label`. The
+`not yet generated: SelectStmt`; and `RESTORE <label>` from inside a `SUB` was `undefined label`
+(FIXED, #916). The
 `PRINT USING` gaps a probe turns up — `$$`, `**`, `+`/trailing `-` and `^^^^` printing as the literal
 characters — are the ones `Runtime.UsingFormat` already documents as deliberately not modelled, and
 the two paths agree on all of them.
