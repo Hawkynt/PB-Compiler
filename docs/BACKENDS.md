@@ -1498,6 +1498,19 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### One x87 inline-assembler line linked the software FPU emulator - FIXED (#950)
+
+With no `$FLOAT`, `$FPU` or `$ISA X87` directive the compiler's own DOUBLE arithmetic is native x87,
+but an inline x87 line such as `! fstcw cw` was judged against the declared 8086 target, found "not
+native", and switched the rest of the emission to the software x87 engine. One FSTCW beside a `r = 1 / 3`
+grew a pb35 image from 35821 to 52431 bytes, a `DivD#` bracketing a division with `! fstcw`/`! fldcw` no
+longer fit the near segment, and the control word it read was the engine's while the code before the
+line still ran on the hardware FPU. Under AUTO an x87 line now uses the engine the program's arithmetic
+already uses: native unless an explicit policy selected the software one before emission began. `$ISA
+X87 ERROR` without `$FLOAT NPX` still rejects the line. `InlineX87EngineSelectionTests` holds the size
+(an FSTCW costs at most 16 bytes over an integer line of the same shape) and runs a division under
+rounding control "up" set by an inline FLDCW on the 8086 emulator, optimizer off and on.
+
 ### A DWORD or QWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
 
 Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
