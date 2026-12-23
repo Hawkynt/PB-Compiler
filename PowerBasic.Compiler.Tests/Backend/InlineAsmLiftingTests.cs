@@ -545,8 +545,7 @@ public sealed class InlineAsmLiftingTests {
       PRINT HEX$(r15&); " "; HEX$(r16&); " "; HEX$(r17&); " "; HEX$(r18&); " "; HEX$(r19&)
       """;
     Assert.That(Vice.Normalize(FlatTargets.Run(platform, source)), Is.EqualTo(Vice.Normalize(
-      // r5& is a LONG -1; pb36 writes a LONG at its own width (ExactIntegerText), as the lane holds it
-      "A0900 0 9098888 9008800 FFFFFFFF FFFF00FF\n"
+      "A0900 0 9098888 9008800 FFFF FFFF00FF\n"
       + "F0E0D0C 0 8B0A0988 3020100 8B0A0988 0 300010 0\n"
       + "8E0C0A88 8B0A0988 F0E0D0C 0 0\n")));
   }
@@ -650,8 +649,7 @@ public sealed class InlineAsmLiftingTests {
       "3FCCCCCD 3F400000 41700000 3E19999A 3FDDB3D7\n"
       + "C0100000 40400000 3FCCCCCD C0100000-2  2 \n"
       + "40228000 9  3FD55555 55555555\n"
-      // q1& is a LONG -2, written at its own width as above
-      + "2 FFFFFFFE 0 C0000000 3E19999A 1 \n")));
+      + "2 FFFE 0 C0000000 3E19999A 1 \n")));
   }
 
   /// <summary>
