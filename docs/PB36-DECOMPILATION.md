@@ -1152,17 +1152,64 @@ PRINT lo&
 **Decompiled (lowered to PB 3.5):**
 
 ```basic
-DIM a AS QUAD
-DIM b AS QUAD
-DIM c AS QUAD
+UNION pbW128
+  w(7) AS WORD
+  q AS QUAD
+  l AS LONG
+  d AS DWORD
+  i AS INTEGER
+  b AS BYTE
+END UNION
+
+DIM a AS pbW128
+DIM b AS pbW128
+DIM c AS pbW128
 DIM lo&
-a = 100
-b = 23
-c = 3
-a = a + b
-a = a - c
-lo& = a
+CALL pbWF128(a, 0)
+a.w(0) = 100
+CALL pbWF128(b, 0)
+b.w(0) = 23
+CALL pbWF128(c, 0)
+c.w(0) = 3
+CALL pbWAdd128(a, a, b)
+CALL pbWSub128(a, a, c)
+lo& = a.l
 PRINT lo&
+
+SUB pbWF128(BYREF r AS pbW128, BYVAL f AS WORD)
+  LOCAL k AS INTEGER
+  FOR k = 0 TO 7
+    r.w(k) = f
+  NEXT
+END SUB
+
+SUB pbWAdd128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
+  LOCAL x AS pbW128, k AS INTEGER, s AS LONG
+  s = 0
+  FOR k = 0 TO 7
+    s = s + a.w(k) + b.w(k)
+    x.w(k) = s AND 65535
+    s = s \ 65536
+  NEXT
+  r = x
+END SUB
+
+SUB pbWSub128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
+  LOCAL x AS pbW128, k AS INTEGER, s AS LONG, c AS LONG
+  c = 0
+  FOR k = 0 TO 7
+    s = a.w(k)
+    s = s - b.w(k) - c
+    IF s < 0 THEN
+      x.w(k) = s + 65536
+      c = 1
+    ELSE
+      x.w(k) = s
+      c = 0
+    END IF
+  NEXT
+  r = x
+END SUB
 ```
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._

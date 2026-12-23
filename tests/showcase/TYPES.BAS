@@ -7,8 +7,8 @@
 '   become a UNION of two TYPEs. Each generic instantiation becomes a concrete TYPE or FUNCTION
 '   (Stack_Long, Larger_Single); the call with constant arguments is folded. Outcome and
 '   nullable values become small TYPEs, and PROPAGATE(Parse(s)) becomes an explicit check that returns the
-'   error early. The INT128 becomes a QUAD, which is exact here because every value fits in 64
-'   bits.
+'   error early. The INT128 becomes a UNION of eight WORDs, its + and - become generated SUBs on
+'   those words (pbWAdd128, pbWSub128), and small = big reads the UNION's LONG view.
 
 TYPE StatusReg
   Mode    AS BIT * 3

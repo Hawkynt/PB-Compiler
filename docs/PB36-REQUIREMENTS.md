@@ -29,9 +29,6 @@ semantics, compile time or low overhead.
 - **Should: heap closures are visible.** Whether a closure captures by reference (stack) or by value
   (heap snapshot) depends on escape analysis the programmer cannot see. Warn when a closure becomes a
   heap snapshot.
-- **Could: a faithful wide-integer decompilation.** `--emit-basic` lowers INT128..UINT512 to QUAD,
-  which is exact only while values fit in 64 bits; emit the word-buffer form or mark it as not
-  lowerable.
 
 ## Gaps in shipped features
 
