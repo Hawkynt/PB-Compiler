@@ -166,9 +166,9 @@ public sealed class WideIntegerTests {
     Assert.That(model.Errors, Is.Empty);
   }
 
-  [TestCase("c = a / b", "'Divide' is not defined for wide integers")]
-  [TestCase("c = a + 1.5", "combines only with integers")]
+  [TestCase("c = a + \"1\"", "combines only with numbers")]
   [TestCase("c = a << b", "integer count on the right")]
+  [TestCase("c = a <<> 1.5", "integer count on the right")]
   public void Bind_GivenAWideOperationWithoutAnIntegerMeaning_ThenItIsRefused(string statement, string message) {
     var unit = Parser.Parse(Lexer.Tokenize("DIM a AS INT128, b AS INT128, c AS INT128\n" + statement + "\n", "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     var model = Binder.Bind(unit, Dialect.Pb36);

@@ -58,10 +58,11 @@ public sealed class ShiftStatementLoweringTests {
   }
 
   [Test]
-  public void Lower_GivenRotateByARuntimeCount_ThenDeclines() {
-    // the complementary shift would be by the whole width, which is undefined in the IR - and on the
-    // hardware differs between the 8086 (no masking) and later parts (masked to five bits)
-    Lower("""
+  public void Lower_GivenRotateByARuntimeCount_ThenMasksBothShiftCounts() {
+    // the complementary shift of a rotate by n is by (0 - n) AND (width - 1), never by the whole
+    // width, which the IR leaves undefined and the 8086 (no masking) and later parts (masked to five
+    // bits) answer differently
+    var module = Lower("""
       DIM n AS INTEGER
       DIM k AS INTEGER
       n = 40
@@ -71,6 +72,11 @@ public sealed class ShiftStatementLoweringTests {
       PRINT n
       """, out var why);
 
-    Assert.That(why, Does.Contain("runtime count"));
+    Assert.That(module, Is.Not.Null, $"lowering declined: {why}");
+    var binaries = module!.Functions.SelectMany(f => f.Blocks).SelectMany(b => b.Instructions).OfType<IrBinary>().ToList();
+    var shifts = binaries.Where(b => b.Op is IrBinaryOp.Shl or IrBinaryOp.LShr).ToList();
+    Assert.That(shifts.Select(b => b.Op), Does.Contain(IrBinaryOp.Shl).And.Contain(IrBinaryOp.LShr));
+    Assert.That(shifts, Has.All.Matches<IrBinary>(b => b.Rhs is IrBinary { Op: IrBinaryOp.And, Rhs: IrConstantInt { Value: 15 } }),
+      "every shift count is masked to the 16-bit width");
   }
 }

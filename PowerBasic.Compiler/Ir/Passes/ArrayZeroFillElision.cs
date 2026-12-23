@@ -48,11 +48,21 @@ public static class ArrayZeroFillElision {
 
   private static bool IsCovered(IrFunction function, IrCall allocation) {
     var preheader = allocation.Parent!;
-    if (preheader.Terminator is not IrBr toHeader)
+    // A pb36 FOR loop that could step past its counter's range end is entered through a one-time
+    // guard: the classic loop behind a block that only branches to it, and for a limit at the range
+    // end an "edge." copy of the same loop (IrLowering.GuardTheRangeEnd). The copy performs the same
+    // writes in the same order and stops only after its last pass, so the classic loop's proof
+    // covers both ways in.
+    var entry = preheader;
+    if (preheader.Terminator is IrCondBr { IfTrue: { } edgeCopy, IfFalse: { } classic }
+        && edgeCopy.Label.StartsWith("edge.", StringComparison.Ordinal)
+        && classic.Instructions.Count == 1 && classic.Terminator is IrBr)
+      entry = classic;
+    if (entry.Terminator is not IrBr toHeader)
       return false;
 
     if (!ArrayCoverageProof.TryDataCell(allocation, out var dataCell)
-        || !TryMatchLoop(function, toHeader.Target, preheader, out var loop))
+        || !TryMatchLoop(function, toHeader.Target, entry, out var loop))
       return false;
 
     var dataStore = (IrStore)allocation.Users[0];

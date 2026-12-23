@@ -36,8 +36,11 @@ public sealed class ProfileGuidedLoopOptimizationTests {
     return Cpu8086.Run(image).Output;
   }
 
+  // the loop the profile describes; a pb36 loop that could step past its counter's range end also
+  // has an "edge." copy for a limit at that end, which no pass is asked to optimize
   private static IrBasicBlock LoopHeader(IrFunction fn) => fn.Blocks.Single(block =>
-    block.Phis.Any() && block.Terminator is IrCondBr { Condition: IrCmp });
+    block.Phis.Any() && block.Terminator is IrCondBr { Condition: IrCmp }
+    && !block.Label.StartsWith("edge.", StringComparison.Ordinal));
 
   private static string RuntimeBoundProgram(int bound) => $$"""
     DIM i AS INTEGER

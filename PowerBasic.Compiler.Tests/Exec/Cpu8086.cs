@@ -175,6 +175,17 @@ public sealed partial class Cpu8086 {
   /// </summary>
   public int OperandSizePrefixes { get; private set; }
 
+  /// <summary>
+  /// Executed instructions the original 8086 does not have: the 80186 additions (PUSH imm, PUSHA/POPA,
+  /// IMUL imm, shifts and rotates by an immediate other than one, ENTER/LEAVE, BOUND, INS/OUTS), the
+  /// 0F-prefixed 286/386 opcodes and the 386 operand-size prefix. A program built for an 8086 must
+  /// leave this at zero; <see cref="FirstPost8086Instruction"/> says where it was first broken.
+  /// </summary>
+  public int Post8086Instructions { get; private set; }
+
+  /// <summary>CS:IP and opcode of the first instruction counted by <see cref="Post8086Instructions"/>.</summary>
+  public string? FirstPost8086Instruction { get; private set; }
+
   /// <summary>Executed 386-only near conditional jumps (0F 80..8F), counted at opcode dispatch.</summary>
   public int Near386ConditionalJumps { get; private set; }
 
@@ -671,6 +682,11 @@ public sealed partial class Cpu8086 {
       break;
     }
 
+    if (operand32 || opcode is 0x0F or (>= 0x60 and <= 0x6F) or 0xC0 or 0xC1 or 0xC8 or 0xC9) {
+      if (this.Post8086Instructions++ == 0)
+        this.FirstPost8086Instruction = $"{this._cs:X4}:{(ushort)(this._ip - 1):X4} {(operand32 ? "66 " : "")}{opcode:X2} "
+          + string.Join(" ", Enumerable.Range(0, 6).Select(i => this.ReadByte((this._cs << 4) + (ushort)(this._ip + i)).ToString("X2")));
+    }
     if (operand32) {
       ++this.OperandSizePrefixes;
       this.StepDword(opcode, repeat);

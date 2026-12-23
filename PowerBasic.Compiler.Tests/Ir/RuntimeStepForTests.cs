@@ -51,8 +51,9 @@ public sealed class RuntimeStepForTests {
   }
 
   [Test]
-  public void ConstantStep_GivenAnUnsignedCounter_UsesTheCoercedStepDirection() {
-    var fn = Lower("FOR i?? = 2 TO 0 STEP -1\nNEXT i??\nEND", Dialect.Pb36)!;
+  public void ConstantStep_GivenAnUnsignedCounterUnderPb35_UsesTheCoercedStepDirection() {
+    // PB 3.5 reads STEP -1 over a WORD as its pattern, 65535, and runs upwards: zero times here
+    var fn = Lower("FOR i?? = 2 TO 0 STEP -1\nNEXT i??\nEND", Dialect.Pb35)!;
 
     var text = IrPrinter.Print(fn);
     Assert.That(text, Does.Contain("icmp ule u16"));
@@ -62,11 +63,25 @@ public sealed class RuntimeStepForTests {
   }
 
   [Test]
-  public void ConstantStep_GivenAnUnsignedQwordCounter_UsesAscendingDirectionForTheAllOnesPattern() {
+  public void ConstantStep_GivenAnUnsignedCounterUnderPb36_CountsDown() {
+    // pb36's EdgeSafeForLoops: the step's own sign is the direction, so the loop runs 2, 1, 0; the
+    // increment adds the same 65535 pattern, and the wrap below zero ends it
+    var fn = Lower("FOR i?? = 2 TO 0 STEP -1\nNEXT i??\nEND", Dialect.Pb36)!;
+
+    var text = IrPrinter.Print(fn);
+    Assert.That(text, Does.Contain("icmp uge u16"));
+    Assert.That(text, Does.Not.Contain("icmp ule u16"));
+    Assert.That(text, Does.Contain("add u16"));
+    Assert.That(text, Does.Contain("65535"));
+    Assert.That(IrVerifier.Verify(fn), Is.Empty);
+  }
+
+  [Test]
+  public void ConstantStep_GivenAnUnsignedQwordCounter_CountsDownForTheAllOnesPattern() {
     var fn = Lower("DIM i AS QWORD\nFOR i = 2 TO 0 STEP -1\nNEXT i\nEND", Dialect.Pb36)!;
 
     var text = IrPrinter.Print(fn);
-    Assert.That(text, Does.Contain("icmp ule u64"));
+    Assert.That(text, Does.Contain("icmp uge u64"));
     Assert.That(IrVerifier.Verify(fn), Is.Empty);
   }
 

@@ -67,7 +67,10 @@ backend boundary; select native instructions only when the target permits them.
 Preserve existing 64-bit support and unsigned 32-bit divide/remainder.
 For x86-16, use the same word-buffer legalization for memory-backed 64-bit
 integer operations whose function has no 64-bit ABI or unsupported conversion.
-Never route a remaining unsigned 64-bit value through a single dword register.
+Never route a remaining unsigned 64-bit value through a single dword register:
+the selector keeps it in a qword frame cell, adds and subtracts it as a
+four-word carry chain, multiplies and divides it in the DOS runtime
+(`rt_qmul`, `rt_qudiv`, `rt_qumod`) and compares it with both sign bits flipped.
 
 **Must:** given a wide integer constant expression, constant evaluation uses the
 entire fixed-width bit pattern, not a host `long`. Signed division/comparison

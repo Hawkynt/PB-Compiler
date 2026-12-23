@@ -93,9 +93,9 @@ public sealed partial class DosRuntime {
       EmitNegate(q1);
       asm.MarkLabel(rightPositive);
 
-      // QWORD division enters here with SI cleared: no operand was negated, so nothing is flipped
-      asm.MarkLabel("rt_qudivcore");
-      // q2 (remainder) = 0; 64 restoring-division iterations, quotient builds in q0
+      // q2 (remainder) = 0; 64 restoring-division iterations, quotient builds in q0. The unsigned
+      // QWORD entries come in here, past the sign handling: the core itself is unsigned.
+      asm.MarkLabel("rt_qucore");
       asm.Mov(Mem.Word(q2, 0), (Imm)0);
       asm.Mov(Mem.Word(q2, 2), (Imm)0);
       asm.Mov(Mem.Word(q2, 4), (Imm)0);
@@ -190,109 +190,63 @@ public sealed partial class DosRuntime {
   }
 
   /// <summary>
-  /// The QWORD (unsigned 64-bit) routines, on the same cells and convention as the QUAD ones:
-  /// rt_q0 = rt_q0 OP rt_q1, registers preserved. The x87 reads and writes only SIGNED integers, so
-  /// an unsigned value above 2^63 cannot ride it; these work on the four words instead. Add, subtract
-  /// and multiply wrap modulo 2^64.
+  /// The QWORD routines on the same rt_q0/rt_q1 convention as the QUAD ones: <c>rt_qmul</c> (the low
+  /// 64 bits of the product, which is the same for both signs), <c>rt_qudiv</c> and <c>rt_qumod</c>
+  /// (the unsigned core of the signed divide without its sign handling). A section of their own, so
+  /// a program that never touches a QWORD carries none of it.
   /// </summary>
   private void EmitQwordProcedures(Assembler asm) {
     var q0 = asm.Lbl("rt_q0");
     var q1 = asm.Lbl("rt_q1");
     var q2 = asm.Lbl("rt_q2");
 
-    // add and subtract: the carry threads from the low word up (MOV leaves the flags alone)
-    void EmitCarried(string name, bool subtract) {
-      asm.MarkLabel(name);
-      asm.Push(Reg.AX);
+    void CopyRemainder() {
       for (var w = 0; w < 8; w += 2) {
-        asm.Mov(Reg.AX, Mem.Word(q1, w));
-        if (subtract && w == 0)
-          asm.Sub(Mem.Word(q0, w), Reg.AX);
-        else if (subtract)
-          asm.Sbb(Mem.Word(q0, w), Reg.AX);
-        else if (w == 0)
-          asm.Add(Mem.Word(q0, w), Reg.AX);
-        else
-          asm.Adc(Mem.Word(q0, w), Reg.AX);
+        asm.Mov(Reg.AX, Mem.Word(q2, w));
+        asm.Mov(Mem.Word(q0, w), Reg.AX);
       }
-      asm.Pop(Reg.AX);
-      asm.Ret();
     }
-    EmitCarried("rt_qadd", subtract: false);
-    EmitCarried("rt_qsub", subtract: true);
 
-    // multiply: the low 64 bits of the product, as the sum of the 16x16 partial products a[i]*b[j]
-    // with i+j < 4, each added into q2 at word i+j with its carry rippled up to the top word
-    asm.MarkLabel("rt_qmulu");
+    // schoolbook over the 16-bit MUL: every word product whose position is below 2^64, summed into
+    // rt_q2 with its carry rippled up to the top word, then copied back into rt_q0
+    asm.MarkLabel("rt_qmul");
     asm.Push(Reg.AX);
     asm.Push(Reg.DX);
     for (var w = 0; w < 8; w += 2)
       asm.Mov(Mem.Word(q2, w), (Imm)0);
     for (var i = 0; i < 4; ++i)
-      for (var j = 0; i + j < 4; ++j) {
-        var at = (i + j) * 2;
+      for (var j = 0; j + i < 4; ++j) {
+        var k = i + j;
         asm.Mov(Reg.AX, Mem.Word(q0, i * 2));
         asm.Mul(Mem.Word(q1, j * 2));
-        asm.Add(Mem.Word(q2, at), Reg.AX);
-        if (at + 2 < 8)
-          asm.Adc(Mem.Word(q2, at + 2), Reg.DX);
-        for (var k = at + 4; k < 8; k += 2)
-          asm.Adc(Mem.Word(q2, k), (Imm)0);
+        asm.Add(Mem.Word(q2, k * 2), Reg.AX);
+        if (k == 3)
+          continue;
+        asm.Adc(Mem.Word(q2, k * 2 + 2), Reg.DX);
+        for (var m = k + 2; m < 4; ++m)
+          asm.Adc(Mem.Word(q2, m * 2), (Imm)0);
       }
-    for (var w = 0; w < 8; w += 2) {
-      asm.Mov(Reg.AX, Mem.Word(q2, w));
-      asm.Mov(Mem.Word(q0, w), Reg.AX);
-    }
+    CopyRemainder();
     asm.Pop(Reg.DX);
     asm.Pop(Reg.AX);
     asm.Ret();
 
-    // divide and remainder: the signed routines' restoring core, entered past its sign handling
-    void EmitUnsignedDivision(string name, bool remainder) {
-      asm.MarkLabel(name);
-      asm.Push(Reg.AX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.SI);
-      asm.Xor(Reg.SI, Reg.SI);
-      asm.Call(asm.Lbl("rt_qudivcore"));
-      if (remainder)
-        for (var w = 0; w < 8; w += 2) {
-          asm.Mov(Reg.AX, Mem.Word(q2, w));
-          asm.Mov(Mem.Word(q0, w), Reg.AX);
-        }
-      asm.Pop(Reg.SI);
-      asm.Pop(Reg.CX);
-      asm.Pop(Reg.AX);
-      asm.Ret();
-    }
-    EmitUnsignedDivision("rt_qudiv", remainder: false);
-    EmitUnsignedDivision("rt_qumod", remainder: true);
-
-    // compare: rt_q0 against rt_q1 unsigned, high word first, leaving CF and ZF as one CMP would
-    asm.MarkLabel("rt_qucmp");
-    {
-      var done = asm.DefineLabel();
-      asm.Push(Reg.AX);
-      foreach (var w in new[] { 6, 4, 2, 0 }) {
-        asm.Mov(Reg.AX, Mem.Word(q0, w));
-        asm.Cmp(Reg.AX, Mem.Word(q1, w));
-        if (w != 0)
-          asm.Jne(done);
-      }
-      asm.MarkLabel(done);
-      asm.Pop(Reg.AX);
-      asm.Ret();
-    }
-
-    // ST0 (a float in [0, 2^64)) rounded to an integer and moved down by 2^63, so that FISTP stores a
-    // signed value whose bits, with the top one flipped back, are the unsigned answer. Rounding first
-    // keeps the subtraction exact: an integer below 2^64 minus 2^63 needs at most 64 bits.
-    asm.MarkLabel("rt_qubias");
-    asm.Frndint();
-    asm.Fsub(Mem.Dword(asm.Lbl("rt_const_two63")));
+    asm.MarkLabel("rt_qudiv");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.CX);
+    asm.Call(asm.Lbl("rt_qucore"));
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.AX);
     asm.Ret();
-    asm.MarkLabel("rt_const_two63");
-    asm.Dd(9223372036854775808f);
+
+    asm.MarkLabel("rt_qumod");
+    asm.Push(Reg.AX);
+    asm.Push(Reg.CX);
+    asm.Call(asm.Lbl("rt_qucore"));
+    CopyRemainder();
+    asm.Pop(Reg.CX);
+    asm.Pop(Reg.AX);
+    asm.Ret();
   }
 
   public Label FixDown { get; private set; } = null!;

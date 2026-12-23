@@ -91,14 +91,14 @@ public sealed class BackendSpillTests {
     PRINT Twice%(22)
     """;
 
-  private static SemanticModel Bind(string source) {
-    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36), Dialect.Pb36);
+  private static SemanticModel Bind(string source, Dialect dialect = Dialect.Pb36) {
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
     return model;
   }
 
-  private static X86MachineFunction Select(string source, string function) {
-    var module = IrLowering.TryLowerModule(Bind(source));
+  private static X86MachineFunction Select(string source, string function, Dialect dialect = Dialect.Pb36) {
+    var module = IrLowering.TryLowerModule(Bind(source, dialect));
     Assert.That(module, Is.Not.Null, "outside the IR lowering's subset");
     IrMiddleEndPipeline.Standard().RunOnModule(module!);
     foreach (var f in module!.Functions)
@@ -413,7 +413,8 @@ public sealed class BackendSpillTests {
 
   [Test]
   public void Run_GivenSplitWrappedByteLoop_ThenTheCounterWrapsUntilTheExit() {
-    var machine = Select(_wrappedByteLoop, "main");
+    // PB 3.5's wrapping counter: pb36 ends a FOR at its counter's range edge instead (EdgeSafeForLoops)
+    var machine = Select(_wrappedByteLoop, "main", Dialect.Pb35);
     MachineScheduler.Schedule(machine);
     var before = $"before allocation ({machine.StackSlots.Count} slots):\n" +
       string.Join(Environment.NewLine, machine.AllInstructions);
@@ -423,7 +424,7 @@ public sealed class BackendSpillTests {
       string.Join(Environment.NewLine, machine.AllInstructions)
       + Environment.NewLine + string.Join(", ", allocation!.OrderBy(pair => pair.Key)
         .Select(pair => $"v{pair.Key}={pair.Value}"));
-    var generator = new CodeGenerator(Bind(_wrappedByteLoop)) {
+    var generator = new CodeGenerator(Bind(_wrappedByteLoop, Dialect.Pb35)) {
       Optimize = true,
     };
 
@@ -437,7 +438,8 @@ public sealed class BackendSpillTests {
 
   [Test]
   public void Run_GivenDescendingUnsignedLoop_ThenTheBodyNeverRunsAsInPb() {
-    var machine = Select(_descendingUnsignedLoop, "main");
+    // PB 3.5's reading of STEP -1 over an unsigned counter: pb36 counts it down (EdgeSafeForLoops)
+    var machine = Select(_descendingUnsignedLoop, "main", Dialect.Pb35);
     MachineScheduler.Schedule(machine);
     var allocation = LinearScanAllocator.Allocate(machine);
     Assert.That(allocation, Is.Not.Null);
@@ -445,7 +447,7 @@ public sealed class BackendSpillTests {
         machine.AllInstructions.Select(instruction => $"{instruction} [{instruction.Condition}]"))
       + Environment.NewLine + string.Join(", ", allocation!.OrderBy(pair => pair.Key)
         .Select(pair => $"v{pair.Key}={pair.Value}"));
-    var generator = new CodeGenerator(Bind(_descendingUnsignedLoop)) {
+    var generator = new CodeGenerator(Bind(_descendingUnsignedLoop, Dialect.Pb35)) {
       Optimize = true,
     };
 

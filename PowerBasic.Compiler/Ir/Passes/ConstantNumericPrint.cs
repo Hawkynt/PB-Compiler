@@ -70,7 +70,7 @@ public static class ConstantNumericPrint {
     var suffix = name.StartsWith("rt_print_", StringComparison.Ordinal) ? name["rt_print_".Length..]
       : name.StartsWith("rt_fprint_", StringComparison.Ordinal) ? name["rt_fprint_".Length..]
       : null;
-    return suffix is "i16" or "i32" or "i64" or "u8" or "u16" or "u32" or "single" or "double" or "ext"
+    return suffix is "i16" or "i32" or "i64" or "i64x" or "u8" or "u16" or "u32" or "single" or "double" or "ext"
       ? suffix
       : null;
   }
@@ -79,7 +79,9 @@ public static class ConstantNumericPrint {
   private static string? Render(string suffix, IrValue value) {
     long? whole = value switch {
       IrConstantInt integer when suffix.StartsWith('u') => (long)integer.ZeroExtended,
-      IrConstantInt integer when suffix.StartsWith('i') => integer.Value,
+      // a constant's Value is only a bit pattern (i16 65531 is -5), so a signed printer reads it sign-extended
+      IrConstantInt integer when suffix.StartsWith('i') => integer.Type.Bits >= 64 ? integer.Value
+        : (long)(integer.ZeroExtended << (64 - integer.Type.Bits)) >> (64 - integer.Type.Bits),
       IrConstantFloat real when suffix is "single" or "double" or "ext"
           && real.TryGetDoubleExact(out var exact) => WholeWithoutExponent(exact, suffix),
       _ => null,

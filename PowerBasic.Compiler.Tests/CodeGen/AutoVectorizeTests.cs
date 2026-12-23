@@ -766,7 +766,10 @@ public sealed class AutoVectorizeTests {
     var module = IrLowering.TryLowerModule(model, out var why);
     Assert.That(module, Is.Not.Null, why);
     var main = module!.FindFunction("main")!;
-    var loops = IrLoopAnalysis.Build(main, IrDominators.Build(main)).Loops;
+    // the source's loops; a pb36 loop to a run-time limit also has an "edge." copy for a limit at its
+    // counter's range end, which the profile does not describe
+    var loops = IrLoopAnalysis.Build(main, IrDominators.Build(main)).Loops
+      .Where(loop => !loop.Header.Label.StartsWith("edge.", StringComparison.Ordinal)).ToList();
     Assert.That(loops, Has.Count.EqualTo(3), "initialization, packed computation and checksum");
     var profile = new IrProfile();
     // Broad enough not to select dominant-count peeling; stale on purpose.

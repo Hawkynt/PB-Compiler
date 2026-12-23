@@ -33,6 +33,13 @@ public sealed partial class PowerBasic35Emitter {
 
   private static bool IsSByte(PbType t) => t is ScalarType { Kind: ScalarKind.SByte };
   private static bool IsQWord(PbType t) => t is ScalarType { Kind: ScalarKind.QWord };
+
+  /// <summary>
+  /// A QUAD the source dialect prints with every digit (pb36's ExactIntegerText), where PB 3.5 prints
+  /// one through its DOUBLE formatter: its text is lifted through a helper so both print the same.
+  /// </summary>
+  private bool IsExactQuad(PbType t) => t is ScalarType { Kind: ScalarKind.Quad }
+    && Syntax.DialectFacts.IsAvailable(Syntax.LanguageFeature.ExactIntegerText, this._model.EffectiveDialect);
   private static bool IsIntegralScalar(PbType t) => t is ScalarType { IsFloat: false };
   private static int Bits(WideIntType t) => t.ByteSize * 8;
 
@@ -223,6 +230,8 @@ public sealed partial class PowerBasic35Emitter {
     if (name.Equals("STR$", StringComparison.OrdinalIgnoreCase) && x.Arguments.Count == 1) {
       if (IsQWord(argType))
         return $"{this.Need("U64S")}({this.QuadArg(x.Arguments[0])})";
+      if (this.IsExactQuad(argType))
+        return $"{this.Need("I64S")}({this.QuadArg(x.Arguments[0])})";
       if (this.Resolve(x.Arguments[0]) is WideIntegerLiteralExpr literal)
         return Quote(StrText(literal.Value));
       if (argType is WideIntType wt)
@@ -276,6 +285,8 @@ public sealed partial class PowerBasic35Emitter {
     var type = this.LoweredType(value);
     if (IsQWord(type))
       return $"{this.Need("U64S")}({this.QuadArg(value)}) + \" \"";
+    if (this.IsExactQuad(type))
+      return $"{this.Need("I64S")}({this.QuadArg(value)}) + \" \"";
     if (this.Resolve(value) is WideIntegerLiteralExpr literal)   // a constant prints as its digits
       return Quote(StrText(literal.Value) + " ");
     if (type is WideIntType wt)

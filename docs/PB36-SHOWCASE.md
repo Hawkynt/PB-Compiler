@@ -291,7 +291,7 @@ p = p + 2 * 2
 PRINT @p;
 p = p - 1 * 2
 PRINT @p
-PRINT a(UBOUND(a) - 1 + 1); a(UBOUND(a) - 2 + 1)
+PRINT a(CQUD(UBOUND(a)) - 1 + 1); a(CQUD(UBOUND(a)) - 2 + 1)
 
 FUNCTION Noisy(BYVAL v AS INTEGER) AS INTEGER
   PRINT "[eval"; v; "]";
@@ -955,7 +955,7 @@ PRINT o.ErrorCode
 DIM age AS S_nul_Integer
 age.Value = 30
 age.HasValue = -1
-DIM pbtmp1 AS DOUBLE
+DIM pbtmp1 AS INTEGER
 IF age.HasValue THEN
   pbtmp1 = age.Value
 ELSE
@@ -964,7 +964,7 @@ END IF
 IF NOT (age.HasValue) THEN ERROR 5
 PRINT pbtmp1; age.Value + 1
 age.HasValue = 0
-DIM pbtmp2 AS DOUBLE
+DIM pbtmp2 AS INTEGER
 IF age.HasValue THEN
   pbtmp2 = age.Value
 ELSE

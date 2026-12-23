@@ -202,6 +202,22 @@ public sealed class BackendErrorTrapTests {
   }
 
   /// <summary>
+  /// The same loop without <c>$ERROR NUMERIC ON</c>: a pb36 FOR ends at its counter's range edge
+  /// (EdgeSafeForLoops), so the counter neither traps nor wraps. With the directive pb36 keeps PB's
+  /// classic loop and its Error 6, as the test above checks.
+  /// </summary>
+  [Test]
+  public void Execute_GivenUncheckedForCounterToTheEdgeUnderPb36_WhenRouted_ThenItEndsThere() {
+    var output = Run(Compile(_CHECKED_COUNTER.Replace("$ERROR NUMERIC ON", "")));
+
+    Assert.Multiple(() => {
+      Assert.That(output, Does.Not.Contain("RUNTIME ERROR"));
+      Assert.That(output, Does.Not.Contain("-32768"), "the counter wrapped");
+      Assert.That(output.Replace("\r", "").Trim(), Is.EqualTo("32765 \n 32766 \n 32767"));
+    });
+  }
+
+  /// <summary>
   /// What the fix must NOT cost: a check the range analysis can prove will not fire is still elided.
   /// The counter runs 1 to 2 over an array dimensioned 1 to 2, so that subscript needs no guard, while
   /// the subscript it produces is unknown and keeps one. The baseline is the same program with the
