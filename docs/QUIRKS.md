@@ -111,6 +111,12 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   and its relatives keep `IS` (DIFF138).
 - **A bare float literal is typed by its magnitude as well as its digits**: `1E50` is a
   DOUBLE, since a SINGLE cannot hold it (DIFF134).
+- **A `D` exponent does not make a literal DOUBLE** (#899, DLITSNG): PBC 3.50 types `.1D0`
+  exactly as it types `.1E0` - seven or fewer significant digits are SINGLE - so
+  `Y# = .1D0 : PRINT Y#` prints `.100000001490116`, the SINGLE widened. Only a `#` suffix,
+  more than seven digits or a magnitude outside SINGLE's range make it DOUBLE. Replicated for
+  pb35 and pb36. The Microsoft dialects read `D` as DOUBLE, as their manuals say; pb20-pb32
+  keep that reading too until an oracle run says where the PB rule starts.
 - **An array parameter's rank is whatever the body indexes it with**: `SUB s(m#())`
   using `m#(i, j)` takes a two-dimensional array (DIFF132). A record's array field
   `v(1 TO 3)` is subscripted from its own lower bound (DIFF133).
