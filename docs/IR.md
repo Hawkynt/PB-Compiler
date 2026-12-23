@@ -304,8 +304,8 @@ are what shows that its segment was never required to be a constant: `HUGE` comp
 `base + (byteOffset >> 4)` per element and the paged classes address the EMS page frame after
 mapping the right page pair into it, both through `rt_*` entries the direct emitter already
 calls (`IrLowering.PagedArrays.cs`). Each dimension has its own bounds and the existing descriptor
-index fold computes a 32-bit byte offset before mapping. Remaining restrictions, including
-`REDIM PRESERVE` and arrays a procedure also reaches, are listed in [BACKENDS.md](BACKENDS.md).
+index fold computes a 32-bit byte offset before mapping. An array a procedure also reaches keeps its descriptor in module cells (#949). Remaining
+restrictions, among them `REDIM PRESERVE` above rank one, are listed in [BACKENDS.md](BACKENDS.md).
 
 Not yet: `GET`/`PUT` of UDT/string records (only fixed-size scalar records are modeled).
 

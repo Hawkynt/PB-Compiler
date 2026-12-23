@@ -335,6 +335,49 @@ public sealed class BackendPagedArrayTests {
   }
 
   /// <summary>
+  /// A memory-model array the module shares with a procedure (#949): its descriptor is a module cell,
+  /// so a procedure that grows it moves the block for the module body too, and one that only writes an
+  /// element writes the module body's block.
+  /// </summary>
+  [TestCase("HUGE", false, Dialect.Pb35)]
+  [TestCase("HUGE", true, Dialect.Pb35)]
+  [TestCase("HUGE", true, Dialect.Pb36)]
+  [TestCase("VIRTUAL", false, Dialect.Pb35)]
+  [TestCase("VIRTUAL", true, Dialect.Pb36)]
+  public void Execute_GivenAPagedArrayAProcedureGrows_ThenTheModuleBodySeesTheNewBlock(string arrayClass, bool optimize, Dialect dialect) {
+    var source = $"""
+      DECLARE SUB Grow(BYVAL n AS LONG)
+      DECLARE SUB Fill
+      DIM {arrayClass} pool(0 TO 99) AS SHARED LONG
+      pool(5) = 3
+      CALL Grow(20000)
+      pool(19999) = 7
+      PRINT UBOUND(pool); pool(19999); pool(19998); pool(5)
+      CALL Fill
+      PRINT pool(0); pool(16384)
+      END
+
+      SUB Grow(BYVAL n AS LONG)
+        REDIM PRESERVE pool(0 TO n - 1) AS SHARED LONG
+        pool(n - 2) = 5
+      END SUB
+
+      SUB Fill
+        pool(0) = 1
+        pool(16384) = 2
+      END SUB
+      """;
+    var routed = new CodeGenerator(Bind(source, dialect)) { Optimize = optimize };
+
+    var exe = routed.EmitExecutable();
+    Assert.That(routed.Errors, Is.Empty, string.Join("; ", routed.Errors));
+    var cpu = Cpu8086.Run(exe);
+
+    Assert.That(routed.BackendRoutedNames, Does.Contain("main"));
+    Assert.That(cpu.Output.Replace("\r\n", "|"), Is.EqualTo(" 19999  7  5  3 | 1  2 |"));
+  }
+
+  /// <summary>
   /// The boundary of what lowers, pinned so widening it stays a deliberate act. Each of these is a
   /// shape the direct emitter refused too, or one whose descriptor the lowering cannot model - and a
   /// decline costs coverage where a guess would cost correctness.
@@ -345,8 +388,6 @@ public sealed class BackendPagedArrayTests {
     "ERASE of an EMS array reclaims it as a heap block on the direct path")]
   [TestCase("DIM HUGE h(0 TO 9) AS LONG\nCALL Bump(h(0))\nSUB Bump(BYREF n AS LONG)\n n = n + 1\nEND SUB",
     "a far element address passed BYREF would arrive as a near one")]
-  [TestCase("DIM HUGE h(0 TO 9) AS LONG\nCALL Fill\nSUB Fill\n SHARED h()\n h(0) = 1\nEND SUB",
-    "the descriptor is a frame slot, so a procedure cannot share it")]
   public void Lower_GivenAPagedArrayOutsideTheSubset_ThenDeclinesRatherThanGuessing(string source, string why) {
     var module = IrLowering.TryLowerModule(Bind(source), out var reason);
 
