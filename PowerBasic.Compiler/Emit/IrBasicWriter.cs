@@ -286,15 +286,20 @@ public sealed class IrBasicWriter {
 
   /// <summary>An integer literal, with the suffix that gives it the right width.</summary>
   private static string Literal(IrConstantInt c) {
-    // The IR stores integer constants as bit patterns. For u8/u16 the signed long view can therefore
-    // be negative (BYTE 250 is the pattern also seen as i8 -6), while PB35 can spell the unsigned
-    // value losslessly as an ordinary positive INTEGER/LONG literal. Wider unsigned constants keep
-    // the existing raw spelling until the writer has a proven pb35 form for the DWORD/QWORD range.
-    var text = c.Type.IsUnsigned && c.Type.Bits <= 16
+    // The IR stores integer constants as bit patterns, and a folded one need not be canonical (an
+    // i16 -1 can arrive as 65535, a u32 3000000000 as -1294967296). A signed constant is therefore
+    // read sign-extended from its width and an unsigned one zero-extended. A u8/u16 value is spelled
+    // as an ordinary positive INTEGER/LONG literal, and a u32 one with the DWORD suffix - a LONG
+    // literal past 2^31-1 would wrap. QWORD constants keep the raw QUAD spelling.
+    var bits = c.Type.Bits;
+    var text = c.Type.IsUnsigned && bits <= 32
       ? c.ZeroExtended.ToString(CultureInfo.InvariantCulture)
-      : c.Value.ToString(CultureInfo.InvariantCulture);
-    return c.Type.Bits switch {
+      : bits < 64
+        ? ((c.Value << (64 - bits)) >> (64 - bits)).ToString(CultureInfo.InvariantCulture)
+        : c.Value.ToString(CultureInfo.InvariantCulture);
+    return bits switch {
       <= 16 => text,
+      32 when c.Type.IsUnsigned => text + "???",
       32 => text + "&",
       _ => text + "&&",
     };
