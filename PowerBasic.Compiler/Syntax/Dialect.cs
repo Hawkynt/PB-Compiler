@@ -140,6 +140,13 @@ public enum LanguageFeature {
   /// operators in SINGLE/DOUBLE, which rounds a 32-bit product and overflows a narrow store.
   /// </summary>
   ExactIntegerArithmetic,
+  /// <summary>
+  /// A QWORD or INT128..UINT512 count or position given to STRING$, SPACE$, LEFT$, RIGHT$, MID$ or
+  /// INSTR is taken at its own width and saturated to the INTEGER range instead of truncated to its low
+  /// word, so a count no string can hold raises "String too long" rather than wrapping to a short or
+  /// empty string. The pb35 types keep their low word.
+  /// </summary>
+  SaturatingStringCounts,
   SizedTypeNames,
   WrappingQuadArithmetic,
   SegmentedPeekPoke,
@@ -344,6 +351,7 @@ public static class DialectFacts {
     [LanguageFeature.NullableTypes] = (Dialect.Pb36, "nullable types ('AS T?', NOTHING, the '??' null-coalescing operator)"),
     [LanguageFeature.WideIntegers] = (Dialect.Pb36, "wide integer types (INT128/256/512, UINT128/256/512 - emulated multi-word)"),
     [LanguageFeature.ExactIntegerArithmetic] = (Dialect.Pb36, "exact integer arithmetic (integer '+ - *' computed as integers, wrapped at the store)"),
+    [LanguageFeature.SaturatingStringCounts] = (Dialect.Pb36, "QWORD and wide string counts (a QWORD or INT128..UINT512 STRING$/SPACE$/LEFT$/RIGHT$/MID$/INSTR count saturates instead of wrapping: too long a string raises Error 15)"),
     [LanguageFeature.SizedTypeNames] = (Dialect.Pb36, "sized type names (INT8/INT16/INT32/INT64, UINT8/UINT16/UINT32/UINT64, QWORD - explicit-width spellings of the existing types)"),
     [LanguageFeature.WrappingQuadArithmetic] = (Dialect.Pb36, "QUAD/INT64 '+', '-' and '*' wrap modulo 2^64 on every target (the x86-16 x87 path stored the integer indefinite on overflow)"),
     [LanguageFeature.SegmentedPeekPoke] = (Dialect.Pb36, "segmented PEEK/POKE ('POKE seg:offset, val' / 'PEEK(seg:offset)')"),

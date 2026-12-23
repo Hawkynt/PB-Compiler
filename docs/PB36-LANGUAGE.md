@@ -559,6 +559,22 @@ stored as little-endian 16-bit words (8, 16 or 32 of them), so they run on any 8
 - **Conversions.** A constant stores its sign-extended words directly; a narrow runtime value is
   extended by its own signedness; `wide = wideVar` copies the low words and extends; `narrow = wide`
   truncates to the low word(s).
+- **String counts.** A count or position given to `STRING$`, `SPACE$`, `LEFT$`, `RIGHT$`, `MID$` or
+  `INSTR` may be a QWORD or a wide integer. Such a count is not truncated to its low word. It is
+  *saturated* to the INTEGER range, so `STRING$(n, 65)` with `n` a UINT512 holding 65537 (or 2^100)
+  raises Error 15 "String too long", the error any count above the `$STRING` limit raises. It never
+  returns a short string. `LEFT$` and `RIGHT$` take the whole string, `MID$` and `INSTR` start past
+  its end, and a hugely negative count behaves like any negative one. Free string memory is still
+  the runtime's own limit (Error 14). A constant count saturates at compile time. The types pb35
+  already has (WORD, LONG, DWORD, QUAD) keep pb35's low-word truncation, so a pb35 program behaves
+  the same under pb36. Where the optimizer's value facts prove a QWORD count small (`x AND 255`,
+  `y MOD 100`, a widened BYTE, a `FOR` counter with small constant bounds), no check is left: the
+  count compiles exactly as an INTEGER count does. A wide (INT128 … UINT512) count lives in words
+  those facts cannot read, so the check is a call to `pb_wide_count`. The exceptions are a direct
+  mask by a constant up to 32767 (`x AND 255`), taken from the low word alone, and a direct
+  remainder by a constant up to 32768 (`y MOD 100`). STRING$'s character code keeps only its low
+  byte at any width (300 is 44, −1 is 255), exactly as an INTEGER or LONG code does. Gate:
+  `SaturatingStringCounts`.
 - **Operators.** `+ - * \ MOD AND OR XOR NOT`, unary `-`, the comparisons, and `<<`, `>>` (keeps the
   sign) and `>>>` (fills with zeros), all at the wider operand's width. `\` truncates toward zero and
   `MOD` takes the dividend's sign; a zero divisor is error 11. `EQV`, `IMP` and the rotates `<<>` /
