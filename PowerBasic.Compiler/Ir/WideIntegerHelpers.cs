@@ -204,6 +204,25 @@ internal static class WideIntegerHelpers {
   });
 
   /// <summary>
+  /// <c>pb_wide_count(a, words, signed)</c>: the value as an INTEGER, saturated - 32767 for anything
+  /// above it, -32768 for anything below - rather than its low word. A string count or position that
+  /// no INTEGER holds is past every string's end, and saturating keeps it there: STRING$ then raises
+  /// "String too long" and LEFT$ takes the whole string, where the low word of 65537 would be 1.
+  /// </summary>
+  public static IrFunction Count(IrModule module) => Define(module, "pb_wide_count", IrType.I16,
+      [IrType.Ptr, IrType.I16, IrType.I16], (w, p) => {
+    var (a, words, signed) = (p[0], p[1], p[2]);
+    var negative = w.B.And(w.Cmp(IrCmpPred.Ne, signed, W16(0)), Negative(w, a, words));
+    var fill = w.B.Select(negative, W16(-1), W16(0));
+    var limit = w.B.Select(negative, W16(-32768), W16(32767));
+    // every word above the low one must be the sign fill, and the low word's top bit must agree
+    For(w, W16(1), words, k => w.If(w.Cmp(IrCmpPred.Ne, Word(w, a, k), fill), () => w.Return(limit)));
+    var low = Word(w, a, W16(0));
+    w.If(w.B.Xor(w.Cmp(IrCmpPred.Slt, low, W16(0)), negative), () => w.Return(limit));
+    w.B.Ret(low);
+  });
+
+  /// <summary>
   /// <c>pb_wide_divmod(q, r, a, b, words, signed)</c>: the quotient truncated toward zero and the
   /// remainder with the dividend's sign, as BASIC's <c>\</c> and <c>MOD</c> give them; a zero divisor
   /// is error 11. Long division one bit at a time from the dividend's highest nonzero word.

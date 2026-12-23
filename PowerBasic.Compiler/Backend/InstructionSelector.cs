@@ -5334,8 +5334,9 @@ public sealed partial class InstructionSelector {
       // low half is therefore the whole value. The wide form is still selected - this takes the low
       // register of the pair it produced, which is exactly the 16-bit result, because the low half of
       // an add/sub/and/or/xor depends only on the low halves of its operands.
-      if (WordSizedRange(value, _NARROWING_DEPTH) is not { } range
+      if ((WordSizedRange(value, _NARROWING_DEPTH) is not { } range
           || range.Lo < short.MinValue || range.Hi > ushort.MaxValue)
+          && !this.IsWordProvenByFacts(value))
         return this.Decline($"call: {what} (the IR types it 32-bit)");
       return this.TryOperandPair(value, out operand, out _);
     }
@@ -5392,6 +5393,36 @@ public sealed partial class InstructionSelector {
   /// window is the union of the two words rather than either one alone.
   /// </para>
   /// </summary>
+  private IrValueFacts? _wordFacts;
+
+  /// <summary>
+  /// Whether the middle end's own value facts put a 32-bit <paramref name="value"/> inside a word at
+  /// the block being selected: bits 16..31 known clear (0..65535), or bits 15..31 known set
+  /// (-32768..-1) - the bound <see cref="WordSizedRange"/>'s callers accept, read off the same
+  /// reduced range/known-bits product <c>knownbits</c> consults.
+  ///
+  /// <para>
+  /// This is the other half of a contract. <c>knownbits</c> deletes the <c>sext(trunc x)</c> a word
+  /// argument is lowered as whenever those facts prove the truncation lossless, leaving the bare
+  /// i32. <see cref="WordSizedRange"/> only re-proves add/sub/and/or/xor over widened words, so a
+  /// value the facts bound through anything else - <c>65 + i MOD 26</c> under pb36's exact integer
+  /// arithmetic, an <c>srem</c> the walk does not read - lost its proof between the two and the
+  /// function declined. Asking the same analysis means whatever the middle end proved, the
+  /// selector can take.
+  /// </para>
+  /// </summary>
+  private bool IsWordProvenByFacts(IrValue value) {
+    if (value.Type is not { IsInteger: true, Bits: 32 } || this._selecting is not { Parent: { } function } block)
+      return false;
+    this._wordFacts ??= new IrAnalysisManager(function).Get(IrAnalyses.Facts);
+    var bits = this._wordFacts.KnownBitsAt(value, block);
+    if (bits.Width != 32)
+      return false;
+    const ulong highWord = 0xFFFF_0000UL;
+    const ulong signAndHighWord = 0xFFFF_8000UL;
+    return bits.AreZero(highWord) || bits.AreOne(signAndHighWord);
+  }
+
   private static (long Lo, long Hi)? WordSizedRange(IrValue value, int depth) {
     if (depth <= 0)
       return null;

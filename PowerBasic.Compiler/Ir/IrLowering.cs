@@ -7138,7 +7138,7 @@ public sealed partial class IrLowering {
       position = this._b.Call(IrType.I32, this.RuntimeFn("rt_str_instr", IrType.I32, IrType.Ptr, IrType.Ptr),
         this.LowerStringExpr(call.Arguments[0]), this.LowerStringExpr(call.Arguments[1]));
     } else {
-      var start = this.WordArg(call.Arguments[0]);   // rt_instr takes the start in CX
+      var start = this.CountArg(call.Arguments[0]);   // rt_instr takes the start in CX
       position = this._b.Call(IrType.I32, this.RuntimeFn("rt_str_instr_start", IrType.I32, IrType.I32, IrType.Ptr, IrType.Ptr),
         start, this.LowerStringExpr(call.Arguments[1]), this.LowerStringExpr(call.Arguments[2]));
     }
@@ -7226,6 +7226,117 @@ public sealed partial class IrLowering {
   private IrValue WordArg(Expression e) =>
     this._b.SExt(this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Integer), IrType.I32);
 
+  /// <summary>
+  /// A string COUNT or POSITION - the count of STRING$ and SPACE$, the length of LEFT$ and RIGHT$, the
+  /// start and length of MID$, the start of INSTR - in the shape <see cref="WordArg"/> gives it.
+  ///
+  /// <para>
+  /// Under pb36 a count of a type pb35 does not have - QWORD and INT128 .. UINT512 - is read at its own
+  /// width and SATURATED to the INTEGER range rather than truncated to its low word: 65537 as a UINT512
+  /// is not 1. The pb35 types (WORD, LONG, DWORD, QUAD) keep their low word in pb36 too, because pb36
+  /// is a superset of pb35 and a pb35 program must not start raising where it wrapped. Every string is shorter than
+  /// 32767, so a saturated count is still past the end of any string - STRING$ and SPACE$ raise the
+  /// "String too long" their runtime raises for any count above the $STRING limit, LEFT$ and RIGHT$
+  /// take the whole string, MID$ and INSTR start beyond it - and a hugely negative one behaves as every
+  /// negative count does. A type INTEGER already holds (BYTE, INT8, INTEGER) is unchanged, and so is
+  /// every count before pb36.
+  /// </para>
+  /// <para>
+  /// A QWORD count saturates with a compare and a select the middle end's value
+  /// facts decide wherever they prove the range - <c>x AND 255</c>, <c>y MOD 100</c>, a widened BYTE, a
+  /// counted loop - leaving exactly what an INTEGER count lowers to. A wide one (INT128 .. UINT512) is
+  /// words the facts cannot see into, so it saturates in <c>pb_wide_count</c>, except for the two shapes
+  /// whose range the expression itself states: a mask by a small constant, taken from the low word
+  /// alone, and a remainder by one, whose low word is the whole result.
+  /// </para>
+  /// </summary>
+  private IrValue CountArg(Expression e) {
+    var type = this._model.TypeOf(e);
+    var saturating = DialectFacts.IsAvailable(LanguageFeature.SaturatingStringCounts, this._model.EffectiveDialect)
+      && type is WideIntType or ScalarType { IsFloat: false, ByteSize: 8, Signed: false };
+    if (!saturating)
+      return this.WordArg(e);
+    if (this.ConstantCount(e, type) is { } constant)
+      return new IrConstantInt(IrType.I32, constant);
+    var word = type is WideIntType wide ? this.SaturateWide(e, wide) : this.SaturateNative(e, (ScalarType)type);
+    return this._b.SExt(word, IrType.I32);
+  }
+
+  /// <summary>A count the folder knows, saturated at compile time as the run-time path would saturate it.</summary>
+  private long? ConstantCount(Expression e, PbType type) {
+    if (this._folder.TryFold(e) is not { } folded)
+      return null;
+    System.Numerics.BigInteger value;
+    if (folded.Wide is { } wideValue)
+      value = wideValue;
+    else if (folded.Integer is { } integer)
+      value = integer;
+    else
+      return null;
+    var (bits, signed) = type switch {
+      WideIntType w => (w.ByteSize * 8, w.Signed),
+      ScalarType s => (s.ByteSize * 8, s.Signed),
+      _ => (64, true),
+    };
+    // the folded value as the count's own type reads it
+    var modulus = System.Numerics.BigInteger.One << bits;
+    value %= modulus;
+    if (value.Sign < 0)
+      value += modulus;
+    if (signed && value >= modulus >> 1)
+      value -= modulus;
+    return (long)System.Numerics.BigInteger.Clamp(value, short.MinValue, short.MaxValue);
+  }
+
+  /// <summary>A native count (a QWORD) saturated to an INTEGER: a compare and a select per side its type can pass.</summary>
+  private IrValue SaturateNative(Expression e, ScalarType type) {
+    var value = this.LowerExpr(e);
+    var narrowed = this.Coerce(value, type, PbType.Integer);
+    var above = this._b.Cmp(type.Signed ? IrCmpPred.Sgt : IrCmpPred.Ugt, value, new IrConstantInt(value.Type, short.MaxValue));
+    var result = narrowed;
+    if (type.Signed) {
+      var below = this._b.Cmp(IrCmpPred.Slt, value, new IrConstantInt(value.Type, short.MinValue));
+      result = this._b.Select(below, new IrConstantInt(IrType.I16, short.MinValue), result);
+    }
+    return this._b.Select(above, new IrConstantInt(IrType.I16, short.MaxValue), result);
+  }
+
+  /// <summary>An INT128 .. UINT512 count saturated to an INTEGER; see <see cref="CountArg"/> for the two shapes that skip the check.</summary>
+  private IrValue SaturateWide(Expression e, WideIntType type) {
+    var expression = this._model.Desugared.TryGetValue(e, out var rewritten) ? rewritten : e;
+    if (expression is BinaryExpr { Op: BinaryOp.And } and) {
+      // x AND m for 0 <= m <= 32767 is in [0, m] and depends on x's low word alone
+      Expression? value = null;
+      var mask = this.SmallConstant(and.Right, 0, short.MaxValue);
+      if (mask is not null)
+        value = and.Left;
+      else if ((mask = this.SmallConstant(and.Left, 0, short.MaxValue)) is not null)
+        value = and.Right;
+      if (value is not null && mask is { } m)
+        return this._b.And(this.LowWordOf(value), new IrConstantInt(IrType.I16, m));
+    }
+    // a negative divisor of an UNSIGNED type is a huge one, whose remainder can be x itself
+    if (expression is BinaryExpr { Op: BinaryOp.Modulo } mod
+        && this.SmallConstant(mod.Right, type.Signed ? -32768 : 1, 32768) is { } divisor && divisor != 0) {
+      // |x MOD d| < |d| <= 32768: the low word is the whole remainder, whatever x's width
+      return this.LowWordOf(expression);
+    }
+    var mark = this.WideMark();
+    var source = this.IsWidePlace(expression) ? this.WideAddress(expression) : this.WideValue(expression);
+    var saturated = this._b.Call(IrType.I16, WideIntegerHelpers.Count(this._module!), this.NearWide(source, type),
+      new IrConstantInt(IrType.I16, type.Words), new IrConstantInt(IrType.I16, type.Signed ? 1 : 0));
+    this.WideRelease(mark);
+    return saturated;
+  }
+
+  /// <summary>The integer constant <paramref name="e"/> folds to, when it lies in [<paramref name="lo"/>, <paramref name="hi"/>].</summary>
+  private long? SmallConstant(Expression e, long lo, long hi)
+    => this._folder.TryFold(e) is { Integer: { } c, Wide: null } && c >= lo && c <= hi ? c : null;
+
+  /// <summary>The low word of any integer expression, as an i16: what an INTEGER conversion keeps.</summary>
+  private IrValue LowWordOf(Expression e)
+    => this.Coerce(this.LowerExpr(e), this._model.TypeOf(e), PbType.Integer);
+
   /// <summary>Lowers a string-returning intrinsic (LEFT$/RIGHT$/MID$/CHR$) to a runtime call.</summary>
   private IrValue LowerStringIntrinsic(CallOrIndexExpr ci, string name) {
     IrValue Str(int i) => this.LowerStringExpr(ci.Arguments[i]);
@@ -7243,7 +7354,9 @@ public sealed partial class IrLowering {
     // The two are NOT the same helper, and using one for the other is a silent miscompile rather than
     // a decline: HEX$ and OCT$ of a negative LONG lost their high word and printed 63C0 for
     // FFFF63C0. The corpus differential caught it; nothing else did.
-    IrValue Count(int i) => this.WordArg(ci.Arguments[i]);
+    IrValue Count(int i) => this.CountArg(ci.Arguments[i]);
+    // STRING$'s character code keeps its low byte at any width, as an out-of-range INTEGER code does
+    IrValue Code(int i) => this.WordArg(ci.Arguments[i]);
     IrValue Val(int i, ScalarType t) => this.Coerce(this.LowerExpr(ci.Arguments[i]), this._model.TypeOf(ci.Arguments[i]), t);
 
     // EXTRACT$(main$, match$) / EXTRACT$(main$, ANY set$): everything before the first match, or the
@@ -7292,7 +7405,7 @@ public sealed partial class IrLowering {
       "STRING$" when this._model.TypeOf(ci.Arguments[1]) is StringType =>
         this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_string", IrType.Ptr, IrType.I32, IrType.I32), Count(0),
           this._b.Call(IrType.I32, this.RuntimeFn("rt_str_asc", IrType.I32, IrType.Ptr), Str(1))),
-      "STRING$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_string", IrType.Ptr, IrType.I32, IrType.I32), Count(0), Count(1)),
+      "STRING$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_string", IrType.Ptr, IrType.I32, IrType.I32), Count(0), Code(1)),
       "STR$" => this.LowerStrOf(ci.Arguments[0]),
       "UCASE$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_ucase", IrType.Ptr, IrType.Ptr), Str(0)),
       "LCASE$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_lcase", IrType.Ptr, IrType.Ptr), Str(0)),
