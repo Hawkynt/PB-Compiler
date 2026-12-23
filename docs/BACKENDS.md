@@ -1498,6 +1498,18 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A `SELECT CASE` after a label nothing reaches was invalid MIR - FIXED (#924)
+
+The subject of a `SELECT CASE` is computed once, in the block it starts in, and every arm's test reads
+it. After a label no branch and no non-local jump reaches, that block and the arm tests below it are
+unreachable, and the dominator tree calls an unreachable block dominated by nothing - so from the
+second `CASE` on the verifier reported "operand defined in 'lbl.Again' does not dominate use", and dead
+code stopped the compile. `IrVerifier` now leaves a use in a block that neither the entry nor an
+address-taken block (an error handler, a `RESUME` target) reaches unconstrained: no execution can see
+a stale value there. A block a non-local jump can enter is still checked.
+`Compile_GivenASelectAfterAnUnreachedLabel_ThenCompilesAndSkipsIt` holds it in the module body and in
+a `SUB`, for pb35 and pb36, optimizer on and off.
+
 ### A SHARED string assigned inside a procedure leaked string space - FIXED (#919)
 
 `FreeReplacedString` released the old value only from slots the lowering had null-initialised, which
