@@ -1498,6 +1498,22 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A value-context `<` or `>` with a NaN on the right answered the opposite of genuine PBC 3.50 - FIXED (#929)
+
+The x86-16 back end compares in source order and reads C0/C3 after `SAHF`. An unordered `FCOM` sets
+both, so with a NaN `<` and `=` answer true and `>` and `<>` false, which is what genuine PBC 3.50
+prints. But InstCombine moved a constant left operand to the right and mirrored the predicate, and
+`o = 2.5` made `o` a constant: `o < n` became `n > o` and answered false. Mirroring is an identity only
+under IEEE rules, so a float order (`<`, `<=`, `>`, `>=`) now keeps its operands where the source put
+them. `Compare_GivenANanOnTheRight_ThenAnswersInSourceOrder` holds the issue's values for pb35 and
+pb36, optimizer on and off.
+
+Still open: the BRANCH form. Genuine PBC 3.50 takes the ELSE arm of `IF o < n` with that NaN, while
+its value `(o < n)` is -1. pbc branches on the value, so `IF o < n` takes the THEN arm. Before this fix
+the issue's program printed `nlt` only because the mirroring also reached the `IF`; with `o` read at
+run time (`o = VAL("2.5")`) the old build took the THEN arm as well. One data point does not settle how
+genuine PB branches on an unordered compare, so the branch form waits for an oracle run.
+
 ### `RESTORE <label>` inside a procedure could not name a label of the main program - FIXED (#916)
 
 The binder checked a `RESTORE` target against the labels of the scope it was written in, as it does a
