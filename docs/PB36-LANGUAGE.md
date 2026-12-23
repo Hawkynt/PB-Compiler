@@ -101,7 +101,7 @@ syntax outlines or deliberately wrong code.
 >   compiles to a check instead of the call, with no diagnostic. Write `CALL REQUIRE(4)`.
 > - **Integer `+ - *` and unary `-` are exact integers** (see
 >   [exact integer arithmetic](#exact-integer-arithmetic)). pb35 computes them in SINGLE/DOUBLE:
->   `PRINT a% * b%` shows `9E+08` there and `900000000` in pb36, and an out-of-range result stored
+>   `PRINT a% * b%` shows `9E+8` there and `900000000` in pb36, and an out-of-range result stored
 >   into a narrower integer wraps in pb36 where pb35 may raise error 6 or round a 32-bit product.
 > - **An integer `FOR` loop ends at its counter's range edge** (see [sized type names](#sized-type-names)).
 >   pb35 wraps the counter: `FOR b? = 1 TO 255` never ends there, `FOR i% = -32000 TO 32000 STEP 8000`
@@ -748,7 +748,7 @@ a = 4294967295 : a = a * a : PRINT a      ' 1 (wraps at the store)
 w = 65535 : w = w * w : PRINT w           ' 1
 l = 2147483000
 PRINT l + 1000                            ' 2147484000: the whole sum, as an integer
-PRINT 30000 * 30000                       ' 900000000, not 9E+08
+PRINT 30000 * 30000                       ' 900000000, not 9E+8
 ```
 
 PB 2.0 to 3.5 compute integer `+`, `-` and `*` in floating point (SINGLE for 16-bit operands,
