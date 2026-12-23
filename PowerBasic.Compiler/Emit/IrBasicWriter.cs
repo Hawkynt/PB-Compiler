@@ -286,15 +286,20 @@ public sealed class IrBasicWriter {
 
   /// <summary>An integer literal, with the suffix that gives it the right width.</summary>
   private static string Literal(IrConstantInt c) {
-    // The IR stores integer constants as bit patterns. For u8/u16 the signed long view can therefore
-    // be negative (BYTE 250 is the pattern also seen as i8 -6), while PB35 can spell the unsigned
-    // value losslessly as an ordinary positive INTEGER/LONG literal. Wider unsigned constants keep
-    // the existing raw spelling until the writer has a proven pb35 form for the DWORD/QWORD range.
-    var text = c.Type.IsUnsigned && c.Type.Bits <= 16
+    // The IR stores integer constants as bit patterns, and a folded one need not be canonical (an
+    // i16 -1 can arrive as 65535, a u32 3000000000 as -1294967296). A signed constant is therefore
+    // read sign-extended from its width and an unsigned one zero-extended. A u8/u16 value is spelled
+    // as an ordinary positive INTEGER/LONG literal, and a u32 one with the DWORD suffix - a LONG
+    // literal past 2^31-1 would wrap. QWORD constants keep the raw QUAD spelling.
+    var bits = c.Type.Bits;
+    var text = c.Type.IsUnsigned && bits <= 32
       ? c.ZeroExtended.ToString(CultureInfo.InvariantCulture)
-      : c.Value.ToString(CultureInfo.InvariantCulture);
-    return c.Type.Bits switch {
+      : bits < 64
+        ? ((c.Value << (64 - bits)) >> (64 - bits)).ToString(CultureInfo.InvariantCulture)
+        : c.Value.ToString(CultureInfo.InvariantCulture);
+    return bits switch {
       <= 16 => text,
+      32 when c.Type.IsUnsigned => text + "???",
       32 => text + "&",
       _ => text + "&&",
     };
@@ -886,7 +891,7 @@ public sealed class IrBasicWriter {
   /// </summary>
   private static readonly HashSet<string> _printItem = new(StringComparer.Ordinal) {
     "rt_print_i16", "rt_print_i32", "rt_print_u16", "rt_print_u32", "rt_print_u8", "rt_print_i8",
-    "rt_print_single", "rt_print_double", "rt_print_ext", "rt_print_i64", "rt_print_u64",
+    "rt_print_single", "rt_print_double", "rt_print_ext", "rt_print_i64", "rt_print_i64x", "rt_print_u64",
     "rt_print_strvar",
   };
 
@@ -918,7 +923,7 @@ public sealed class IrBasicWriter {
     ["rt_str_cvd"] = "CVD", ["rt_str_cve"] = "CVE",
     // STR$ of every width lowers to its own routine; they all came from the one intrinsic
     ["rt_str_from_i8"] = "STR$", ["rt_str_from_i16"] = "STR$", ["rt_str_from_i32"] = "STR$",
-    ["rt_str_from_i64"] = "STR$", ["rt_str_from_u8"] = "STR$", ["rt_str_from_u16"] = "STR$",
+    ["rt_str_from_i64"] = "STR$", ["rt_str_from_i64x"] = "STR$", ["rt_str_from_u8"] = "STR$", ["rt_str_from_u16"] = "STR$",
     ["rt_str_from_u32"] = "STR$", ["rt_str_from_u64"] = "STR$",
     ["rt_str_from_single"] = "STR$", ["rt_str_from_double"] = "STR$",
   };
@@ -1075,7 +1080,7 @@ public sealed class IrBasicWriter {
       case "rt_fprint_strview" when args.Count == 4:
         this.Line($"  PRINT #{this.Ref(args[0])}, {this.Substring(args[1], args[2], args[3])};");
         return true;
-      case "rt_fprint_i16" or "rt_fprint_i32" or "rt_fprint_i64" or "rt_fprint_u8" or "rt_fprint_u16"
+      case "rt_fprint_i16" or "rt_fprint_i32" or "rt_fprint_i64" or "rt_fprint_i64x" or "rt_fprint_u8" or "rt_fprint_u16"
         or "rt_fprint_u32" or "rt_fprint_u64" or "rt_fprint_single" or "rt_fprint_double"
         or "rt_fprint_ext" or "rt_fprint_strvar"
         when args.Count == 2:

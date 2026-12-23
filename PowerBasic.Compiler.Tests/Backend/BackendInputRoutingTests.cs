@@ -162,8 +162,8 @@ public sealed class BackendInputRoutingTests {
     ("dword past the signed range", InputProgram("DWORD", "4000000000"), "4000000000"),
     ("dword at the top", InputProgram("DWORD", "4294967295"), "4294967295"),
     ("quad that a LONG cannot hold", InputProgram("QUAD", "8589934592"), "8589934592"),
-    // 57 significant bits: more than a DOUBLE's 53. pb36 prints every digit of a QUAD (pb35 keeps
-    // PBC 3.50's fifteen-digit E notation), so the low digit shows whether INPUT kept it.
+    // 57 significant bits: more than a DOUBLE's 53. Genuine PBC 3.50 prints such a QUAD in E notation
+    // at fifteen digits; pb36 reads and writes a QUAD exactly (ExactIntegerText), every digit.
     ("quad past a double's mantissa", InputProgram("QUAD", "76861433640456465"), "76861433640456465"),
   ];
 

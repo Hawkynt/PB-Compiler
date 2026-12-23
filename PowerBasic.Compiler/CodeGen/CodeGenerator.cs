@@ -347,7 +347,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // to the sections the program actually reaches; pb35 keeps today's layout
     var trimRuntime = (this.Optimize || this._softwareX87Engine is not null) && !this._allowExternalCalls;
     if (!trimRuntime)
-      this._rt.EmitProcedures(asm);
+      this._rt.EmitProcedures(asm, section => !DosRuntime.OnDemandSections.ContainsKey(section));
     else
       this._rt.BindDeferred(asm); // labels exist now, the trimmed bodies follow the user code
 
@@ -415,6 +415,15 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.EmitFarThunks();
     if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
       return [];
+
+    if (!trimRuntime) {
+      // the on-demand sections the whole-runtime block left out, for the calls that name them
+      var called = asm.LabelReferences().Select(r => r.Target)
+        .Where(t => t is { Name: not null, IsBound: false }).Select(t => t.Name!)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+      this._rt.EmitProcedures(asm, section => DosRuntime.OnDemandSections.TryGetValue(section, out var entries)
+        && entries.Any(called.Contains));
+    }
 
     HashSet<string>? trimmedSections = null;
     if (trimRuntime) {

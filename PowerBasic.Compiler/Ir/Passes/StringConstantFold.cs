@@ -531,7 +531,7 @@ public static class StringConstantFold {
     "rt_str_from_u16" => (false, 16),
     "rt_str_from_i32" => (true, 32),
     "rt_str_from_u32" => (false, 32),
-    "rt_str_from_i64" => (true, 64),
+    "rt_str_from_i64" or "rt_str_from_i64x" => (true, 64),
     "rt_str_from_u64" => (false, 64),
     _ => null,
   };

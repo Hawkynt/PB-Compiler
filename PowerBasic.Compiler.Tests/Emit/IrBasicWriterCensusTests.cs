@@ -381,6 +381,14 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/SKEW125.BAS",
     "pb36/PATHPROP.BAS",
     "pb36/SHUTDOWN.BAS",
+    // pb36's exact 64-bit text (rt_fprint_i64x) lets these reach the writer; with a DWORD constant
+    // spelled with its own suffix (IrBasicWriter.Literal) each prints what its original prints
+    "pb36/DIFF05.BAS",
+    "pb36/DIFF58.BAS",
+    "pb36/DIFF61.BAS",
+    "pb36/FNCALLDW.BAS",
+    "pb36/O0243.BAS",
+    "pb36/O0286.BAS",
     "pds70/DIFF02.BAS",
     "pds70/O0286.BAS",
     "pds70/LOADHOIS.BAS",

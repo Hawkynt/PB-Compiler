@@ -67,7 +67,10 @@ backend boundary; select native instructions only when the target permits them.
 Preserve existing 64-bit support and unsigned 32-bit divide/remainder.
 For x86-16, use the same word-buffer legalization for memory-backed 64-bit
 integer operations whose function has no 64-bit ABI or unsupported conversion.
-Never route a remaining unsigned 64-bit value through a single dword register.
+Never route a remaining unsigned 64-bit value through a single dword register:
+the selector keeps it in a qword frame cell, adds and subtracts it as a
+four-word carry chain, multiplies and divides it in the DOS runtime
+(`rt_qmul`, `rt_qudiv`, `rt_qumod`) and compares it with both sign bits flipped.
 
 **Must:** given a wide integer constant expression, constant evaluation uses the
 entire fixed-width bit pattern, not a host `long`. Signed division/comparison
@@ -301,8 +304,8 @@ are what shows that its segment was never required to be a constant: `HUGE` comp
 `base + (byteOffset >> 4)` per element and the paged classes address the EMS page frame after
 mapping the right page pair into it, both through `rt_*` entries the direct emitter already
 calls (`IrLowering.PagedArrays.cs`). Each dimension has its own bounds and the existing descriptor
-index fold computes a 32-bit byte offset before mapping. Remaining restrictions, including
-`REDIM PRESERVE` and arrays a procedure also reaches, are listed in [BACKENDS.md](BACKENDS.md).
+index fold computes a 32-bit byte offset before mapping. An array a procedure also reaches keeps its descriptor in module cells (#949). Remaining
+restrictions, among them `REDIM PRESERVE` above rank one, are listed in [BACKENDS.md](BACKENDS.md).
 
 Not yet: `GET`/`PUT` of UDT/string records (only fixed-size scalar records are modeled).
 

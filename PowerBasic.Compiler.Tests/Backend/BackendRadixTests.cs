@@ -63,6 +63,25 @@ public sealed class BackendRadixTests {
     Assert.That(Run(source), Is.EqualTo(expected));
   }
 
+  /// <summary>
+  /// pb36 keeps PB 3.5's text for a LONG and a DWORD (tests/diff/DIFF59), also where exact arithmetic
+  /// makes a 32-bit sum a QUAD - pb35 computed it in a float and handed the routine a LONG. A QUAD
+  /// operand, which pb36 writes at its own width, keeps all sixteen digits.
+  /// </summary>
+  [Test]
+  public void Radix_GivenThirtyTwoBitValuesUnderPb36_ThenTheyKeepThePb35Text() {
+    const string source = """
+      l& = -1
+      d??? = 4294934528???
+      m& = -2
+      q&& = -2
+      PRINT HEX$(l&); " "; OCT$(l&); " "; HEX$(d???); " "; HEX$(-255&)
+      PRINT HEX$(m& + 1); " "; HEX$(m& * 16384); " "; HEX$(q&& + 1)
+      END
+      """;
+    Assert.That(Run(source), Is.EqualTo("FFFF 177777 8000 FF01|FFFF 8000 FFFFFFFFFFFFFFFF"));
+  }
+
   /// <summary>The count pads and never truncates, and the negative folds to sixteen bits.</summary>
   [TestCase("PRINT HEX$(255, 2)", "FF")]
   [TestCase("PRINT HEX$(255, 1)", "FF")]

@@ -778,6 +778,12 @@ copy between distinct logical pages mapped at physical windows zero and one,
 invalidating the normal two-page cache before remapping. The runtime ABI
 declares both copy routines as reading and writing memory.
 
+An array of these classes that a procedure also reaches (#949) keeps its segment and handle words
+in module cells beside the bounds, under the `.dyn.` names a shared dynamic array's descriptor
+already uses (`SharedPagedDescriptor`): a `REDIM PRESERVE` in a `SUB` moves the block for the module
+body too, and `SharedDynArrayUsersRouteTogether` keeps every user of the array on the routed path,
+since a directly emitted procedure reads the direct emitter's own DGROUP descriptor.
+
 What still declines inside those classes, each measured rather than assumed:
 
 | refused | why |
@@ -785,7 +791,6 @@ What still declines inside those classes, each measured rather than assumed:
 | elements other than scalars or inline records | their storage requirements differ from the paged inline layout |
 | `REDIM PRESERVE` above rank one | the prefix copy is defined for rank one only |
 | `ERASE` of an `EMS`/`XMS` array | the direct emitter has arms for `HUGE` and `VIRTUAL` and none for these two, so one falls through to the conventional reclaim and gives a 20-byte HV descriptor to the heap allocator. Reproducing that would copy a defect into a second place |
-| an array a PROCEDURE also reaches | the routed descriptor is two frame slots and the direct one is a DGROUP cell; two descriptors for one array agree about nothing. This is the only decline the shared-storage boundary causes, and it is the same one dynamic arrays have — though *that* half was a claim rather than a fact until `DynDescriptor` was made to ask. It mints its slots directly and never went through `SlotFor`/`GlobalFor`, where the guard lives, so a module-level dynamic array a `SUB` re-DIMed got one private descriptor per procedure: `REDIM PRESERVE a(1 TO 6)` inside the SUB allocated a new block and wrote the new bounds where nothing else read them, and the module body went on answering `UBOUND` 3 and addressing the freed block. The escape analysis could not have said otherwise either — a `REDIM` names its array through a `VariableDecl` and the walk only looked at expressions, so a SUB whose only mention of the array is the REDIM read as one that never touched it |
 | the ADDRESS of an element (BYREF, VARPTR, a record copy) | `IrFarPtr`'s own rule, unchanged: a far pointer used as a near one loses its segment silently |
 | `FRE` other than `FRE(-11)` | `FRE(-11)` is the free EMS byte count and is real information; every other spelling answers an advisory 32767 after CONSUMING a string argument, which is an ownership rule the IR does not model |
 
@@ -1627,6 +1632,38 @@ QUAD constant above 2^53 reached an EXT variable short of its low bits. `IrFloat
 `BackendQuadProcedureTests` runs each shape under `pb35` and `pb36`, unoptimized and optimized, on the
 in-process 8086 with an exact x87, and dumps the cells byte by byte with `PEEK`; an operator battery
 covers `+ - * \ MOD AND OR XOR < = >` over 0, +-1, 2^31+-1, 2^32+-1, 2^53+-1, 2^63-1 and -2^63.
+
+### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
+
+PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
+operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
+bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
+otherwise, as before. pb36's exact integer arithmetic types `-1` as an INTEGER, so there only a floating
+VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` holds the output genuine
+PBC 3.50 gives in DOSBox and sweeps `AND OR XOR EQV IMP` with negated literals on either side, for pb35
+and pb36, optimizer off and on.
+
+### A DWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
+
+Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
+type with a same-width integer bit cast, and the selector copied only the 8- and 16-bit ones (the
+64-bit one is `SelectQwordBitCast`), so a `BitCast u32 -> i32` declined its whole procedure: it is now a
+copy of the word pair. And `X86CallAbi.TryDefinitionStackLayout`, which lays out the frame of a
+definition that has no `ProcedureSymbol` - a partial-evaluation clone such as `F$o0164$partial1` - had
+no stack slot for a 64-bit integer, so a clone of a procedure with a QUAD or QWORD parameter declined,
+and every caller with it. The slot is eight bytes, as a source procedure's frame has it.
+`X86SameWidthBitCastTests` and `X86DefinitionAbiTests` hold the two, and `BackendQuadQwordTests` runs a
+clone with a QUAD and a QWORD parameter on the 8086 and in DOSBox.
+
+### Two BYTEs widened in turn read the second one twice - FIXED (#943)
+
+A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned
+`MOV v,AX ... MOV w,v` into `MOV w,AX` at the reader, and checked the instructions in between for writes
+to AX by NAME. The second widening writes AL and AH, which are not AX by that test, so `CLNG(a) +
+CLNG(b)` of two BYTE locals added b to itself in every optimized build: 182 for 142 + 91. The check now
+treats physical registers that share a word register as one, for operand writes and clobbers alike.
+`BackendByteWideningTests` holds the values for BYTE and INT8, optimizer on and off, pb35 and pb36, on
+the 8086 and in DOSBox.
 
 ### Every `$ERROR` trap inside a PROCEDURE was absent - FIXED
 

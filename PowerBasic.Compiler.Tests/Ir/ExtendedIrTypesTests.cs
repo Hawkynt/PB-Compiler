@@ -322,7 +322,9 @@ public sealed class ExtendedIrTypesTests {
   /// like a QUAD and is selected. That it keeps all 64 bits is `BackendQwordTests`' to show.
   /// </summary>
   [Test]
-  public void QwordReturn_GivenUnsignedQwordReturn_ThenIsSelected() {
+  public void QwordFallback_GivenUnsignedQwordReturn_ThenSelectsItLikeAQuad() {
+    // a QWORD result travels as a QUAD's does, FILD into ST(0) and FISTP back out, which carries all
+    // eight bytes whatever their sign; BackendQuadQwordTests runs it end to end
     var fn = new IrFunction("f", IrType.U64);
     var b = new IrBuilder(fn.CreateBlock("entry"));
     b.Ret(new IrConstantInt(IrType.U64, -1));

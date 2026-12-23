@@ -65,6 +65,10 @@ public sealed partial class IrLowering {
       this.EmitIo(file, "print", "strvar", IrType.Void, [IrType.Ptr], this.LowerStringExpr(value));
       return;
     }
+    if (this.ExactUsingField(value, spec) is { } exactField) {
+      this.EmitIo(file, "print", "strvar", IrType.Void, [IrType.Ptr], exactField);
+      return;
+    }
     if ((type is MbfType mbf ? IeeeFormOf(mbf) : type) is not ScalarType)
       throw new IrLoweringException("PRINT USING of a non-numeric, non-string value");
 

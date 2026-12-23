@@ -21,7 +21,10 @@ public sealed class BackendProfileGuidedLoopTests {
     var module = IrLowering.TryLowerModule(Bind(source, dialect), out var why);
     Assert.That(module, Is.Not.Null, why);
     var main = module!.FindFunction("main")!;
-    var loop = IrLoopAnalysis.Build(main, IrDominators.Build(main)).Loops.Single();
+    // the loop the source wrote; under pb36 a loop to a run-time limit also has an "edge." copy for
+    // a limit at its counter's range end, which the profile does not describe
+    var loop = IrLoopAnalysis.Build(main, IrDominators.Build(main)).Loops
+      .Single(l => !l.Header.Label.StartsWith("edge.", StringComparison.Ordinal));
     var profile = new IrProfile();
     // Deliberately inaccurate: the optimizer must not make assumptions about runtime bounds.
     profile.RecordLoopTrips(loop.Header, 3, 95);

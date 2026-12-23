@@ -7,7 +7,6 @@ namespace PowerBasic.Compiler.Runtime;
 /// (registers not listed as outputs are preserved):
 ///   PrintInt64:  ST0 = integral value (popped) - prints PB-style "[ |-]digits[ ]"
 ///   StrI64:      ST0 = integral value (popped) -> AX=STR$ text
-///   rt_print_u64, rt_str_u64: the same, reading the eight bytes as unsigned (QWORD)
 ///   AsciizLoad:  DX=segment, SI=offset, CX=capacity -> AX=string handle (chars before NUL)
 ///   AsciizStore: AX=handle (consumed), DX=segment, DI=offset, CX=capacity
 ///                (copies min(len, capacity-1) bytes, always NUL-terminates)
@@ -42,8 +41,7 @@ public sealed partial class DosRuntime {
   /// <summary>ST0 (integral, popped) -> "[ |-]digits[ ]" on the current output (QUAD print).</summary>
   private void EmitPrintInt64(Assembler asm) {
     this.PrintInt64 = asm.MarkLabel("rt_print_i64");
-    // named, so the QWORD entry in its own trimmer section can join the digit loop
-    var positive = asm.Lbl("rt_print_i64_digits");
+    var positive = asm.Lbl("rt_print_digits64");  // rt_print_u64 joins here, past the sign
     var digitLoop = asm.DefineLabel();
     var noSign = asm.DefineLabel();
     var output = asm.DefineLabel();
@@ -117,12 +115,11 @@ public sealed partial class DosRuntime {
   }
 
   /// <summary>
-  /// PRINT and STR$ of a QWORD, in a trimmer section of their own so that a program without one
-  /// carries neither: the same digits as a QUAD, with the eight bytes read as unsigned. FILD/FISTP
-  /// carries any 64-bit pattern through unchanged, so the caller loads the cell as it would a QUAD and
-  /// the sign step is skipped.
+  /// ST0 (integral, popped) -> " digits " for a QWORD: <see cref="PrintInt64"/> without the sign.
+  /// <c>FISTP</c> stores back the very eight bytes <c>FILD</c> read, so a value of 2^63 or more,
+  /// negative on the x87, still arrives as its own bit pattern and is divided down unsigned.
   /// </summary>
-  private void EmitPrintU64(Assembler asm) {
+  private void EmitQwordPrint(Assembler asm) {
     asm.MarkLabel("rt_print_u64");
     asm.Push(Reg.AX);
     asm.Push(Reg.BX);
@@ -134,8 +131,9 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.SI, Imm.OffsetOf(this._numBuffer, 31));
     asm.Mov(Mem.Byte(Reg.SI), ' ');
     asm.Xor(Reg.DI, Reg.DI);
-    asm.Jmp(asm.Lbl("rt_print_i64_digits"));
+    asm.Jmp(asm.Lbl("rt_print_digits64"));
 
+    // STR$ of a QWORD, the capture wrapper rt_str_i64 is around the signed printer
     asm.MarkLabel("rt_str_u64");
     asm.Mov(Mem.Byte(asm.Lbl("rt_capmode")), (Imm)1);
     asm.Mov(Mem.Word(asm.Lbl("rt_caplen")), (Imm)0);

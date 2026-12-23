@@ -1,0 +1,4 @@
+# pb36 computes integer + - * exactly: A% * B% prints 900000000 where PBC 3.50's SINGLE product
+# prints 9E+8 (docs/PB36-LANGUAGE.md, pb35 compatibility exceptions). Keep the genuine comparison
+# in pb35; ExactIntegerArithmeticTests covers pb36.
+batteries: !pb36

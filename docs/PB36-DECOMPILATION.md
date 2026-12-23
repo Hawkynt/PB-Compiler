@@ -1585,7 +1585,7 @@ _With the optimizer: identical — this feature lowers entirely in the binder; t
 
 #### TYPE bit-field members
 
-AS BIT * n packs fields densely into hidden $bits containers (BYTE/WORD up to 16 bits, DWORD/QUAD for wider fields); each write is a mask-preserving read-modify-write.
+AS BIT * n packs fields densely into hidden $bits containers (BYTE/WORD up to 16 bits, DWORD/QWORD for wider fields, spelled QUAD in the PB 3.5 decompilation); each write is a mask-preserving read-modify-write.
 
 > **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
 
@@ -2327,7 +2327,7 @@ END TYPE
 DIM age AS S_nul_Integer
 age.Value = 30
 age.HasValue = -1
-DIM pbtmp1 AS DOUBLE
+DIM pbtmp1 AS INTEGER
 IF age.HasValue THEN
   pbtmp1 = age.Value
 ELSE
@@ -2335,7 +2335,7 @@ ELSE
 END IF
 PRINT pbtmp1
 age.HasValue = 0
-DIM pbtmp2 AS DOUBLE
+DIM pbtmp2 AS INTEGER
 IF age.HasValue THEN
   pbtmp2 = age.Value
 ELSE
@@ -2485,7 +2485,7 @@ DIM p AS S_nul_Point
 p.HasValue = -1
 p.Value.Y = 7
 DIM r AS LONG
-DIM pbtmp1 AS DOUBLE
+DIM pbtmp1 AS LONG
 IF p.HasValue THEN
   pbtmp1 = p.Value.Y
 ELSE

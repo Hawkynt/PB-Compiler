@@ -44,13 +44,17 @@ namespace PowerBasic.Compiler.Ir;
 ///   conventional path and reclaims a heap block out of a descriptor that is not one. Reproducing
 ///   that is not fidelity, it is copying a defect into a second place - so it declines, and the
 ///   program keeps the direct emitter's behaviour whatever that turns out to be;</item>
-///   <item>an array whose storage must be shared with a procedure. The descriptor here is a pair of
-///   frame slots, and a directly emitted procedure reads the direct emitter's 20-byte DGROUP one;
-///   two descriptors for one array agree about nothing;</item>
 ///   <item>the ADDRESS of an element, as opposed to a read or a write of one. That is
 ///   <see cref="IrFarPtr"/>'s own rule and it applies unchanged: a far pointer handed to a BYREF
 ///   parameter or to VARPTR loses its segment silently.</item>
 /// </list>
+///
+/// <para>
+/// An array whose storage is shared with a procedure keeps both words, and the bounds, in module
+/// globals (<see cref="SharedPagedDescriptor"/>), the boundary <see cref="SharedDynDescriptor"/> draws
+/// for a conventional dynamic array; <c>SharedDynArrayUsersRouteTogether</c> keeps every user of it on
+/// the routed path, since a directly emitted procedure reads the direct emitter's own descriptor.
+/// </para>
 ///
 /// <para>
 /// No bounds check is emitted, and that is fidelity rather than an omission: the direct emitter's
@@ -80,6 +84,8 @@ public sealed partial class IrLowering {
   private PagedArr PagedDescriptor(VariableSymbol symbol) {
     if (this._pagedArrays.TryGetValue(symbol, out var existing))
       return existing;
+    if (this.NeedsSharedStorage(symbol))
+      return this._pagedArrays[symbol] = this.SharedPagedDescriptor(symbol);
     var segment = this._entry.InsertAt(this._entryAllocaCount++,
       new IrAlloca(IrType.I16) { Name = symbol.Name + ".seg" });
     this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I16, 0), segment));
@@ -89,6 +95,27 @@ public sealed partial class IrLowering {
     var descriptor = new PagedArr(segment, handle);
     this._pagedArrays[symbol] = descriptor;
     return descriptor;
+  }
+
+  /// <summary>
+  /// The same two words for an array whose storage is SHARED - a module-level array a procedure also
+  /// reaches, or a STATIC one - held in module globals beside the bounds <see cref="SharedDynDescriptor"/>
+  /// already keeps there and under the same <c>.dyn.</c> names, which give them the routed path's own
+  /// zeroed cells and the rule that every user of the array routes together, so that a <c>REDIM PRESERVE</c> in a <c>SUB</c> moves the block for every
+  /// procedure at once. A global starts at zero, which is the "nothing to release" the entry-block
+  /// store gives a frame slot; and the names derive from the symbol, so every <see cref="IrLowering"/>
+  /// instance resolves to the identical cells.
+  /// </summary>
+  private PagedArr SharedPagedDescriptor(VariableSymbol symbol) {
+    var stem = ".dyn." + (symbol.Storage == VariableStorage.Static
+      ? StaticGlobalName(this._proc, symbol)
+      : "g." + symbol.Name);
+
+    IrValue Cell(string field)
+      => this._module!.FindGlobal($"{stem}.{field}")
+        ?? this._module.AddGlobal(new IrGlobalVariable($"{stem}.{field}", IrType.I16) { Count = 1 });
+
+    return new PagedArr(Cell("pagedseg"), Cell("pagedhnd"));
   }
 
   /// <summary>The shape both paths agree on; anything else declines rather than being approximated.</summary>
@@ -103,8 +130,6 @@ public sealed partial class IrLowering {
     // to manage: a dynamic string inside the window is a handle the runtime owns, refused above.
     if (arr.Element is not (ScalarType or UdtType))
       throw new IrLoweringException($"a {arr.Element} element of a {symbol.ArrayClass} array");
-    if (this.NeedsSharedStorage(symbol))
-      throw new IrLoweringException($"a {symbol.ArrayClass} array a procedure also reaches");
   }
 
   /// <summary>True when the class is addressed through the EMS page frame rather than by stepping a segment.</summary>
@@ -286,7 +311,7 @@ public sealed partial class IrLowering {
 
     // The descriptor is this function's own storage, so an access the declaration has not reached -
     // a use before the DIM, or an array declared in another function - has no segment to name.
-    if (!this._pagedArrays.ContainsKey(symbol))
+    if (!this._pagedArrays.ContainsKey(symbol) && !this.NeedsSharedStorage(symbol))
       throw new IrLoweringException($"element of {symbol.Name} before its DIM was lowered");
 
     var descriptor = this.PagedDescriptor(symbol);

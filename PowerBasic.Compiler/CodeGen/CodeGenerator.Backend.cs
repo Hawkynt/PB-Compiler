@@ -58,6 +58,7 @@ public sealed partial class CodeGenerator {
     IndependentWordCells = this.Optimize && this.OptimizeSpeed ? this.IndependentWordCells() : null,
     HasSse = this._rt.Target.HasSse,
     CaseArmProfile = this.CaseArmProfile,
+    WrappingQuadArithmetic = Syntax.DialectFacts.IsAvailable(Syntax.LanguageFeature.WrappingQuadArithmetic, this._rt.Dialect),
   };
 
   /// <summary>The module body compiled by the x86-16 back end, when the whole of it selects and allocates.</summary>
@@ -172,7 +173,8 @@ public sealed partial class CodeGenerator {
     // A bound structure return is a void machine return; its trailing BYREF parameter carries the result.
     if (proc.IsFunction && (proc.ReturnType is not { } returnType
         || !IsBackendResultAbiType(returnType) && (proc.IsExternal || returnType is not MbfType)
-          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)))
+          && !(proc.HasSretParam && !proc.IsExternal && proc.CallConv == CallConvention.Basic)
+          && !Ir.IrLowering.IsWideResultProcedure(proc)))
       return $"filter: return type outside the routed ABI "
         + $"({(proc.ReturnType is null ? "unresolved" : DescribeType(proc.ReturnType))})";
     foreach (var parameter in proc.Parameters) {

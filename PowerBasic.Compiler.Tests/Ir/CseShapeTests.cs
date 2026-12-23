@@ -53,11 +53,15 @@ public sealed class CseShapeTests {
       "the pre-branch block dominates the merge, so the second y*320 is the first");
   }
 
-  /// <summary>O0188: a condition recomputed inside the arm it guards.</summary>
+  /// <summary>
+  /// O0188: a condition recomputed inside the arm it guards. pb36 multiplies two INTEGERs exactly, as
+  /// a LONG, so the arm stores into a LONG to recompute the same product (stored into an INTEGER it
+  /// would be the 16-bit multiply the store narrows it to - a different operation).
+  /// </summary>
   [Test]
   public void Cse_GivenTheConditionRecomputedInsideTheArm_ThenItIsComputedOnce() {
     var fn = Optimized("""
-      DIM x AS INTEGER, y AS INTEGER, r AS INTEGER
+      DIM x AS INTEGER, y AS INTEGER, r AS LONG
       INPUT x, y
       IF x * y > 10 THEN
         r = x * y

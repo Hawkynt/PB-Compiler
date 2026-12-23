@@ -518,6 +518,7 @@ void *rt_str_from_u16(uint16_t v) { return rt_str_int(v); }
 void *rt_str_from_i32(int32_t v) { return rt_str_int(v); }
 void *rt_str_from_u32(uint32_t v) { return rt_str_int((long long)v); }
 void *rt_str_from_i64(int64_t v) { return rt_str_int((long long)v); }
+void *rt_str_from_i64x(int64_t v) { return rt_str_int((long long)v); }
 
 /* Both take a long double, for the reason rt_print_single does: the value arrives at the x87's own
    width whatever its declared type, and the NAME picks the significant-digit count. */
@@ -592,6 +593,7 @@ void rt_print_u16(uint16_t v) { rt_out_int(v); }
 void rt_print_i32(int32_t v) { rt_out_int(v); }
 void rt_print_u32(uint32_t v) { rt_out_int((long long)v); }
 void rt_print_i64(int64_t v) { rt_out_int((long long)v); }
+void rt_print_i64x(int64_t v) { rt_out_int((long long)v); }
 
 void rt_print_single(long double v) { char b[64]; rt_fmt_float(b, sizeof b, v, 7); rt_out_num(b); }
 void rt_print_double(long double v) { char b[64]; rt_fmt_float(b, sizeof b, v, 15); rt_out_num(b); }
@@ -825,6 +827,7 @@ void rt_fprint_u16(int32_t n, uint16_t v) { rt_fout_int(n, v); }
 void rt_fprint_i32(int32_t n, int32_t v) { rt_fout_int(n, v); }
 void rt_fprint_u32(int32_t n, uint32_t v) { rt_fout_int(n, (long long)v); }
 void rt_fprint_i64(int32_t n, int64_t v) { rt_fout_int(n, (long long)v); }
+void rt_fprint_i64x(int32_t n, int64_t v) { rt_fout_int(n, (long long)v); }
 void rt_fprint_single(int32_t n, long double v) { char b[64]; rt_fmt_float(b, sizeof b, v, 7); rt_fout(n, b, (int32_t)strlen(b)); rt_fout(n, " ", 1); }
 void rt_fprint_double(int32_t n, long double v) { char b[64]; rt_fmt_float(b, sizeof b, v, 15); rt_fout(n, b, (int32_t)strlen(b)); rt_fout(n, " ", 1); }
 

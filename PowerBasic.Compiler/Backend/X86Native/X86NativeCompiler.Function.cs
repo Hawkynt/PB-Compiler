@@ -759,7 +759,8 @@ public static partial class X86NativeCompiler {
             this._asm.Fstp(FormatOf(cast.Type), destination);
             return;
           case IrCastOp.FPToSI or IrCastOp.FPToUI or IrCastOp.FPToSIRound or IrCastOp.FPToUIRound:
-            this.FloatToInteger(cast.Value, truncate: cast.Op is IrCastOp.FPToSI or IrCastOp.FPToUI);
+            this.FloatToInteger(cast.Value, truncate: cast.Op is IrCastOp.FPToSI or IrCastOp.FPToUI,
+              unsigned64: cast.Op is IrCastOp.FPToUI or IrCastOp.FPToUIRound && size == 8);
             this.CopyMemory(this.Scratch, destination, size);
             return;
           case IrCastOp.SExt when cast.Value.Type.IsBool:
@@ -849,11 +850,37 @@ public static partial class X86NativeCompiler {
       }
 
       /// <summary>
+      /// Loads the float into the scratch qword as an integer. FISTP stores only SIGNED integers, so a
+      /// QWORD target at or above 2^63 would store the integer indefinite: such a value is brought into
+      /// range by subtracting 2^63 first and gets the top bit back afterwards.
+      /// </summary>
+      private void FloatToInteger(IrValue value, bool truncate, bool unsigned64) {
+        this.LoadFloat(value);
+        if (!unsigned64) {
+          this.StoreInteger(truncate);
+          return;
+        }
+        var small = this.Local("belowTwo63");
+        var done = this.Local("converted");
+        this._asm.Fld(X87Format.Double, X86Mem.At(module.Constant(new IrConstantFloat(IrType.F64, 9223372036854775808.0))));
+        this._asm.FucomipSt1();                        // 2^63 against the value, popping 2^63
+        this._asm.Jump(X86Cond.Above, small);
+        this._asm.FaddDouble(X86Mem.At(module.Constant(new IrConstantFloat(IrType.F64, -9223372036854775808.0))));
+        this.StoreInteger(truncate);
+        this._asm.Mov(X86Width.Byte, X86Reg.Ax, this.Scratch.Plus(7));
+        this._asm.AluImmediate(X86Alu.Xor, X86Width.Byte, X86Reg.Ax, 0x80);
+        this._asm.Mov(X86Width.Byte, this.Scratch.Plus(7), X86Reg.Ax);
+        this._asm.Jump(done);
+        this._asm.Bind(small);
+        this.StoreInteger(truncate);
+        this._asm.Bind(done);
+      }
+
+      /// <summary>
       /// Pops the float into a 64-bit integer in the frame's scratch: rounded to nearest-even, the
       /// control word's default, or truncated with the rounding mode switched to chop for the store.
       /// </summary>
-      private void FloatToInteger(IrValue value, bool truncate) {
-        this.LoadFloat(value);
+      private void StoreInteger(bool truncate) {
         if (!truncate) {
           this._asm.Fistp(X86Width.Qword, this.Scratch);
           return;

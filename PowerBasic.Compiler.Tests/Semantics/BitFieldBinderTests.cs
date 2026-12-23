@@ -6,7 +6,7 @@ namespace PowerBasic.Compiler.Tests.Semantics;
 
 /// <summary>
 /// pb36 bit-field members: <c>Flags AS BIT * n</c> (n = 1..64) packs densely into hidden
-/// <c>$bits</c> containers - BYTE or WORD for fields of up to 16 bits, DWORD for 17..32, QUAD for
+/// <c>$bits</c> containers - BYTE or WORD for fields of up to 16 bits, DWORD for 17..32, QWORD for
 /// 33..64; reads desugar to <c>(container >> offset) AND mask</c> and
 /// writes to a read-modify-write that preserves the neighbouring fields. A compile-time constant
 /// outside 0..2^n-1 is a bind error. No new codegen - pure binder desugar.
@@ -137,7 +137,7 @@ public sealed class BitFieldBinderTests {
   }
 
   /// <summary>
-  /// A wide field opens a container of its own width class (DWORD for 17..32, QUAD for 33..64) and
+  /// A wide field opens a container of its own width class (DWORD for 17..32, QWORD for 33..64) and
   /// later fields share its leftover bits while they fit; a field that does not fit opens the next
   /// container, sized by its own width.
   /// </summary>
@@ -160,21 +160,21 @@ public sealed class BitFieldBinderTests {
     Assert.Multiple(() => {
       // a | big+b+mid (58 of 64) | c (12: does not fit the 6 bits left) | d+e (32) | full | n
       Assert.That(string.Join(",", StorageOf(model, "W").Select(t => ((ScalarType)t).Kind)),
-        Is.EqualTo("Byte,Quad,Word,Dword,Quad,Byte"));
+        Is.EqualTo("Byte,QWord,Word,Dword,QWord,Byte"));
       Assert.That(model.Udts["W"].Size, Is.EqualTo(1 + 8 + 2 + 4 + 8 + 1));
     });
   }
 
   /// <summary>
-  /// A read gives a type that holds 0..2^n-1: DWORD for 17..32, QUAD for 33..63. A BIT * 64 reads as a
-  /// QUAD as well (all 64 bits, signed), since QWORD fields cannot yet be loaded natively.
+  /// A read gives an unsigned type that holds 0..2^n-1: DWORD for 17..32, QWORD for 33..64 - its
+  /// container's type, as every bit-field container is unsigned.
   /// </summary>
   [TestCase("X AS BIT * 3\n Y AS BIT * 20", "Y", "Dword")]
   [TestCase("X AS BIT * 32", "X", "Dword")]
-  [TestCase("X AS BIT * 3\n Y AS BIT * 33", "Y", "Quad")]
-  [TestCase("X AS BIT * 33\n Y AS BIT * 3", "Y", "Quad")]
-  [TestCase("X AS BIT * 63", "X", "Quad")]
-  [TestCase("X AS BIT * 64", "X", "Quad")]
+  [TestCase("X AS BIT * 3\n Y AS BIT * 33", "Y", "QWord")]
+  [TestCase("X AS BIT * 33\n Y AS BIT * 3", "Y", "QWord")]
+  [TestCase("X AS BIT * 63", "X", "QWord")]
+  [TestCase("X AS BIT * 64", "X", "QWord")]
   public void Bind_GivenWideBitFieldRead_WhenBound_ThenTypeHoldsTheFullRange(string fields, string field, string kind) {
     var model = Bind($"TYPE R\n {fields}\nEND TYPE\nDIM r AS R\nPRINT r.{field}\n");
     var read = model.Desugared.Keys.OfType<MemberExpr>().Single(m => m.Member == field);
@@ -192,7 +192,9 @@ public sealed class BitFieldBinderTests {
   [TestCase("r.Big = 8589934591")]          // 2^33 - 1
   [TestCase("r.Mode = 7.4")]                // a float constant stores rounded: 7
   [TestCase("r.Mode = -0.4")]               // ... and this one 0
-  [TestCase("r.Full = 9223372036854775807")] // 2^63 - 1, the most a BIT * 64 (read as a QUAD) holds
+  [TestCase("r.Full = 9223372036854775807")] // 2^63 - 1
+  [TestCase("r.Full = 9223372036854775808")] // 2^63: past QUAD, inside the QWORD a BIT * 64 reads as
+  [TestCase("r.Full = 18446744073709551615")] // 2^64 - 1, the most a BIT * 64 holds
   public void Bind_GivenConstantInsideTheFieldRange_WhenBound_ThenAccepted(string assignment)
     => Assert.That(Errors($"TYPE R\n  Mode AS BIT * 3\n  Big AS BIT * 33\n  Full AS BIT * 64\nEND TYPE\nDIM r AS R\n{assignment}\n"), Is.Empty);
 
@@ -201,8 +203,8 @@ public sealed class BitFieldBinderTests {
   [TestCase("r.Mode = 7.5", "value 7.5 is out of range for bit-field R.Mode (BIT * 3 holds 0..7)")]
   [TestCase("r.Big = 8589934592", "value 8589934592 is out of range for bit-field R.Big (BIT * 33 holds 0..8589934591)")]
   [TestCase("r.Whole = 256", "value 256 is out of range for bit-field R.Whole (BIT * 8 holds 0..255)")]
-  [TestCase("r.Full = 18446744073709551615", "value 18446744073709551615 is out of range for bit-field R.Full (BIT * 64 holds 0..9223372036854775807)")]
-  [TestCase("r.Full = 9223372036854775808", "value 9223372036854775808 is out of range for bit-field R.Full (BIT * 64 holds 0..9223372036854775807)")]
+  [TestCase("r.Full = 18446744073709551616", "value 18446744073709551616 is out of range for bit-field R.Full (BIT * 64 holds 0..18446744073709551615)")]
+  [TestCase("r.Full = -1", "value -1 is out of range for bit-field R.Full (BIT * 64 holds 0..18446744073709551615)")]
   public void Bind_GivenConstantOutsideTheFieldRange_WhenBound_ThenReportedWithFieldAndRange(string assignment, string message) {
     var errors = Errors($"TYPE R\n  Mode AS BIT * 3\n  Big AS BIT * 33\n  Whole AS BIT * 8\n  Full AS BIT * 64\nEND TYPE\nDIM r AS R\n{assignment}\n");
     Assert.That(errors, Has.Exactly(1).Contains(message));
