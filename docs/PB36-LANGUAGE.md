@@ -103,6 +103,11 @@ syntax outlines or deliberately wrong code.
 >   [exact integer arithmetic](#exact-integer-arithmetic)). pb35 computes them in SINGLE/DOUBLE:
 >   `PRINT a% * b%` shows `9E+08` there and `900000000` in pb36, and an out-of-range result stored
 >   into a narrower integer wraps in pb36 where pb35 may raise error 6 or round a 32-bit product.
+> - **An integer `FOR` loop ends at its counter's range edge** (see [sized type names](#sized-type-names)).
+>   pb35 wraps the counter: `FOR b? = 1 TO 255` never ends there, `FOR i% = -32000 TO 32000 STEP 8000`
+>   runs on through the negatives until a wrapped value happens to pass the limit, and an unsigned
+>   counter with a negative `STEP` counts up by its two's complement, so `FOR w?? = 2 TO 0 STEP -1`
+>   runs no pass where pb36 runs three. `$ERROR NUMERIC ON` keeps the pb35 loop and its error 6.
 >
 > Earlier exceptions are gone: `=>` means `>=` again (there is no lambda arrow), `lo <= x <= hi`
 > keeps its pb35 meaning (there is no chained comparison), `??` glued to a name is always the
