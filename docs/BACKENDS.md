@@ -1498,6 +1498,15 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### `LINE INPUT #` into a string that held a value leaked the old value - FIXED (#920)
+
+An assignment to a string variable releases the handle it replaces (`FreeReplacedString`); `INPUT` and
+`LINE INPUT` into a string variable stored the new handle over the old one without it. Reading a file
+line by line into one variable leaked a line per read and ended in OUT OF STRING SPACE. The read now
+releases the old value after the new one is in hand, so a read that raises leaves the variable as it
+was. `LineInput_GivenAStringThatHoldsAValue_ThenTheOldValueIsReleased` reads 1000 100-byte lines for
+pb35 and pb36, optimizer on and off.
+
 ### A value-context `<` or `>` with a NaN on the right answered the opposite of genuine PBC 3.50 - FIXED (#929)
 
 The x86-16 back end compares in source order and reads C0/C3 after `SAHF`. An unordered `FCOM` sets

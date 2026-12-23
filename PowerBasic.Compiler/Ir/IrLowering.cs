@@ -3569,7 +3569,12 @@ public sealed partial class IrLowering {
 
     foreach (var target in input.Targets) {
       if (target is NameExpr && this._model.VariableBindings.TryGetValue(target, out var strSym) && strSym.Type is StringType) {
-        this._b.Store(this.EmitIo(file, "input", input.IsLineInput ? "line" : "str", IrType.Ptr, []), this.SlotFor(strSym));
+        // the read replaces the variable's value, so the handle it held goes as an assignment's does
+        // (#920): without the release, LINE INPUT # over a long file ran out of string space
+        var inputSlot = this.SlotFor(strSym);
+        var read = this.EmitIo(file, "input", input.IsLineInput ? "line" : "str", IrType.Ptr, []);
+        this.FreeReplacedString(inputSlot);
+        this._b.Store(read, inputSlot);
         continue;
       }
       if (target is NameExpr && this._model.VariableBindings.TryGetValue(target, out var fstrSym) && fstrSym.Type is FixedStringType fixedStr) {
