@@ -1503,6 +1503,73 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### A `SELECT CASE` after a label nothing reaches was invalid MIR - FIXED (#924)
+
+The subject of a `SELECT CASE` is computed once, in the block it starts in, and every arm's test reads
+it. After a label no branch and no non-local jump reaches, that block and the arm tests below it are
+unreachable, and the dominator tree calls an unreachable block dominated by nothing - so from the
+second `CASE` on the verifier reported "operand defined in 'lbl.Again' does not dominate use", and dead
+code stopped the compile. `IrVerifier` now leaves a use in a block that neither the entry nor an
+address-taken block (an error handler, a `RESUME` target) reaches unconstrained: no execution can see
+a stale value there. A block a non-local jump can enter is still checked.
+`Compile_GivenASelectAfterAnUnreachedLabel_ThenCompilesAndSkipsIt` holds it in the module body and in
+a `SUB`, for pb35 and pb36, optimizer on and off.
+
+### A SHARED string assigned inside a procedure leaked string space - FIXED (#919)
+
+`FreeReplacedString` released the old value only from slots the lowering had null-initialised, which
+are frame slots. A module string a procedure uses, and a STATIC string, live in a global cell instead,
+so every assignment to one leaked the value it replaced, and 5000 calls of a `SUB` that set a SHARED
+string ended in OUT OF STRING SPACE. A global starts zeroed, which is the null handle, so its previous
+value is as readable as a null-initialised slot's, and it is now released the same way.
+`Assign_GivenASharedOrStaticStringInAProcedure_ThenTheOldValueIsReleased` holds it for pb35 and pb36,
+optimizer on and off. The issue's second question, whether OUT OF STRING SPACE should reach an active
+`ON ERROR` handler instead of ending the program, is not answered here: it needs the vintage oracle.
+
+### `LINE INPUT #` into a string that held a value leaked the old value - FIXED (#920)
+
+An assignment to a string variable releases the handle it replaces (`FreeReplacedString`); `INPUT` and
+`LINE INPUT` into a string variable stored the new handle over the old one without it. Reading a file
+line by line into one variable leaked a line per read and ended in OUT OF STRING SPACE. The read now
+releases the old value after the new one is in hand, so a read that raises leaves the variable as it
+was. `LineInput_GivenAStringThatHoldsAValue_ThenTheOldValueIsReleased` reads 1000 100-byte lines for
+pb35 and pb36, optimizer on and off.
+
+### A value-context `<` or `>` with a NaN on the right answered the opposite of genuine PBC 3.50 - FIXED (#929)
+
+The x86-16 back end compares in source order and reads C0/C3 after `SAHF`. An unordered `FCOM` sets
+both, so with a NaN `<` and `=` answer true and `>` and `<>` false, which is what genuine PBC 3.50
+prints. But InstCombine moved a constant left operand to the right and mirrored the predicate, and
+`o = 2.5` made `o` a constant: `o < n` became `n > o` and answered false. Mirroring is an identity only
+under IEEE rules, so a float order (`<`, `<=`, `>`, `>=`) now keeps its operands where the source put
+them. `Compare_GivenANanOnTheRight_ThenAnswersInSourceOrder` holds the issue's values for pb35 and
+pb36, optimizer on and off.
+
+The BRANCH form answers differently, and genuine PB says so: `IF o < n` takes the ELSE arm with that
+NaN while the value `(o < n)` is -1. A float `<` or `<=` written as the condition itself is now lowered
+as the compare the branch takes, marked as the statement's condition, and the selector asks it the
+mirrored question (`n > o`, `n >= o`), whose Above or AboveOrEqual an unordered compare answers false.
+For ordered operands both forms agree. GVN keeps such a compare apart from a value compare of the same
+operands. Before this, `IF o < n` with `o = VAL("2.5")` took the THEN arm; with `o = 2.5` it took
+the ELSE arm, but only because of the mirroring above.
+
+That rule rests on ONE genuine data point, `IF o < n`. The other branch orders are extrapolated to the
+most conservative reading of it: an unordered `<`, `<=`, `>` or `>=` is false as a statement condition,
+whichever side the NaN is on. A compare combined into a larger condition (`IF a < b AND c`) is a value
+and keeps the value answers. `=` and `<>` are unchanged.
+`Compare_GivenTheIssueProgram_ThenPrintsTheGenuineRow` and
+`Compare_GivenALeftOperandReadAtRunTime_ThenPrintsTheGenuineRow` hold the genuine row, IF line
+included, for pb35 and pb36, optimizer on and off.
+
+### `RESTORE <label>` inside a procedure could not name a label of the main program - FIXED (#916)
+
+The binder checked a `RESTORE` target against the labels of the scope it was written in, as it does a
+`GOTO`'s. But the DATA pool is program-wide and its labels are the main program's, so `RESTORE Second`
+in a `SUB` stopped with `undefined label` while a bare `RESTORE` there worked. A `RESTORE` target now
+resolves among the procedure's own labels and the main program's; the IR lowering already looked the
+label up in the program-wide pool. `Restore_GivenAMainProgramLabelInsideAProcedure_ThenTheReadStartsThere`
+holds it for pb35 and pb36, optimizer on and off.
+
 ### A DWORD or QWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
 
 Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
@@ -2108,7 +2175,8 @@ direct emitter today and a compile failure the day `CodeGen/` goes:
 **And what neither path implements**, found the same way and reported rather than fixed: `DATE$`,
 `TIME$` and `FORMAT$` do not exist (`DATE$` binds as an undeclared string variable and prints empty);
 `$SEGMENT` does not parse; `SELECT CASE` over a QUAD subject ends the compilation with
-`not yet generated: SelectStmt`; and `RESTORE <label>` from inside a `SUB` is `undefined label`. The
+`not yet generated: SelectStmt`; and `RESTORE <label>` from inside a `SUB` was `undefined label`
+(FIXED, #916). The
 `PRINT USING` gaps a probe turns up — `$$`, `**`, `+`/trailing `-` and `^^^^` printing as the literal
 characters — are the ones `Runtime.UsingFormat` already documents as deliberately not modelled, and
 the two paths agree on all of them.

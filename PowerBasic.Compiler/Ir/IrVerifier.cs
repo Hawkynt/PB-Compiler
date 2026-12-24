@@ -12,6 +12,7 @@ public sealed class IrVerifier {
   private readonly IrDominators _dom;
   private readonly Dictionary<IrInstruction, int> _order = new(ReferenceEqualityComparer.Instance);
   private readonly List<string> _errors = [];
+  private HashSet<IrBasicBlock>? _live;
 
   private IrVerifier(IrFunction fn, IrDominators dom) {
     this._fn = fn;
@@ -118,6 +119,35 @@ public sealed class IrVerifier {
   private bool EntryPrecedes(IrBasicBlock defBlock, IrBasicBlock useBlock)
     => ReferenceEqualities(defBlock, this._fn.Entry!) && !this._dom.IsReachable(useBlock);
 
+  /// <summary>
+  /// Whether a block can run at all: reached from the entry or from a block whose address is taken,
+  /// which a non-local jump (an error handler, a <c>RESUME</c> target) enters without a drawn edge.
+  ///
+  /// <para>
+  /// A use in a block that is neither is dead code, and dead code has no execution on which the value
+  /// could be stale, so dominance does not constrain it - LLVM's verifier draws the same line. The
+  /// dominator tree has nothing to say there either: it calls such a block dominated by nothing, so a
+  /// <c>SELECT CASE</c> after an unreferenced label, whose subject is computed in the label's block and
+  /// read by the second arm's test, was rejected as invalid MIR and stopped the compile (#924).
+  /// </para>
+  /// </summary>
+  private bool IsLive(IrBasicBlock block) {
+    if (this._dom.IsReachable(block))
+      return true;
+    if (this._live is null) {
+      this._live = new(ReferenceEqualityComparer.Instance);
+      var stack = new Stack<IrBasicBlock>();
+      foreach (var root in this._fn.AddressTakenBlocks().Append(this._fn.Entry!))
+        if (root.Parent is not null && this._live.Add(root))
+          stack.Push(root);
+      while (stack.Count > 0)
+        foreach (var successor in stack.Pop().Successors)
+          if (this._live.Add(successor))
+            stack.Push(successor);
+    }
+    return this._live.Contains(block);
+  }
+
   private void VerifyOperandDominance(IrInstruction inst) {
     if (inst is IrPhi phi) {
       for (var i = 0; i < phi.IncomingBlocks.Count; ++i) {
@@ -141,7 +171,8 @@ public sealed class IrVerifier {
       if (ReferenceEqualities(defBlock, useBlock)) {
         if (this._order[def] >= this._order[inst])
           this.Error($"operand defined after its use in block '{useBlock.Label}'");
-      } else if (!this._dom.Dominates(defBlock, useBlock) && !this.EntryPrecedes(defBlock, useBlock)) {
+      } else if (!this._dom.Dominates(defBlock, useBlock) && !this.EntryPrecedes(defBlock, useBlock)
+          && this.IsLive(useBlock)) {
         this.Error($"operand defined in '{defBlock.Label}' does not dominate use in '{useBlock.Label}'");
       }
     }
