@@ -502,6 +502,11 @@ public sealed partial class PowerBasic35Emitter {
       this.Line($"CALL {this.Need("Q", bits)}({destination}, {this.QuadArg(e)}, {zeroExtend})");
       return;
     }
+    if (sourceType is ScalarType { IsFloat: true } or BcdType or MbfType) {
+      this.PrepareNarrow(e);
+      this.WriteWideFromFloat(e, destination, type);
+      return;
+    }
     if (sourceType is not WideIntType source) {
       this.Line($"' [unsupported: a wide value from {sourceType}]");
       return;
@@ -591,6 +596,8 @@ public sealed partial class PowerBasic35Emitter {
         }
         break;
       }
+      case CallOrIndexExpr when this.TryComputeWideBitIntrinsic(e, destination, type):
+        return;
       case CallOrIndexExpr call when this.WideResultProc(call) is { } proc: {
         var args = this.CallArguments(call, call.Arguments);
         var parts = new List<string>(args.Count + 1);

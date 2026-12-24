@@ -986,6 +986,8 @@ public static partial class X86NativeCompiler {
           }
           throw Decline(RuntimeAbi.MissingCallee("native runtime", callee.Name));
         }
+        if (this.TryNativeBitCall(call, callee, arguments))
+          return;
         this.CallFunction(callee, arguments.Select(this.Of).ToList(), arguments.Select(argument => argument.Type).ToList());
         if (this.Stored(call))
           this.CopyMemory(X86Mem.At(module._returnArea), this.Place(call), module.SizeOf(call.Type));

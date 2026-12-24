@@ -87,10 +87,11 @@ public static partial class X86NativeCompiler {
       Program program;
       // A training executable keeps the original placement its captured sites describe.
       // The iTLB model uses the Linux executable's text offset.
+      var bits = NativeBitPlan.For(options.RuntimeTarget, options.IsaPolicy);
       if (sites is null && executableTextOffset is { } offset && operatingSystem == X86OperatingSystem.Linux)
-        program = GenerateWithInstructionTlbPlacement(module, machine, scatter, offset);
+        program = GenerateWithInstructionTlbPlacement(module, machine, scatter, offset, bits);
       else {
-        var generator = new ModuleGenerator(module, machine, scatter, operatingSystem);
+        var generator = new ModuleGenerator(module, machine, scatter, operatingSystem) { BitPlan = bits };
         if (sites is not null)
           generator.ConfigureProfile(sites, profilePath!);
         program = generator.Generate();
@@ -104,14 +105,14 @@ public static partial class X86NativeCompiler {
   }
 
   private static Program GenerateWithInstructionTlbPlacement(IrModule module, X86Machine machine, bool scatter,
-      int textOffset) {
+      int textOffset, NativeBitPlan bits) {
     var placement = InstructionTlbPlacement.Plan(module);
     if (placement.Orders.Count == 0)
-      return new ModuleGenerator(module, machine, scatter).Generate();
+      return new ModuleGenerator(module, machine, scatter) { BitPlan = bits }.Generate();
 
-    var original = new ModuleGenerator(module, machine, scatter, collectRanges: true);
+    var original = new ModuleGenerator(module, machine, scatter, collectRanges: true) { BitPlan = bits };
     var baseline = original.Generate();
-    var reordered = new ModuleGenerator(module, machine, scatter, orders: placement.Orders, collectRanges: true);
+    var reordered = new ModuleGenerator(module, machine, scatter, orders: placement.Orders, collectRanges: true) { BitPlan = bits };
     try {
       var candidate = reordered.Generate();
       return placement.IsImprovement(original.Ranges!, reordered.Ranges!, textOffset) ? candidate : baseline;

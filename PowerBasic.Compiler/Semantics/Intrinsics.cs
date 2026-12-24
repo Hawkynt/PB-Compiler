@@ -183,5 +183,31 @@ public static class Intrinsics {
     Add("SPC", 1, 1, IntrinsicReturn.String);
     Add("TAB", 1, 1, IntrinsicReturn.String);
     Add("USING$", 2, 16, IntrinsicReturn.String);
+
+    // --- pb36 bit intrinsics (LanguageFeature.BitIntrinsics) ------------------------
+    // The width is the argument's own type; the binder gives PDEP its mask's type, the converters
+    // their named type and CVQWD/CVBITS theirs (see Binder.BitIntrinsicType).
+    foreach (var count in BitCountNames)
+      Add(count, 1, 1, IntrinsicReturn.Integer);
+    Add("PDEP", 2, 2, IntrinsicReturn.MatchArg);
+    Add("PEXT", 2, 2, IntrinsicReturn.MatchArg);
+    Add("BSWAP", 1, 1, IntrinsicReturn.MatchArg);
+    Add("BITREV", 1, 1, IntrinsicReturn.MatchArg);
+    Add("SHUFFLE", 2, 2, IntrinsicReturn.MatchArg);
+    foreach (var converter in new[] { "CINT8", "CQWD", "CINT128", "CINT256", "CINT512", "CUINT128", "CUINT256", "CUINT512" })
+      Add(converter, 1, 1, IntrinsicReturn.MatchArg);
+    Add("MKQ$", 1, 1, IntrinsicReturn.String);
+    Add("MKQWD$", 1, 1, IntrinsicReturn.String);
+    Add("MKBITS$", 1, 1, IntrinsicReturn.String);
+    Add("CVQ", 1, 1, IntrinsicReturn.Quad);
+    Add("CVQWD", 1, 1, IntrinsicReturn.MatchArg);
+    Add("CVBITS", 2, 2, IntrinsicReturn.MatchArg);
   }
+
+  /// <summary>The six bit counts: each answers an INTEGER at the argument's own width.</summary>
+  public static readonly IReadOnlyList<string> BitCountNames = ["POPCNT", "ZEROCNT", "LZCNT", "TZCNT", "LOCNT", "TOCNT"];
+
+  /// <summary>Whether <paramref name="name"/> is one of the pb36 bit intrinsics (the counts, PDEP .. SHUFFLE, the converters and the 64-bit and wider MKx$/CVx).</summary>
+  public static bool IsBitIntrinsic(string name)
+    => Syntax.DialectFacts.IntrinsicGate(name) == Syntax.LanguageFeature.BitIntrinsics;
 }
