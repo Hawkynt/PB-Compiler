@@ -353,8 +353,10 @@ public sealed class Lexer {
       }
       case '&':
         this.Advance();
-        if (this.Current != '&')
+        if (this.Current != '&') {
+          this.Require(LanguageFeature.LongType, position);
           return TypeSuffix.Long;
+        }
         this.Require(LanguageFeature.QuadType, position);
         this.Advance();
         return TypeSuffix.Quad;

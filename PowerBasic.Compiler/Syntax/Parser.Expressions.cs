@@ -76,9 +76,12 @@ public sealed partial class Parser {
 
   /// <summary>
   /// Default type of a bare FP literal (verified against genuine PBC 3.50):
-  /// a D exponent or more than seven significant mantissa digits makes it
-  /// DOUBLE (PRINT 123456.789 keeps all nine digits), otherwise SINGLE
-  /// (PRINT 1E7 shows the SINGLE exponent threshold "1E+7").
+  /// more than seven significant mantissa digits make it DOUBLE (PRINT
+  /// 123456.789 keeps all nine digits), otherwise SINGLE (PRINT 1E7 shows the
+  /// SINGLE exponent threshold "1E+7"). A D exponent does not change that in
+  /// PB 3.5 (#899): PBC 3.50 prints <c>Y# = .1D0 : PRINT Y#</c> as
+  /// .100000001490116, the SINGLE .1 widened. The Microsoft dialects read D as
+  /// DOUBLE, and so do the older PowerBASIC releases, which nobody has probed yet.
   /// </summary>
   private TypeSuffix InferFloatSuffix(Token token) {
     if (token.Suffix != TypeSuffix.None)
@@ -97,7 +100,9 @@ public sealed partial class Parser {
     var seenNonZero = false;
     foreach (var c in token.Text) {
       if (c is 'E' or 'e' or 'D' or 'd')
-        return c is 'D' or 'd' ? TypeSuffix.Double : significant > 7 ? TypeSuffix.Double : TypeSuffix.Single;
+        return c is 'D' or 'd' && !this._dialect.IsPbAtLeast(Dialect.Pb35) || significant > 7
+          ? TypeSuffix.Double
+          : TypeSuffix.Single;
       if (!char.IsAsciiDigit(c))
         continue;
       if (c != '0')

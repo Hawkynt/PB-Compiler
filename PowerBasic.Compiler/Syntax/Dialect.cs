@@ -442,7 +442,10 @@ public static class DialectFacts {
     // 7.1, not 7.0: BC 7.00 reads PRESERVE as the array's name and asks for the "(" that should
     // follow it; BC 7.10 compiles it. Plain QuickBASIC REDIM never preserves anything.
     [LanguageFeature.RedimPreserve] = Dialect.Pds71,
-    [LanguageFeature.LongType] = Dialect.Qb10,        // QuickBASIC has LONG; BASICA and GW-BASIC do not
+    // QB 4.00, not 1.00: BASCOM 1.00, QB 2.00 and QB 3.00 take CLNG, CVL and MKL$ as plain variable
+    // names (#900) - LONG, its & suffix and its built-ins all arrive with 4.00. BASICA and GW-BASIC
+    // never had it.
+    [LanguageFeature.LongType] = Dialect.Qb40,
     [LanguageFeature.NamedLabels] = Dialect.Qb10,
     [LanguageFeature.BlockIf] = Dialect.Qb10,
     [LanguageFeature.DoLoop] = Dialect.Qb10,

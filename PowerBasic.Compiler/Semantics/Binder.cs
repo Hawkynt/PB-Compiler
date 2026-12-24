@@ -5734,9 +5734,34 @@ public sealed partial class Binder {
       return proc.ReturnType ?? PbType.Integer;
     }
 
-    foreach (var argument in call.Arguments)
-      this.BindExpression(argument, scope);
+    var argumentTypes = call.Arguments.Select(argument => this.BindExpression(argument, scope)).ToList();
+    if (this.DeclareImplicitArray(call, argumentTypes, scope) is { } implicitArray) {
+      this._model.VariableBindings[call] = implicitArray;
+      return ((ArrayType)implicitArray.Type).Element;
+    }
     return this.ErrorType(call.Position, $"unknown array or function {call.Name}");
+  }
+
+  /// <summary>
+  /// Microsoft BASIC creates an array that is used without DIM on its first reference (#901): BASICA,
+  /// GW-BASIC and every QuickBASIC release give it one dimension per subscript, each from OPTION BASE
+  /// to 10, so <c>A(3) = 5</c> works with no DIM and <c>A(11)</c> is "Subscript out of range". It is
+  /// reached only once the name failed as an array, an intrinsic and a FUNCTION, so those keep binding
+  /// as they did. A string subscript cannot index anything and stays an error, and so does an FN name
+  /// with no DEF FN: Microsoft BASIC reads every FN name as a user function. PowerBASIC refuses the
+  /// reference instead, and keeps doing so here.
+  /// </summary>
+  private VariableSymbol? DeclareImplicitArray(CallOrIndexExpr call, IReadOnlyList<PbType> argumentTypes, Scope scope) {
+    if (this._dialect.Family() != DialectFamily.Microsoft || argumentTypes.Count == 0
+        || argumentTypes.Any(IsStringType) || call.Name.StartsWith("FN", StringComparison.OrdinalIgnoreCase)
+        || this._model.Procedures.ContainsKey(call.Name) || this._model.Overloads.ContainsKey(call.Name))
+      return null;
+    var bounds = Enumerable.Repeat((this._optionBase, 10), argumentTypes.Count).ToList();
+    var type = new ArrayType(this.TypeFromSuffixOrDefault(call.Name, call.Suffix), bounds, bounds.Count);
+    var key = VariableKey(call.Name, call.Suffix, isArray: true);
+    if (scope.Proc == null)
+      return this._model.ModuleVariables[key] = new(call.Name, type, VariableStorage.Global);
+    return scope.Proc.Variables[key] = new(call.Name, type, scope.Proc.IsStatic ? VariableStorage.Static : VariableStorage.Local);
   }
 
   /// <summary>

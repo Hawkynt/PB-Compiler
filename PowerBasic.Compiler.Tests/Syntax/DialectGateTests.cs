@@ -554,6 +554,45 @@ public sealed class DialectGateTests {
     }
   }
 
+  /// <summary>
+  /// LONG arrives with QuickBASIC 4.0, together with its built-ins (#900): BASCOM 1.00, QB 2.00 and
+  /// QB 3.00 have no 32-bit integer, so the <c>&amp;</c> suffix, <c>AS LONG</c> and DEFLNG are refused
+  /// there as they are in BASICA and GW-BASIC.
+  /// </summary>
+  [TestCase("x& = 1\nPRINT x&", Dialect.Qb10)]
+  [TestCase("x& = 1\nPRINT x&", Dialect.Qb20)]
+  [TestCase("x& = 1\nPRINT x&", Dialect.Qb30)]
+  [TestCase("x& = 1\nPRINT x&", Dialect.Gw)]
+  [TestCase("PRINT 5&", Dialect.Qb30)]
+  [TestCase("DIM x AS LONG\nx = 1", Dialect.Qb10)]
+  [TestCase("DIM x AS LONG\nx = 1", Dialect.Qb30)]
+  [TestCase("DEFLNG A-Z\nx = 1", Dialect.Qb20)]
+  public void Gate_GivenLong_WhenBeforeQb40_ThenRefused(string source, Dialect dialect) {
+    try {
+      var errors = Compile(source, dialect);
+      Assert.That(errors, Has.Some.Contains("LONG").And.Contains("requires QB 4.0"),
+        $"expected a QB 4.0 gate under {dialect.DisplayName()} for: {source}\ngot: {string.Join("; ", errors)}");
+    } catch (LexerException e) {
+      Assert.That(e.Message, Does.Contain("LONG").And.Contain("requires QB 4.0"));
+    } catch (ParserException e) {
+      Assert.That(e.Message, Does.Contain("LONG").And.Contain("requires QB 4.0"));
+    }
+  }
+
+  [TestCase(Dialect.Qb40)]
+  [TestCase(Dialect.Qb45)]
+  [TestCase(Dialect.Pds71)]
+  [TestCase(Dialect.Pb35)]
+  public void Gate_GivenLongAndItsBuiltins_WhenQb40OrLater_ThenAccepted(Dialect dialect)
+    => Assert.That(Compile("DEFLNG L\nDIM x AS LONG\nx = CLNG(1.5)\ny& = CVL(MKL$(x))\nl = y&", dialect), Is.Empty);
+
+  /// <summary>Before 4.0 the built-ins' names are free: the genuine compilers take them as plain variables.</summary>
+  [TestCase(Dialect.Qb10)]
+  [TestCase(Dialect.Qb20)]
+  [TestCase(Dialect.Qb30)]
+  public void Bind_GivenLongBuiltinNamesAsVariables_WhenBeforeQb40_ThenOrdinaryVariables(Dialect dialect)
+    => Assert.That(Compile("CLNG = 1\nCVL = 2\nMKL$ = \"A\"\nPRINT CLNG + CVL; MKL$", dialect), Is.Empty);
+
   [TestCase(Dialect.Qb45)]
   [TestCase(Dialect.Pb35)]
   public void Gate_GivenAByValArgument_WhenTheDialectHasIt_ThenParsed(Dialect dialect)

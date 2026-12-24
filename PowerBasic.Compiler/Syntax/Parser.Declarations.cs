@@ -338,6 +338,8 @@ public sealed partial class Parser {
     // the pb36 sized names require the SizedTypeNames feature (the classic keywords keep their own gates)
     if (_sizedTypeNames.Contains(upper))
       this.Require(LanguageFeature.SizedTypeNames);
+    else if (builtin == BuiltinType.Long)
+      this.Require(LanguageFeature.LongType);
 
     switch (builtin) {
       case BuiltinType.Byte or BuiltinType.Word or BuiltinType.Dword:
