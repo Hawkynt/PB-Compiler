@@ -630,6 +630,12 @@ public sealed partial class Parser {
         return;
       case "DYNAMIC" or "STATIC" when arguments.Count == 0:
         return;
+      // PBC 3.50 starts a new code segment at a bare $SEGMENT and refuses anything after it
+      // ("Error 434: End-of-line expected"), a name included (#891).
+      case "SEGMENT" when arguments.Count == 0:
+        return;
+      case "SEGMENT":
+        throw new ParserException("$SEGMENT takes no argument", arguments[0].Position);
       case "DIM":
         this.Require(LanguageFeature.DimMetaStatement);
         RequireOneOf(command, arguments, "ALL", "ARRAY");
