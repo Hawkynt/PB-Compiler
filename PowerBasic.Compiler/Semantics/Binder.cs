@@ -5509,8 +5509,8 @@ public sealed partial class Binder {
     var type = new ArrayType(this.TypeFromSuffixOrDefault(call.Name, call.Suffix), bounds, bounds.Count);
     var key = VariableKey(call.Name, call.Suffix, isArray: true);
     if (scope.Proc == null)
-      return this._model.ModuleVariables[key] = new(call.Name, type, VariableStorage.Global);
-    return scope.Proc.Variables[key] = new(call.Name, type, scope.Proc.IsStatic ? VariableStorage.Static : VariableStorage.Local);
+      return this._model.ModuleVariables[key] = new(call.Name, type, VariableStorage.Global) { IsImplicitArray = true };
+    return scope.Proc.Variables[key] = new(call.Name, type, scope.Proc.IsStatic ? VariableStorage.Static : VariableStorage.Local) { IsImplicitArray = true };
   }
 
   /// <summary>

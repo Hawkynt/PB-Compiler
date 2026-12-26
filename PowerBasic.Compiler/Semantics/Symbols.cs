@@ -42,6 +42,9 @@ public sealed class VariableSymbol(string name, PbType type, VariableStorage sto
   /// <summary>Allocation class from DIM (HUGE/VIRTUAL/ABSOLUTE are diagnosed by codegen for now).</summary>
   public ArrayClass ArrayClass { get; set; } = ArrayClass.Default;
 
+  /// <summary>Microsoft dialects: an array the program used without DIM, created with OPTION BASE to 10 per subscript (#901).</summary>
+  public bool IsImplicitArray { get; init; }
+
   public bool IsArray => this.Type is ArrayType;
   public override string ToString() => $"{this.Storage} {this.Name}: {this.Type}";
 }

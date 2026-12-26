@@ -247,6 +247,12 @@ public sealed partial class PowerBasic35Emitter {
   private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars, ProcedureSymbol? proc = null) {
     var result = proc is { IsFunction: true } ? proc.Variables.GetValueOrDefault(proc.Name) : null;
     foreach (var (name, sym) in vars) {
+      // a Microsoft-dialect array used without DIM: pb35 needs the DIM it implied, with the same bounds
+      if (sym is { IsImplicitArray: true, Type: ArrayType { StaticBounds: { Count: > 0 } bounds } } && name.EndsWith("()", StringComparison.Ordinal)) {
+        this._preDeclared.Add(sym);
+        this.Line($"DIM {name[..^2]}({string.Join(", ", bounds.Select(b => $"{b.Lower} TO {b.Upper}"))})");
+        continue;
+      }
       if (sym.Storage is VariableStorage.Parameter or VariableStorage.Captured || sym.Type is ArrayType
           || ReferenceEquals(sym, result) || ReferenceEquals(sym, proc?.ClosureEnvPtr))
         continue;   // the function's own result, and a closure's env pointer (replaced by the capture cells)
