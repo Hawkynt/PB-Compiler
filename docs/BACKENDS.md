@@ -1503,6 +1503,17 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### An undimensioned local dynamic array passed to a `SUB` declined its caller - FIXED (#957)
+
+A `LOCAL` dynamic array nothing has dimensioned has the null constant as its data pointer, and the
+descriptor block a call passes takes the pointer's near half through a `ptrtoint`. The selector found
+an immediate rather than a register there and declined the caller with "ptrtoint: the address is not
+in a register", which fails the build once a shared dynamic array makes routing mandatory. A constant
+address now goes into a register like any other immediate word. `UndimensionedArrayArgumentTests`
+runs the issue's program, and a `SUB` caller passing BYTE elements as the first parameter, STRING
+elements as the last and a LONG array it dimensioned itself, under the CPU model and DOSBox, for pb35
+and pb36, optimizer on and off.
+
 ### A 32-bit compare of two constants declined, and the shared-array cascade hid the reason - FIXED (#967)
 
 Without the optimizer `IF NOT 0 AND NOT -1 THEN` reaches the x86-16 selector as a 32-bit compare of two

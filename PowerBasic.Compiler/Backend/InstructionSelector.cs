@@ -3985,6 +3985,10 @@ public sealed partial class InstructionSelector {
         }
         if (!this.TryOperand(cast.Value, out var pointer))
           return false;
+        // A constant address - the null data pointer of a dynamic array nothing has dimensioned yet,
+        // forwarded into the descriptor a call passes (#957) - is a word like any other immediate.
+        if (pointer is MOperand.Immediate)
+          pointer = this.InWordRegister(pointer);
         if (pointer is not MOperand.Register held)
           return this.Decline("ptrtoint: the address is not in a register");
         this._vregs[cast] = held.Reg with { Size = MRegSize.Word };
