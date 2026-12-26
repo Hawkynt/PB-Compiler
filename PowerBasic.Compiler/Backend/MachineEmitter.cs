@@ -20,6 +20,7 @@ public sealed class MachineEmitter {
   private readonly Func<string, Label?>? _resolveCallee;
   private readonly Func<string, Mem?>? _resolveData;
   private readonly int[] _paramOffsets;
+  private readonly FarCalls? _far;
   private readonly bool _retainSegment;
   private string? _residentSegmentCell;
   private Reg? _residentSegmentRegister;
@@ -29,7 +30,7 @@ public sealed class MachineEmitter {
 
   private MachineEmitter(Assembler asm, X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation,
       Func<string, Label?>? resolveCallee = null, Func<string, Mem?>? resolveData = null,
-      int[]? paramOffsets = null, int registerSpillBytes = 0, Ir.IrFunction? source = null) {
+      int[]? paramOffsets = null, int registerSpillBytes = 0, Ir.IrFunction? source = null, FarCalls? far = null) {
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
     PostRegisterAllocationPeepholes.Run(function, allocation);
@@ -42,6 +43,7 @@ public sealed class MachineEmitter {
     this._resolveCallee = resolveCallee;
     this._resolveData = resolveData;
     this._paramOffsets = paramOffsets ?? [];
+    this._far = far;
     // lay the stack slots out below BP: slot k lives at [BP - offset], word-aligned.
     //
     // A register convention (FASTCALL/WATCALL) claims the first registerSpillBytes below BP for its
@@ -178,10 +180,10 @@ public sealed class MachineEmitter {
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
       Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null,
       Action<Action>? deferShutdown = null, Action<MBlock>? afterBlock = null,
-      bool allowLeafRegisterSaveElision = false)
+      bool allowLeafRegisterSaveElision = false, FarCalls? far = null)
     => EmitProfiledFunction(asm, function, allocation, paramOffsets, paramBytes, null,
       resolveCallee, resolveData, onReturn, alignLoops, allowFrameElision, registerSpills, emitInlineAsm,
-      observeBlock, procedureEntry, deferShutdown, afterBlock, allowLeafRegisterSaveElision);
+      observeBlock, procedureEntry, deferShutdown, afterBlock, allowLeafRegisterSaveElision, far);
 
   internal static void EmitProfiledFunction(Assembler asm, X86MachineFunction function,
       IReadOnlyDictionary<int, Reg> allocation, int[] paramOffsets, int paramBytes, Ir.IrFunction? source,
@@ -191,7 +193,13 @@ public sealed class MachineEmitter {
       Func<string, IAsmSymbolResolver, bool>? emitInlineAsm = null,
       Action<MBlock, Label, Label>? observeBlock = null, Label? procedureEntry = null,
       Action<Action>? deferShutdown = null, Action<MBlock>? afterBlock = null,
-      bool allowLeafRegisterSaveElision = false) {
+      bool allowLeafRegisterSaveElision = false, FarCalls? far = null) {
+    // A far procedure keeps its frame: the frame-free forms address the arguments past a near
+    // return address, and a far one is a word longer.
+    if (far is { IsFarProcedure: true }) {
+      allowFrameElision = false;
+      allowLeafRegisterSaveElision = false;
+    }
     var registerArguments = registerSpills ?? [];
     var registerParameters = paramOffsets.TakeWhile(offset => offset < 0).Count();
     // The ABI's push order is also the inverse of its negative home offsets: [BP-2] is the first
@@ -206,7 +214,7 @@ public sealed class MachineEmitter {
           && index >= 0 && index < registerArguments.Count);
     var spills = direct ? [] : registerArguments;
     var emitter = new MachineEmitter(asm, function, allocation, resolveCallee, resolveData, paramOffsets,
-      registerSpillBytes: spills.Count * 2, source: source) { _emitInlineAsm = emitInlineAsm };
+      registerSpillBytes: spills.Count * 2, source: source, far: far) { _emitInlineAsm = emitInlineAsm };
     var loopHeaders = alignLoops ? FindLoopHeaders(function) : null;
     // Opaque inline assembly may encode unrecorded position-dependent transfers.
     if (function.AllInstructions.Any(instruction => instruction.Opcode == MOpcode.InlineAsm))
@@ -651,6 +659,10 @@ public sealed class MachineEmitter {
   /// </summary>
   private void EmitTailTransfer(string target, int incomingBytes, int outgoingBytes) {
     var asm = this._asm;
+    if (this._far is not null)
+      throw new BackendInvariantException("MachineEmitter.EmitTailTransfer",
+        $"a tail transfer to '{target}' would move a far return address - InstructionSelector."
+          + "CanTailTransferFrom admits none in a module whose procedures are far");
     var returnOffset = 2 + incomingBytes - outgoingBytes;
     // Save these first: a larger outgoing signature can overwrite both of their old slots.
     asm.Mov(Asm.Reg.DX, Asm.Mem.Word(Asm.Reg.BP, 0));
@@ -673,8 +685,13 @@ public sealed class MachineEmitter {
   }
 
   private void EmitReturn(int paramBytes) {
-    if (paramBytes > 0)
+    var far = this._far is { IsFarProcedure: true };
+    if (paramBytes > 0 && far)
+      this._asm.Retf((ushort)paramBytes);
+    else if (paramBytes > 0)
       this._asm.Ret((ushort)paramBytes);
+    else if (far)
+      this._asm.Retf();
     else
       this._asm.Ret();
   }
@@ -970,12 +987,14 @@ public sealed class MachineEmitter {
       case MOpcode.Call:
         switch (ops[0]) {
           case MOperand.LabelRef direct:
-            asm.Call(this.ResolveCallee(residentSegmentCall ? direct.Name + "_resident" : direct.Name));
+            this.EmitDirectCall(residentSegmentCall ? direct.Name + "_resident" : direct.Name);
             break;
           case MOperand.Register indirect:
+            this.RefuseNearIndirectCallInAFarProcedure();
             asm.Call(this.Resolve(indirect.Reg));
             break;
           case MOperand.Memory or MOperand.StackSlot or MOperand.DataCell or MOperand.ParamCell:
+            this.RefuseNearIndirectCallInAFarProcedure();
             asm.Call(this.Mem(ops[0]));
             break;
           default:
@@ -984,7 +1003,10 @@ public sealed class MachineEmitter {
         }
         break;
       // a far call through a CODEPTR32 cell: the thunk it names pops the extra word back off
-      case MOpcode.CallFar: asm.CallFar(this.Mem(ops[0])); break;
+      case MOpcode.CallFar:
+        this.RefuseNearIndirectCallInAFarProcedure();
+        asm.CallFar(this.Mem(ops[0]));
+        break;
       case MOpcode.Push:
         switch (this.ToSource(ops[0])) {
           case Reg r: asm.Push(r); break;
@@ -1099,9 +1121,9 @@ public sealed class MachineEmitter {
       asm.And(Asm.Reg.AX, (Imm)table.KeyMask);
       asm.Shl(Asm.Reg.AX, 1);                        // word-sized entries
       asm.Mov(Asm.Reg.BX, Asm.Reg.AX);
-      asm.Cmp(Asm.Reg.CX, Asm.Mem.Word(Asm.Reg.BX, keyTable));
+      asm.Cmp(Asm.Reg.CX, asm.InCode(Asm.Mem.Word(Asm.Reg.BX, keyTable)));
       asm.Jne(fallback);
-      asm.Jmp(Asm.Mem.Word(Asm.Reg.BX, addresses));
+      asm.Jmp(asm.InCode(Asm.Mem.Word(Asm.Reg.BX, addresses)));
       asm.MarkLabel(keyTable);
       asm.Dw([.. keys]);
       this.EmitAddressTable(addresses, table);
@@ -1111,6 +1133,34 @@ public sealed class MachineEmitter {
     if (index != Asm.Reg.BX)
       asm.Mov(Asm.Reg.BX, index);
     asm.EmitDenseJumpTable([.. table.Blocks.Select(block => this._labels[block])], table.ByteIndex);
+  }
+
+  /// <summary>
+  /// A direct call. A far procedure in the caller's own segment is entered by PUSH CS and a near
+  /// call, one in another segment through its far vector; a near callee is called near from the main
+  /// segment and through a bridge from a far one (<see cref="FarCalls"/>).
+  /// </summary>
+  private void EmitDirectCall(string name) {
+    var asm = this._asm;
+    if (this._far is not { } far)
+      asm.Call(this.ResolveCallee(name));
+    else if (far.SegmentOf(name) is { } segment && segment == far.Segment) {
+      asm.Push(Asm.Reg.CS);
+      asm.Call(this.ResolveCallee(name));
+    } else if (far.SegmentOf(name) is not null)
+      asm.CallFar(far.VectorOf(name));
+    else if (far.Segment != 0)
+      asm.CallFar(far.BridgeOf(this.ResolveCallee(name)));
+    else
+      asm.Call(this.ResolveCallee(name));
+  }
+
+  // CodeGenerator refuses a $SEGMENT program that calls through a pointer before it routes one
+  private void RefuseNearIndirectCallInAFarProcedure() {
+    if (this._far is not null)
+      throw new BackendInvariantException("MachineEmitter.EmitInstruction",
+        "a call through a pointer in a program whose procedures are far - CodeGenerator refuses "
+          + "indirect calls in a $SEGMENT program before it routes one");
   }
 
   private void EmitAddressTable(Label at, MOperand.BlockAddressTable table) {
@@ -1160,6 +1210,10 @@ public sealed class MachineEmitter {
     MOperand.Memory or MOperand.StackSlot or MOperand.DataCell or MOperand.ParamCell => this.Mem(operand),
     MOperand.DataOffset o => Imm.OffsetOf(this.DataLabel(o.Name), o.Disp),
     MOperand.BlockOffset b => Imm.OffsetOf(this._labels[b.Block]),
+    MOperand.LabelRef label when this._far?.SegmentOf(label.Name) is not null
+      => throw new BackendInvariantException("MachineEmitter.ToSource",
+        $"the address of '{label.Name}' is a far one, which a word cannot hold - CodeGenerator refuses "
+          + "CODEPTR of a $SEGMENT procedure"),
     MOperand.LabelRef label => Imm.OffsetOf(this.ResolveCallee(label.Name)),
     // InlineAsmText and BlockAddressTable are the unhandled kinds, and each occupies a fixed position
     // of an opcode EmitInstruction dispatches before it reaches here.

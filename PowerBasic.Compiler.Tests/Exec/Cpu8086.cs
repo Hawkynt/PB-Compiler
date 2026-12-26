@@ -887,6 +887,7 @@ public sealed partial class Cpu8086 {
         return;
       }
       case 0xC9: { this._r[_SP] = this._r[_BP]; this._r[_BP] = this.Pop(); return; }
+      case 0xCA: { var pop = this.FetchWord(); this._ip = this.Pop(); this._cs = this.Pop(); this._r[_SP] += pop; return; }
       case 0xCB: { this._ip = this.Pop(); this._cs = this.Pop(); return; }
       case 0xCD: this.Interrupt(this.Fetch()); return;
       case 0xCF: {

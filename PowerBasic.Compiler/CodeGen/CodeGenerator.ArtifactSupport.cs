@@ -423,6 +423,14 @@ public sealed partial class CodeGenerator {
     var asm = this._asm;
     foreach (var procedure in this.OrderIndirectTargets(this._farThunks.Keys)) {
       asm.MarkLabel(this._farThunks[procedure]);
+      // a far procedure takes the far call as it is
+      if (this.HasCodeSegments) {
+        if (procedure.CodeSegment == 0)
+          asm.Jmp(this.ProcLabelOf(procedure));
+        else
+          asm.JmpFar(this.FarVectorOf(Ir.IrLowering.IrNameOf(procedure)));
+        continue;
+      }
       asm.Pop(Reg.AX);
       asm.Pop(Reg.DX);
       asm.Push(Reg.AX);

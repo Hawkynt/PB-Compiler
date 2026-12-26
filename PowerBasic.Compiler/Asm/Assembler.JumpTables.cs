@@ -17,15 +17,16 @@ public sealed partial class Assembler {
   internal void EmitDenseJumpTable(IReadOnlyList<Label> targets, IReadOnlyList<byte>? byteIndex) {
     var addresses = this.DefineLabel();
     var table = byteIndex is null ? addresses : this.DefineLabel();
-    var start = this.EnableJumpTableCompression ? this.DefineLabel() : null;
+    // a far segment reads its tables through CS, and the compressed form's encoding is a near one
+    var start = this.EnableJumpTableCompression && !this.IsFarSegment ? this.DefineLabel() : null;
     if (start is not null)
       this.MarkLabel(start);
 
     // The normalized index is below 256, so BH remains zero when loading the byte slot.
     if (byteIndex is not null)
-      this.Mov(Reg.BL, Mem.Byte(Reg.BX, table));
+      this.Mov(Reg.BL, this.InCode(Mem.Byte(Reg.BX, table)));
     this.Shl(Reg.BX, 1);
-    this.Jmp(Mem.Word(Reg.BX, addresses));
+    this.Jmp(this.InCode(Mem.Word(Reg.BX, addresses)));
     if (byteIndex is not null) {
       this.MarkLabel(table);
       this.Db([.. byteIndex]);

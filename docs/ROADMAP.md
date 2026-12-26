@@ -128,10 +128,10 @@ Extends the OMF reader/linker + calling-convention work already landed.
   `MODULE_TEXT`) fold into the one 64 KiB segment while it fits and otherwise get their own
   paragraph behind it, with every far FIXUPP measured against its real frame and an MZ
   relocation per segment word (docs/LINKER.md "Multi-segment images",
-  `MultiSegmentLinkTests`: a 184 KiB large-model image runs under DOSBox). *Still TODO:* the
-  BASIC program's own code beyond 64 KiB (`$SEGMENT`, QUIRKS 2.8) and calling a far
-  procedure directly from BASIC (#891). *Touch points:* parser/binder for `$SEGMENT`,
-  `CodeGenerator`, far `CALL` in `InstructionSelector`.
+  `MultiSegmentLinkTests`: a 184 KiB large-model image runs under DOSBox). The BASIC
+  program's own code beyond 64 KiB splits on `$SEGMENT` into far code segments, every
+  procedure far as in PBC 3.50 (#891, docs/LINKER.md). *Still TODO:* `$SEGMENT` together with
+  units or objects, and calling an EXTERNAL far (`RETF`) procedure directly from BASIC.
 
 ### Should
 - **Register argument classes. Done (#588).** WATCALL LONG and far-pointer pairs (segment in the
