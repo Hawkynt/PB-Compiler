@@ -1625,15 +1625,6 @@ guard away, and a difference below -2^31 came back as -2147483648 instead of rai
 its source only where its opcode reads the bits as the type states them, and a constant is read by the
 opcode. `RangeCheck_GivenALongMadeFromADword_ThenKeepsItsLowerBound` holds it.
 
-### Two BYTEs widened in turn read the second one twice - FIXED (#943)
-
-A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned
-`MOV v,AX ... MOV w,v` into `MOV w,AX` at the reader, and checked the instructions in between for writes
-to AX by NAME. The second widening writes AL and AH, which are not AX by that test, so `CLNG(a) +
-CLNG(b)` of two BYTE locals added b to itself in every optimized build: 182 for 142 + 91. The check now
-treats physical registers that share a word register as one.
-`Run_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue` holds the values, optimizer on and off.
-
 ### `sitofp` of a DWORD-typed value read it unsigned - FIXED (#942)
 
 The selector chose how to read the integer of an integer-to-float conversion from the source's TYPE.
@@ -1641,14 +1632,6 @@ KnownBitsSimplify drops a same-width bit cast and leaves `sitofp` of a `u32`, so
 divided 2147483651 where the LONG was -2147483645. The OPCODE says how the bits are read, as it does in
 LLVM and in IrConstFold: `sitofp` reads them signed and `uitofp` unsigned, whatever the type.
 `IntToFloat_GivenALongMadeFromADword_ThenReadsItSigned` holds the pb36 output, which DOSBox confirms.
-
-### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
-
-PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
-operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
-bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
-otherwise, as before. `Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits` holds the
-output genuine PBC 3.50 gives in DOSBox, for pb35 and pb36.
 
 ### QWORD did not compile at all - FIXED (#932)
 
@@ -1707,7 +1690,7 @@ PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the b
 operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
 bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
 otherwise, as before. pb36's exact integer arithmetic types `-1` as an INTEGER, so there only a floating
-VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` holds the output genuine
+VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` and `BackendQwordTests.Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits` hold the output genuine
 PBC 3.50 gives in DOSBox and sweeps `AND OR XOR EQV IMP` with negated literals on either side, for pb35
 and pb36, optimizer off and on.
 
