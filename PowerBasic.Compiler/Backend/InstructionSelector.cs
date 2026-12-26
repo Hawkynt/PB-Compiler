@@ -3047,8 +3047,11 @@ public sealed partial class InstructionSelector {
     if (!this.TryOperandPair(left, out var lhsLo, out var lhsHi)
         || !this.TryOperandPair(right, out var rhsLo, out var rhsHi))
       return false;
-    if (lhsHi is not MOperand.Register || lhsLo is not MOperand.Register)
-      return this.Decline("compare as a value: 32-bit with an immediate left operand");
+    // CMP wants a register on the left. Both sides constant is the one shape the mirror above cannot
+    // fix - `NOT 0 AND NOT -1` reaches here unfolded without the optimizer (#967) - so the left
+    // halves go into registers, the answer the 16-bit path gives too.
+    lhsLo = this.InWordRegister(lhsLo);
+    lhsHi = this.InWordRegister(lhsHi);
 
     var dest = MReg.Virtual(this._nextVreg++, MRegSize.Word);
     this._vregs[cmp] = dest;
@@ -3094,6 +3097,15 @@ public sealed partial class InstructionSelector {
     this._function.Blocks.Add(doneBlock);
     this._current = doneBlock;
     return true;
+  }
+
+  /// <summary>A word operand as a register: the operand itself when it is one, else a fresh vreg it is moved into.</summary>
+  private MOperand InWordRegister(MOperand operand) {
+    if (operand is MOperand.Register)
+      return operand;
+    var into = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [into, operand], MovEffect(into, operand)));
+    return into;
   }
 
   private static bool IsWideZeroCompare(IrCmp cmp)

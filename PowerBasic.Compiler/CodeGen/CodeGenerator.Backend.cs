@@ -917,11 +917,35 @@ public sealed partial class CodeGenerator {
         // the routing has to be re-run before the array is refused, so by the time anything declines
         // for it the reason the FIRST pass split is gone. It took a hand-instrumented build to learn
         // that eight GIF procedures were waiting on one that could not lower a header field.
-        this._backendDynArraySplit = $"{symbol.Name} is used from both paths - {firstDirect} did not route";
+        this._backendDynArraySplit = $"{symbol.Name} is used from both paths - {firstDirect} did not route"
+          + this.RootDecline(firstDirect == "the module body" ? "main" : firstDirect!);
         return false;
       }
     }
     return true;
+  }
+
+  /// <summary>
+  /// Why <paramref name="name"/> did not route in this attempt, followed through stranded callers
+  /// ("calls 'X', which is not routed") to the body that declined for a reason of its own, worded as
+  /// a suffix for the split message - or empty when this attempt recorded no reason for it. The
+  /// attempt decided again after a split starts from an empty decline list, and there every user of
+  /// the array declines for the split instead, so this is the last place the root cause is known: a
+  /// translation of 87 procedures reported 68 split errors and not one reason (#967).
+  /// </summary>
+  private string RootDecline(string name) {
+    var seen = new HashSet<string>(StringComparer.Ordinal);
+    string? root = null;
+    string? reason = null;
+    while (seen.Add(name)
+           && this._backendDeclines.FirstOrDefault(decline => decline.Name == name).Reason is { } found) {
+      (root, reason) = (name, found);
+      const string Stranded = "routing: calls '";
+      if (!found.StartsWith(Stranded, StringComparison.Ordinal) || found.IndexOf('\'', Stranded.Length) is not (> 0 and var end))
+        break;
+      name = found[Stranded.Length..end];
+    }
+    return reason is null ? "" : $" ({(root == "main" ? "the module body" : $"'{root}'")}: {reason})";
   }
 
   /// <summary>
