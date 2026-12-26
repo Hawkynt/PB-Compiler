@@ -103,7 +103,8 @@ public static class Gvn {
     private string? KeyOf(IrInstruction inst) => inst switch {
       IrFNeg neg => $"fneg:{neg.Type}({this.Operand(neg.Value)})",
       IrBinary b => $"b{b.Op}({this.Pair(b.Lhs, b.Rhs, IsCommutative(b.Op))})",
-      IrCmp c => $"c{c.Pred}({this.Pair(c.Lhs, c.Rhs, IsCommutative(c.Pred))})",
+      // a statement condition's float order answers a NaN differently from the same value (#929)
+      IrCmp c => $"c{c.Pred}{(c.IsSourceCondition && c.Lhs.Type.IsFloat ? "!" : "")}({this.Pair(c.Lhs, c.Rhs, IsCommutative(c.Pred))})",
       IrCast x => $"x{x.Op}:{x.Type}({this.Operand(x.Value)})",
       IrGep g => $"g({this.Operand(g.BasePtr)},{this.Operand(g.ByteOffset)})",
       IrLoad load => $"l{load.Type}({this.Operand(load.Pointer)})@{this.MemoryVersion(load)}",

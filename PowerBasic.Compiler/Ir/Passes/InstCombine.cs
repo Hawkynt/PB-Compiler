@@ -205,8 +205,11 @@ public static class InstCombine {
            || ReferenceEquals(compare.Rhs, value) && compare.Lhs is IrConstantInt { IsZero: true });
 
   private static IrValue? SimplifyCmp(IrCmp c) {
-    // canonicalize a constant operand to the right (swapping the predicate accordingly)
-    if (c.Lhs is IrConstant && c.Rhs is not IrConstant)
+    // canonicalize a constant operand to the right (swapping the predicate accordingly) - except a
+    // float ORDER. The x86-16 back end compares the operands in source order and reads C0/C3, which
+    // an unordered FCOM sets both: with a NaN, `a < b` is true and `b > a` false, and genuine PBC 3.50
+    // answers the source order (#929). Mirroring the operands is only an identity under IEEE rules.
+    if (c.Lhs is IrConstant && c.Rhs is not IrConstant && !IsFloatOrder(c.Pred))
       return new IrCmp(Swap(c.Pred), c.Rhs, c.Lhs);
 
     // i1 has only the bit patterns false/true. Equality against either constant is therefore either
@@ -269,6 +272,8 @@ public static class InstCombine {
       && cast.Value.Type.IsBool
       ? cast.Value
       : null;
+
+  private static bool IsFloatOrder(IrCmpPred p) => p is IrCmpPred.Folt or IrCmpPred.Fole or IrCmpPred.Fogt or IrCmpPred.Foge;
 
   /// <summary>The predicate that holds when a comparison's operands are swapped (a &lt; b becomes b &gt; a).</summary>
   private static IrCmpPred Swap(IrCmpPred p) => p switch {

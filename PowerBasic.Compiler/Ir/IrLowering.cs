@@ -2580,14 +2580,25 @@ public sealed partial class IrLowering {
   /// whatever the frame did, so freeing the previous value of a variable that has never been
   /// assigned hands the allocator a garbage handle. The first attempt at this did exactly that and
   /// took 15 tests with it.
+  ///
+  /// A module or STATIC string's cell is a global, and a global starts zeroed - the null handle - so
+  /// its previous value is just as readable. Leaving it out leaked every value a SHARED string was
+  /// given inside a procedure (#919).
   /// </summary>
   private void FreeReplacedString(IrValue slot) {
-    if (!this._nullInitialisedStrings.Contains(slot))
+    if (!this._nullInitialisedStrings.Contains(slot) && !this.IsZeroedSharedString(slot))
       return;
     this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr),
       this._b.Load(IrType.Ptr, slot));
   }
 
+
+  /// <summary>Whether a slot is the zero-initialised global cell of one shared or STATIC string.</summary>
+  private bool IsZeroedSharedString(IrValue slot)
+    => slot is IrGlobalVariable { IsZeroInitialized: true, Count: 1, Bytes: null } global
+      && global.ValueType.Equals(IrType.Ptr)
+      && this._sharedStorage is { } shared
+      && shared.Any(entry => ReferenceEquals(entry.Value, global) && entry.Key.Type is StringType or FlexType);
 
   /// <summary>MID$(target$, start[, length]) = value$ - replace a substring in place (strings are handles, so store a new one back).</summary>
   private void LowerMidAssign(MidAssignStmt m) {
@@ -3625,7 +3636,12 @@ public sealed partial class IrLowering {
 
     foreach (var target in input.Targets) {
       if (target is NameExpr && this._model.VariableBindings.TryGetValue(target, out var strSym) && strSym.Type is StringType) {
-        this._b.Store(this.EmitIo(file, "input", input.IsLineInput ? "line" : "str", IrType.Ptr, []), this.SlotFor(strSym));
+        // the read replaces the variable's value, so the handle it held goes as an assignment's does
+        // (#920): without the release, LINE INPUT # over a long file ran out of string space
+        var inputSlot = this.SlotFor(strSym);
+        var read = this.EmitIo(file, "input", input.IsLineInput ? "line" : "str", IrType.Ptr, []);
+        this.FreeReplacedString(inputSlot);
+        this._b.Store(read, inputSlot);
         continue;
       }
       if (target is NameExpr && this._model.VariableBindings.TryGetValue(target, out var fstrSym) && fstrSym.Type is FixedStringType fixedStr) {
@@ -6175,6 +6191,14 @@ public sealed partial class IrLowering {
 
   private IrValue LowerCondition(Expression expr) {
     var value = this.LowerExpr(expr);
+    // A float `<` or `<=` written as the condition itself is the compare the branch takes, not a -1/0
+    // value tested against zero: genuine PBC 3.50 answers it differently with a NaN (#929), and the
+    // back end can only tell the two apart on a compare marked as the statement's condition.
+    if (value is IrCast { Op: IrCastOp.SExt, Users.Count: 0, Value: IrCmp { Pred: IrCmpPred.Folt or IrCmpPred.Fole, Users.Count: 1 } order } widened) {
+      widened.EraseFromParent();
+      order.IsSourceCondition = true;
+      return order;
+    }
     if (this._model.TypeOf(expr) is MbfType mbf)
       value = this.Coerce(value, mbf, PbType.Ext);
     var comparison = value.Type.IsFloat
