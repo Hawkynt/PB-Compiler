@@ -7711,6 +7711,10 @@ public sealed partial class IrLowering {
       return this.RoundMbfSingleConversion(value, sourcePb);
     if (this._model.EffectiveDialect.HasMbfStorage() && resultPb is ScalarType { Kind: ScalarKind.Double })
       return this.RoundInterpreterFloat(this.Coerce(value, sourcePb, PbType.Ext), PbType.Double);
+    // CBYT is typed WORD (its result widens like a BYTE variable read) but its value is a BYTE's:
+    // narrow it like an assignment to a BYTE first, so CBYT(300) is 44, as CWRD(-1) is 65535 (#958)
+    if (call.Name.Equals("CBYT", StringComparison.OrdinalIgnoreCase))
+      return this.Coerce(this.Coerce(value, sourcePb, PbType.Byte), PbType.Byte, resultPb);
     return this.Coerce(value, sourcePb, resultPb);
   }
 

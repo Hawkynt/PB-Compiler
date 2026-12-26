@@ -1503,6 +1503,16 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### `CBYT(300)` printed 300 - FIXED (#958)
+
+`CBYT` is typed WORD, so its result widens like a BYTE variable read, and the conversion went straight
+from the argument to WORD: nothing ever narrowed the value to a byte. `LowerConvert` now converts to
+BYTE first, the way an assignment to a BYTE variable does (`FPToUIRound` for a float argument), then
+widens. An out-of-range argument wraps, as `CWRD(-1)` = 65535 already did: `CBYT(300)` is 44,
+`CBYT(-1)` 255, `CBYT(300.7)` 45. Whether genuine PBC 3.50 wraps or raises error 6 here is not
+established; the wrap matches `CWRD` and `CDWD` in this build. `CbytNarrowingTests` holds it for pb35
+and pb36, optimizer on and off, and on x64 and x86-32.
+
 ### `EXIT IF` parsed but never lowered - FIXED (#960)
 
 The parser took `EXIT IF`, but `LowerExit` searched the loop stack, which never held an IF, so every
