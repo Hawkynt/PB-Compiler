@@ -5418,23 +5418,35 @@ public sealed partial class IrLowering {
     };
     clauses.AddRange(conditional.ElseIfs);
 
-    foreach (var (cond, body) in clauses) {
-      var then = this.NewBlock("if.then");
-      var next = this.NewBlock("if.next");
-      this._b.CondBr(this.LowerCondition(cond), then, next);
-      this._b.Position(then);
-      this.LowerHirStatements(body);
-      if (!this.Terminated)
-        this._b.Br(endif);
-      this._b.Position(next);
-    }
+    // a block IF is what EXIT IF leaves (#960): it sits on the loop stack like a SELECT, which a
+    // bare EXIT LOOP / ITERATE steps over
+    if (stmt.IsBlock)
+      this._loops.Push(new LoopContext(ExitKind.If, endif, endif));
+    try {
+      foreach (var (cond, body) in clauses) {
+        var then = this.NewBlock("if.then");
+        var next = this.NewBlock("if.next");
+        this._b.CondBr(this.LowerCondition(cond), then, next);
+        this._b.Position(then);
+        this.LowerHirStatements(body);
+        if (!this.Terminated)
+          this._b.Br(endif);
+        this._b.Position(next);
+      }
 
-    if (conditional.ElseBody is { } elseBody)
-      this.LowerHirStatements(elseBody);
+      if (conditional.ElseBody is { } elseBody)
+        this.LowerHirStatements(elseBody);
+    } finally {
+      if (stmt.IsBlock)
+        this._loops.Pop();
+    }
     if (!this.Terminated)
       this._b.Br(endif);
     this._b.Position(endif);
   }
+
+  /// <summary>A SELECT or block IF on the loop stack is no loop: a bare EXIT LOOP / ITERATE passes it.</summary>
+  private static bool IsLoopContext(LoopContext context) => context.Kind is not (ExitKind.Select or ExitKind.If);
 
   private static bool ContainsDeferredSource(IEnumerable<HirStatement> statements)
     => BoundSources(statements).Any(ContainsDeferredSource);
@@ -5967,7 +5979,7 @@ public sealed partial class IrLowering {
         foreach (var loop in this._loops)
           // a bare EXIT LOOP means the nearest real loop - a SELECT sits on the same stack but is
           // not one, so it is stepped over rather than jumped out of
-          if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && loop.Kind is not ExitKind.Select)) {
+          if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && IsLoopContext(loop))) {
             this._b.Br(loop.Exit);
             return;
           }
@@ -5977,7 +5989,7 @@ public sealed partial class IrLowering {
 
   private void LowerIterate(IterateStmt it) {
     foreach (var loop in this._loops)
-      if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && loop.Kind is not ExitKind.Select)) {
+      if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && IsLoopContext(loop))) {
         this._b.Br(loop.Continue);
         return;
       }

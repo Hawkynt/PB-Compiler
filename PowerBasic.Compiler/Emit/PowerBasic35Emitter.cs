@@ -1329,6 +1329,16 @@ public sealed partial class PowerBasic35Emitter {
   }
 
   private void WriteIf(IfStmt s) {
+    if (!s.IsBlock && s.ElseIfs.Count == 0 && (LeavesEnclosingBlockIf(s.Then) || (s.Else is { } e && LeavesEnclosingBlockIf(e)))
+        && this.TryInline(s.Then) is { } inlineThen) {
+      // an EXIT IF in a single-line IF leaves the block IF around it (#960); written as a block, it
+      // would leave only itself
+      var inlineElse = s.Else is { } els0 ? this.TryInline(els0) : null;
+      if (s.Else is null || inlineElse is not null) {
+        this.Line($"IF {this.Expr(s.Condition)} THEN {inlineThen}{(inlineElse is null ? "" : " ELSE " + inlineElse)}");
+        return;
+      }
+    }
     this.Line($"IF {this.Expr(s.Condition)} THEN");
     this.Block(s.Then);
     for (var k = 0; k < s.ElseIfs.Count; ++k) {
@@ -1354,6 +1364,33 @@ public sealed partial class PowerBasic35Emitter {
       this.Block(els);
     }
     this.Line("END IF");
+  }
+
+  /// <summary>Whether an EXIT IF in these single-line statements targets the block IF around them.</summary>
+  private static bool LeavesEnclosingBlockIf(IReadOnlyList<Statement> body)
+    => body.Any(st => st is ExitStmt { Kind: ExitKind.If }
+      || (st is IfStmt { IsBlock: false } i && (LeavesEnclosingBlockIf(i.Then) || (i.Else is { } e && LeavesEnclosingBlockIf(e)))));
+
+  /// <summary>The statements as one colon-separated line, or null when one of them needs more than a line.</summary>
+  private string? TryInline(IReadOnlyList<Statement> body) {
+    var parts = new List<string>();
+    var indent = this._indent;
+    this._indent = 0;
+    try {
+      foreach (var st in body) {
+        var start = this._sb.Length;
+        this.WriteStatement(st);
+        var text = this._sb.ToString(start, this._sb.Length - start);
+        this._sb.Length = start;
+        var line = text.TrimEnd('\n');
+        if (line.Length == 0 || line.Contains('\n'))
+          return null;
+        parts.Add(line);
+      }
+    } finally {
+      this._indent = indent;
+    }
+    return parts.Count == 0 ? null : string.Join(" : ", parts);
   }
 
   private static IfStmt LoopExit(LoopTestKind kind, Expression condition) {
