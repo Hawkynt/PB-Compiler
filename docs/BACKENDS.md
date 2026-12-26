@@ -1503,6 +1503,18 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### ERASE of a static string array kept its elements on the flat targets - FIXED (#959)
+
+`LowerErase` cleared a static array with a memset over its `PbType.Size`, which counts a string
+element as the two bytes of a DOS handle. On x86-32 and x64 a string element is a target pointer of
+four or eight bytes, so `ERASE s$` of `DIM s$(2)` cleared six bytes: x64 kept `s$(1)` and printed
+`[one]`, and x86-32 kept half a pointer and crashed. A static string array is now cleared element by
+element through a pointer-typed GEP, which each back end scales by its own pointer size, unrolled up to
+eight elements and a counted loop past that. DOS output is unchanged. `EraseStaticStringArrayTests`
+runs a one- and a two-dimensional array on x86-32, x64, the 6502 and DOS, for pb35 and pb36, optimizer
+on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, needs the
+PB 3.5 manual or the vintage oracle and is not settled here.
+
 ### A `SELECT CASE` after a label nothing reaches was invalid MIR - FIXED (#924)
 
 The subject of a `SELECT CASE` is computed once, in the block it starts in, and every arm's test reads
