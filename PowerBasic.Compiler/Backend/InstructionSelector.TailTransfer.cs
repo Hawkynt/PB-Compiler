@@ -10,7 +10,8 @@ public sealed partial class InstructionSelector {
        && X86CallAbi.TryDefinitionStackLayout(function, out _, out _);
 
   private static bool CanTailTransferFrom(IrFunction function)
-    => function.Module is not null && !GlobalDce.IsEntry(function)
+    // a far procedure's return address is a far one, which the transfer does not move
+    => function.Module is { FarProcedures: false } && !GlobalDce.IsEntry(function)
        && !function.HasErrorHandler && !function.HasInlineAsm && !function.ReturnsClosure
        && !function.IsVarArgs && IsTailStackAbi(function)
        && (function.ReturnType.IsVoid || function.ReturnType is { IsInteger: true, Bits: 16 or 32 })

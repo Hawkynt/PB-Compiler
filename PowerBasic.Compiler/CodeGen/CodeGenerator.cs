@@ -20,7 +20,8 @@ namespace PowerBasic.Compiler.CodeGen;
 /// </summary>
 public sealed partial class CodeGenerator(SemanticModel model) {
 
-  private readonly Assembler _asm = new();
+  // swapped for a far segment's own assembler while one of its procedures is emitted (#891)
+  private Assembler _asm = new();
   private readonly DosRuntime _rt = new() { Dialect = model.Dialect, CompatDialect = model.CompatDialect };
   private readonly Dictionary<VariableSymbol, Label> _variableSlots = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<string, Label> _stringLiterals = new(StringComparer.Ordinal);
@@ -182,7 +183,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       this.Errors.Add(new(default, "sample capture and other post-link profiles are mutually exclusive"));
       return [];
     }
-    var autoCom = !sampleLink && !emitCom && this.ChoosesComContainer();
+    var autoCom = !sampleLink && !emitCom && !this.HasCodeSegments && this.ChoosesComContainer();
     emitCom |= autoCom;
 
     // BASICA/GW dead interpreter text, decided before anything rewrites the body: which
@@ -231,6 +232,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         return [];
     } catch (InvalidDataException exception) when (this.ProfileOutput is not null) {
       this.Errors.Add(new(default, exception.Message));
+      return [];
+    }
+    if (this.CodeSegmentRefusal(emitCom, sampleLink) is { } segmentRefusal) {
+      this.Errors.Add(new(default, segmentRefusal));
       return [];
     }
     this._rt.ProfileSnapshot = this._profileSnapshot;
@@ -317,6 +322,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // sits after the target is known because SelectionTarget reads it, and before the first byte is
     // emitted; it deliberately reuses the selector's notion of the CPU floor rather than a second one.
     asm.Allow186ImmediateShifts = this.SelectionTarget.Cpu186OrLater;
+    this._rt.HeapBaseInCell = this.HasCodeSegments;
     this._rt.EmitEntry(asm, userMain);
 
     // pb36 (docs/PB36-OPTIMIZER.md P1): the runtime is emitted AFTER user code, trimmed
@@ -389,12 +395,13 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.EmitBackendProcedures(standalone);
 
     this.EmitFarThunks();
+    this.EmitFarBridges();
     if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
       return [];
 
     if (!trimRuntime) {
       // the on-demand sections the whole-runtime block left out, for the calls that name them
-      var called = asm.LabelReferences().Select(r => r.Target)
+      var called = this.CodeReferences().Select(r => r.Target)
         .Where(t => t is { Name: not null, IsBound: false }).Select(t => t.Name!)
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
       this._rt.EmitProcedures(asm, section => DosRuntime.OnDemandSections.TryGetValue(section, out var entries)
@@ -405,7 +412,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     if (trimRuntime) {
       // seed = every named label user code (and the entry stub) references
       // that no user code bound - exactly the runtime's surface in use
-      var seed = asm.LabelReferences()
+      var seed = this.CodeReferences()
         .Select(r => r.Target)
         .Where(t => t is { Name: not null, IsBound: false })
         .Select(t => t.Name!)
@@ -436,7 +443,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
 
         // The second closure is seeded by the real assembler references produced by the deferred
         // code, not by a second, inevitably incomplete catalogue of machine instruction effects.
-        trimmedSections.UnionWith(analysis.CloseOver(asm.LabelReferences()
+        trimmedSections.UnionWith(analysis.CloseOver(this.CodeReferences()
           .Select(reference => reference.Target)
           .Where(target => target is { Name: not null, IsBound: false })
           .Select(target => target.Name!)));
@@ -446,6 +453,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     }
 
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here
+    this.EmitFarVectors();
     this.EmitDataArea(trimmedSections);
     this._listingDataLength = asm.Position - this._listingCodeLength;
     this._rt.PlaceBss(asm); // pb36 P3: zero blobs live behind the image
@@ -466,6 +474,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       : emitCom
         ? (comImage = asm.ToRelocatable()).Image
         : asm.ToArray();
+    // the far segments assemble once the main one has its final layout: their data and bridges live there
+    var farSegments = this.AssembleFarSegments();
+    if (farSegments is null)
+      return [];
     if (image.Length == 0)
       return []; // link/format errors already reported
 
@@ -499,7 +511,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // pb36 trimming unused heap segments are not reserved at all (P4)
     // (a multi-segment link's image already spans the whole main segment plus its paragraph-
     // aligned far segments, so only the heaps remain)
-    var extraParagraphs = linkedImage && this._linkedFarParagraphs > 0
+    IReadOnlyList<int> relocations = linkedImage ? this._linkedSegmentSites : asm.SegmentRelocations;
+    if (farSegments.Count > 0)
+      (image, relocations) = this.LayOutFarSegments(image, farSegments);
+    var extraParagraphs = linkedImage && this._linkedFarParagraphs > 0 || farSegments.Count > 0
       ? (ushort)heapParagraphs
       : (ushort)((0x10000 - image.Length % 0x10000 + 15) / 16 + heapParagraphs);
     var writer = new MzExeWriter(image) {
@@ -512,7 +527,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // conventional memory for SHELL/EXEC and DOS 48h allocations (HUGE arrays)
       MaxExtraParagraphs = extraParagraphs,
     };
-    writer.AddRelocations(linkedImage ? this._linkedSegmentSites : asm.SegmentRelocations);
+    writer.AddRelocations(relocations);
     return writer.ToArray();
   }
 

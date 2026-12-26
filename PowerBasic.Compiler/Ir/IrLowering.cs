@@ -170,6 +170,7 @@ public sealed partial class IrLowering {
     });
     var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
       FlatArrayDescriptors = flatArrayDescriptors,
+      FarProcedures = model.ProcedureList.Any(proc => proc.CodeSegment > 0),
       AllocationSinkingDenied = ContainsFre(model.MainBody)
         || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
         || model.MetaStatements.Any(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase)),
@@ -470,7 +471,10 @@ public sealed partial class IrLowering {
     }
     if (IsWideResultProcedure(proc))
       args.Add(new IrArgument(IrType.Ptr, args.Count, "wide.result"));
-    fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure };
+    fn = new IrFunction(IrNameOf(proc), ret, args) {
+      NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure,
+      CodeSegment = proc.CodeSegment,
+    };
     return true;
   }
 
@@ -8480,6 +8484,9 @@ public sealed partial class IrLowering {
       // as the class it was bound to.
       case "DYNAMIC":
       case "STATIC":
+      // $SEGMENT places the procedures after it in a code segment, which the binder recorded on each
+      // of them (ProcedureSymbol.CodeSegment); the statement itself does nothing where it stands
+      case "SEGMENT":
       // $ISA picks what happens to an instruction the declared CPU cannot execute - native, emulated,
       // or an error. It is policy the CODE GENERATOR holds, read out of model.MetaStatements by
       // RuntimeIsaPolicyForRuntime in a pre-pass, which is the same argument $STRING above is ignored

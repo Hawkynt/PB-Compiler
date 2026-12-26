@@ -115,7 +115,7 @@ public sealed partial class Assembler {
     foreach (var fixup in this._fixups)
       labels.Add(fixup.Target);
     foreach (var label in labels)
-      if (label.IsBound && !label.IsConstant && MovesWithGrowth(pad, label.Position))
+      if (this.Moves(label) && MovesWithGrowth(pad, label.Position))
         label.Position += count;
 
     for (var i = 0; i < this._fixups.Count; ++i)

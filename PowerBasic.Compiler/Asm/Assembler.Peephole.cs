@@ -197,7 +197,7 @@ public sealed partial class Assembler {
     foreach (var label in labels)
       // a constant label's "position" is a value, not an image offset (the frame-size labels hold
       // a byte count) - sliding one would silently resize the frame the cut happens to precede
-      if (label.IsBound && !label.IsConstant && label.Position >= end)
+      if (this.Moves(label) && label.Position >= end)
         label.Position -= length;
 
     // drop what the cut swallowed BEFORE sliding: a fixup just past the cut slides onto a

@@ -43,7 +43,7 @@ public sealed partial class Assembler {
 
       this._buffer.InsertRange(offset, Enumerable.Repeat((byte)0x90, remaining));
       foreach (var label in labels)
-        if (label.IsBound && !label.IsConstant && label.Position >= offset)
+        if (this.Moves(label) && label.Position >= offset)
           label.Position += remaining;
       for (var i = 0; i < this._fixups.Count; ++i)
         if (this._fixups[i].Position >= offset)

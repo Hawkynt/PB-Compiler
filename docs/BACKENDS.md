@@ -2174,7 +2174,7 @@ direct emitter today and a compile failure the day `CodeGen/` goes:
 
 **And what neither path implements**, found the same way and reported rather than fixed: `DATE$`,
 `TIME$` and `FORMAT$` do not exist (`DATE$` binds as an undeclared string variable and prints empty);
-`$SEGMENT` does not parse; `SELECT CASE` over a QUAD subject ends the compilation with
+`$SEGMENT` did not parse (FIXED, #891); `SELECT CASE` over a QUAD subject ends the compilation with
 `not yet generated: SelectStmt`; and `RESTORE <label>` from inside a `SUB` was `undefined label`
 (FIXED, #916). The
 `PRINT USING` gaps a probe turns up — `$$`, `**`, `+`/trailing `-` and `^^^^` printing as the literal

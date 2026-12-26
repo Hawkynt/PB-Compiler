@@ -135,10 +135,21 @@ large-model object (near entry → `CALL FAR` into far code that reads two 60 Ki
 segments, one through a far pointer stored in the other), the MZ relocation entries, the
 rejections, and runs the 184 KiB program under DOSBox after churning the string heap.
 
-**Not covered:** the BASIC program's own code is still one segment - PowerBASIC 3.5 splits it
-with `$SEGMENT` (each segment up to 64 KiB, "Fixup overflow" past that, QUIRKS 2.8). It parses here
-and gives each procedure its segment number (#891), but the code generator does not split on it yet, and BASIC cannot call a far (`RETF`) procedure directly (reach it
-through a near entry, as above). F3 absolute frames are treated as the main segment, as
+**`$SEGMENT` (#891).** The BASIC program's own code splits as PBC 3.50 splits it: each bare
+`$SEGMENT` starts a code segment of at most 64 KiB (Error 408 "Segment exceeds 64k" past that).
+The main segment keeps the module body, the runtime, DGROUP's data and the stack; each far
+segment is assembled on its own and placed on a paragraph behind the main segment's full
+64 KiB, with the heaps behind the far segments. In such a program every procedure is FAR, as
+in PBC 3.50: a caller in its own segment enters it by `PUSH CS` and a near `CALL`, any other by
+`CALL FAR [vector]` through a dword in DGROUP whose segment word is an MZ relocation, and it
+leaves by `RETF n` with its arguments from `[BP+6]`. Far code reaches the near runtime through
+a bridge in the main segment (`CALL routine`, `RETF`), which the runtime's register arguments
+make sufficient, so an error raised there unwinds to a main-segment `ON ERROR` as usual. Code
+tables in a far segment (jump tables) are read through `CS`. Not supported yet, and refused by
+name: COM output, units/libraries/objects, inline assembly, calls through pointers, and
+`ON ERROR` inside a far segment. `CodeSegmentTests` runs a three-segment program against
+PBC 3.50's own output and the 150-function program of #918 (six segments, "sum 226500").
+F3 absolute frames are treated as the main segment, as
 before. Real compact/large-model compiler output is exercised only by the CI-gated
 `CInteropTests` far-data case, which still fits and therefore folds.
 
