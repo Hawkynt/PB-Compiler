@@ -3047,8 +3047,10 @@ public sealed partial class InstructionSelector {
     if (!this.TryOperandPair(left, out var lhsLo, out var lhsHi)
         || !this.TryOperandPair(right, out var rhsLo, out var rhsHi))
       return false;
-    if (lhsHi is not MOperand.Register || lhsLo is not MOperand.Register)
-      return this.Decline("compare as a value: 32-bit with an immediate left operand");
+    // CMP takes no immediate or second memory operand on its left: a constant the unoptimized build did
+    // not fold, or a variable in memory, goes into a word register of its own first (#967).
+    lhsLo = this.InRegister(lhsLo);
+    lhsHi = this.InRegister(lhsHi);
 
     var dest = MReg.Virtual(this._nextVreg++, MRegSize.Word);
     this._vregs[cmp] = dest;
@@ -3094,6 +3096,15 @@ public sealed partial class InstructionSelector {
     this._function.Blocks.Add(doneBlock);
     this._current = doneBlock;
     return true;
+  }
+
+  /// <summary>A word operand as a register: itself when it is one, otherwise a fresh one it is moved into.</summary>
+  private MOperand InRegister(MOperand operand) {
+    if (operand is MOperand.Register)
+      return operand;
+    var register = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this.Add(MOpcode.Mov, register, operand);
+    return register;
   }
 
   private static bool IsWideZeroCompare(IrCmp cmp)

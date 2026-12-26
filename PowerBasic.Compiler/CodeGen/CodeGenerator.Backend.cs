@@ -590,6 +590,7 @@ public sealed partial class CodeGenerator {
     this._backendModule = null;
     this._backendMain = null;
     this.ResetBackendSemanticMerges();
+    this._firstRoutingDeclines = [.. this._backendDeclines];
     this._backendDeclines.Clear();
     return this.RouteMain();
   }
@@ -929,6 +930,13 @@ public sealed partial class CodeGenerator {
   /// routed - null until <see cref="SharedDynArrayUsersRouteTogether"/> has refused one.
   /// </summary>
   private string? _backendDynArraySplit;
+
+  /// <summary>
+  /// The declines of the first routing when it was decided again (#967). The second routing hands the
+  /// split arrays to the direct emitter, so a procedure that declined for a reason of its own the first
+  /// time declines the second time only as a consequence - and its own reason is the work item.
+  /// </summary>
+  private List<(string Name, string Reason)> _firstRoutingDeclines = [];
 
   /// <summary>
   /// Why a global has no cell, said in terms somebody can act on. A <c>.dyn.g.*</c> name is a SHARED
