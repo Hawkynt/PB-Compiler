@@ -71,6 +71,11 @@ public sealed class ProcedureSymbol(string name, bool isFunction) {
   /// <summary>Locals & statics by name (case-insensitive), including the implicit function-result variable.</summary>
   public Dictionary<string, VariableSymbol> Variables { get; } = new(StringComparer.OrdinalIgnoreCase);
   public bool IsStatic { get; set; }
+  /// <summary>
+  /// The code segment the procedure lives in: how many module-level <c>$SEGMENT</c> metastatements
+  /// come before it (#891). 0 is the main segment, which also holds the main program and the runtime.
+  /// </summary>
+  public int CodeSegment { get; set; }
   /// <summary>pb36 <c>NOINLINE</c>: the optimizer must keep this procedure a real call (never substitute its body at a call site), so its emitted code stays inspectable.</summary>
   public bool NoInline { get; set; }
   public bool ForceInline { get; set; }

@@ -31,6 +31,12 @@ public sealed partial class DosRuntime {
   /// <summary>Marks the startup's <c>ADD AX,1000h</c> that puts the string heap behind the 64 KiB main segment.</summary>
   public const string HeapBaseLabel = "rt_heapbase";
 
+  /// <summary>The DGROUP cell holding the heaps' paragraph offset from the main segment, under <see cref="HeapBaseInCell"/>.</summary>
+  public const string HeapBaseCellLabel = "rt_heapbase_paras";
+
+  /// <summary>The startup reads the heaps' paragraph offset from <see cref="HeapBaseCellLabel"/>, which its owner defines and fills in.</summary>
+  public bool HeapBaseInCell { get; set; }
+
   /// <summary>
   /// Dialect whose runtime behavior to replicate. Turbo Basic formats every
   /// float with 16 significant digits, zero-padded three-digit exponents
@@ -252,7 +258,12 @@ public sealed partial class DosRuntime {
     // the heaps sit behind the main segment and any far segments of a multi-segment link,
     // whose linker raises this immediate by their paragraphs (CodeGenerator.PlaceHeapsBehindFarSegments)
     asm.MarkLabel(HeapBaseLabel);
-    asm.Add(Reg.AX, 0x1000);
+    // a program with $SEGMENTs keeps the paragraph in a cell its image layout fills in (#891): the
+    // optimizer may rewrite this instruction, the cell it reads stays where it is
+    if (this.HeapBaseInCell)
+      asm.Add(Reg.AX, Mem.Word(asm.Lbl(HeapBaseCellLabel)));
+    else
+      asm.Add(Reg.AX, 0x1000);
     asm.Mov(Mem.Word(asm.Lbl("rt_strseg")), Reg.AX);
     asm.Add(Reg.AX, 0x1000);
     asm.Mov(Mem.Word(asm.Lbl("rt_arrseg")), Reg.AX);

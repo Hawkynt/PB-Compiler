@@ -62,6 +62,8 @@ public sealed partial class Binder {
   private readonly HashSet<ProcedureSymbol> _genericInstanceProcs = new(ReferenceEqualityComparer.Instance);
   private ConstantFolder _folder;
   private bool _dynamicMode;
+  /// <summary>The code segment the next procedure goes to: the module-level <c>$SEGMENT</c>s seen so far (#891).</summary>
+  private int _codeSegment;
   private bool _optionSigned;
   private bool _checkedArithmetic;
   private bool _warnedAsm30;
@@ -522,6 +524,7 @@ public sealed partial class Binder {
         case MetaStmt m:
           this._model.MetaStatements.Add(m);
           switch (m.Command) {
+            case "SEGMENT": ++this._codeSegment; break;
             case "DYNAMIC": this._dynamicMode = true; break;
             case "STATIC": this._dynamicMode = false; break;
             case "ERROR" when m.Arguments.Count >= 2
@@ -786,7 +789,7 @@ public sealed partial class Binder {
   /// programs' bytes do not move.
   /// </summary>
   private ProcedureSymbol DefineProcedure(string name, bool isFunction, TypeSuffix suffix, TypeName? returnType, IReadOnlyList<Parameter> parameters, bool isStatic, IReadOnlyList<Statement> body, SourcePosition position, CallConvention convention = CallConvention.Basic, bool noInline = false, string? alias = null, bool forceInline = false) {
-    var proc = new ProcedureSymbol(name, isFunction) { IsStatic = isStatic, NoInline = noInline, ForceInline = forceInline, Body = body, Position = position, CallConv = convention, IsGenerator = ContainsYield(body), Alias = alias };
+    var proc = new ProcedureSymbol(name, isFunction) { IsStatic = isStatic, NoInline = noInline, ForceInline = forceInline, Body = body, Position = position, CallConv = convention, IsGenerator = ContainsYield(body), Alias = alias, CodeSegment = this._codeSegment };
     if (isFunction)
       proc.ReturnType = this.ResolveReturnType(name, suffix, returnType);
     foreach (var p in parameters)
@@ -3485,6 +3488,12 @@ public sealed partial class Binder {
       case DeferredSourceStmt deferred:
         this.Warn(deferred.Position,
           $"deferred {this._dialect.DisplayName()} source was not syntax-checked: {deferred.Text}");
+        break;
+
+      // PBC 3.50 splits code only between procedures: inside one, $SEGMENT is "Error 476:
+      // Block/scanned statements not allowed here" (#891).
+      case MetaStmt { Command: var segment } when scope.Proc != null && segment.Equals("SEGMENT", StringComparison.OrdinalIgnoreCase):
+        this.Error(statement.Position, "$SEGMENT is not allowed inside SUB/FUNCTION");
         break;
 
       // declarations already handled in pass 1 (module) or harmless here; labels collected upfront

@@ -238,12 +238,12 @@ public sealed partial class CodeGenerator {
     var abi = X86CallAbi.For(generated.Ir.Convention);
     var cleanupBytes = abi.StackCleanup == X86StackCleanup.Caller ? 0 : generated.StackLayout.ParameterBytes;
     X86ProductionEmitter.EmitFunction(this._asm, generated.MachineProduct,
-      generated.StackLayout.ParameterOffsets, cleanupBytes, this.CalleeLabel, this.DataCellOf,
+      this.FarParameterOffsets(generated.StackLayout.ParameterOffsets), cleanupBytes, this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: generated.ElideFrame,
       registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
       observeBlock: this.SampleObserver(generated.Ir),
       procedureEntry: this.GeneratedCalleeLabel(generated.Ir.Name), deferShutdown: this.ShutdownFragmentSink,
-      afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct));
+      afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct), far: this.FarCallsFor(0, procedure: true));
     this._backendEmittedNames.Add(generated.Ir.Name);
   }
 
