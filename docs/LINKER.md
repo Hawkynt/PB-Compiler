@@ -136,8 +136,8 @@ segments, one through a far pointer stored in the other), the MZ relocation entr
 rejections, and runs the 184 KiB program under DOSBox after churning the string heap.
 
 **Not covered:** the BASIC program's own code is still one segment - PowerBASIC 3.5 splits it
-with `$SEGMENT` (each segment up to 64 KiB, "Fixup overflow" past that, QUIRKS 2.8), which
-does not parse here yet, and BASIC cannot call a far (`RETF`) procedure directly (reach it
+with `$SEGMENT` (each segment up to 64 KiB, "Fixup overflow" past that, QUIRKS 2.8). It parses here
+and gives each procedure its segment number (#891), but the code generator does not split on it yet, and BASIC cannot call a far (`RETF`) procedure directly (reach it
 through a near entry, as above). F3 absolute frames are treated as the main segment, as
 before. Real compact/large-model compiler output is exercised only by the CI-gated
 `CInteropTests` far-data case, which still fits and therefore folds.
