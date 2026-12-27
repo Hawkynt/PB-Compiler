@@ -54,6 +54,16 @@ public sealed partial class DosRuntime {
   /// <summary>pb36 P3 gate: virtual BSS only applies to directly written images (the $LINK path lays out its own image).</summary>
   public bool EnableBss { get; set; }
 
+  /// <summary>
+  /// #955: the string descriptor table lives behind the image instead of in it, sized by
+  /// <see cref="PlaceBss"/> from the room the 64 KiB segment leaves. Only a directly written image
+  /// knows that room; a $LINK image and a unit keep the fixed in-image table.
+  /// </summary>
+  public bool EnableStringTableBehindImage { get; set; }
+
+  /// <summary>Whether anything lives behind the image, zeroed by the entry stub (virtual BSS or the descriptor table).</summary>
+  public bool HasVirtualTail => this.EnableBss || this.EnableStringTableBehindImage;
+
   /// <summary>Legacy compatibility gate. New runtime code should query <see cref="Target"/>.</summary>
   public bool Cpu386 { get; set; }
 
@@ -177,16 +187,32 @@ public sealed partial class DosRuntime {
     label.Position = paragraphs;
   }
 
-  /// <summary>Lays the recorded BSS blobs out behind the image and patches the entry stub's zero range; call once after all emission.</summary>
-  public void PlaceBss(Assembler asm) {
+  /// <summary>
+  /// Lays the recorded BSS blobs, then the string descriptor table, out behind the image and patches the
+  /// entry stub's zero range; call once after all emission. <paramref name="stackReserve"/> is the stack
+  /// the program asks for ($STACK) or its largest routed frame: the table takes half of what the segment
+  /// leaves beyond it, never fewer than 512 descriptors (the room the in-image table took) and never more
+  /// than 8192.
+  /// </summary>
+  public void PlaceBss(Assembler asm, int stackReserve = 0) {
     ArgumentNullException.ThrowIfNull(asm);
-    if (!this.EnableBss)
+    if (!this.HasVirtualTail)
       return;
     var start = (asm.Position + 1) & ~1;
     var cursor = start;
     foreach (var (label, bytes) in this._bss) {
       label.Position = cursor;
       cursor += (bytes + 1) & ~1;
+    }
+    if (this._stringTableBehindImage) {
+      cursor = (cursor + 3) & ~3;
+      var room = 0xFFFE - 256 - Math.Max(stackReserve, 0) - cursor;
+      var bytes = Math.Clamp(room / 2 & ~3, _STRING_HANDLES * 4, MaxStringHandles * 4);
+      asm.Lbl("rt_strtab").Position = cursor;     // address: relocates with the image
+      var limit = asm.Lbl(StringTableLimitLabel);
+      limit.IsConstant = true;                    // a byte count: never relocates
+      limit.Position = bytes;
+      cursor += bytes;
     }
     var offLabel = asm.Lbl("rt_bss_off");
     offLabel.Position = start;                    // address: relocates with the image
@@ -216,7 +242,7 @@ public sealed partial class DosRuntime {
     }
     // BSS initialization can itself borrow SIMD registers, so enable their architectural state first.
     this.EmitTargetCpuStateInit(asm);
-    if (this.EnableBss) {
+    if (this.HasVirtualTail) {
       asm.Mov(Reg.DI, Imm.OffsetOf(asm.Lbl("rt_bss_off")));
       asm.Mov(Reg.CX, Imm.OffsetOf(asm.Lbl("rt_bss_words")));
       this.EmitRepStoswZeroWidened(asm);

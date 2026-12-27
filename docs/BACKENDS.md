@@ -1526,6 +1526,22 @@ value is as readable as a null-initialised slot's, and it is now released the sa
 optimizer on and off. The issue's second question, whether OUT OF STRING SPACE should reach an active
 `ON ERROR` handler instead of ending the program, is not answered here: it needs the vintage oracle.
 
+### At most 511 strings at once: the descriptor table had 512 entries - FIXED (#955)
+
+Every string value is a handle into the descriptor table `rt_strtab`, and that table was a fixed 2 KiB
+inside the image, so a program could hold 511 strings however short they were: `DIM a$(0 TO 700)`
+filled with three-byte strings ended in OUT OF STRING SPACE with the 64 KiB string heap almost empty.
+A self-contained program (no `$LINK`, not a unit) now keeps the table behind its image, where
+`DosRuntime.PlaceBss` sizes it from the room the 64 KiB segment leaves: half of what remains after
+the image, its virtual BSS and the stack the program reserves (`$STACK n`, otherwise its largest
+routed frame), never fewer than the 512 descriptors the in-image table had and never more than 8192.
+The entry stub zeroes it with the BSS, and the stack probe's floor moves behind it. Every
+free-descriptor scan compares against the constant label `rt_strtab_limit`. A linked image and a unit
+keep the fixed in-image table, whose layout the linker owns. The image is 2 KiB smaller as a result.
+A small unoptimized pb35 program, which carries the whole runtime, gets about 3300 descriptors, and a
+small trimmed pb36 one about 7200; a larger program gets fewer. `StringDescriptorCapacityTests` holds 701 and 2000 live strings,
+OUT OF STRING SPACE past the table, and a `$STACK` reservation.
+
 ### `LINE INPUT #` into a string that held a value leaked the old value - FIXED (#920)
 
 An assignment to a string variable releases the handle it replaces (`FreeReplacedString`); `INPUT` and

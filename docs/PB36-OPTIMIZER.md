@@ -1034,7 +1034,8 @@ control: every pass must keep all suites byte-identical in *output*.
   Gate: per-golden size regression tests + all suites green.
 - **P2 Data-on-demand.** String descriptor table, capture buffer, file table,
   REG block, DATA pool: emitted only when the trimmed runtime references them;
-  sizes become tunables next to `$STRING` (descriptor count 512 → configurable).
+  sizes become tunables next to `$STRING`. The descriptor table of a self-contained image
+  already sits behind it, sized at link time (#955, `docs/BACKENDS.md`).
 - **P3 BSS instead of image bytes.** Zero-initialized data (variable slots,
   tables) moves behind the image via MZ `MinAlloc` instead of being written as
   zero bytes into the EXE — costless on disk, zeroed by the entry stub.
