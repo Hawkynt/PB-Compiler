@@ -42,8 +42,9 @@ public sealed partial class DosRuntime {
     }
     this.ArrAlloc = asm.MarkLabel("rt_arr_alloc");
     var oom = asm.DefineLabel();
+    var big = asm.DefineLabel();
     asm.Test(Reg.DX, Reg.DX);
-    asm.Jnz(oom);
+    asm.Jnz(big);
     asm.Push(Reg.BX);
     asm.Push(Reg.CX);
     asm.Push(Reg.DI);
@@ -78,6 +79,8 @@ public sealed partial class DosRuntime {
     asm.Ret();
     asm.MarkLabel(oom);
     asm.Jmp(asm.Lbl("rt_err_arr"));
+    asm.MarkLabel(big);
+    asm.Jmp(asm.Lbl("rt_err_arr_big"));
     this.EmitArrayDescriptors(asm);
     if (this.EnableArena)
       this.EmitArenaProcedures(asm);
@@ -94,8 +97,9 @@ public sealed partial class DosRuntime {
   private void EmitArrayAllocNoZero(Assembler asm) {
     this.ArrAllocNoZero = asm.MarkLabel("rt_arr_alloc_nz");
     var oom = asm.DefineLabel();
+    var big = asm.DefineLabel();
     asm.Test(Reg.DX, Reg.DX);
-    asm.Jnz(oom);
+    asm.Jnz(big);
     asm.Push(Reg.BX);
     asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_arrtop")));
     asm.Add(Reg.AX, Reg.BX);
@@ -111,6 +115,8 @@ public sealed partial class DosRuntime {
     asm.Ret();
     asm.MarkLabel(oom);
     asm.Jmp(asm.Lbl("rt_err_arr"));
+    asm.MarkLabel(big);
+    asm.Jmp(asm.Lbl("rt_err_arr_big"));
   }
 
   /// <summary>

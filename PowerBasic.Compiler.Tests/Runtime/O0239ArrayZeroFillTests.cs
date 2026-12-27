@@ -158,6 +158,7 @@ public sealed class O0239ArrayZeroFillTests {
     var end = asm.Position;
     if (allocate) {
       runtime.EmitData(asm, section => section == "arr_data");
+      asm.MarkLabel("rt_err_arr_big");
       asm.MarkLabel("rt_err_arr");
       asm.Jmp(fail);
     }
