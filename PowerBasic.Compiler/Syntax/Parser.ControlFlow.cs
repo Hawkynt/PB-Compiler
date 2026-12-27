@@ -23,22 +23,27 @@ public sealed partial class Parser {
       return WrapBindings(bindings, this.ParseSingleLineIf(pos, condition));
 
     this.Require(LanguageFeature.BlockIf);
-    var then = this.ParseBody("ELSEIF", "ELSE", "END IF");
-    var elseIfs = new List<(Expression Condition, IReadOnlyList<Statement> Body)>();
-    while (this.TryMatchKeyword("ELSEIF")) {
-      var elseIfCondition = this.ParseExpression();
-      bindings.AddRange(this.TakePatternBindings());
-      this.ExpectKeyword("THEN");
-      elseIfs.Add((elseIfCondition, this.ParseBody("ELSEIF", "ELSE", "END IF")));
+    ++this._blockIfDepth;
+    try {
+      var then = this.ParseBody("ELSEIF", "ELSE", "END IF");
+      var elseIfs = new List<(Expression Condition, IReadOnlyList<Statement> Body)>();
+      while (this.TryMatchKeyword("ELSEIF")) {
+        var elseIfCondition = this.ParseExpression();
+        bindings.AddRange(this.TakePatternBindings());
+        this.ExpectKeyword("THEN");
+        elseIfs.Add((elseIfCondition, this.ParseBody("ELSEIF", "ELSE", "END IF")));
+      }
+
+      List<Statement>? elseBlock = null;
+      if (this.TryMatchKeyword("ELSE"))
+        elseBlock = this.ParseBody("END IF");
+
+      this.ExpectKeyword("END");
+      this.ExpectKeyword("IF");
+      return WrapBindings(bindings, new IfStmt(pos, condition, then, elseIfs, elseBlock) { IsBlock = true });
+    } finally {
+      --this._blockIfDepth;
     }
-
-    List<Statement>? elseBlock = null;
-    if (this.TryMatchKeyword("ELSE"))
-      elseBlock = this.ParseBody("END IF");
-
-    this.ExpectKeyword("END");
-    this.ExpectKeyword("IF");
-    return WrapBindings(bindings, new IfStmt(pos, condition, then, elseIfs, elseBlock));
   }
 
   private Statement ParseSingleLineIf(SourcePosition pos, Expression condition) {
@@ -392,6 +397,9 @@ public sealed partial class Parser {
       "IF" => ExitKind.If,
       _ => throw new ParserException($"cannot EXIT '{token.Text}'", token.Position),
     };
+    // EXIT IF leaves the innermost block IF (#960); a single-line IF is a statement, not a block
+    if (kind is ExitKind.If && this._blockIfDepth == 0)
+      throw new ParserException("EXIT IF outside a block IF", token.Position);
     if ((kind is ExitKind.For or ExitKind.Do or ExitKind.Loop) && !this.IsStatementEnd())
       return this.ParseLabeledLoopTransfer(pos, kind, isIterate: false);
     return new ExitStmt(pos, kind);

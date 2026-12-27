@@ -275,7 +275,13 @@ public sealed record ArrayScanStmt(SourcePosition Position, CallOrIndexExpr Arra
 #region control flow
 
 /// <summary>IF in block or single-line form; ElseIfs are (condition, body) pairs.</summary>
-public sealed record IfStmt(SourcePosition Position, Expression Condition, IReadOnlyList<Statement> Then, IReadOnlyList<(Expression Condition, IReadOnlyList<Statement> Body)> ElseIfs, IReadOnlyList<Statement>? Else) : Statement(Position);
+public sealed record IfStmt(SourcePosition Position, Expression Condition, IReadOnlyList<Statement> Then, IReadOnlyList<(Expression Condition, IReadOnlyList<Statement> Body)> ElseIfs, IReadOnlyList<Statement>? Else) : Statement(Position) {
+  /// <summary>
+  /// True for the block form (<c>IF ... THEN</c> / <c>END IF</c>) the parser read: the only IF an
+  /// <c>EXIT IF</c> leaves. Single-line IFs and the IFs the compiler synthesises are not blocks.
+  /// </summary>
+  public bool IsBlock { get; init; }
+}
 
 public enum CaseComparison { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
 

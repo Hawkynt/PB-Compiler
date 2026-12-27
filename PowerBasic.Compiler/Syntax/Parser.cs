@@ -55,6 +55,9 @@ public sealed partial class Parser {
   private bool _atLineStart = true;
   private int _pendingNexts;
 
+  /// <summary>Block IFs open around the statement being parsed: an EXIT IF needs one (#960).</summary>
+  private int _blockIfDepth;
+
   /// <summary>Active WITH subjects (innermost last); a leading-dot member binds to the top.</summary>
   private readonly List<Expression> _withSubjects = [];
 

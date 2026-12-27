@@ -1541,6 +1541,28 @@ runs a one- and a two-dimensional array on x86-32, x64, the 6502 and DOS, for pb
 on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, needs the
 PB 3.5 manual or the vintage oracle and is not settled here.
 
+### `CBYT(300)` printed 300 - FIXED (#958)
+
+`CBYT` is typed WORD, so its result widens like a BYTE variable read, and the conversion went straight
+from the argument to WORD: nothing ever narrowed the value to a byte. `LowerConvert` now converts to
+BYTE first, the way an assignment to a BYTE variable does (`FPToUIRound` for a float argument), then
+widens. An out-of-range argument wraps, as `CWRD(-1)` = 65535 already did: `CBYT(300)` is 44,
+`CBYT(-1)` 255, `CBYT(300.7)` 45. Whether genuine PBC 3.50 wraps or raises error 6 here is not
+established; the wrap matches `CWRD` and `CDWD` in this build. `CbytNarrowingTests` holds it for pb35
+and pb36, optimizer on and off, and on x64 and x86-32.
+
+### `EXIT IF` parsed but never lowered - FIXED (#960)
+
+The parser took `EXIT IF`, but `LowerExit` searched the loop stack, which never held an IF, so every
+`EXIT IF` stopped with "outside a matching loop". The parser now marks the block form of IF
+(`IfStmt.IsBlock`), and the IR lowering puts a block IF on the loop stack like a `SELECT`: `EXIT IF`
+jumps to its `END IF`, and a bare `EXIT LOOP` or `ITERATE` steps over it. A single-line IF is a
+statement, not a block, so `IF c THEN EXIT IF` leaves the block IF around it; an `EXIT IF` with no
+block IF around it is a parse error, not a back-end failure. The pb35 back-emitter keeps such a
+single-line IF on one line, since a block would change what it leaves. `ExitIfTests` holds the issue's
+program, an `EXIT IF` in every arm, and loops inside and around a block IF, for pb35 and pb36,
+optimizer on and off. No genuine PBC run checked the single-line reading.
+
 ### A `SELECT CASE` after a label nothing reaches was invalid MIR - FIXED (#924)
 
 The subject of a `SELECT CASE` is computed once, in the block it starts in, and every arm's test reads
