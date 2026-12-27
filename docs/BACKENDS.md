@@ -1520,14 +1520,16 @@ Without the optimizer `IF NOT 0 AND NOT -1 THEN` reaches the x86-16 selector as 
 constants. The value path mirrors a constant left operand onto the right, which cannot help when both
 are constant, and then declined: "compare as a value: 32-bit with an immediate left operand". It now
 moves the left halves into registers, as the 16-bit path already did, and the issue's program prints
-` 7` as genuine PBC 3.50's build does. The second half is the diagnostic. When a body declines beside
-a shared dynamic array, the routing is decided again with the array left to the other side, and in that
-attempt every user of the array declines for the split - the body included - so its own reason
-appeared in no error. The split message now carries the first attempt's reason, followed through
-stranded callers to the body that declined for a reason of its own: `... - the module body did not
-route ('X': selection: inline asm: ...)`. `ConstantConditionRoutingTests` runs the issue's program
-and LONG constant compares under the CPU model and DOSBox, and checks the split errors, for pb35 and
-pb36, optimizer on and off.
+` 7` as genuine PBC 3.50's build does; a constant or a variable in memory against a LONG goes the same
+way. The second half is the diagnostic. When a body declines beside a shared dynamic array, the routing
+is decided again with the array left to the other side, and in that attempt every user of the array
+declines for the split - the body included - so its own reason appeared in no error. The body that
+caused it now comes first, with its reason from the first attempt and the count of the errors that
+only follow from it: `routing is mandatory and 'X' was not taken by the x86-16 back end: selection:
+inline asm: ... - 3 further errors follow from this`; the earlier-attempt messages (#952) leave out a
+cause already reported. `ConstantConditionRoutingTests` and `WideConstantCompareTests` run the issue's
+program and LONG compares under the CPU model and DOSBox, and check the order of the errors, for pb35
+and pb36, optimizer on and off.
 
 ### ERASE of a static string array kept its elements on the flat targets - FIXED (#959)
 

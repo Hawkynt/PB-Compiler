@@ -597,6 +597,7 @@ public sealed partial class CodeGenerator {
     this._backendMain = null;
     this.ResetBackendSemanticMerges();
     this._earlierRoutingDeclines.AddRange(this._backendDeclines);
+    this._firstRoutingDeclines = [.. this._backendDeclines];
     this._backendDeclines.Clear();
     return this.RouteMain();
   }
@@ -924,8 +925,7 @@ public sealed partial class CodeGenerator {
         // the routing has to be re-run before the array is refused, so by the time anything declines
         // for it the reason the FIRST pass split is gone. It took a hand-instrumented build to learn
         // that eight GIF procedures were waiting on one that could not lower a header field.
-        this._backendDynArraySplit = $"{symbol.Name} is used from both paths - {firstDirect} did not route"
-          + this.RootDecline(firstDirect == "the module body" ? "main" : firstDirect!);
+        this._backendDynArraySplit = $"{symbol.Name} is used from both paths - {firstDirect} did not route";
         return false;
       }
     }
@@ -933,33 +933,17 @@ public sealed partial class CodeGenerator {
   }
 
   /// <summary>
-  /// Why <paramref name="name"/> did not route in this attempt, followed through stranded callers
-  /// ("calls 'X', which is not routed") to the body that declined for a reason of its own, worded as
-  /// a suffix for the split message - or empty when this attempt recorded no reason for it. The
-  /// attempt decided again after a split starts from an empty decline list, and there every user of
-  /// the array declines for the split instead, so this is the last place the root cause is known: a
-  /// translation of 87 procedures reported 68 split errors and not one reason (#967).
-  /// </summary>
-  private string RootDecline(string name) {
-    var seen = new HashSet<string>(StringComparer.Ordinal);
-    string? root = null;
-    string? reason = null;
-    while (seen.Add(name)
-           && this._backendDeclines.FirstOrDefault(decline => decline.Name == name).Reason is { } found) {
-      (root, reason) = (name, found);
-      const string Stranded = "routing: calls '";
-      if (!found.StartsWith(Stranded, StringComparison.Ordinal) || found.IndexOf('\'', Stranded.Length) is not (> 0 and var end))
-        break;
-      name = found[Stranded.Length..end];
-    }
-    return reason is null ? "" : $" ({(root == "main" ? "the module body" : $"'{root}'")}: {reason})";
-  }
-
-  /// <summary>
   /// Which shared dynamic array was found split across the two paths, and the first user that was not
   /// routed - null until <see cref="SharedDynArrayUsersRouteTogether"/> has refused one.
   /// </summary>
   private string? _backendDynArraySplit;
+
+  /// <summary>
+  /// The declines of the first routing when it was decided again (#967). The second routing hands the
+  /// split arrays to the direct emitter, so a procedure that declined for a reason of its own the first
+  /// time declines the second time only as a consequence - and its own reason is the work item.
+  /// </summary>
+  private List<(string Name, string Reason)> _firstRoutingDeclines = [];
 
   /// <summary>
   /// Why a global has no cell, said in terms somebody can act on. A <c>.dyn.g.*</c> name is a SHARED

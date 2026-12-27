@@ -78,16 +78,19 @@ public sealed class ConstantConditionRoutingTests {
   [TestCase(Dialect.Pb35, true)]
   [TestCase(Dialect.Pb36, false)]
   [TestCase(Dialect.Pb36, true)]
-  public void Build_GivenABodyThatDeclinesBesideASharedArray_ThenEverySplitErrorNamesItsReason(Dialect dialect, bool optimize) {
+  public void Build_GivenABodyThatDeclinesBesideASharedArray_ThenItsReasonComesFirst(Dialect dialect, bool optimize) {
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(_SPLIT, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, string.Join("; ", model.Errors));
     var generator = new CodeGenerator(model) { Optimize = optimize };
     generator.EmitExecutable();
     var errors = generator.Errors.Select(error => error.ToString()).ToList();
     var all = string.Join("\n", errors);
-    Assert.That(all, Does.Contain(_ROOT_CAUSE), all);
-    Assert.That(errors.Where(error => error.Contains("is used from both paths")),
-      Has.All.Contains($"('X': selection: {_ROOT_CAUSE}"), all);
+    Assert.That(errors, Is.Not.Empty, "routing is mandatory beside the shared array");
+    Assert.That(errors[0], Does.Contain("'X'").And.Contain(_ROOT_CAUSE), all);
+    // without the optimizer the array splits, and the errors that only follow from X are counted
+    if (errors.Any(error => error.Contains("is the direct emitter's")))
+      Assert.That(errors[0], Does.Contain("follow"), all);
+    Assert.That(errors.Count(error => error.Contains(_ROOT_CAUSE)), Is.EqualTo(1), all);
   }
 
   private static void AssertRuns(string source, Dialect dialect, bool optimize, string expected) {

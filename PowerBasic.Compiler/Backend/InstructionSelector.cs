@@ -3047,11 +3047,10 @@ public sealed partial class InstructionSelector {
     if (!this.TryOperandPair(left, out var lhsLo, out var lhsHi)
         || !this.TryOperandPair(right, out var rhsLo, out var rhsHi))
       return false;
-    // CMP wants a register on the left. Both sides constant is the one shape the mirror above cannot
-    // fix - `NOT 0 AND NOT -1` reaches here unfolded without the optimizer (#967) - so the left
-    // halves go into registers, the answer the 16-bit path gives too.
-    lhsLo = this.InWordRegister(lhsLo);
-    lhsHi = this.InWordRegister(lhsHi);
+    // CMP takes no immediate or second memory operand on its left: a constant the unoptimized build did
+    // not fold, or a variable in memory, goes into a word register of its own first (#967).
+    lhsLo = this.InRegister(lhsLo);
+    lhsHi = this.InRegister(lhsHi);
 
     var dest = MReg.Virtual(this._nextVreg++, MRegSize.Word);
     this._vregs[cmp] = dest;
@@ -3099,13 +3098,13 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
-  /// <summary>A word operand as a register: the operand itself when it is one, else a fresh vreg it is moved into.</summary>
-  private MOperand InWordRegister(MOperand operand) {
+  /// <summary>A word operand as a register: itself when it is one, otherwise a fresh one it is moved into.</summary>
+  private MOperand InRegister(MOperand operand) {
     if (operand is MOperand.Register)
       return operand;
-    var into = new MOperand.Register(this.FreshVreg(IrType.I16));
-    this._current.Instructions.Add(new MInstr(MOpcode.Mov, [into, operand], MovEffect(into, operand)));
-    return into;
+    var register = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this.Add(MOpcode.Mov, register, operand);
+    return register;
   }
 
   private static bool IsWideZeroCompare(IrCmp cmp)
@@ -3988,7 +3987,7 @@ public sealed partial class InstructionSelector {
         // A constant address - the null data pointer of a dynamic array nothing has dimensioned yet,
         // forwarded into the descriptor a call passes (#957) - is a word like any other immediate.
         if (pointer is MOperand.Immediate)
-          pointer = this.InWordRegister(pointer);
+          pointer = this.InRegister(pointer);
         if (pointer is not MOperand.Register held)
           return this.Decline("ptrtoint: the address is not in a register");
         this._vregs[cast] = held.Reg with { Size = MRegSize.Word };

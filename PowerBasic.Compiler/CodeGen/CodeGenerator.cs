@@ -73,17 +73,25 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// </para>
   /// </summary>
   private bool RaiseWhenRoutingIsMandatoryAndSomethingDeclined() {
-    var declined = false;
-    foreach (var (name, reason) in this.BackendDeclines) {
-      if (reason.StartsWith("filter: external declaration", StringComparison.Ordinal))
-        continue;
-      declined = true;
+    var declines = this.BackendDeclines.Where(decline => !decline.Reason.StartsWith("filter: external declaration", StringComparison.Ordinal)).ToList();
+    // A decline that only follows from another one - a call to a body that did not route, an array
+    // handed to the direct emitter because a user of it did not route - buries its cause among dozens
+    // of its kind. The cause comes first, with its own reason from the first routing (#967).
+    var causes = this._firstRoutingDeclines
+      .Where(first => !IsConsequence(first.Reason) && declines.Any(decline => decline.Name == first.Name && IsConsequence(decline.Reason)))
+      .ToList();
+    var following = declines.Count(decline => IsConsequence(decline.Reason) && !causes.Any(cause => cause.Name == decline.Name));
+    foreach (var (name, reason) in causes)
+      this.Errors.Add(new(new("", 0, 0),
+        $"routing is mandatory and '{name}' was not taken by the x86-16 back end: {reason}"
+        + (following > 0 ? $" - {following} further error{(following == 1 ? "" : "s")} follow{(following == 1 ? "s" : "")} from {(causes.Count == 1 ? "this" : "these")}" : "")));
+    foreach (var (name, reason) in declines.Where(decline => !causes.Any(cause => cause.Name == decline.Name)))
       this.Errors.Add(new(new("", 0, 0),
         $"routing is mandatory and '{name}' was not taken by the x86-16 back end: {reason}"));
-    }
-    if (!declined)
+    if (declines.Count == 0)
       return false;
-    foreach (var message in EarlierRoutingDeclineMessages(this._earlierRoutingDeclines, this._backendDeclines))
+    // what an earlier attempt declined and neither this attempt nor a cause above reports (#952)
+    foreach (var message in EarlierRoutingDeclineMessages(this._earlierRoutingDeclines, this._backendDeclines.Concat(causes)))
       this.Errors.Add(new(new("", 0, 0), message));
     return true;
   }
@@ -107,6 +115,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         + $"routing attempt, which split the program's shared data between the back ends: {reason}";
     }
   }
+
+  /// <summary>Whether a decline only follows from another body's: it calls one that did not route, or a shared array went to the direct emitter because a user of it did not route.</summary>
+  private static bool IsConsequence(string reason)
+    => reason.EndsWith("which is not routed", StringComparison.Ordinal) || reason.Contains("is the direct emitter's", StringComparison.Ordinal);
 
   /// <summary>
   /// Whether every routed frame fits the stack the single near segment leaves: the stack starts at
