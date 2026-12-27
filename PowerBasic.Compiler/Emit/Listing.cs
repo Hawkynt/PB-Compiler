@@ -38,17 +38,27 @@ public static class Listing {
     text.AppendLine($"  bss      : {Bytes(info.BssSize)}");
     text.AppendLine();
 
-    // procedure / symbol table
-    text.AppendLine("Procedures");
+    // procedure / symbol table: offset within its code segment, the segment, the size in bytes
+    text.AppendLine("Procedures (offset, segment, size, kind, signature)");
     if (info.Procedures.Count == 0)
       text.AppendLine("  (none)");
     else
       foreach (var proc in info.Procedures) {
         var kind = proc.IsExternal ? "EXTERN" : proc.IsFunction ? "FUNCTION" : "SUB";
-        var offset = proc.IsExternal || proc.CodeOffset < 0 ? "    ----" : $"  {proc.CodeOffset:X4}";
-        text.AppendLine($"{offset}  {kind,-8}  {proc.Signature}");
+        var placed = !proc.IsExternal && proc.CodeOffset >= 0;
+        var offset = placed ? $"  {proc.CodeOffset:X4}" : "    ----";
+        var segment = placed ? proc.Segment.ToString(CultureInfo.InvariantCulture) : "-";
+        var size = placed && proc.Size >= 0 ? proc.Size.ToString(CultureInfo.InvariantCulture) : "-";
+        text.AppendLine($"{offset}  {segment,3}  {size,6}  {kind,-8}  {proc.Signature}");
       }
     text.AppendLine();
+
+    if (info.CodeSegments.Count > 1) {
+      text.AppendLine("Code segments (segment, length)");
+      foreach (var segment in info.CodeSegments)
+        text.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  {segment.Segment,3}  {segment.Length,6}"));
+      text.AppendLine();
+    }
 
     if (info.Fragments is { Count: > 0 }) {
       text.AppendLine("Basic blocks (offset, length, unit:procedure#block)");

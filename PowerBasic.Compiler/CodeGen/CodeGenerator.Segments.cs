@@ -23,8 +23,47 @@ public sealed partial class CodeGenerator {
   private readonly Dictionary<Label, Label> _farBridges = new(ReferenceEqualityComparer.Instance);
   private Assembler? _mainAssembler;
 
+  private bool _segmentsPlaced;
+
+  /// <summary>
+  /// The size probe of <c>pbc --list --segment-each</c> (#978): every procedure goes to a far code
+  /// segment of its own, numbered in source order, so each is measured with the far calling
+  /// convention <c>$SEGMENT</c> gives it. A procedure that handles errors goes back to the main
+  /// segment once lowering has said which those are, as far error handling needs.
+  /// </summary>
+  public bool SegmentEach { get; init; }
+
   /// <summary>True when a procedure was written behind a $SEGMENT, which makes every procedure far.</summary>
-  private bool HasCodeSegments => model.ProcedureList.Any(proc => proc.CodeSegment > 0 && !proc.IsExternal);
+  private bool HasCodeSegments
+    => model.ProcedureList.Any(proc => proc.CodeSegment > 0 && !proc.IsExternal)
+       || this.SegmentEach && model.ProcedureList.Any(IsDefined);
+
+  /// <summary>What the refusals below call the way the program was split.</summary>
+  private string SegmentSource => this.SegmentEach ? "--segment-each" : "$SEGMENT";
+
+  private static bool IsDefined(ProcedureSymbol proc) => !proc.IsExternal && proc.Body is not null;
+
+  /// <summary>Under <see cref="SegmentEach"/>, numbers the defined procedures 1, 2, ... in source order, once.</summary>
+  private void PlaceEachProcedureInItsOwnSegment() {
+    if (!this.SegmentEach || this._segmentsPlaced)
+      return;
+    this._segmentsPlaced = true;
+    var segment = 0;
+    foreach (var proc in model.ProcedureList.Where(IsDefined))
+      proc.CodeSegment = ++segment;
+  }
+
+  /// <summary>Under <see cref="SegmentEach"/>, moves every procedure lowering marked as handling errors to the main segment.</summary>
+  private void KeepErrorHandlersInTheMainSegment(IrModule module) {
+    if (!this.SegmentEach)
+      return;
+    foreach (var function in module.Functions.Where(function => function.HasErrorHandler && function.CodeSegment > 0)) {
+      function.CodeSegment = 0;
+      foreach (var proc in model.ProcedureList.Where(proc => IsDefined(proc)
+          && IrLowering.IrNameOf(proc).Equals(function.Name, StringComparison.OrdinalIgnoreCase)))
+        proc.CodeSegment = 0;
+    }
+  }
 
   /// <summary>The main segment's assembler, also while a far segment's is swapped in.</summary>
   private Assembler MainAssembler => this._mainAssembler ?? this._asm;
@@ -37,19 +76,19 @@ public sealed partial class CodeGenerator {
     if (!this.HasCodeSegments)
       return null;
     if (this._allowExternalCalls || this._isUnit || sampleLink)
-      return "$SEGMENT: a program with more than one code segment cannot link units, libraries or objects yet";
+      return $"{this.SegmentSource}: a program with more than one code segment cannot link units, libraries or objects yet";
     if (emitCom)
-      return "$SEGMENT: a COM file is one segment; a program with more than one code segment needs $COMPILE EXE";
+      return $"{this.SegmentSource}: a COM file is one segment; a program with more than one code segment needs $COMPILE EXE";
     if (this._backendModule is not { } module)
       return null;
     var graph = IrCallGraph.Build(module);
     foreach (var function in module.Functions.Where(function => !function.IsDeclaration)) {
       if (function.HasInlineAsm)
-        return $"$SEGMENT: {function.Name} holds inline assembly, which may call a procedure near";
+        return $"{this.SegmentSource}: {function.Name} holds inline assembly, which may call a procedure near";
       if (graph.HasIndirectCallsFrom(function))
-        return $"$SEGMENT: {function.Name} calls through a pointer, which holds a near address";
+        return $"{this.SegmentSource}: {function.Name} calls through a pointer, which holds a near address";
       if (function.CodeSegment > 0 && function.HasErrorHandler)
-        return $"$SEGMENT: {function.Name} handles errors in a far code segment, which is not supported yet";
+        return $"{this.SegmentSource}: {function.Name} handles errors in a far code segment, which is not supported yet";
     }
     return null;
   }
@@ -163,10 +202,13 @@ public sealed partial class CodeGenerator {
     foreach (var (segment, far) in this._farAssemblers) {
       var code = far.ToArray();
       if (code.Length > 0x10000) {
-        this.Errors.Add(new(default, $"Error 408: Segment exceeds 64k - code segment {segment} is {code.Length} bytes"));
+        var names = string.Join(", ", model.ProcedureList.Where(proc => IsDefined(proc) && proc.CodeSegment == segment)
+          .Select(proc => proc.Name));
+        this.Errors.Add(new(default, $"Error 408: Segment exceeds 64k - code segment {segment} ({names}) is {code.Length} bytes"));
         return null;
       }
       segments.Add((segment, far, code));
+      this._listingSegmentLengths[segment] = code.Length;
     }
     return segments;
   }

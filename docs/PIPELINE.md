@@ -194,14 +194,31 @@ map of the emitted image to `<source>.LST` (override with `-O <file>`):
 - a header: source name, dialect, target, CPU/feature flags, and code / data /
   bss sizes;
 - a procedure table: each SUB/FUNCTION (and any link-resolved `EXTERN`) with its
-  code offset, kind and canonical signature;
+  code offset, its code segment, its size in bytes, kind and canonical signature
+  (#978). The offset counts from the start of the procedure's own segment; the size
+  is the bytes from its entry to the end of its last block, its inline code tables
+  included, the alignment padding before it and the shared runtime excluded. An
+  `EXTERN` or a procedure the optimizer folded away shows `----` and `-`;
+- in a program with far code segments, a `Code segments` table: each segment and
+  its length. A far segment's length is the sum of its procedures' sizes and the
+  alignment padding between them;
 - the bound runtime labels (`rt_*`) the program reaches, each with its offset;
 - the module data layout (variable slots with offset and size);
 - for a `$COMPILE UNIT`, the unit's exports and imports.
 
+`pbc --list --segment-each <source.bas>` is a size probe for a program whose code
+does not fit one segment, or whose segments are still to be chosen: it places every
+procedure in a far code segment of its own, numbered in source order, so each is
+measured with the far calling convention it will have under `$SEGMENT`. A procedure
+that handles errors (`ON ERROR`, event traps) stays in segment 0, which far error
+handling needs. What `$SEGMENT` refuses, the probe refuses by name: a COM file, a
+unit, inline assembly, a call through a pointer; a procedure past 64 KiB alone in
+its segment is Error 408 naming it. `--segment-each` needs `--list`.
+
 It is pure reporting: `Listing.Render` (in `PowerBasic.Compiler/Emit/Listing.cs`)
 is a side-effect-free formatter fed by `CodeGenerator.DescribeImage()`, a
-read-only post-emission snapshot. Code generation is never altered.
+read-only post-emission snapshot. Code generation is never altered, apart from the
+label `--list` marks at each procedure's end to measure it.
 
 ## 8. Back-emitter (`--emit-basic`) — turning any dialect back into PB 3.5
 

@@ -100,7 +100,7 @@ public sealed class IrFunction : IrGlobalValue {
   /// The $SEGMENT the source procedure was written in (#891): 0 is the main segment, every other
   /// number a far code segment, whose procedure is entered by a far call and leaves by RETF.
   /// </summary>
-  public int CodeSegment { get; init; }
+  public int CodeSegment { get; set; }
 
   /// <summary>Bypass the inlining profitability budget, but never the legality checks.</summary>
   public bool ForceInline { get; init; }
