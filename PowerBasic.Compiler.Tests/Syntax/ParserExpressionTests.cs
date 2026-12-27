@@ -51,6 +51,14 @@ public sealed class ParserExpressionTests {
   [TestCase(Dialect.Gw, "1D-38", TypeSuffix.Double)]
   [TestCase(Dialect.Gw, "1.23456789E-38", TypeSuffix.Double)]
   [TestCase(Dialect.Gw, "1E-16", TypeSuffix.Single)]
+  // #899: PBC 3.50 reads a D exponent as it reads an E - the digits decide - where the Microsoft
+  // dialects (and, until probed, the older PowerBASIC releases) take D to mean DOUBLE
+  [TestCase(Dialect.Pb35, ".1D0", TypeSuffix.Single)]
+  [TestCase(Dialect.Pb36, ".1D0", TypeSuffix.Single)]
+  [TestCase(Dialect.Pb35, ".123456789D0", TypeSuffix.Double)]
+  [TestCase(Dialect.Pb35, "1D50", TypeSuffix.Double)]
+  [TestCase(Dialect.Pb30, ".1D0", TypeSuffix.Double)]
+  [TestCase(Dialect.Qb45, ".1D0", TypeSuffix.Double)]
   public void Parse_GivenScientificLiteral_ThenUsesItsDialectSourcePrecision(
       Dialect dialect, string text, TypeSuffix expected) {
     var unit = Parse("10 X=" + text, dialect);

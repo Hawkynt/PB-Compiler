@@ -77,6 +77,8 @@ public sealed partial class PowerBasic35Emitter {
     var top = n - 1;
     var t = WideTypeName(h.Bits);
     var name = HelperName(h);
+    if (this.BitHelperText(h) is { } bitHelper)
+      return bitHelper;
     switch (h.Kind) {
       case "S8":
         return """

@@ -486,6 +486,25 @@ public sealed class PowerBasic35EmitterTests {
     });
   }
 
+  [TestCase(Dialect.Qb45, "", "0")]
+  [TestCase(Dialect.Qb45, "OPTION BASE 1\n", "1")]
+  public void Render_GivenAnArrayUsedWithoutDim_ThenDimsItWithTheImpliedBounds(Dialect dialect, string optionBase, string lower) {
+    // Microsoft BASIC creates such an array on first use (#901); pb35 needs the DIM it implied, or the
+    // round-trip recompile reports "unknown array or function"
+    var source = optionBase + "A(3) = 5\nB%(2, 10) = 9\nC$(1) = \"Q\"\nPRINT A(3); B%(2, 10); C$(1)\n";
+    var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect);
+    var model = Binder.Bind(unit, dialect);
+    Assert.That(model.Errors, Is.Empty);
+    var basic = PowerBasic35Emitter.Render(model, unit);
+    Assert.Multiple(() => {
+      Assert.That(basic, Does.Contain($"DIM A({lower} TO 10)\n"));
+      Assert.That(basic, Does.Contain($"DIM B%({lower} TO 10, {lower} TO 10)\n"));
+      Assert.That(basic, Does.Contain($"DIM C$({lower} TO 10)\n"));
+    });
+    var unit2 = Parser.Parse(Lexer.Tokenize(basic, "RT.BAS", Dialect.Pb35), "RT.BAS", Dialect.Pb35);
+    Assert.That(Binder.Bind(unit2, Dialect.Pb35).Errors, Is.Empty, "the lifted program binds clean under pb35");
+  }
+
   [Test]
   public void Render_Pb35Source_EmitsNoCompatDirective() {
     var basic = RenderAndRebind("A% = 1\nPRINT A%\n", Dialect.Pb35);

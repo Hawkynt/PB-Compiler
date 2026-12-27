@@ -1457,6 +1457,160 @@ PRINT b; i; d
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
 
+#### Bit intrinsics (POPCNT, LZCNT, PDEP, BSWAP, ...)
+
+Counts, deposit/extract and byte swap at the argument's own width; each call becomes a word-UNION helper hoisted ahead of its statement.
+
+> **Round-trips to PB 3.5:** ✅ the decompilation recompiles under `--dialect pb35` and runs with identical output.
+
+**pb3.6 source:**
+
+```basic
+DIM b AS INT8, w AS WORD, q AS QWORD
+b = -1
+w = &H1234
+q = &HF0F0F0F0F0F0F0F0
+PRINT POPCNT(b); LZCNT(w); TZCNT(q)
+PRINT HEX$(BSWAP(w)); " "; HEX$(PDEP(&HFF, w)); " "; HEX$(PEXT(q, &HFF00&))
+```
+
+**Decompiled (lowered to PB 3.5):**
+
+```basic
+UNION pbW64
+  w(3) AS WORD
+  q AS QUAD
+  l AS LONG
+  d AS DWORD
+  i AS INTEGER
+  b AS BYTE
+END UNION
+
+DIM b AS BYTE, w AS WORD, q AS QUAD
+b = 255
+w = 4660%
+q = -1085102592571150096&&
+DIM pbtmp1 AS pbW64
+pbtmp1.q = CQUD(b)
+DIM pbtmp2 AS pbW64
+pbtmp2.q = CQUD(w)
+DIM pbtmp3 AS pbW64
+pbtmp3.q = q
+PRINT pbWBitCnt64(pbtmp1, 8, 0); pbWBitCnt64(pbtmp2, 16, 2); pbWBitCnt64(pbtmp3, 64, 3)
+DIM pbtmp4 AS pbW64
+DIM pbtmp5 AS pbW64
+pbtmp5.q = CQUD(w)
+CALL pbWBitSwp64(pbtmp4, pbtmp5, 2)
+DIM pbtmp6 AS pbW64
+DIM pbtmp7 AS pbW64
+pbtmp7.q = CQUD(255%)
+DIM pbtmp8 AS pbW64
+pbtmp8.q = CQUD(w)
+CALL pbWBitDep64(pbtmp6, pbtmp7, pbtmp8, 16)
+DIM pbtmp9 AS pbW64
+DIM pbtmp10 AS pbW64
+pbtmp10.q = q
+DIM pbtmp11 AS pbW64
+pbtmp11.q = CQUD(65280&)
+CALL pbWBitExt64(pbtmp9, pbtmp10, pbtmp11, 64)
+PRINT HEX$(pbtmp4.w(0)); " "; HEX$(pbtmp6.w(0)); " "; HEX$(pbtmp9.q)
+
+FUNCTION pbWBitCnt64(BYREF a AS pbW64, BYVAL nb AS INTEGER, BYVAL kind AS INTEGER) AS INTEGER
+  LOCAL i AS INTEGER, s AS INTEGER, c AS INTEGER, inv AS INTEGER, v AS INTEGER
+  inv = 0
+  IF kind = 1 OR kind >= 4 THEN inv = 1
+  c = 0
+  FOR s = 0 TO nb - 1
+    IF kind = 2 OR kind = 4 THEN
+      i = nb - 1 - s
+    ELSE
+      i = s
+    END IF
+    v = BIT(a.w(i \ 16), i AND 15)
+    IF v <> 0 THEN v = 1
+    v = v XOR inv
+    IF kind <= 1 THEN
+      c = c + v
+    ELSEIF v = 0 THEN
+      c = c + 1
+    ELSE
+      EXIT FOR
+    END IF
+  NEXT
+  pbWBitCnt64 = c
+END FUNCTION
+
+SUB pbWBitSwp64(BYREF r AS pbW64, BYREF s AS pbW64, BYVAL nbytes AS INTEGER)
+  LOCAL x AS pbW64, k AS INTEGER, c AS INTEGER
+  CALL pbWF64(x, 0)
+  FOR k = 0 TO nbytes - 1
+    CALL pbWBitSB64(x, nbytes - 1 - k, pbWBitGB64(s, k))
+  NEXT
+  r = x
+END SUB
+
+SUB pbWBitDep64(BYREF r AS pbW64, BYREF s AS pbW64, BYREF m AS pbW64, BYVAL nb AS INTEGER)
+  LOCAL x AS pbW64, i AS INTEGER, j AS INTEGER
+  CALL pbWF64(x, 0)
+  j = 0
+  FOR i = 0 TO nb - 1
+    IF BIT(m.w(i \ 16), i AND 15) THEN
+      IF BIT(s.w(j \ 16), j AND 15) THEN CALL pbWBitSet64(x, i)
+      j = j + 1
+    END IF
+  NEXT
+  r = x
+END SUB
+
+SUB pbWBitExt64(BYREF r AS pbW64, BYREF s AS pbW64, BYREF m AS pbW64, BYVAL nb AS INTEGER)
+  LOCAL x AS pbW64, i AS INTEGER, j AS INTEGER
+  CALL pbWF64(x, 0)
+  j = 0
+  FOR i = 0 TO nb - 1
+    IF BIT(m.w(i \ 16), i AND 15) THEN
+      IF BIT(s.w(i \ 16), i AND 15) THEN CALL pbWBitSet64(x, j)
+      j = j + 1
+    END IF
+  NEXT
+  r = x
+END SUB
+
+SUB pbWF64(BYREF r AS pbW64, BYVAL f AS WORD)
+  LOCAL k AS INTEGER
+  FOR k = 0 TO 3
+    r.w(k) = f
+  NEXT
+END SUB
+
+FUNCTION pbWBitGB64(BYREF a AS pbW64, BYVAL k AS INTEGER) AS INTEGER
+  IF (k AND 1) = 0 THEN
+    pbWBitGB64 = a.w(k \ 2) AND 255
+  ELSE
+    pbWBitGB64 = a.w(k \ 2) \ 256
+  END IF
+END FUNCTION
+
+SUB pbWBitSB64(BYREF x AS pbW64, BYVAL k AS INTEGER, BYVAL c AS INTEGER)
+  LOCAL y AS LONG
+  y = x.w(k \ 2)
+  IF (k AND 1) = 0 THEN
+    y = y + c
+  ELSE
+    y = y + c * 256&
+  END IF
+  x.w(k \ 2) = y
+END SUB
+
+SUB pbWBitSet64(BYREF x AS pbW64, BYVAL i AS INTEGER)
+  LOCAL m AS WORD
+  m = 1
+  SHIFT LEFT m, i AND 15
+  x.w(i \ 16) = x.w(i \ 16) OR m
+END SUB
+```
+
+_With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
+
 #### TYPE method
 
 A TYPE method lifts to a procedure taking the instance BYREF as THIS.

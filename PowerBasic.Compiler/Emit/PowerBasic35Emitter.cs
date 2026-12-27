@@ -247,6 +247,12 @@ public sealed partial class PowerBasic35Emitter {
   private void EmitSynthesizedDims(IEnumerable<KeyValuePair<string, VariableSymbol>> vars, ProcedureSymbol? proc = null) {
     var result = proc is { IsFunction: true } ? proc.Variables.GetValueOrDefault(proc.Name) : null;
     foreach (var (name, sym) in vars) {
+      // a Microsoft-dialect array used without DIM: pb35 needs the DIM it implied, with the same bounds
+      if (sym is { IsImplicitArray: true, Type: ArrayType { StaticBounds: { Count: > 0 } bounds } } && name.EndsWith("()", StringComparison.Ordinal)) {
+        this._preDeclared.Add(sym);
+        this.Line($"DIM {name[..^2]}({string.Join(", ", bounds.Select(b => $"{b.Lower} TO {b.Upper}"))})");
+        continue;
+      }
       if (sym.Storage is VariableStorage.Parameter or VariableStorage.Captured || sym.Type is ArrayType
           || ReferenceEquals(sym, result) || ReferenceEquals(sym, proc?.ClosureEnvPtr))
         continue;   // the function's own result, and a closure's env pointer (replaced by the capture cells)
@@ -677,6 +683,18 @@ public sealed partial class PowerBasic35Emitter {
         this._exprSubst[node] = this.WriteShiftTemp(shift);
         return;
       }
+      if (this.IsBitIntrinsicHoist(node)) {
+        // pb36 bit intrinsic: its operands' own hoistables first, then the helper call(s)
+        var bitCall = (CallOrIndexExpr)node;
+        List<Expression>? inner = null;
+        foreach (var argument in bitCall.Arguments)
+          if (!this._model.BitTypeArguments.Contains(argument))
+            this.CollectHoistable(argument, ref inner);
+        foreach (var operand in inner ?? [])
+          this.HoistNode(operand, hoisted);
+        this._exprSubst[node] = this.WriteBitIntrinsic(bitCall);
+        return;
+      }
       var temp = "pbtmp" + (++this._tempCounter);
       if (IsSegmentedPeek(node)) {
         // PEEK(seg:offset) has no inline pb35 form: the read runs into a result temp between a switch
@@ -854,7 +872,7 @@ public sealed partial class PowerBasic35Emitter {
       if (r is CallOrIndexExpr argumentsOf)
         this.RegisterWideArguments(argumentsOf, this.CallArguments(argumentsOf, argumentsOf.Arguments));
       if (r is IfExpr || (r is CallOrIndexExpr && this._model.ProcPtrCalls.ContainsKey(r)) || IsSegmentedPeek(r)
-          || this.IsWideHoist(r)
+          || this.IsWideHoist(r) || this.IsBitIntrinsicHoist(r)
           || (r is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted) && this._snapshotCells.ContainsKey(lifted))
           || (r is OutcomePropagationExpr && this._model.OutcomePropagations.ContainsKey((OutcomePropagationExpr)r))
           || this._model.NullableUnwrapChecks.ContainsKey(r)
@@ -1083,7 +1101,9 @@ public sealed partial class PowerBasic35Emitter {
   /// </summary>
   private bool ShadowsPb35Intrinsic(ProcedureSymbol p)
     => p.IsFunction && (Intrinsics.TryGet(p.Name, out var builtin) || Intrinsics.TryGet(p.Name + "$", out builtin))
-      && !this._model.Dialect.HasIntrinsic(builtin.Name);
+      && !this._model.Dialect.HasIntrinsic(builtin.Name)
+      // pb36's bit intrinsics yield to a program's own procedure in pb35 too: nothing to rename
+      && !Intrinsics.IsBitIntrinsic(builtin.Name);
 
   /// <summary>
   /// The name to emit at a call site. When the call resolves to a procedure whose emitted name differs

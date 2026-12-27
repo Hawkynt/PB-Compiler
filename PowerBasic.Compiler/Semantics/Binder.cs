@@ -5627,6 +5627,9 @@ public sealed partial class Binder {
       if (DialectFacts.IntrinsicGate(intrinsic.Name) is { } gate)
         this.Require(gate, call.Position);
 
+      if (Intrinsics.IsBitIntrinsic(intrinsic.Name))
+        return this.BindBitIntrinsic(call, intrinsic, scope);
+
       // forms whose arity arrived only in 3.5
       if (intrinsic.Name == "RND" && call.Arguments.Count == 2)
         this.Require(LanguageFeature.RndRange, call.Position);
@@ -5734,9 +5737,34 @@ public sealed partial class Binder {
       return proc.ReturnType ?? PbType.Integer;
     }
 
-    foreach (var argument in call.Arguments)
-      this.BindExpression(argument, scope);
+    var argumentTypes = call.Arguments.Select(argument => this.BindExpression(argument, scope)).ToList();
+    if (this.DeclareImplicitArray(call, argumentTypes, scope) is { } implicitArray) {
+      this._model.VariableBindings[call] = implicitArray;
+      return ((ArrayType)implicitArray.Type).Element;
+    }
     return this.ErrorType(call.Position, $"unknown array or function {call.Name}");
+  }
+
+  /// <summary>
+  /// Microsoft BASIC creates an array that is used without DIM on its first reference (#901): BASICA,
+  /// GW-BASIC and every QuickBASIC release give it one dimension per subscript, each from OPTION BASE
+  /// to 10, so <c>A(3) = 5</c> works with no DIM and <c>A(11)</c> is "Subscript out of range". It is
+  /// reached only once the name failed as an array, an intrinsic and a FUNCTION, so those keep binding
+  /// as they did. A string subscript cannot index anything and stays an error, and so does an FN name
+  /// with no DEF FN: Microsoft BASIC reads every FN name as a user function. PowerBASIC refuses the
+  /// reference instead, and keeps doing so here.
+  /// </summary>
+  private VariableSymbol? DeclareImplicitArray(CallOrIndexExpr call, IReadOnlyList<PbType> argumentTypes, Scope scope) {
+    if (this._dialect.Family() != DialectFamily.Microsoft || argumentTypes.Count == 0
+        || argumentTypes.Any(IsStringType) || call.Name.StartsWith("FN", StringComparison.OrdinalIgnoreCase)
+        || this._model.Procedures.ContainsKey(call.Name) || this._model.Overloads.ContainsKey(call.Name))
+      return null;
+    var bounds = Enumerable.Repeat((this._optionBase, 10), argumentTypes.Count).ToList();
+    var type = new ArrayType(this.TypeFromSuffixOrDefault(call.Name, call.Suffix), bounds, bounds.Count);
+    var key = VariableKey(call.Name, call.Suffix, isArray: true);
+    if (scope.Proc == null)
+      return this._model.ModuleVariables[key] = new(call.Name, type, VariableStorage.Global) { IsImplicitArray = true };
+    return scope.Proc.Variables[key] = new(call.Name, type, scope.Proc.IsStatic ? VariableStorage.Static : VariableStorage.Local) { IsImplicitArray = true };
   }
 
   /// <summary>
@@ -5744,11 +5772,19 @@ public sealed partial class Binder {
   /// to the program - its own FUNCTION, array or variable - exactly as the original compilers do. A name
   /// with a <see cref="LanguageFeature"/> gate that nothing of the program's claims still binds here, so
   /// the gate reports which release introduced it rather than an unknown name.
+  /// <para>
+  /// The pb36 bit intrinsics (<see cref="Intrinsics.IsBitIntrinsic"/>) are newer than every program
+  /// written before them, so a procedure of the same name keeps its meaning in EVERY dialect, pb36
+  /// included: a pb35 program with its own FUNCTION POPCNT compiles exactly as it did.
+  /// </para>
   /// </summary>
-  private bool IsIntrinsicHere(IntrinsicInfo intrinsic, string name)
-    => this._dialect.HasIntrinsic(intrinsic.Name)
-      || DialectFacts.IntrinsicGate(intrinsic.Name) is not null
-        && !this._model.Overloads.ContainsKey(name) && !this._model.Procedures.ContainsKey(name);
+  private bool IsIntrinsicHere(IntrinsicInfo intrinsic, string name) {
+    var userProcedure = this._model.Overloads.ContainsKey(name) || this._model.Procedures.ContainsKey(name);
+    if (Intrinsics.IsBitIntrinsic(intrinsic.Name))
+      return !userProcedure;
+    return this._dialect.HasIntrinsic(intrinsic.Name)
+      || DialectFacts.IntrinsicGate(intrinsic.Name) is not null && !userProcedure;
+  }
 
   /// <summary>FPU math intrinsics whose QB result precision follows the argument.</summary>
   private static readonly HashSet<string> _argTypedMath = new(StringComparer.OrdinalIgnoreCase) {

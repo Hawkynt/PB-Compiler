@@ -44,9 +44,18 @@ public sealed partial class CodeGenerator {
   private RuntimeIsaPolicy RuntimeIsaPolicyForRuntime() {
     if (this._runtimeIsaPolicy is { } cached)
       return cached;
+    return this._runtimeIsaPolicy = IsaPolicyOf(model.MetaStatements, (position, message) => this.Errors.Add(new(position, message)));
+  }
 
+  /// <summary>
+  /// The <c>$ISA</c>/<c>$FPU</c>/<c>$X87</c>/<c>$FLOAT</c> policy of a program's metastatements; a malformed
+  /// directive is reported through <paramref name="error"/> (or ignored when it is null). The native
+  /// x86-32/x64 build reads the same policy for the bit intrinsics' instructions.
+  /// </summary>
+  public static RuntimeIsaPolicy IsaPolicyOf(IEnumerable<Syntax.Ast.MetaStmt> metaStatements,
+      Action<Syntax.SourcePosition, string>? error = null) {
     var result = new RuntimeIsaPolicy();
-    foreach (var meta in model.MetaStatements) {
+    foreach (var meta in metaStatements) {
       string? key = null;
       string? modeText = null;
       if (meta.Command.Equals("ISA", StringComparison.OrdinalIgnoreCase)) {
@@ -57,7 +66,7 @@ public sealed partial class CodeGenerator {
           key = args[0];
           modeText = args[^1];
         } else {
-          this.Errors.Add(new(meta.Position, "$ISA expects an ISA/mnemonic and NATIVE, EMULATE, ERROR or AUTO"));
+          error?.Invoke(meta.Position, "$ISA expects an ISA/mnemonic and NATIVE, EMULATE, ERROR or AUTO");
           continue;
         }
       } else if (meta.Command.Equals("FPU", StringComparison.OrdinalIgnoreCase)
@@ -66,7 +75,7 @@ public sealed partial class CodeGenerator {
           key = "X87";
           modeText = meta.Arguments[^1].Text;
         } else {
-          this.Errors.Add(new(meta.Position, $"${meta.Command} expects NATIVE, EMULATE, ERROR or AUTO"));
+          error?.Invoke(meta.Position, $"${meta.Command} expects NATIVE, EMULATE, ERROR or AUTO");
           continue;
         }
       } else if (meta.Command.Equals("FLOAT", StringComparison.OrdinalIgnoreCase)) {
@@ -85,12 +94,12 @@ public sealed partial class CodeGenerator {
       }
 
       if (!RuntimeIsaPolicy.TryParseMode(modeText, out var mode)) {
-        this.Errors.Add(new(meta.Position, $"unknown ISA fallback mode '{modeText}' (expected NATIVE, EMULATE, ERROR or AUTO)"));
+        error?.Invoke(meta.Position, $"unknown ISA fallback mode '{modeText}' (expected NATIVE, EMULATE, ERROR or AUTO)");
         continue;
       }
       result.Set(key, mode);
     }
 
-    return this._runtimeIsaPolicy = result;
+    return result;
   }
 }

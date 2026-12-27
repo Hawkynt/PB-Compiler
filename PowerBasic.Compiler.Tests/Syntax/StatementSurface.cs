@@ -82,7 +82,7 @@ internal static class StatementSurface {
     new("dim.array.2d", "DIM c%(1 TO 3, 1 TO 4)"),
     new("erase", "ERASE e%", Preamble: "DIM e%(4)"),
     new("redim", "REDIM f%(1 TO 4)"),
-    new("redim.astype", "REDIM f(1 TO 4) AS LONG"),
+    new("redim.astype", "REDIM f(1 TO 4) AS LONG", MinMicrosoft: Dialect.Qb40),   // LONG is QB 4.0 (#900)
     // PRESERVE is PB 3.5 in Bob Zale's line and BASIC PDS 7.1 in Microsoft's - BC 7.00 reads
     // PRESERVE as the array's name and asks for the "(" that should follow it, while BC 7.10
     // compiles it; plain QuickBASIC REDIM never preserved anything
@@ -97,9 +97,10 @@ internal static class StatementSurface {
     new("deftype.sng", "DEFSNG D-F\ndv = 1"),
     new("deftype.dbl", "DEFDBL G-I\ngv = 1"),
     new("deftype.str", "DEFSTR J-L\njv = \"x\""),
-    // LONG arrived with Turbo Basic on one side and QuickBASIC on the other; GW-BASIC and BASICA
-    // have no such type, so they have no DEFLNG either
-    new("deftype.lng", "DEFLNG M-O\nmv = 1", Dialect.Tb10, Dialect.Qb10),
+    // LONG arrived with Turbo Basic on one side and QuickBASIC 4.0 on the other (#900: BASCOM 1.00,
+    // QB 2.00 and QB 3.00 take CLNG, CVL and MKL$ as plain names); GW-BASIC and BASICA have no such
+    // type, so they have no DEFLNG either
+    new("deftype.lng", "DEFLNG M-O\nmv = 1", Dialect.Tb10, Dialect.Qb40),
     // the extended numeric types (QUAD, EXT, FIX, BCD, FLEX) are PowerBASIC's alone
     new("deftype.qud", "DEFQUD P-R\npv = 1", Dialect.Pb30, _noMicrosoft),   // QUAD is PB 3.0
     new("deftype.ext", "DEFEXT S-T\nsv = 1", MinMicrosoft: _noMicrosoft),
@@ -263,7 +264,7 @@ internal static class StatementSurface {
     new("resume.same", "ON ERROR GOTO T\nGOTO P\nT:\nRESUME\nP:", MinMicrosoft: Dialect.Qb10),
     new("error.raise", "ON ERROR GOTO T\nERROR 5\nGOTO P\nT:\nRESUME NEXT\nP:", MinMicrosoft: Dialect.Qb10),
     new("err.read", "ON ERROR GOTO T\nGOTO P\nT:\nx% = ERR\nRESUME NEXT\nP:", MinMicrosoft: Dialect.Qb10),
-    new("erl.read", "ON ERROR GOTO T\nGOTO P\nT:\nl& = ERL\nRESUME NEXT\nP:", MinMicrosoft: Dialect.Qb10),
+    new("erl.read", "ON ERROR GOTO T\nGOTO P\nT:\nl = ERL\nRESUME NEXT\nP:", MinMicrosoft: Dialect.Qb10),   // no l&: LONG is QB 4.0 (#900)
     new("errclear", "ERRCLEAR", Dialect.Pb35, _noMicrosoft),
   ];
 

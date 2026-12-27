@@ -373,6 +373,8 @@ public sealed partial class IrLowering {
         this._b.Position(done);
         return;
       }
+      case CallOrIndexExpr when this.TryComputeWideBitIntrinsic(expression, result, type):
+        return;
       case CallOrIndexExpr or NameExpr when this.TryLowerWideCall(expression, result, type):
         return;
     }

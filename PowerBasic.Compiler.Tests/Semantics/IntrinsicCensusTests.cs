@@ -70,10 +70,10 @@ public sealed class IntrinsicCensusTests {
   /// </summary>
   /// The separator is part of the shape because it is not always a comma: the PEEK family's
   /// two-argument form is the pb36 segmented PEEK(seg:offset), and spelling it with a comma is a
-  /// parse error rather than a two-argument call.
+  /// parse error rather than a two-argument call. CVBITS takes an integer type name first.
   private static readonly Shape[] _shapes = [
     new("n%", "n%"), new("s", "s"), new("s", "n%"), new("n%", "s"), new("arr%", "n%"), new("P1", "n%"),
-    new("n%", "n%", ": "),
+    new("n%", "n%", ": "), new("LONG", "s"),
   ];
 
   private sealed record Shape(string First, string Others, string Separator = ", ");
