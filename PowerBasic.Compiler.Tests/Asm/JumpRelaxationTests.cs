@@ -143,4 +143,99 @@ public sealed class JumpRelaxationTests {
     var image = asm.ToArray();
     Assert.That(image[0], Is.EqualTo(0xE9), "without the gate the faithful stream is kept");
   }
+
+  /// <summary>
+  /// A random stream of near and short jumps (8086 pairs and 386 Jcc), calls, jumps to the next
+  /// instruction, label words, code-alignment pads and NOP runs sized to straddle the short range.
+  /// </summary>
+  private static Assembler RandomStream(int seed) {
+    var random = new Random(seed);
+    var asm = new Assembler { EnableJumpRelaxation = true, Allow386Jcc = random.Next(2) == 0 };
+    var labels = Enumerable.Range(0, 4 + random.Next(40)).Select(_ => asm.DefineLabel()).ToList();
+    var unbound = new List<Label>(labels);
+    Label Any() => labels[random.Next(labels.Count)];
+    for (var steps = 20 + random.Next(300); steps > 0; --steps) {
+      switch (random.Next(10)) {
+        case 0: asm.Jmp(Any()); break;
+        case 1: asm.JmpNear(Any()); break;
+        case 2: asm.J((Condition)random.Next(16), Any()); break;
+        case 3: asm.Call(Any()); break;
+        case 4: asm.Dw(Any()); break;
+        case 5: {                                   // a jump to the very next instruction
+          if (unbound.Count == 0)
+            goto default;
+          var next = unbound[^1];
+          unbound.RemoveAt(unbound.Count - 1);
+          asm.JmpNear(next);
+          asm.MarkLabel(next);
+          break;
+        }
+        case 6:
+          if (unbound.Count == 0)
+            goto default;
+          var label = unbound[random.Next(unbound.Count)];
+          unbound.Remove(label);
+          asm.MarkLabel(label);
+          break;
+        case 7: asm.AlignCode(1 << random.Next(1, 4)); break;
+        default:
+          for (var n = random.Next(1, 135); n > 0; --n)
+            asm.Nop();
+          break;
+      }
+    }
+    foreach (var label in unbound)
+      asm.MarkLabel(label);
+    asm.Ret();
+    return asm;
+  }
+
+  [Test]
+  public void Relax_GivenRandomJumpStreams_WhenRelaxedSweepBySweep_ThenSameImageAndLabelsAsOneCutAtATime() {
+    for (var seed = 0; seed < 600; ++seed) {
+      var batched = RandomStream(seed);
+      var reference = RandomStream(seed);
+      reference.RunJumpRelaxationOneCutAtATime();
+      var batchedImage = batched.ToArray();
+      var referenceImage = reference.ToArray();
+      Assert.Multiple(() => {
+        Assert.That(batchedImage, Is.EqualTo(referenceImage), $"seed {seed}: image");
+        Assert.That(batched.JumpRelaxationFellBack, Is.False, $"seed {seed}: the sweep batched its cuts");
+      });
+    }
+  }
+
+  [Test]
+  public void Relax_GivenRandomJumpStreams_WhenRelocatable_ThenSameFixupSitesAsOneCutAtATime() {
+    for (var seed = 1000; seed < 1300; ++seed) {
+      var batched = RandomStream(seed).ToRelocatable();
+      var referenceAsm = RandomStream(seed);
+      referenceAsm.RunJumpRelaxationOneCutAtATime();
+      var reference = referenceAsm.ToRelocatable();
+      Assert.Multiple(() => {
+        Assert.That(batched.Image, Is.EqualTo(reference.Image), $"seed {seed}: image");
+        Assert.That(batched.Relocations, Is.EqualTo(reference.Relocations), $"seed {seed}: relocations");
+      });
+    }
+  }
+
+  [Test, Category("Performance")]
+  public void Relax_GivenTwentyThousandJumps_WhenRelaxed_ThenWithinTheBudget() {
+    // one cut at a time this rescans every label and fixup per cut: minutes, not seconds
+    var asm = new Assembler { EnableJumpRelaxation = true, Allow386Jcc = true };
+    var labels = Enumerable.Range(0, 20000).Select(_ => asm.DefineLabel()).ToList();
+    for (var i = 0; i < labels.Count; ++i) {
+      asm.Jz(labels[i]);
+      asm.Nop();
+      asm.Jmp(labels[Math.Min(i + 1, labels.Count - 1)]);
+      asm.MarkLabel(labels[i]);
+    }
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var image = asm.ToArray();
+    Assert.Multiple(() => {
+      Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(20)));
+      Assert.That(asm.JumpRelaxationFellBack, Is.False);
+      Assert.That(image[0], Is.EqualTo(0x74), "the first Jz relaxed");
+    });
+  }
 }

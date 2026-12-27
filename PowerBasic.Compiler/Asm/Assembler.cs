@@ -365,15 +365,33 @@ public sealed partial class Assembler {
 
   /// <summary>
   /// Short-jump relaxation over the finished stream, iterated to fixpoint (each shrink can
-  /// bring further jumps into short range). Every cut goes through the peephole's
-  /// RemoveBytes, which slides all labels/fixups/relocations past it, so downstream offsets
-  /// stay consistent. Only bound, internal targets relax; externals keep the near form.
+  /// bring further jumps into short range). Only bound, internal targets relax; externals keep
+  /// the near form. Each sweep decides every jump against the positions its earlier cuts left
+  /// and applies the sweep's cuts in one pass (<see cref="RelaxJumpsOneSweep"/>), with the same
+  /// result as <see cref="RunJumpRelaxationOneCutAtATime"/>.
   /// </summary>
   public void RunJumpRelaxation() {
     if (!this.EnableJumpRelaxation || this._jumpRelaxationRan)
       return;
     this._jumpRelaxationRan = true;
 
+    while (this.RelaxJumpsOneSweep()) { }
+  }
+
+  /// <summary>
+  /// The reference relaxation: every cut goes through <see cref="RemoveBytes"/> at once, which
+  /// slides all labels, fixups and relocations past it. Each cut rescans all of them, so it is
+  /// quadratic on a big program; it stays as the oracle the batched sweep is checked against.
+  /// </summary>
+  internal void RunJumpRelaxationOneCutAtATime() {
+    if (!this.EnableJumpRelaxation || this._jumpRelaxationRan)
+      return;
+    this._jumpRelaxationRan = true;
+
+    this.RelaxJumpsOneCutAtATimeToFixpoint();
+  }
+
+  private void RelaxJumpsOneCutAtATimeToFixpoint() {
     bool changed;
     do {
       changed = false;

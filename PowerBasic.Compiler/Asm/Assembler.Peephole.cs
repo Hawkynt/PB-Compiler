@@ -179,6 +179,107 @@ public sealed partial class Assembler {
   }
 
   /// <summary>
+  /// Excises several cuts at once, with the result <see cref="RemoveBytes"/> gives when it is called
+  /// for each of them in turn: the cuts are given as positions in the image before any of them, they
+  /// must not overlap, and every position slides down by the bytes of the cuts that end at or below
+  /// it. A label inside a cut stays at the cut's start, a fixup, relocation or instruction record
+  /// inside one is dropped, and a code-alignment pad is clamped as <see cref="SlideCodeAlignments"/>
+  /// clamps it. One pass over each table instead of one per cut.
+  /// </summary>
+  private void RemoveBytesBatch(List<(int Start, int Length)> cuts) {
+    if (cuts.Count == 0)
+      return;
+    if (cuts.Count == 1) {
+      this.RemoveBytes(cuts[0].Start, cuts[0].Length);
+      return;
+    }
+
+    cuts.Sort((left, right) => left.Start.CompareTo(right.Start));
+    var starts = new int[cuts.Count];
+    var ends = new int[cuts.Count];
+    var cutUpTo = new int[cuts.Count + 1];   // bytes of the first k cuts
+    for (var k = 0; k < cuts.Count; ++k) {
+      starts[k] = cuts[k].Start;
+      ends[k] = cuts[k].Start + cuts[k].Length;
+      cutUpTo[k + 1] = cutUpTo[k] + cuts[k].Length;
+      if (k > 0 && starts[k] < ends[k - 1])
+        throw new InvalidOperationException($"Overlapping cuts at {starts[k - 1]} and {starts[k]}.");
+    }
+
+    // the cuts ending at or below a position: everything there slides down by their bytes
+    int EndingAtOrBelow(int position) {
+      int low = 0, high = ends.Length;
+      while (low < high) {
+        var middle = (low + high) >>> 1;
+        if (ends[middle] <= position)
+          low = middle + 1;
+        else
+          high = middle;
+      }
+      return low;
+    }
+    int Slide(int position) => position - cutUpTo[EndingAtOrBelow(position)];
+    // inside a cut: the cut after the ones ending at or below it starts at or before it
+    bool Inside(int position) {
+      var k = EndingAtOrBelow(position);
+      return k < starts.Length && starts[k] <= position;
+    }
+
+    var buffer = this._buffer;
+    var write = starts[0];
+    for (var k = 0; k < cuts.Count; ++k) {
+      var keepEnd = k + 1 < cuts.Count ? starts[k + 1] : buffer.Count;
+      for (var read = ends[k]; read < keepEnd; ++read)
+        buffer[write++] = buffer[read];
+    }
+    buffer.RemoveRange(write, buffer.Count - write);
+
+    var labels = new HashSet<Label>(ReferenceEqualityComparer.Instance);
+    foreach (var label in this._boundLabels)
+      labels.Add(label);
+    foreach (var label in this._namedLabels.Values)
+      labels.Add(label);
+    foreach (var fixup in this._fixups)
+      labels.Add(fixup.Target);
+    foreach (var label in labels)
+      if (label.IsBound && !label.IsConstant)
+        label.Position = Slide(label.Position);
+
+    this._fixups.RemoveAll(fixup => Inside(fixup.Position));
+    for (var i = 0; i < this._fixups.Count; ++i)
+      this._fixups[i] = this._fixups[i] with { Position = Slide(this._fixups[i].Position) };
+
+    this._segmentRelocations.RemoveAll(Inside);
+    for (var i = 0; i < this._segmentRelocations.Count; ++i)
+      this._segmentRelocations[i] = Slide(this._segmentRelocations[i]);
+
+    if (this._schedInstrs is { } sched) {
+      sched.RemoveAll(record => Inside(record.Start));
+      for (var i = 0; i < sched.Count; ++i)
+        sched[i] = sched[i] with { Start = Slide(sched[i].Start) };
+    }
+    if (this._peepInstrs is { } peep) {
+      peep.RemoveAll(record => Inside(record.Start));
+      for (var i = 0; i < peep.Count; ++i) {
+        var by = peep[i].Start - Slide(peep[i].Start);
+        peep[i] = peep[i] with { Start = peep[i].Start - by, ModrmPos = peep[i].ModrmPos - by };
+      }
+    }
+    if (this._codeAlignments is { } pads) {
+      // strictly inside a cut clamps to its start, which then slides with the cuts below it
+      int SlidePad(int position) {
+        var k = EndingAtOrBelow(position);
+        return k < starts.Length && starts[k] < position ? Slide(starts[k]) : Slide(position);
+      }
+      for (var i = 0; i < pads.Count; ++i) {
+        var pad = pads[i];
+        var padStart = SlidePad(pad.Start);
+        pads[i] = pad with { Start = padStart, Length = SlidePad(pad.Start + pad.Length) - padStart };
+      }
+    }
+  }
+
+  /// <summary>
   /// Excises <c>[start, start+length)</c> from the image and slides every label, fixup and
   /// segment-relocation position beyond the cut down by <paramref name="length"/>, so all
   /// downstream offsets remain consistent for fixup resolution.
