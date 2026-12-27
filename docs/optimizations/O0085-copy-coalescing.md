@@ -79,7 +79,12 @@ runs `CopyCoalescer` on a copy of the machine function and keeps the result only
 if that copy allocates and O0246 does not prefer the original spill-free assignment. `CopyCoalescer` merges the two virtual registers of a
 plain register-to-register `MOV` when, for every instruction that defines one,
 the other is dead immediately after it (copies between them are exempt), using
-`LivenessAnalysis`; it repeats until no copy merges. This removes the back-edge
+`LivenessAnalysis`; it repeats until no copy merges. It measures liveness once and keeps the facts
+of the merged registers up to date itself (#922): a merged class answers from its own reads and writes,
+the deleted copies left out, with whether it is live out of each block, and a refused copy is judged
+again only once a merge names one of its registers. The merges are exactly those a fresh measurement per
+merge makes, in the same order - a test runs both on random functions - without the cubic cost that made
+a procedure of a few thousand statements take minutes. This removes the back-edge
 and two-address copies out-of-SSA creates (`MOV t,i / ADD t,1 / MOV i,t` becomes
 `ADD i,1`) across branches as well as within a block. Values loaded by the
 prologue from argument cells, copies with clobbers and byte/word mismatches are
