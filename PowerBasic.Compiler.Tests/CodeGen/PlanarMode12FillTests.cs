@@ -109,6 +109,65 @@ public sealed class PlanarMode12FillTests {
     });
   }
 
+  private static int GraphicsControllerWrites(Cpu8086 cpu) => cpu.PortWrites.Count(entry => entry.Port is 0x3CE or 0x3CF);
+
+  /// <summary>
+  /// The bit mask is selected per column of boundary bytes, not per row (#983): a rectangle's
+  /// Graphics Controller writes do not grow with its height, whether its ends are whole bytes or
+  /// partial ones, one byte wide or several, and whatever its colour.
+  /// </summary>
+  [TestCase(8, 135, 11)]   // whole bytes at both ends: one bit mask for the middle
+  [TestCase(3, 140, 11)]   // partial bytes at both ends: left, middle, right
+  [TestCase(3, 140, 6)]
+  [TestCase(9, 14, 5)]     // one partial byte
+  [TestCase(5, 5, 12)]     // one column of one pixel
+  [TestCase(6, 9, 2)]      // two partial bytes and no middle
+  public void Execute_GivenPlanarRectanglesOfDifferentHeights_ThenTheGraphicsControllerWritesDoNotGrow(int x1, int x2,
+      int color) {
+    string Body(int y2) => $"""
+      LINE ({x1},16)-({x2},{y2}),{color},BF
+      PRINT POINT({x1},16);POINT({x2},{y2});POINT({x1 - 1},16);POINT({x2 + 1},{y2})
+      """;
+    // POINT reads the planes through the Graphics Controller too, so the count is taken without it
+    string Fill(int y2) => $"LINE ({x1},16)-({x2},{y2}),{color},BF\nPRINT \"x\"";
+    var one = GraphicsControllerWrites(Execute(Fill(16), true));
+    var tall = GraphicsControllerWrites(Execute(Fill(47), true));
+    Assert.Multiple(() => {
+      Assert.That(Execute(Body(47), true).Output, Is.EqualTo(Execute(Body(47), false).Output));
+      Assert.That(Execute(Body(16), true).Output, Is.EqualTo(Execute(Body(16), false).Output));
+      Assert.That(tall, Is.EqualTo(one), "32 rows select the bit mask as often as one row");
+      Assert.That(tall, Is.InRange(1, 30), "the saved and restored registers and at most three bit masks");
+    });
+  }
+
+  [Test]
+  public void Execute_GivenARectangleAcrossByteBoundaries_ThenEveryRowAndTheNeighboursMatchTheBiosFill() {
+    const string body = """
+      LINE (0,30)-(63,40),9,BF
+      LINE (5,31)-(58,39),4,BF
+      PRINT POINT(4,31);POINT(5,31);POINT(7,35);POINT(8,35);POINT(55,39);POINT(56,39);POINT(58,39);POINT(59,39);POINT(5,40)
+      """;
+    var optimized = Execute(body, true);
+    var faithful = Execute(body, false);
+    Assert.Multiple(() => {
+      Assert.That(optimized.Output, Is.EqualTo(faithful.Output));
+      Assert.That(optimized.Output.Trim(), Does.Contain("9  4  4  4  4  4  4  9  9"));
+    });
+  }
+
+  [Test]
+  public void Execute_GivenAnOffScreenRectangle_ThenNoGraphicsControllerRegisterIsSelected() {
+    const string body = """
+      LINE (700,500)-(760,530),3,BF
+      PRINT "drawn"
+      """;
+    var optimized = Execute(body, true);
+    Assert.Multiple(() => {
+      Assert.That(optimized.Output, Is.EqualTo(Execute(body, false).Output));
+      Assert.That(GraphicsControllerWrites(optimized), Is.Zero, "a clipped rectangle stays on the BIOS pixel path");
+    });
+  }
+
   [Test]
   [Category("Performance")]
   public void Measure_GivenPlanarRectangle_WhenOptimized_ThenRemovesPerPixelBiosDispatch() {
