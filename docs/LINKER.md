@@ -145,7 +145,9 @@ in PBC 3.50: a caller in its own segment enters it by `PUSH CS` and a near `CALL
 leaves by `RETF n` with its arguments from `[BP+6]`. Far code reaches the near runtime through
 a bridge in the main segment (`CALL routine`, `RETF`), which the runtime's register arguments
 make sufficient, so an error raised there unwinds to a main-segment `ON ERROR` as usual. Code
-tables in a far segment (jump tables) are read through `CS`. Not supported yet, and refused by
+tables in a far segment (jump tables) are read through `CS`. A far segment's layout passes slide only
+the labels it bound itself; every other label is the main segment's, including the BSS blobs the
+runtime positions behind the image, and keeps its offset whatever the far segment cuts (#977). Not supported yet, and refused by
 name: COM output, units/libraries/objects, inline assembly, calls through pointers, and
 `ON ERROR` inside a far segment. `CodeSegmentTests` runs a three-segment program against
 PBC 3.50's own output and the 150-function program of #918 (six segments, "sum 226500").
