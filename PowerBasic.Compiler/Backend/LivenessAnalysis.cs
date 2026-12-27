@@ -79,8 +79,65 @@ public sealed class LivenessAnalysis {
   /// </summary>
   public static IReadOnlyList<LiveInterval> Compute(X86MachineFunction function) => Analyze(function).Intervals;
 
-  /// <summary>The same walk, keeping the per-instruction marks the intervals are the hull of.</summary>
+  /// <summary>
+  /// The same walk, keeping the per-instruction marks the intervals are the hull of.
+  ///
+  /// <para>
+  /// The answer for the last function measured is kept (#970). One spiller round asks it of the same
+  /// instructions several times over: the allocation sweep, each move tried on a copy, and the progress
+  /// measure of the move taken, which is the very function the next round's sweep looks at. Instructions
+  /// are immutable and a copy shares them, so a function whose blocks hold the same labels, successors
+  /// and instruction objects in the same order has the same liveness; comparing that is a walk of
+  /// references, where the analysis is a fixpoint over sets. The answer is shared, and nothing that
+  /// receives one writes to it.
+  /// </para>
+  /// </summary>
   public static Liveness Analyze(X86MachineFunction function) {
+    if (_last is { } last && last.Matches(function))
+      return last.Result;
+    var result = AnalyzeAfresh(function);
+    _last = Measured.Of(function, result);
+    return result;
+  }
+
+  [ThreadStatic]
+  private static Measured? _last;
+
+  /// <summary>The shape a liveness answer was computed for: per block its label, successors and instructions.</summary>
+  private sealed class Measured(string[] labels, string[][] successors, MInstr[][] instructions, Liveness result) {
+    public Liveness Result { get; } = result;
+
+    public static Measured Of(X86MachineFunction function, Liveness result) {
+      var blocks = function.Blocks;
+      var labels = new string[blocks.Count];
+      var successors = new string[blocks.Count][];
+      var instructions = new MInstr[blocks.Count][];
+      for (var b = 0; b < blocks.Count; ++b) {
+        labels[b] = blocks[b].Label;
+        successors[b] = [.. blocks[b].Successors];
+        instructions[b] = [.. blocks[b].Instructions];
+      }
+      return new(labels, successors, instructions, result);
+    }
+
+    public bool Matches(X86MachineFunction function) {
+      var blocks = function.Blocks;
+      if (blocks.Count != labels.Length)
+        return false;
+      for (var b = 0; b < blocks.Count; ++b) {
+        var block = blocks[b];
+        if (block.Label != labels[b] || !block.Successors.SequenceEqual(successors[b])
+            || block.Instructions.Count != instructions[b].Length)
+          return false;
+        for (var i = 0; i < instructions[b].Length; ++i)
+          if (!ReferenceEquals(block.Instructions[i], instructions[b][i]))
+            return false;
+      }
+      return true;
+    }
+  }
+
+  private static Liveness AnalyzeAfresh(X86MachineFunction function) {
     var blocks = function.Blocks;
     var n = blocks.Count;
 
