@@ -138,7 +138,8 @@ internal static class RuntimeTrimmer {
 
     // provider map: every bound REGISTERED label belongs to the section containing it
     var providerOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    foreach (var label in asm.KnownNamedLabels.Where(l => l.IsBound))
+    // (a constant label is a count, not a place: its "position" lies in no section)
+    foreach (var label in asm.KnownNamedLabels.Where(l => l.IsBound && !l.IsConstant))
       foreach (var (name, start, end) in boundaries)
         if (name != "<entry>" && label.Position >= start && label.Position < end) {
           providerOf[label.Name!] = name;

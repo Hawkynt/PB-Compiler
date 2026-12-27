@@ -123,7 +123,7 @@ public sealed partial class DosRuntime {
     asm.Cmp(this.Descriptor(Reg.BX, 2), (Imm)0);
     asm.Je(found);
     asm.Add(Reg.BX, 4);
-    asm.Cmp(Reg.BX, _STRING_HANDLES * 4);
+    asm.Cmp(Reg.BX, StringTableLimit(asm));
     asm.Jb(scan);
     asm.Mov(Reg.BX, 4);
 
@@ -157,7 +157,7 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_strtop")), Reg.DX);
 
     asm.Add(Reg.BX, 4);
-    asm.Cmp(Reg.BX, _STRING_HANDLES * 4);
+    asm.Cmp(Reg.BX, StringTableLimit(asm));
     asm.Jb(nextReady);
     asm.Mov(Reg.BX, 4);
     asm.MarkLabel(nextReady);

@@ -5,8 +5,8 @@ namespace PowerBasic.Compiler.Runtime;
 
 /// <summary>
 /// Dynamic string runtime. Representation: a string value is a 2-byte handle,
-/// an index into the descriptor table <c>rt_strtab</c> in DS (512 entries of
-/// [offset word][length word]); the character data lives in the far string
+/// an index into the descriptor table <c>rt_strtab</c> in DS (entries of
+/// [offset word][length word]; 512 in a linked image, sized behind a self-contained one, #955); the character data lives in the far string
 /// heap segment (CS+0x1000). Handle 0 is the empty string; a descriptor with
 /// length 0 is free. Heap blocks carry a 4-byte header [handle][capacity] while descriptors keep the logical length, so the
 /// compacting collector (bump allocator + compaction on exhaustion) can walk
@@ -51,7 +51,18 @@ namespace PowerBasic.Compiler.Runtime;
 /// </summary>
 public sealed partial class DosRuntime {
 
+  /// <summary>Descriptors of the fixed in-image table, and the fewest a table behind the image gets.</summary>
   private const int _STRING_HANDLES = 512;
+
+  /// <summary>#955: the most descriptors a table behind the image gets (handle * 4 stays well inside a word).</summary>
+  internal const int MaxStringHandles = 8192;
+
+  /// <summary>The constant label holding the descriptor table's size in bytes: the scan limit of every free-descriptor search.</summary>
+  internal const string StringTableLimitLabel = "rt_strtab_limit";
+
+  private bool _stringTableBehindImage;
+
+  private static Imm StringTableLimit(Assembler asm) => Imm.OffsetOf(asm.Lbl(StringTableLimitLabel));
 
   /// <summary>O24 multi-concat: maximum leaf operands the single-allocation concat builder accepts.</summary>
   internal const int _STRCATN_MAX = 64;
@@ -184,10 +195,19 @@ public sealed partial class DosRuntime {
     this.ZeroBlob(asm, "rt_catlist", _STRCATN_MAX * 2);
   }
 
-  /// <summary>The 2 KiB string descriptor table - needed only by the string kernel itself.</summary>
+  /// <summary>The string descriptor table - needed only by the string kernel itself. Behind the image
+  /// <see cref="PlaceBss"/> places and sizes it; in the image it is the fixed 2 KiB of 512 entries.</summary>
   private void EmitStringTable(Assembler asm) {
+    if (this.EnableStringTableBehindImage) {
+      this._stringTableBehindImage = true;
+      asm.Lbl("rt_strtab");
+      return;
+    }
     asm.Align(2);
     this.ZeroBlob(asm, "rt_strtab", _STRING_HANDLES * 4);
+    var limit = asm.Lbl(StringTableLimitLabel);
+    limit.IsConstant = true;
+    limit.Position = _STRING_HANDLES * 4;
   }
 
   private void EmitStrAlloc(Assembler asm, bool resident = false) {
@@ -224,7 +244,7 @@ public sealed partial class DosRuntime {
     asm.Cmp(this.Descriptor(Reg.BX, 2), (Imm)0);
     asm.Je(found);
     asm.Add(Reg.BX, 4);
-    asm.Cmp(Reg.BX, _STRING_HANDLES * 4);
+    asm.Cmp(Reg.BX, StringTableLimit(asm));
     asm.Jb(scan);
     asm.Jmp(asm.Lbl("rt_err_oss"));
 

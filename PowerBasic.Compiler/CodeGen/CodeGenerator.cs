@@ -117,16 +117,28 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// the program's own code and data and ended it in silence or a hang (#946). Each such frame is
   /// reported, with the dynamic array as the way out.
   /// </summary>
-  private bool FramesFitTheStack(string container, int residentEnd) {
-    var room = 0xFFFE - (residentEnd + 256);
+  /// <summary>The bytes <c>$STACK n</c> reserves below the segment top; null when the program does not say.</summary>
+  private int? _stackReservation;
+
+  private List<(string Name, IrMachineFunction Machine)> RoutedFunctions() {
     var routed = new List<(string Name, IrMachineFunction Machine)>();
     if (this._backendMain is { } main)
       routed.Add(("the module body", main));
     if (this._backendProcs is { } procedures)
       routed.AddRange(procedures.Select(pair => ($"'{pair.Key.Name}'", pair.Value.Machine)));
+    return routed;
+  }
+
+  private static int FrameBytes(IrMachineFunction machine) => machine.Function.StackSlots.Sum(slot => (slot + 1) & ~1);
+
+  /// <summary>The largest frame a routed function needs: the stack the descriptor table must leave (#955).</summary>
+  private int LargestRoutedFrame() => this.RoutedFunctions().Select(pair => FrameBytes(pair.Machine)).DefaultIfEmpty(0).Max();
+
+  private bool FramesFitTheStack(string container, int residentEnd) {
+    var room = 0xFFFE - (residentEnd + 256);
     var fits = true;
-    foreach (var (name, machine) in routed) {
-      var frame = machine.Function.StackSlots.Sum(slot => (slot + 1) & ~1);
+    foreach (var (name, machine) in this.RoutedFunctions()) {
+      var frame = FrameBytes(machine);
       if (frame <= room)
         continue;
       this.Errors.Add(new(default, $"{container}: {name} needs a stack frame of {frame} bytes, and the single near segment leaves "
@@ -321,6 +333,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this._scratch = asm.DefineLabel("cg_scratch");
 
     this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
+    this._rt.EnableStringTableBehindImage = !this._allowExternalCalls && !this._isUnit && !sampleLink;   // #955
     this._rt.EnableUmb = this.Optimize && !this._allowExternalCalls && !this._isUnit;   // C6: HUGE-array heap prefers upper memory
     this._rt.EnableArena = AstWalker.DescendantNodes(model.MainBody).OfType<ArenaStmt>().Any()
       || model.ProcedureList.Any(p => p.Body != null && AstWalker.DescendantNodes(p.Body).OfType<ArenaStmt>().Any());
@@ -356,11 +369,13 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // stack probe threshold: $STACK n reserves n bytes below the 0xFFFE top,
     // otherwise everything above the data area (margin 256) counts as stack
     var stackMeta = model.MetaStatements.FirstOrDefault(m => m.Command.Equals("STACK", StringComparison.OrdinalIgnoreCase));
-    if (stackMeta is { Arguments: [{ Kind: TokenKind.IntegerLiteral } stackSize, ..] })
-      asm.Mov(Mem.Word(asm.Lbl("rt_stackmin")), (int)(0xFFFE - Math.Clamp(stackSize.IntegerValue, 256, 0xF000)) & 0xFFFF);
-    else {
-      // with virtual BSS (P3) the data area really ends behind the image
-      asm.Mov(Reg.AX, Imm.OffsetOf(asm.Lbl(this._rt.EnableBss ? "rt_bss_end" : "rt_memend")));
+    this._stackReservation = null;
+    if (stackMeta is { Arguments: [{ Kind: TokenKind.IntegerLiteral } stackSize, ..] }) {
+      this._stackReservation = (int)Math.Clamp(stackSize.IntegerValue, 256, 0xF000);
+      asm.Mov(Mem.Word(asm.Lbl("rt_stackmin")), (0xFFFE - this._stackReservation.Value) & 0xFFFF);
+    } else {
+      // with virtual BSS (P3) or the descriptor table behind the image (#955) the data area really ends there
+      asm.Mov(Reg.AX, Imm.OffsetOf(asm.Lbl(this._rt.HasVirtualTail ? "rt_bss_end" : "rt_memend")));
       asm.Add(Reg.AX, 256);
       asm.Mov(Mem.Word(asm.Lbl("rt_stackmin")), Reg.AX);
     }
@@ -472,7 +487,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here
     this.EmitDataArea(trimmedSections);
     this._listingDataLength = asm.Position - this._listingCodeLength;
-    this._rt.PlaceBss(asm); // pb36 P3: zero blobs live behind the image
+    this._rt.PlaceBss(asm, this._stackReservation ?? this.LargestRoutedFrame()); // P3 zero blobs and the #955 descriptor table live behind the image
 
     // Inline-asm target errors can be discovered while MachineEmitter writes a routed body. Never
     // return a partial COM/EXE to a library caller that might overlook the diagnostics.
@@ -495,7 +510,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
 
     if (emitCom) {
       try {
-        var virtualEnd = this._rt.EnableBss ? asm.Lbl("rt_bss_end").Position : image.Length;
+        var virtualEnd = this._rt.HasVirtualTail ? asm.Lbl("rt_bss_end").Position : image.Length;
         // an image past the segment is ComWriter's error to report; a frame is measured only where one fits
         if (virtualEnd <= 0x10000 && !this.FramesFitTheStack("COM", virtualEnd))
           return [];
@@ -507,7 +522,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       }
     }
 
-    var residentEnd = this._rt.EnableBss
+    var residentEnd = this._rt.HasVirtualTail
       ? Math.Max(image.Length, asm.Lbl("rt_bss_end").Position)
       : image.Length;
     if ((!this._allowExternalCalls || this._closedLto) && residentEnd > 0x10000) {
