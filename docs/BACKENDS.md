@@ -1570,6 +1570,34 @@ resolves among the procedure's own labels and the main program's; the IR lowerin
 label up in the program-wide pool. `Restore_GivenAMainProgramLabelInsideAProcedure_ThenTheReadStartsThere`
 holds it for pb35 and pb36, optimizer on and off.
 
+### A rewritten signature with a BYVAL EXT declined, and the errors named only its consequences - FIXED (#952)
+
+A procedure whose signature an interprocedural pass rewrote - the issue's `FUNCTION PlyRest%(BYVAL c AS
+EXT, BYVAL x AS EXT, BYVAL y AS EXT)` - takes its frame from the IR signature through
+`X86CallAbi.TryDefinitionStackLayout`, and that layout had no slot for an 80-bit float. The procedure
+declined in the first routing pass. With shared dynamic arrays in the program the routing was decided
+again with the arrays left to the direct emitter, that attempt failed as well, and since it started
+from an empty decline list its errors named only the arrays and the module body, never `PlyRest`. A
+BYVAL EXT now has its ten-byte slot, as a source frame lays it out and a call pushes it, so the issue's
+program builds. And when a re-decided routing fails, the declines of the earlier attempt are reported
+beside the final ones, leaving out stranded callers and repeats. `BackendByValExtRewrittenSignatureTests`
+builds a delta-debugged reduction of the issue's program and checks the wording of the earlier-attempt
+errors; `X86DefinitionAbiTests` holds the ten-byte slots.
+
+### One x87 inline-assembler line linked the software FPU emulator - FIXED (#950)
+
+With no `$FLOAT`, `$FPU` or `$ISA X87` directive the compiler's own DOUBLE arithmetic is native x87,
+but an inline x87 line such as `! fstcw cw` was judged against the declared 8086 target, found "not
+native", and switched the rest of the emission to the software x87 engine. One FSTCW beside a `r = 1 / 3`
+grew a pb35 image from 35821 to 52431 bytes, a `DivD#` bracketing a division with `! fstcw`/`! fldcw` no
+longer fit the near segment, and the control word it read was the engine's while the code before the
+line still ran on the hardware FPU. Under AUTO an x87 line now uses the engine the program's arithmetic
+already uses: native unless an explicit policy selected the software one before emission began. `$ISA
+X87 ERROR` without `$FLOAT NPX` still rejects the line. `InlineX87EngineSelectionTests` holds the size
+(an FSTCW costs at most 16 bytes over an integer line of the same shape) and runs a division under
+rounding control "up" set by an inline FLDCW on the 8086 emulator, optimizer off and on.
+
+
 ### A DWORD or QWORD bit cast and a 64-bit parameter of a generated clone declined - FIXED (#940)
 
 Two shapes stopped pb36 programs that routing could otherwise take. KnownBitsSimplify keeps a result's
@@ -1597,15 +1625,6 @@ guard away, and a difference below -2^31 came back as -2147483648 instead of rai
 its source only where its opcode reads the bits as the type states them, and a constant is read by the
 opcode. `RangeCheck_GivenALongMadeFromADword_ThenKeepsItsLowerBound` holds it.
 
-### Two BYTEs widened in turn read the second one twice - FIXED (#943)
-
-A BYTE widens through AX (`MOV AL,src / XOR AH,AH / MOV v,AX`). Peephole's copy-chain fold turned
-`MOV v,AX ... MOV w,v` into `MOV w,AX` at the reader, and checked the instructions in between for writes
-to AX by NAME. The second widening writes AL and AH, which are not AX by that test, so `CLNG(a) +
-CLNG(b)` of two BYTE locals added b to itself in every optimized build: 182 for 142 + 91. The check now
-treats physical registers that share a word register as one.
-`Run_GivenTwoBytesWidenedInTurn_ThenEachKeepsItsOwnValue` holds the values, optimizer on and off.
-
 ### `sitofp` of a DWORD-typed value read it unsigned - FIXED (#942)
 
 The selector chose how to read the integer of an integer-to-float conversion from the source's TYPE.
@@ -1613,14 +1632,6 @@ KnownBitsSimplify drops a same-width bit cast and leaves `sitofp` of a `u32`, so
 divided 2147483651 where the LONG was -2147483645. The OPCODE says how the bits are read, as it does in
 LLVM and in IrConstFold: `sitofp` reads them signed and `uitofp` unsigned, whatever the type.
 `IntToFloat_GivenALongMadeFromADword_ThenReadsItSigned` holds the pb36 output, which DOSBox confirms.
-
-### A logical operator with a negated literal cut a QUAD to 32 bits - FIXED (#939)
-
-PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the binder typed a logical
-operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
-bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
-otherwise, as before. `Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits` holds the
-output genuine PBC 3.50 gives in DOSBox, for pb35 and pb36.
 
 ### QWORD did not compile at all - FIXED (#932)
 
@@ -1679,7 +1690,7 @@ PB negates in floating point, so the `-1` of `q&& XOR -1` is a SINGLE, and the b
 operator with a floating operand LONG: the QUAD lost its high half. Genuine PBC 3.50 works on all 64
 bits. A floating operand now takes the type of a QUAD or QWORD on the other side, and the LONG
 otherwise, as before. pb36's exact integer arithmetic types `-1` as an INTEGER, so there only a floating
-VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` holds the output genuine
+VARIABLE (`q&& XOR f!`) reached the defect. `QuadLogicalNegatedLiteralTests` and `BackendQwordTests.Logical_GivenQuadAndANegatedLiteral_ThenWorksOnAllSixtyFourBits` hold the output genuine
 PBC 3.50 gives in DOSBox and sweeps `AND OR XOR EQV IMP` with negated literals on either side, for pb35
 and pb36, optimizer off and on.
 
