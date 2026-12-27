@@ -1050,6 +1050,19 @@ optimizer on and **174** with it off (`DIFF14`'s module body), against a budget 
 that size; `BackendSpillTerminationTests` pins both numbers and fails if any function ever reaches its
 budget again.
 
+**What one round costs (#970).** A round is one move, so a long procedure takes about one round per
+value, and each round has to stay linear in the function or the rounds together are not. Three parts
+were not. The spill test walked the whole function per candidate value, so a round in which many values
+are refused (a parameter the body writes, a value named twice by one instruction, a memory base) walked
+it once per refused value: `Spiller.SpillVerdicts` now answers every value from one walk. The crossing
+count walked every clobber per live range: the clobber indices are ascending, so two binary searches
+answer it. And one round measured the liveness of the same instructions up to four times - the
+allocation sweep, the move tried on a copy, the progress measure of the move kept, which is the very
+function the next sweep looks at: `LivenessAnalysis.Analyze` keeps its last answer and gives it again
+for a function whose blocks hold the same labels, successors and instruction objects. Each answers
+exactly what it replaced (`SpillerRoundsTests`, against the old spill test on random functions), so the
+moves, and the code, are unchanged.
+
 Refusing to rematerialize an already-rematerialized value was the obvious repair and was **not**
 correct: measured, it took `DIFF36`'s module body from 122 virtual registers to 296 with the optimizer
 ON and lost the allocation outright. The recomputation the ping-pong performs is doing real work as

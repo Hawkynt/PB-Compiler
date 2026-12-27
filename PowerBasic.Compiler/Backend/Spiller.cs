@@ -76,7 +76,7 @@ internal static partial class Spiller {
         }
       var clobbers = GetClobberIndices(function);
       var crossings = LivenessAnalysis.Compute(function)
-        .Sum(interval => clobbers.Count(at => interval.Start < at && at < interval.End));
+        .Sum(interval => CrossingsOf(clobbers, interval));
       return new(present.Count(value => !function.MovedValues.Contains(value)), crossings, unsettled,
         present.Count);
     }
@@ -118,6 +118,7 @@ internal static partial class Spiller {
 
     var census = ValueCensus.Of(function);
     LivenessAnalysis.Liveness? liveness = null;
+    SpillVerdicts? verdicts = null;
     var writtenArguments = WrittenArguments(function);
     foreach (var block in function.Blocks)
       foreach (var instr in block.Instructions.ToList()) {
@@ -131,7 +132,7 @@ internal static partial class Spiller {
         if (UnsettledUses(census, instr, target.VirtualId) == 0)
           continue;                              // nothing to gain, and re-doing it would never settle
         if (cost is not null) {
-          if (!IsProfitable(function, census, instr, target, cost))
+          if (!IsProfitable(verdicts ??= SpillVerdicts.Of(function), census, instr, target, cost))
             continue;
           if (source is MOperand.Memory memory && HasVirtualInput(memory)
               && !HasLiveInputs(function, census, instr, target.VirtualId, memory,
@@ -220,13 +221,13 @@ internal static partial class Spiller {
     => memory.Base is { IsVirtual: true } || memory.Index is { IsVirtual: true };
 
   /// <summary>Price the extra code, accounting for x86's ability to fold a spill into its users.</summary>
-  private static bool IsProfitable(X86MachineFunction function, ValueCensus census, MInstr definition,
+  private static bool IsProfitable(SpillVerdicts verdicts, ValueCensus census, MInstr definition,
       MReg target, TargetCost cost) {
     var width = StorageBytes(target.Size);
     var prefix = width == 4 ? 1 : 0;
     var recipeBytes = definition.Opcode == MOpcode.Mov ? 1 + width + prefix : 4 + prefix;
     var frameMoveBytes = 3 + prefix;             // opcode, ModRM and an assumed byte displacement
-    var direct = CanSpill(function, target.VirtualId, isArgument: false);
+    var direct = verdicts.CanSpill(target.VirtualId, isArgument: false);
     var spillDefinitionBytes = direct ? frameMoveBytes + width : recipeBytes + frameMoveBytes;
     var spillUseBytes = direct ? 1 : frameMoveBytes;
     return cost.PreferRematerialization(census.UsesOf(target.VirtualId).Count, recipeBytes,
@@ -787,7 +788,7 @@ internal static partial class Spiller {
   internal static bool SplitCrossingOne(X86MachineFunction function) {
     var clobbers = GetClobberIndices(function);
     return TrySplitLongest(function, ValueCensus.Of(function), LivenessAnalysis.Compute(function)
-      .Where(interval => clobbers.Any(at => interval.Start < at && at < interval.End)));
+      .Where(interval => CrossingsOf(clobbers, interval) > 0));
   }
 
   /// <summary>
@@ -965,6 +966,27 @@ internal static partial class Spiller {
     return result;
   }
 
+  /// <summary>
+  /// How many of the clobbering instructions lie strictly inside <paramref name="interval"/>. The indices
+  /// come ascending from <see cref="GetClobberIndices"/>, so two binary searches answer it rather than a
+  /// walk of every clobber per interval (#970).
+  /// </summary>
+  internal static int CrossingsOf(List<int> clobbers, LivenessAnalysis.LiveInterval interval)
+    => interval.End - interval.Start < 2 ? 0 : FirstAbove(clobbers, interval.End - 1) - FirstAbove(clobbers, interval.Start);
+
+  /// <summary>The position of the first index greater than <paramref name="value"/>.</summary>
+  private static int FirstAbove(List<int> ascending, int value) {
+    var (low, high) = (0, ascending.Count);
+    while (low < high) {
+      var middle = (low + high) >>> 1;
+      if (ascending[middle] <= value)
+        low = middle + 1;
+      else
+        high = middle;
+    }
+    return low;
+  }
+
   /// <summary>Finds every compatible instruction defining a virtual value.</summary>
   private static bool TryFindDefinitions(X86MachineFunction function, int virtualId, out List<MInstr> definitions,
       out MReg target) {
@@ -1013,8 +1035,9 @@ internal static partial class Spiller {
         .ThenByDescending(v => length.GetValueOrDefault(v))        // equal traffic: relieve more pressure
         .ThenBy(v => v);
 
+    var verdicts = SpillVerdicts.Of(function);
     foreach (var virtualId in candidates) {
-      if (!CanSpill(function, virtualId, arguments.ContainsKey(virtualId)))
+      if (!verdicts.CanSpill(virtualId, arguments.ContainsKey(virtualId)))
         continue;
       if (arguments.TryGetValue(virtualId, out var load)) {
         var size = FindVirtualSize(function, virtualId) ?? MRegSize.Word;
@@ -1030,44 +1053,87 @@ internal static partial class Spiller {
     return false;
   }
 
-  /// <summary>True when every reference to the value is one the emitter can satisfy from memory.</summary>
-  private static bool CanSpill(X86MachineFunction function, int virtualId, bool isArgument) {
-    foreach (var instr in function.AllInstructions) {
-      // a value used as a memory base/index needs a real register wherever it appears
-      foreach (var operand in instr.Operands)
-        if (operand is MOperand.Memory mem
-            && ((mem.Base is { IsVirtual: true } b && b.VirtualId == virtualId)
-                || (mem.Index is { IsVirtual: true } x && x.VirtualId == virtualId)
-                // the segment is moved into ES in front of the access, and MOV ES, r16 wants the
-                // value in a register there and then - it cannot be reached from a frame cell
-                || (mem.Segment is { IsVirtual: true } s && s.VirtualId == virtualId)))
-          return false;
+  /// <summary>
+  /// Which values may move to memory, answered for every value from ONE walk of the function (#970).
+  ///
+  /// <para>
+  /// A value may move when every instruction naming it can take a frame cell where the register stood.
+  /// That is a verdict per instruction and value, and a value is refused by the first instruction that
+  /// refuses it - so the walk records, per value, whether any instruction refused it at all, and,
+  /// separately, whether one WROTE it at its single register position, which refuses only a parameter
+  /// (the caller's word is readable, never writable). Asking it once per candidate used to walk the
+  /// whole function per candidate, which a long procedure paid once per value per spiller round.
+  /// </para>
+  /// </summary>
+  internal sealed class SpillVerdicts {
+    private readonly HashSet<int> _refused = [];
+    private readonly HashSet<int> _writtenInPlace = [];
 
-      var positions = Positions(instr, virtualId);
-      if (positions.Count == 0)
-        continue;
-      if (positions.Count > 1)
-        return false;                        // one instruction, one memory operand
+    private SpillVerdicts() { }
 
-      // a parameter cell is the CALLER's word - readable, never writable
-      if (isArgument && LivenessAnalysis.RegistersOf(instr).Writes.Contains(virtualId))
-        return false;
+    /// <summary>Whether <paramref name="virtualId"/> can be rewritten to a cell everywhere it appears.</summary>
+    public bool CanSpill(int virtualId, bool isArgument)
+      => !this._refused.Contains(virtualId) && !(isArgument && this._writtenInPlace.Contains(virtualId));
 
-      var at = positions[0];
-      var legal = instr.Opcode switch {
-        var op when _memoryCapable.Contains(op) => true,
-        MOpcode.Push => at == 0,
-        MOpcode.Cmovcc => at == 1,           // CMOV destination must remain a register
-        MOpcode.Imul => at == 1,             // the destination of IMUL r16, r/m16 must be a register
-        MOpcode.Movzx or MOpcode.Movsx => at == 1, // extensions require a register destination
-        MOpcode.Idiv => at == 0,             // IDIV takes its divisor from memory as readily
-        MOpcode.Shl or MOpcode.Shr or MOpcode.Sar => at == 0,   // shift a frame cell in place
-        _ => false,
-      };
-      if (!legal || instr.Operands.Where((o, i) => i != at).Any(IsMemory))
-        return false;
+    public static SpillVerdicts Of(X86MachineFunction function) {
+      var verdicts = new SpillVerdicts();
+      var positions = new Dictionary<int, List<int>>();
+      foreach (var instr in function.AllInstructions) {
+        positions.Clear();
+        var memoryOperands = 0;
+        for (var i = 0; i < instr.Operands.Count; ++i) {
+          var operand = instr.Operands[i];
+          if (IsMemory(operand))
+            ++memoryOperands;
+          switch (operand) {
+            // a value used as a memory base/index needs a real register wherever it appears; the
+            // segment is moved into ES in front of the access, and MOV ES, r16 wants the value in a
+            // register there and then - it cannot be reached from a frame cell
+            case MOperand.Memory mem:
+              Refuse(verdicts._refused, mem.Base);
+              Refuse(verdicts._refused, mem.Index);
+              Refuse(verdicts._refused, mem.Segment);
+              break;
+            case MOperand.Register { Reg: { IsVirtual: true } r }:
+              if (!positions.TryGetValue(r.VirtualId, out var at))
+                positions[r.VirtualId] = at = [];
+              at.Add(i);
+              break;
+          }
+        }
+        if (positions.Count == 0)
+          continue;
+        List<int>? writes = null;
+        foreach (var (virtualId, at) in positions) {
+          if (at.Count > 1) {
+            verdicts._refused.Add(virtualId);    // one instruction, one memory operand
+            continue;
+          }
+          writes ??= LivenessAnalysis.RegistersOf(instr).Writes;
+          if (writes.Contains(virtualId))
+            verdicts._writtenInPlace.Add(virtualId);
+          var position = at[0];
+          var legal = instr.Opcode switch {
+            var op when _memoryCapable.Contains(op) => true,
+            MOpcode.Push => position == 0,
+            MOpcode.Cmovcc => position == 1,     // CMOV destination must remain a register
+            MOpcode.Imul => position == 1,       // the destination of IMUL r16, r/m16 must be a register
+            MOpcode.Movzx or MOpcode.Movsx => position == 1, // extensions require a register destination
+            MOpcode.Idiv => position == 0,       // IDIV takes its divisor from memory as readily
+            MOpcode.Shl or MOpcode.Shr or MOpcode.Sar => position == 0,   // shift a frame cell in place
+            _ => false,
+          };
+          if (!legal || memoryOperands - (IsMemory(instr.Operands[position]) ? 1 : 0) > 0)
+            verdicts._refused.Add(virtualId);
+        }
+      }
+      return verdicts;
     }
-    return true;
+
+    private static void Refuse(HashSet<int> refused, MReg? register) {
+      if (register is { IsVirtual: true } named)
+        refused.Add(named.VirtualId);
+    }
   }
 
   private static void Rewrite(X86MachineFunction function, int virtualId, MOperand cell) {
