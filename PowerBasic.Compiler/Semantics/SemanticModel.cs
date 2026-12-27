@@ -135,6 +135,9 @@ public sealed class SemanticModel {
   /// <summary>Resolved type of every bound expression node.</summary>
   public Dictionary<Expression, PbType> ExpressionTypes { get; } = new(ReferenceEqualityComparer.Instance);
 
+  /// <summary>The type-name first arguments of pb36 <c>CVBITS(type, s$)</c>: a type, not a value, so nothing evaluates them.</summary>
+  public HashSet<Expression> BitTypeArguments { get; } = new(ReferenceEqualityComparer.Instance);
+
   /// <summary>Variable symbol behind every name/index/member expression that refers to storage.</summary>
   public Dictionary<Expression, VariableSymbol> VariableBindings { get; } = new(ReferenceEqualityComparer.Instance);
 
