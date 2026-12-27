@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✅ Implemented (short-form relaxation on every optimized image; jump-to-next removal) |
 | **Stage** | Assembler |
-| **Source** | `Asm/Assembler.cs` (branch fixups), `Asm/Assembler.Peephole.cs` |
+| **Source** | `Asm/Assembler.cs` (branch fixups), `Asm/Assembler.JumpRelaxation.cs` (the sweep), `Asm/Assembler.Peephole.cs` (cuts) |
 | **Verified by** | `JumpRelaxationTests` |
 | **Gate** | `--optimize` (was `$OPTIMIZE SIZE` only) |
 | **Related** | [O0008](O0008-peephole-zero-idiom.md), [O0041](O0041-branch-layout.md), [P0006](P0006-header-squeeze.md) |
@@ -69,3 +69,15 @@ short form, and the removal only applies to a jump whose target is the
 immediately following instruction, so control flow is identical in both cases.
 Everything downstream is re-laid-out consistently because the assembler owns
 every label and fixup.
+
+## Compile time
+
+Relaxation runs in sweeps until nothing more shrinks. A sweep decides each jump
+against the positions the earlier cuts of that sweep left, reading them from a
+running total of the bytes cut below each position, and applies all of its cuts
+in one pass over the labels, fixups and records at the end. Cutting each jump at
+once rescanned all of them per cut, which made the pass quadratic: 1000 IFs in
+one unoptimized program spent 13 of 20 seconds there. The result is the same as
+cutting one jump at a time; `JumpRelaxationTests` compares the two on random
+jump streams, and a sweep that meets a layout it cannot prove equivalent hands
+over to the one-cut-at-a-time loop.
