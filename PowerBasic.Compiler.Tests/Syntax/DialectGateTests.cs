@@ -645,6 +645,27 @@ public sealed class DialectGateTests {
     }
   }
 
+  /// <summary>
+  /// #961: pb36 is a superset of pb35 and adds nothing of Microsoft's here, so DIM SHARED stays
+  /// refused there too; docs/DIALECTS.md once claimed both PowerBASIC dialects accept it.
+  /// </summary>
+  [TestCase("DIM SHARED total AS LONG\ntotal = 1", Dialect.Pb35)]
+  [TestCase("DIM SHARED total AS LONG\ntotal = 1", Dialect.Pb36)]
+  [TestCase("DIM SHARED g%\ng% = 1", Dialect.Pb36)]
+  public void Gate_GivenDimShared_WhenPowerBasicDialect_ThenRefused(string source, Dialect dialect) {
+    try {
+      var errors = Compile(source, dialect);
+      Assert.That(errors, Has.Some.Contains("DIM SHARED").And.Contains("not available in the PowerBASIC"),
+        $"got: {string.Join("; ", errors)}");
+    } catch (ParserException e) {
+      Assert.That(e.Message, Does.Contain("DIM SHARED").And.Contain("not available in the PowerBASIC"));
+    }
+  }
+
+  [Test]
+  public void Gate_GivenThePowerBasicSpellingOfShared_WhenPb35_ThenAccepted()
+    => AssertAccepted("DIM total AS SHARED LONG\ntotal = 1", Dialect.Pb35);
+
   [TestCase("VIEW PRINT")]
   [TestCase("VIEW PRINT 1 TO 20")]
   [TestCase("PCOPY 0, 1")]

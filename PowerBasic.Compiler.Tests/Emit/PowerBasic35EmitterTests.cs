@@ -30,6 +30,18 @@ public sealed class PowerBasic35EmitterTests {
     return basic;
   }
 
+  /// <summary>
+  /// #960: an EXIT IF in a single-line IF leaves the block IF around it. Written as a block it would
+  /// leave only itself, so the single-line form is kept; a block EXIT IF stays a block.
+  /// </summary>
+  [TestCase(Dialect.Pb35)]
+  [TestCase(Dialect.Pb36)]
+  public void Render_GivenExitIfInASingleLineIf_ThenTheLineStaysSingle(Dialect dialect) {
+    var basic = RenderAndRebind("n = 1\nIF n > 0 THEN\n  IF n = 1 THEN PRINT \"a\"; : EXIT IF ELSE PRINT \"b\";\n  PRINT \"x\"\n  IF n = 2 THEN\n    EXIT IF\n  END IF\nEND IF\n", dialect);
+    Assert.That(basic.ReplaceLineEndings("\n"), Does.Match(@"IF [^\n]+ THEN PRINT ""a""; : EXIT IF ELSE PRINT ""b"";\n"));
+    Assert.That(basic.ReplaceLineEndings("\n"), Does.Match(@"IF [^\n]+ THEN\n\s*EXIT IF\n\s*END IF"));
+  }
+
   [Test]
   public void Render_Pb36Ternary_HoistsToTempAndRecompilesUnderPb35() {
     var basic = RenderAndRebind("DIM X AS INTEGER\nX = 0\nDIM Y AS INTEGER\nY = IF(X = 0, 42, 100 \\ X)\nPRINT Y\n", Dialect.Pb36);

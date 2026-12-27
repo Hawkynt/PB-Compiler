@@ -4713,6 +4713,11 @@ public sealed partial class IrLowering {
       return;
     }
 
+    if (!arr.IsDynamic && arr.Element is StringType) {
+      this.ClearStaticStringArray(this.SlotFor(symbol), arr.ElementCount);
+      return;
+    }
+
     if (!arr.IsDynamic) {
       // A static array is not freed - PB zeroes it where it stands, and the storage stays. The
       // direct emitter writes a REP STOSW over the word-rounded size; the portable spelling of
@@ -4737,6 +4742,40 @@ public sealed partial class IrLowering {
     this._b.Store(new IrNullPtr(IrType.FarPtr), descriptor.Data);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
+  }
+
+  /// <summary>
+  /// ERASE of a static string array: every element becomes the null handle, the empty string. Its
+  /// elements are target pointers, whose size only the target knows, so a memset over
+  /// <see cref="PbType.Size"/> bytes cleared the first six bytes of a three-element array on x64 and
+  /// left the rest standing (#959). The stores go through a pointer-typed GEP, which every back end
+  /// scales by its own pointer size; past a handful of elements they run as a counted loop.
+  /// </summary>
+  private void ClearStaticStringArray(IrValue slot, int count) {
+    const int UnrollLimit = 8;
+    if (count <= UnrollLimit) {
+      for (var i = 0; i < count; ++i)
+        this._b.Store(new IrNullPtr(IrType.Ptr), this._b.Gep(slot, new IrConstantInt(IrType.I32, i), IrType.Ptr));
+      return;
+    }
+
+    var counter = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = "erase.i" });
+    this._b.Store(new IrConstantInt(IrType.I32, 0), counter);
+    var header = this.NewBlock("erase.head");
+    var body = this.NewBlock("erase.body");
+    var exit = this.NewBlock("erase.exit");
+    this._b.Br(header);
+
+    this._b.Position(header);
+    var index = this._b.Load(IrType.I32, counter);
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Slt, index, new IrConstantInt(IrType.I32, count)), body, exit);
+
+    this._b.Position(body);
+    this._b.Store(new IrNullPtr(IrType.Ptr), this._b.Gep(slot, index, IrType.Ptr));
+    this._b.Store(this._b.Add(index, new IrConstantInt(IrType.I32, 1)), counter);
+    this._b.Br(header);
+
+    this._b.Position(exit);
   }
 
   // ---- ARRAY SORT / ARRAY SCAN ---------------------------------------------
@@ -5418,23 +5457,35 @@ public sealed partial class IrLowering {
     };
     clauses.AddRange(conditional.ElseIfs);
 
-    foreach (var (cond, body) in clauses) {
-      var then = this.NewBlock("if.then");
-      var next = this.NewBlock("if.next");
-      this._b.CondBr(this.LowerCondition(cond), then, next);
-      this._b.Position(then);
-      this.LowerHirStatements(body);
-      if (!this.Terminated)
-        this._b.Br(endif);
-      this._b.Position(next);
-    }
+    // a block IF is what EXIT IF leaves (#960): it sits on the loop stack like a SELECT, which a
+    // bare EXIT LOOP / ITERATE steps over
+    if (stmt.IsBlock)
+      this._loops.Push(new LoopContext(ExitKind.If, endif, endif));
+    try {
+      foreach (var (cond, body) in clauses) {
+        var then = this.NewBlock("if.then");
+        var next = this.NewBlock("if.next");
+        this._b.CondBr(this.LowerCondition(cond), then, next);
+        this._b.Position(then);
+        this.LowerHirStatements(body);
+        if (!this.Terminated)
+          this._b.Br(endif);
+        this._b.Position(next);
+      }
 
-    if (conditional.ElseBody is { } elseBody)
-      this.LowerHirStatements(elseBody);
+      if (conditional.ElseBody is { } elseBody)
+        this.LowerHirStatements(elseBody);
+    } finally {
+      if (stmt.IsBlock)
+        this._loops.Pop();
+    }
     if (!this.Terminated)
       this._b.Br(endif);
     this._b.Position(endif);
   }
+
+  /// <summary>A SELECT or block IF on the loop stack is no loop: a bare EXIT LOOP / ITERATE passes it.</summary>
+  private static bool IsLoopContext(LoopContext context) => context.Kind is not (ExitKind.Select or ExitKind.If);
 
   private static bool ContainsDeferredSource(IEnumerable<HirStatement> statements)
     => BoundSources(statements).Any(ContainsDeferredSource);
@@ -5967,7 +6018,7 @@ public sealed partial class IrLowering {
         foreach (var loop in this._loops)
           // a bare EXIT LOOP means the nearest real loop - a SELECT sits on the same stack but is
           // not one, so it is stepped over rather than jumped out of
-          if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && loop.Kind is not ExitKind.Select)) {
+          if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && IsLoopContext(loop))) {
             this._b.Br(loop.Exit);
             return;
           }
@@ -5977,7 +6028,7 @@ public sealed partial class IrLowering {
 
   private void LowerIterate(IterateStmt it) {
     foreach (var loop in this._loops)
-      if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && loop.Kind is not ExitKind.Select)) {
+      if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && IsLoopContext(loop))) {
         this._b.Br(loop.Continue);
         return;
       }

@@ -1503,6 +1503,58 @@ directions -
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
 
+### An undimensioned local dynamic array passed to a `SUB` declined its caller - FIXED (#957)
+
+A `LOCAL` dynamic array nothing has dimensioned has the null constant as its data pointer, and the
+descriptor block a call passes takes the pointer's near half through a `ptrtoint`. The selector found
+an immediate rather than a register there and declined the caller with "ptrtoint: the address is not
+in a register", which fails the build once a shared dynamic array makes routing mandatory. A constant
+address now goes into a register like any other immediate word. `UndimensionedArrayArgumentTests`
+runs the issue's program, and a `SUB` caller passing BYTE elements as the first parameter, STRING
+elements as the last and a LONG array it dimensioned itself, under the CPU model and DOSBox, for pb35
+and pb36, optimizer on and off.
+
+### A 32-bit compare of two constants declined, and the shared-array cascade hid the reason - FIXED (#967)
+
+Without the optimizer `IF NOT 0 AND NOT -1 THEN` reaches the x86-16 selector as a 32-bit compare of two
+constants. The value path mirrors a constant left operand onto the right, which cannot help when both
+are constant, and then declined: "compare as a value: 32-bit with an immediate left operand". It now
+moves the left halves into registers, as the 16-bit path already did, and the issue's program prints
+` 7` as genuine PBC 3.50's build does; a constant or a variable in memory against a LONG goes the same
+way. The second half is the diagnostic. When a body declines beside a shared dynamic array, the routing
+is decided again with the array left to the other side, and in that attempt every user of the array
+declines for the split - the body included - so its own reason appeared in no error. The body that
+caused it now comes first, with its reason from the first attempt and the count of the errors that
+only follow from it: `routing is mandatory and 'X' was not taken by the x86-16 back end: selection:
+inline asm: ... - 3 further errors follow from this`; the earlier-attempt messages (#952) leave out a
+cause already reported. `ConstantConditionRoutingTests` and `WideConstantCompareTests` run the issue's
+program and LONG compares under the CPU model and DOSBox, and check the order of the errors, for pb35
+and pb36, optimizer on and off.
+
+### ERASE of a static string array kept its elements on the flat targets - FIXED (#959)
+
+`LowerErase` cleared a static array with a memset over its `PbType.Size`, which counts a string
+element as the two bytes of a DOS handle. On x86-32 and x64 a string element is a target pointer of
+four or eight bytes, so `ERASE s$` of `DIM s$(2)` cleared six bytes: x64 kept `s$(1)` and printed
+`[one]`, and x86-32 kept half a pointer and crashed. A static string array is now cleared element by
+element through a pointer-typed GEP, which each back end scales by its own pointer size, unrolled up to
+eight elements and a counted loop past that. DOS output is unchanged. `EraseStaticStringArrayTests`
+runs a one- and a two-dimensional array on x86-32, x64, the 6502 and DOS, for pb35 and pb36, optimizer
+on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, needs the
+PB 3.5 manual or the vintage oracle and is not settled here.
+
+### `EXIT IF` parsed but never lowered - FIXED (#960)
+
+The parser took `EXIT IF`, but `LowerExit` searched the loop stack, which never held an IF, so every
+`EXIT IF` stopped with "outside a matching loop". The parser now marks the block form of IF
+(`IfStmt.IsBlock`), and the IR lowering puts a block IF on the loop stack like a `SELECT`: `EXIT IF`
+jumps to its `END IF`, and a bare `EXIT LOOP` or `ITERATE` steps over it. A single-line IF is a
+statement, not a block, so `IF c THEN EXIT IF` leaves the block IF around it; an `EXIT IF` with no
+block IF around it is a parse error, not a back-end failure. The pb35 back-emitter keeps such a
+single-line IF on one line, since a block would change what it leaves. `ExitIfTests` holds the issue's
+program, an `EXIT IF` in every arm, and loops inside and around a block IF, for pb35 and pb36,
+optimizer on and off. No genuine PBC run checked the single-line reading.
+
 ### A `SELECT CASE` after a label nothing reaches was invalid MIR - FIXED (#924)
 
 The subject of a `SELECT CASE` is computed once, in the block it starts in, and every arm's test reads
