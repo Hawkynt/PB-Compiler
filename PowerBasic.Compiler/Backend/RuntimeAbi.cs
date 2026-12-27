@@ -1253,6 +1253,8 @@ internal static class RuntimeAbi {
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX), new(ArgKind.Pair, Reg.BX, Reg.CX)], _callerSaved),
     // FRE(-11): the free EMS byte count, a LONG, so the answer is the DX:AX pair
     ["rt_ems_fre"] = new("rt_emsfre", [], _callerSaved, Result: Reg.AX, Answer: ResultKind.Pair),
+    // FRE(n) for every other n: AX = n, the LONG answer in DX:AX (DosRuntime.Fre.cs)
+    ["rt_fre"] = new("rt_fre", [new(ArgKind.Word, Reg.AX)], _callerSaved, Result: Reg.AX, Answer: ResultKind.Pair),
 
     ["rt_array_sort_num"] = new("rt_sortnum", [], _callerSaved),
     ["rt_array_scan_num"] = new("rt_scannum", [], _callerSaved, Result: Reg.AX),

@@ -159,6 +159,8 @@ public static partial class PortableRuntime {
         // FRE(-11), the EMS a VIRTUAL array draws on: here every array draws on the one heap, so it is
         // the heap's room never yet handed out
         "rt_ems_fre" => w => w.B.Ret(w.FromIndex(w.B.Sub(w.Ix(heapBytes), w.B.Load(w.Index, this.HeapTop)), IrType.I32)),
+        // FRE(n): every allocation here draws on the one heap, so each kind of FRE is its room
+        "rt_fre" => w => w.B.Ret(w.FromIndex(w.B.Sub(w.Ix(heapBytes), w.B.Load(w.Index, this.HeapTop)), IrType.I32)),
         "rt_codeseg" => w => w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, 0)),
         "rt_inp" => w => w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, 0)),
         "rt_outp" => w => w.B.Ret(),

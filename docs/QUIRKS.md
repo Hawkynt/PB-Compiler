@@ -153,6 +153,24 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
 - ARRAY SORT/SCAN cover dynamic-string arrays (the vendor corpus's usage);
   numeric element sorting and TAGARRAY are diagnosed as unsupported.
 
+### Documented deviation: FRE reports pbc's own memory (#973)
+
+`FRE` answers from PB-Compiler's runtime, not from PBC 3.50's, because a program reads it to
+decide whether an allocation will fit - a figure copied from PBC would describe memory the program
+does not have. A program that PRINTs FRE therefore prints different numbers under the two
+compilers; that is expected, not a defect, and the differential batteries use only `FRE(-11)`. Programs
+that never call FRE are byte-identical with or without this routine (it is emitted only when
+referenced, `FreTests`).
+
+| call | PB-Compiler answers | PBC 3.50 (default `$STRING`, probe in #954) |
+|---|---|---|
+| `FRE(-1)` | free bytes left in the array heap segment (`0xFFF0` or the ARENA top, minus the bump pointer) | 534112 - conventional memory left for arrays |
+| `FRE(-2)` | stack bytes left above the `$STACK` probe threshold | 1926 |
+| `FRE(0)`, `FRE(s$)`, bare `FRE`, any other number | free bytes in the 64 KiB string segment after compaction; a string argument is released first | 32750 - free bytes in the current string segment |
+| `FRE(-11)` | free EMS bytes from the EMM (unchanged) | free EMS bytes |
+
+Matching PBC's figures is not a goal unless PB-Compiler's memory layout ever matches PBC's.
+
 ## Number formatting facts (verified against real PBC 3.5 in DOSBox)
 
 - `PRINT n` for numerics: leading space (or `-`), digits, **trailing space**.

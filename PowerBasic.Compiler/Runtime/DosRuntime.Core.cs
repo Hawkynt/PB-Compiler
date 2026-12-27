@@ -378,6 +378,8 @@ public sealed partial class DosRuntime {
     ("quad", this.EmitQuadProcedures),
     ("qword", this.EmitQwordProcedures),
     ("print_u64", this.EmitQwordPrint),
+    ("fre", this.EmitFreProcedures),
+    ("dosblock", this.EmitDosBlockProcedures),
     ("ems", this.EmitEmsProcedures),
     ("pagedcopy", this.EmitPagedCopyProcedures),
     ("fields", this.EmitFieldProcedures),
@@ -394,6 +396,8 @@ public sealed partial class DosRuntime {
     new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
       ["qword"] = ["rt_qmul", "rt_qudiv", "rt_qumod"],
       ["print_u64"] = ["rt_print_u64", "rt_str_u64"],
+      ["fre"] = ["rt_fre"],
+      ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize"],
     };
 
   public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,
