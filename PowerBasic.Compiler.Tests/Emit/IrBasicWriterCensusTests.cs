@@ -228,6 +228,10 @@ public sealed class IrBasicWriterCensusTests {
     "pb30/O0135.BAS",
     "pb30/WORDFILL.BAS",
     "pb30/O0126.BAS",
+    "pb36/DLITSNG.BAS",  // #899: D-exponent literals
+    "qb10/LONGNAME.BAS", // #900: CLNG/CVL/MKL$ as variable names before QB 4.0
+    "qb20/LONGNAME.BAS",
+    "qb30/LONGNAME.BAS",
     "pb36/AFFINE.BAS",  // O0110: runtime affine loops render and re-bind under pb35
     "pb36/DECLS.BAS",   // tests/showcase: PB 3.6 declarations and initializers
     "pb30/O0111.BAS",

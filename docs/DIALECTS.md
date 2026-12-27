@@ -171,7 +171,7 @@ every dialect and comparing against the researched matrix:
 | `UNION` | PB 3.0 | never - QB 4.0 brought `TYPE` but not the overlapping variant |
 | `ERRCLEAR` | PB 3.5 | never |
 | `QUAD` (`DEFQUD`) | PB 3.0 | never |
-| `LONG` (`DEFLNG`) | TB 1.0 | **QB 1.0** - BASICA and GW-BASIC have only INTEGER/SINGLE/DOUBLE/STRING |
+| `LONG` (`DEFLNG`, `AS LONG`, the `&` suffix) | TB 1.0 | **QB 4.0**, with `CLNG`/`CVL`/`MKL$` - BASCOM 1.00, QB 2.00 and QB 3.00 take those three as plain variable names, and BASICA and GW-BASIC have only INTEGER/SINGLE/DOUBLE/STRING |
 | `REDIM PRESERVE` | PB 3.5 | **PDS 7.0** - plain QuickBASIC `REDIM` never preserved |
 | `TYPE ... END TYPE` | PB 3.0 | **QB 4.0** |
 

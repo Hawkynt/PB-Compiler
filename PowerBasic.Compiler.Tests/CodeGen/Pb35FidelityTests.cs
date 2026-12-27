@@ -100,6 +100,24 @@ public sealed class Pb35FidelityTests {
     Assert.That(output, Is.EqualTo(" 1E+7\n 1E+10\n 1E+16\n .0000001\n"));
   }
 
+  /// <summary>
+  /// #899: genuine PBC 3.50 prints <c>Y# = .1D0 : PRINT Y#</c> as .100000001490116 - the D exponent
+  /// leaves a seven-digit literal SINGLE, and the assignment widens it. A # suffix or more than seven
+  /// digits still make the literal DOUBLE.
+  /// </summary>
+  [Test]
+  public void FloatLiteral_GivenDExponent_WhenAssignedToDouble_ThenTheSingleIsWidened() {
+    var output = RunSource("""
+      Y# = .1D0
+      PRINT Y#
+      Z# = .1#
+      PRINT Z#
+      W# = .123456789D0
+      PRINT W#
+      """);
+    Assert.That(output, Is.EqualTo(" .100000001490116\n .1\n .123456789\n"));
+  }
+
   [Test]
   public void Val_GivenExponentForms_WhenParsed_ThenScaled() {
     var output = RunSource("""
