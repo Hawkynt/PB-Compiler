@@ -130,6 +130,16 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
 - **Some names PB-Compiler accepts are reserved in PBC 3.50**: `KEY`, `VIEW` and `POINT`
   as a variable or TYPE name are syntax errors there. PB-Compiler accepts them (a
   superset); the batteries avoid them.
+- **`RESUME` retries the `ERROR`, not the `IF` in front of it** (#989). In `IF tries < 1 THEN ERROR 5`
+  the statement that failed is the `ERROR`, so a handler that changes `tries` and says `RESUME` raises
+  the same error again, for ever: the condition is never tested again. The same holds in a block `IF`.
+  `RESUME NEXT` goes on after the `ERROR`, with the rest of the same line if there is one:
+  `IF c THEN ERROR 5: PRINT "same line"` prints. A statement that can succeed the second time
+  (`x = n \ d` after the handler changed `d`) is retried as expected. To have the condition tested
+  again, `RESUME` to a label in front of the `IF`. PB-Compiler matches this byte for byte.
+- **`ERASE` leaves nothing to ask about.** `LBOUND` and `UBOUND` of an erased dynamic array raise error 5,
+  a second `ERASE` does nothing, and `REDIM PRESERVE` starts afresh. `ERASE` of an array parameter erases
+  the caller's array. PB-Compiler matches all but the first: it answers `LBOUND - 1` for `UBOUND` (#995).
 
 ### Implementation divergences (documented, observably benign)
 

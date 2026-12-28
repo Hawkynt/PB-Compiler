@@ -729,6 +729,9 @@ public sealed partial class IrLowering {
       if (symbol is { Storage: VariableStorage.Local, Type: StringType }
           && !ReferenceEquals(symbol, this._resultVar) && seen.Add(symbol))
         this.FreeOwnedStringSlot(this.SlotFor(symbol));
+      else if (symbol is { Storage: VariableStorage.Local, Type: ArrayType { IsDynamic: false, Element: StringType } array }
+          && seen.Add(symbol))
+        this.ReleaseStaticElements(this.SlotFor(symbol), array.ElementCount);
     foreach (var parameter in this._proc.Parameters)
       if (parameter is { ByVal: true, Type: StringType } && seen.Add(parameter))
         this.FreeOwnedStringSlot(this.SlotFor(parameter));
@@ -954,6 +957,9 @@ public sealed partial class IrLowering {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) {
         Count = count, Name = symbol.Name, IsNumericArray = arr.Element is ScalarType,
       });
+      // a single cell can leave memory altogether, where no target's frame clearing reaches it
+      if (count == 1 && arr.Element is StringType)
+        this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrNullPtr(), alloca));
     } else if (symbol.Type is UdtType udt) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) {
         Count = udt.Size, Name = symbol.Name, AggregatePadding = GetAggregatePadding(udt),
@@ -1228,6 +1234,15 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers resolved array-access HIR into target-independent address arithmetic.</summary>
   private (IrValue Address, PbType Element) ElementAddress(HirArrayElementAccess access, bool farAllowed = false) {
+    var result = this.ElementAddressOf(access, farAllowed);
+    // Every array starts with empty elements - a frame or global array is zeroed, and the array heap
+    // hands out zeroed blocks - so the string an element holds can be released when it is replaced (#974).
+    if (result.Element is StringType)
+      this._nullInitialisedStrings.Add(result.Address);
+    return result;
+  }
+
+  private (IrValue Address, PbType Element) ElementAddressOf(HirArrayElementAccess access, bool farAllowed) {
     var symbol = access.Target;
     var arr = access.Type;
 
@@ -1478,6 +1493,9 @@ public sealed partial class IrLowering {
     }
     var descriptor = new DynArr(data, lo, size);
     this._dynArrays[symbol] = descriptor;
+    // no elements until a DIM or REDIM says so: ERASE and REDIM release that many strings
+    if (symbol.Type is ArrayType { Element: StringType })
+      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I32, 0), size[0]));
     if (this.ReleasedAtReturn(symbol)) {
       // Allocas are uninitialised, so whether the array holds a block is a flag of its own that starts
       // at 0: the data cell of an array that was never dimensioned holds whatever the frame contained.
@@ -1530,12 +1548,50 @@ public sealed partial class IrLowering {
   /// <summary>Gives a dynamic array's block back to the far array heap; the byte count travels with the pointer (see <c>rt_arr_free</c>).</summary>
   private void FreeDynamicBlock(DynArr descriptor, ArrayType arr) {
     var count = this.DynElementCount(descriptor, arr.Rank);
+    if (arr.Element is StringType)
+      this.ReleaseElements(descriptor, new IrConstantInt(IrType.I32, 0), count);
     var block = this._b.Load(IrType.FarPtr, descriptor.Data);
     if (arr.Element is StringType)
       this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free_ptr", IrType.Void, IrType.FarPtr, IrType.I32), block, count);
     else
       this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32),
         block, this.ArrayBytes(count, arr));
+  }
+
+  /// <summary>Releases the strings of a dynamic string array's elements <paramref name="from"/> up to <paramref name="to"/>, exclusive (#975).</summary>
+  private void ReleaseElements(DynArr descriptor, IrValue from, IrValue to) {
+    var segment = descriptor.Segment is { } segmentCell ? this._b.Load(IrType.I16, segmentCell) : null;
+    var data = this._b.Load(segment is null ? IrType.FarPtr : IrType.I16, descriptor.Data);
+    this.ReleaseStrings(from, to, index => segment is null
+      ? this._b.Gep(data, index, IrType.Ptr)
+      : this._b.FarPtr(segment, this._b.Add(data,
+          this._b.Trunc(this._b.Mul(index, new IrConstantInt(IrType.I32, 2)), IrType.I16))));
+  }
+
+  /// <summary>
+  /// Releases a run of string cells and leaves each one empty: an array parameter can name a static
+  /// array of the caller, whose cells stay in use after an ERASE in the callee.
+  /// </summary>
+  private void ReleaseStrings(IrValue from, IrValue to, Func<IrValue, IrValue> cellAt) {
+    var counter = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = "release.i" });
+    this._b.Store(from, counter);
+    var header = this.NewBlock("release.head");
+    var body = this.NewBlock("release.body");
+    var exit = this.NewBlock("release.exit");
+    this._b.Br(header);
+
+    this._b.Position(header);
+    var index = this._b.Load(IrType.I32, counter);
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Slt, index, to), body, exit);
+
+    this._b.Position(body);
+    var cell = cellAt(index);
+    this.FreeOwnedStringSlot(cell);
+    this._b.Store(new IrNullPtr(IrType.Ptr), cell);
+    this._b.Store(this._b.Add(index, new IrConstantInt(IrType.I32, 1)), counter);
+    this._b.Br(header);
+
+    this._b.Position(exit);
   }
 
   /// <summary>
@@ -2396,7 +2452,7 @@ public sealed partial class IrLowering {
         break;
       // GET$ fh, count, target$ - count bytes read raw; a short read yields what there was
       case CommandStmt { Keyword: "GET$", Arguments: [{ } getFile, { } getCount, { } getTarget] }:
-        this._b.Store(
+        this.ReplaceString(
           this._b.Call(IrType.Ptr, this.RuntimeFn("rt_fget_str", IrType.Ptr, IrType.I32, IrType.I32),
             this.FileNum(getFile), this.WordArg(getCount)),   // rt_fgetstr takes the count in CX
           this.StringTargetAddress(getTarget));
@@ -2564,7 +2620,9 @@ public sealed partial class IrLowering {
       }
       var (address, element) = this.ElementDataAddress(indexed);
       if (element is StringType) {
-        this._b.Store(this.LowerStringExpr(a.Value), address);   // a string array element holds an immutable handle
+        var elementValue = this.LowerStringExpr(a.Value);   // first, as for a scalar: the value may read this very element
+        this.FreeReplacedString(address);
+        this._b.Store(elementValue, address);
         return;
       }
       // a RECORD element is copied whole, as a record variable is - it has no single value to load,
@@ -2661,6 +2719,12 @@ public sealed partial class IrLowering {
       this._b.Load(IrType.Ptr, slot));
   }
 
+
+  /// <summary>Stores an owned handle over a string cell, releasing the string the cell held.</summary>
+  private void ReplaceString(IrValue handle, IrValue slot) {
+    this.FreeReplacedString(slot);
+    this._b.Store(handle, slot);
+  }
 
   /// <summary>Whether a slot is the zero-initialised global cell of one shared or STATIC string.</summary>
   private bool IsZeroedSharedString(IrValue slot)
@@ -3637,7 +3701,7 @@ public sealed partial class IrLowering {
       ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_finput_line", IrType.Ptr, IrType.I32), zero)
       : this._b.Call(IrType.Ptr, this.RuntimeFn("rt_fget_str", IrType.Ptr, IrType.I32, IrType.I32),
         zero, this.WordArg(stdIn.Count ?? throw new IrLoweringException("STDIN with neither LINE nor a count")));
-    this._b.Store(line, this.StringTargetAddress(stdIn.Target));
+    this.ReplaceString(line, this.StringTargetAddress(stdIn.Target));
   }
 
   private void LowerPrintItem(IrValue? file, Expression expr) {
@@ -4510,7 +4574,7 @@ public sealed partial class IrLowering {
     var elementType = sym?.Type is ArrayType at ? at.Element : sym?.Type ?? this._model.TypeOf(target);
     if (elementType is StringType) {
       var address = target is CallOrIndexExpr ce ? this.ElementAddress(ce).Address : this.SlotFor(sym!);
-      this._b.Store(handle, address);                  // a string item is stored as its handle
+      this.ReplaceString(handle, address);             // a string item is stored as its handle
       return;
     }
     // A FIXED-length string is a buffer rather than a handle cell, so the item is padded or truncated
@@ -4638,7 +4702,7 @@ public sealed partial class IrLowering {
       return;
     }
 
-    this.AllocateDynamicArray(symbol, arr, dims, operation.Preserve);
+    this.AllocateDynamicArray(symbol, arr, dims, operation.Preserve, replaces: true);
   }
 
   /// <summary>
@@ -4653,12 +4717,13 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void AllocateDynamicArray(VariableSymbol symbol, ArrayType arr,
-      IReadOnlyList<(Expression? Lower, Expression Upper)> dims, bool preserve) {
+      IReadOnlyList<(Expression? Lower, Expression Upper)> dims, bool preserve, bool replaces) {
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "REDIM");
     var isString = arr.Element is StringType;
+    var releases = isString && replaces && symbol.ArrayClass != ArrayClass.Arena;   // a DIM finds no strings
     // REDIM PRESERVE carries the old contents over, so all OLD descriptor values that are needed
     // after the rewrite are captured before the first new bound is stored.
-    var oldCount = preserve ? this.DynElementCount(descriptor, arr.Rank) : null;
+    var oldCount = preserve || releases ? this.DynElementCount(descriptor, arr.Rank) : null;
     var old = preserve ? this._b.Load(IrType.FarPtr, descriptor.Data) : null;
 
     // A far-heap pointer value is its OFFSET tagged with address space; offset zero is a valid first
@@ -4708,6 +4773,12 @@ public sealed partial class IrLowering {
       this._b.Store(size, descriptor.Size[k]);
       count = count is null ? size : this._b.Mul(count, size);
     }
+
+    // The strings the new shape has no room for go before the block does: all of them for a plain REDIM,
+    // the tail for a shrinking PRESERVE - the elements that stay are a prefix, since only the last
+    // dimension may change (#975).
+    if (releases)
+      this.ReleaseElements(descriptor, preserve ? count! : new IrConstantInt(IrType.I32, 0), oldCount!);
 
     IrValue data;
     if (symbol.ArrayClass == ArrayClass.Arena) {
@@ -4784,7 +4855,7 @@ public sealed partial class IrLowering {
     }
 
     if (!arr.IsDynamic && arr.Element is StringType) {
-      this.ClearStaticStringArray(this.SlotFor(symbol), arr.ElementCount);
+      this.ReleaseStaticElements(this.SlotFor(symbol), arr.ElementCount);
       return;
     }
 
@@ -4803,44 +4874,32 @@ public sealed partial class IrLowering {
     // a block back when it is the topmost one, and "is this block on top" is `offset + bytes == top`.
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "ERASE");
     this.FreeDynamicBlock(descriptor, arr);
-    this._b.Store(new IrNullPtr(IrType.FarPtr), descriptor.Data);
+    this._b.Store(new IrNullPtr(descriptor.Segment is null ? IrType.FarPtr : IrType.Ptr), descriptor.Data);
+    this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]);
     this.MarkLive(symbol, false);
+    if (descriptor.Segment is not null)
+      this.WriteBackParameterDescriptor(symbol, arr, descriptor);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
   }
 
   /// <summary>
-  /// ERASE of a static string array: every element becomes the null handle, the empty string. Its
-  /// elements are target pointers, whose size only the target knows, so a memset over
-  /// <see cref="PbType.Size"/> bytes cleared the first six bytes of a three-element array on x64 and
-  /// left the rest standing (#959). The stores go through a pointer-typed GEP, which every back end
-  /// scales by its own pointer size; past a handful of elements they run as a counted loop.
+  /// Releases every string of a static array and leaves the elements empty. The storage is addressed
+  /// element by element because a string cell is as wide as the target's pointer, not as the DOS
+  /// handle <see cref="PbType.Size"/> counts (#959).
   /// </summary>
-  private void ClearStaticStringArray(IrValue slot, int count) {
-    const int UnrollLimit = 8;
-    if (count <= UnrollLimit) {
-      for (var i = 0; i < count; ++i)
-        this._b.Store(new IrNullPtr(IrType.Ptr), this._b.Gep(slot, new IrConstantInt(IrType.I32, i), IrType.Ptr));
+  private void ReleaseStaticElements(IrValue slot, int count) {
+    const int UnrollLimit = 2;
+    if (count > UnrollLimit) {
+      this.ReleaseStrings(new IrConstantInt(IrType.I32, 0), new IrConstantInt(IrType.I32, count),
+        index => this._b.Gep(slot, index, IrType.Ptr));
       return;
     }
-
-    var counter = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = "erase.i" });
-    this._b.Store(new IrConstantInt(IrType.I32, 0), counter);
-    var header = this.NewBlock("erase.head");
-    var body = this.NewBlock("erase.body");
-    var exit = this.NewBlock("erase.exit");
-    this._b.Br(header);
-
-    this._b.Position(header);
-    var index = this._b.Load(IrType.I32, counter);
-    this._b.CondBr(this._b.Cmp(IrCmpPred.Slt, index, new IrConstantInt(IrType.I32, count)), body, exit);
-
-    this._b.Position(body);
-    this._b.Store(new IrNullPtr(IrType.Ptr), this._b.Gep(slot, index, IrType.Ptr));
-    this._b.Store(this._b.Add(index, new IrConstantInt(IrType.I32, 1)), counter);
-    this._b.Br(header);
-
-    this._b.Position(exit);
+    for (var i = 0; i < count; ++i) {
+      var cell = this._b.Gep(slot, new IrConstantInt(IrType.I32, i), IrType.Ptr);
+      this.FreeOwnedStringSlot(cell);
+      this._b.Store(new IrNullPtr(IrType.Ptr), cell);
+    }
   }
 
   // ---- ARRAY SORT / ARRAY SCAN ---------------------------------------------
@@ -5267,7 +5326,7 @@ public sealed partial class IrLowering {
         continue;                                    // static array or scalar: laid out at compile time
       if (dims.Count != arr.Rank)
         throw new IrLoweringException("DIM rank mismatch");
-      this.AllocateDynamicArray(symbol, arr, this._model.ArrayBoundsOf(v), preserve: false);
+      this.AllocateDynamicArray(symbol, arr, this._model.ArrayBoundsOf(v), preserve: false, replaces: false);
     }
   }
 

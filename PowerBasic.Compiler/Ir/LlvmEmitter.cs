@@ -248,6 +248,8 @@ public sealed class LlvmEmitter {
       IrCmp c when IsFloatPred(c.Pred) => $"fcmp{FastMath(c)} {Mnemonic(c.Pred)} {Ty(c.Lhs.Type)} {this.Ref(c.Lhs)}, {this.Ref(c.Rhs)}",
       IrCmp c => $"icmp {Mnemonic(c.Pred)} {Ty(c.Lhs.Type)} {this.Ref(c.Lhs)}, {this.Ref(c.Rhs)}",
       IrCast c => $"{Mnemonic(c.Op)} {Ty(c.Value.Type)} {this.Ref(c.Value)} to {Ty(c.Type)}",
+      IrAlloca a when CEmitter.StartsEmpty(a)
+        => $"alloca {Ty(a.Allocated)}, i32 {a.Count}\n  store [{a.Count} x {Ty(a.Allocated)}] zeroinitializer, ptr {this.Ref(a)}, align 1",
       IrAlloca a => a.Count > 1 ? $"alloca {Ty(a.Allocated)}, i32 {a.Count}" : $"alloca {Ty(a.Allocated)}",
       // Packed UDT members may begin at any byte offset. Only a target-compatible dominating
       // guard on the exact pointer can raise the conservative byte-alignment default.

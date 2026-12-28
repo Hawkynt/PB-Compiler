@@ -1130,22 +1130,17 @@ measured. The corpus contains all three constructs and noticed none of them.
 `BackendStringLifetimeTests` pins all three by execution, and each case was checked to FAIL without
 the fix - the `SELECT` one in both optimizer states.
 
-**What is left is one cause at three write sites, and it is deliberately NOT fixed here: the handle a
-string ARRAY ELEMENT held is never released.** `a$(i) = v$`, `MID$(a$(i),…) = v$` and `ASC(a$(i),…) = c`
-all store over the element without freeing it, for static and dynamic arrays alike, and 600 iterations
-of any of them exhausts the heap routed where the direct emitter finishes.
-
-The repair is not the one-liner the scalar case was, and the reason is worth recording because it
-blocks the obvious version. A free is only sound once the element storage is NULL-INITIALISED (rule 2),
-and only two of the three storage kinds are: `rt_arr_alloc` zero-fills on both runtimes, and a global
-is zero in the data section, but a STATIC array is an `IrAlloca` and the C emitter renders that as a
-bare C array with no initialiser. The portable null-fill for it cannot be spelled as a byte-count
-`memset`, because `StringType.Size` is **2** - the DOS handle width, baked into the type model - while
-a C target's pointer is eight. That is not a new problem: `LowerErase` already memsets `arr.Size` bytes
-over a static string array and therefore under-clears it on a 64-bit C build today. Closing this
-properly wants a count-taking runtime zero-fill, the way `rt_arr_alloc_ptr` already takes a count
-rather than bytes, plus the matching releases in `ERASE` and in `REDIM PRESERVE` when it shrinks -
-three more sites, each of which can turn a leak into a double free.
+**String array elements own their strings too (#974, #975).** Every write to an element -
+assignment, `MID$`, `ASC`, `REPLACE`, `READ`, `GET$`, `STDIN` - releases the string it replaces, which is
+sound because every element starts as the null handle: the array heap hands out zeroed blocks, globals
+are zero, the native back ends clear the declared frame storage, and the C and LLVM emitters
+initialise a frame array of handles. The strings an array still holds go with it: at `ERASE`, at a
+`REDIM` (all of them, or the cut tail under `PRESERVE`) and at the return of the procedure that owns the
+array. A released cell is left null, and `ERASE` sets the element count to zero, so a second `ERASE`
+finds nothing - it used to give back a block that by then belonged to another array. An `ERASE` inside a
+procedure reaches the caller's descriptor. `StringArrayReleaseTests` runs each case 3000 times on DOS,
+x86-32 and x64; genuine PBC 3.50 runs `ERASE`, `REDIM`, the shrink and the local array flat as well. An
+error that unwinds the procedure still skips the release (#984).
 
 **All of it is middle-end, so `--emit-c` and `--emit-llvm` share every one.** The `SELECT` fault is a
 wrong answer there too; the leaks are invisible only because that runtime `malloc`s into a heap large
