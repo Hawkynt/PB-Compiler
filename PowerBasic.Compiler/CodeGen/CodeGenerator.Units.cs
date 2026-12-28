@@ -24,9 +24,26 @@ public sealed partial class CodeGenerator {
   private IReadOnlyDictionary<string, uint>? _listingLinkedExports;
   private LinkedImage? _listingLinkedImage;
   private PbuFile? _listingUnit;
+  private readonly Dictionary<ProcedureSymbol, Label> _procedureEnds = new(ReferenceEqualityComparer.Instance);
+  private readonly SortedDictionary<int, int> _listingSegmentLengths = [];
+
+  /// <summary>
+  /// Marks the end of every procedure so <see cref="DescribeImage()"/> can give its size (<c>--list</c>,
+  /// #978). The label marks no byte; a build without it is the same image.
+  /// </summary>
+  public bool MeasureProcedures { get; init; }
 
   /// <summary>One procedure entry in a <see cref="ListingInfo"/>.</summary>
-  public readonly record struct ListingProcedure(string Name, bool IsFunction, string Signature, int CodeOffset, bool IsExternal);
+  /// <summary>
+  /// One procedure entry in a <see cref="ListingInfo"/>. <paramref name="CodeOffset"/> counts from the
+  /// start of code segment <paramref name="Segment"/>; <paramref name="Size"/> is the bytes from the
+  /// entry to the end of the last block, inline code tables included, or -1 where it was not measured.
+  /// </summary>
+  public readonly record struct ListingProcedure(string Name, bool IsFunction, string Signature, int CodeOffset, bool IsExternal,
+    int Segment = 0, int Size = -1);
+
+  /// <summary>One code segment of a <see cref="ListingInfo"/>: 0 is the main one.</summary>
+  public readonly record struct ListingSegment(int Segment, int Length);
 
   /// <summary>
   /// One named offset (a bound runtime label or a module data slot) in a <see cref="ListingInfo"/>.
@@ -55,6 +72,8 @@ public sealed partial class CodeGenerator {
     IReadOnlyList<ListingSymbol> RuntimeLabels,
     IReadOnlyList<ListingSymbol> DataSlots) {
     public IReadOnlyList<LinkedFragment> Fragments { get; init; } = [];
+    /// <summary>Every code segment with its length, the main one first; only the main one in a one-segment program.</summary>
+    public IReadOnlyList<ListingSegment> CodeSegments { get; init; } = [];
     public LinkedImage? Layout { get; init; }
     public IReadOnlyDictionary<PostLinkBlockId, ulong>? BlockCounts { get; init; }
   }
@@ -81,8 +100,12 @@ public sealed partial class CodeGenerator {
         SignatureOf(kv.Key),
         this._listingLinkedExports is { } exports && exports.TryGetValue(ExternalNameDecoration.LinkName(kv.Key), out var offset)
           ? checked((int)offset) : kv.Value.IsBound ? kv.Value.Position : -1,
-        kv.Key.IsExternal))
+        kv.Key.IsExternal,
+        kv.Key.IsExternal ? 0 : kv.Key.CodeSegment,
+        this._procedureEnds.TryGetValue(kv.Key, out var end) && end.IsBound && kv.Value.IsBound
+          ? end.Position - kv.Value.Position : -1))
       .OrderBy(p => p.IsExternal)        // defined first, then link-resolved
+      .ThenBy(p => p.Segment)
       .ThenBy(p => p.CodeOffset)
       .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
       .ToList();
@@ -109,7 +132,10 @@ public sealed partial class CodeGenerator {
 
     var codeLength = this._listingCodeLength > 0 ? this._listingCodeLength : relocatable.Image.Length;
     var info = new ListingInfo(codeLength, this._listingDataLength, bssSize, this.CpuRequirementFlags(),
-      procedures, runtimeLabels, dataSlots) { Fragments = this._listingLinkedFragments };
+      procedures, runtimeLabels, dataSlots) {
+      Fragments = this._listingLinkedFragments,
+      CodeSegments = [new(0, codeLength), .. this._listingSegmentLengths.Select(pair => new ListingSegment(pair.Key, pair.Value))],
+    };
     if (!includeLayout)
       return info;
     var layout = this._listingLinkedImage ?? this.DescribeUnlinkedLayout(relocatable, codeLength);

@@ -267,6 +267,7 @@ public sealed partial class CodeGenerator {
     // emits. Imported calls are checked individually after lowering: a linked BASIC/PASCAL
     // declaration crosses a selectable stack ABI, while a missing link input or register convention
     // declines its caller before selection.
+    this.PlaceEachProcedureInItsOwnSegment();
     var module = IrLowering.TryLowerModule(model, this._unreachableDeferred, out var moduleDeclinedBecause);
     this._moduleLoweringDecline = moduleDeclinedBecause;
     if (module is null) {
@@ -277,6 +278,7 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, "lowering: " + (moduleDeclinedBecause ?? "the module did not lower to IR")));
       return this._backendProcs;
     }
+    this.KeepErrorHandlersInTheMainSegment(module);
     module.Profile = this.Profile;
     this._closedLto = false;
     if (this._isUnit)
@@ -1529,12 +1531,16 @@ public sealed partial class CodeGenerator {
       far: this.FarCallsFor(segment, procedure: true));
     if (near)
       this.EndLayoutCaller(IrLowering.IrNameOf(proc), entryLabel);
-    if (this._allowExternalCalls || this._isUnit) {
+    var tracked = this._allowExternalCalls || this._isUnit;
+    if (tracked || this.MeasureProcedures) {
       // The final machine block can contain its own anonymous table labels. Record the actual end,
       // before emitting any generated helpers, rather than treating those data labels as boundaries.
       var end = asm.DefineLabel();
       asm.MarkLabel(end);
-      this.TrackPostLinkFunction(proc, machine.Function, this.ProcLabelOf(proc), end);
+      if (tracked)
+        this.TrackPostLinkFunction(proc, machine.Function, this.ProcLabelOf(proc), end);
+      if (this.MeasureProcedures)
+        this._procedureEnds[proc] = end;
     }
   }
 }

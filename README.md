@@ -227,6 +227,7 @@ pbc --emit-llvm PROG.BAS      # ... or textual LLVM for the native toolchain
 pbc --emit-basic PROG.BAS     # un-parse back to PB 3.5 source (pb36 features lowered)
 pbc --emit-com PROG.BAS       # a flat DOS .COM image (no $LINK)
 pbc --list PROG.BAS           # also write a .LST map of the compiled image
+pbc --list --segment-each PROG.BAS # ... measuring every procedure in a far segment of its own
 pbc --platform x64 PROG.BAS   # a native x64 executable (also x86-32; --emit-obj/--emit-lib)
 pbc --platform 6502 PROG.BAS  # a Commodore 64 PROG.PRG
 pbc --platform vic20 PROG.BAS # a 24 KiB-expanded VIC-20 PROG.PRG

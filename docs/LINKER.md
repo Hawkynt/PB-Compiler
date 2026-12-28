@@ -147,7 +147,9 @@ a bridge in the main segment (`CALL routine`, `RETF`), which the runtime's regis
 make sufficient, so an error raised there unwinds to a main-segment `ON ERROR` as usual. Code
 tables in a far segment (jump tables) are read through `CS`. Not supported yet, and refused by
 name: COM output, units/libraries/objects, inline assembly, calls through pointers, and
-`ON ERROR` inside a far segment. `CodeSegmentTests` runs a three-segment program against
+`ON ERROR` inside a far segment. `pbc --list` names each procedure's segment and size, and
+`pbc --list --segment-each` measures a program that does not fit one segment yet, one
+procedure per far segment (docs/PIPELINE.md, #978). `CodeSegmentTests` runs a three-segment program against
 PBC 3.50's own output and the 150-function program of #918 (six segments, "sum 226500").
 F3 absolute frames are treated as the main segment, as
 before. Real compact/large-model compiler output is exercised only by the CI-gated
