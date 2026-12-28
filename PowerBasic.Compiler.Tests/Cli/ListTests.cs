@@ -6,14 +6,15 @@ namespace PowerBasic.Compiler.Tests.Cli;
 [TestFixture]
 public sealed class ListTests {
 
-  private static (int Code, string Out, string Err, string Lst) RunList(string source, string? outputName = null) {
+  private static (int Code, string Out, string Err, string Lst) RunList(string source, string? outputName = null,
+      params string[] options) {
     var path = Path.Combine(Path.GetTempPath(), $"pbc_lst_{Guid.NewGuid():N}.bas");
     var output = outputName ?? Path.ChangeExtension(path, ".LST");
     File.WriteAllText(path, source);
     try {
       var stdout = new StringWriter();
       var stderr = new StringWriter();
-      var args = outputName == null ? new[] { "--list", path } : ["--list", "-O", output, path];
+      string[] args = outputName == null ? [.. options, "--list", path] : [.. options, "--list", "-O", output, path];
       var code = Driver.Run(args, stdout, stderr);
       var lst = File.Exists(output) ? File.ReadAllText(output) : "";
       return (code, stdout.ToString(), stderr.ToString(), lst);
@@ -97,6 +98,62 @@ public sealed class ListTests {
     // Then no listing is written and the error surfaces, like the other front-end paths
     Assert.That(code, Is.Not.EqualTo(0));
     Assert.That(err, Is.Not.Empty);
+    Assert.That(lst, Is.Empty);
+  }
+
+  [Test]
+  public void List_WithSegmentEach_GivenAProgramPastOneSegment_ThenEveryProcedureIsListedInAFarSegmentOfItsOwn() {
+    // Given the 150-function program of #918 without its $SEGMENT lines, which one segment cannot hold
+    var source = CodeGen.CodeSegmentTests.HundredFiftyFunctions().Replace("$SEGMENT\n", "");
+
+    // When it is listed with --segment-each
+    var (code, _, err, lst) = RunList(source, null, "--segment-each");
+
+    // Then the listing is written, one far segment per function, and no "single near segment" error
+    Assert.That(code, Is.EqualTo(0), err);
+    Assert.That(err, Does.Not.Contain("single near segment"));
+    var lines = lst.Split('\n').Where(line => line.Contains("FUNCTION  F", StringComparison.Ordinal)).ToList();
+    Assert.That(lines, Has.Count.EqualTo(150));
+    Assert.That(lines.Select(line => int.Parse(line.Substring(8, 5).Trim(), System.Globalization.CultureInfo.InvariantCulture)).Order(),
+      Is.EqualTo(Enumerable.Range(1, 150)));
+    Assert.That(lst, Does.Contain("Code segments (segment, length)"));
+  }
+
+  [Test]
+  public void List_WithoutSegmentEach_GivenAProgramPastOneSegment_ThenItFailsAsBefore() {
+    var source = CodeGen.CodeSegmentTests.HundredFiftyFunctions().Replace("$SEGMENT\n", "");
+    var (code, _, err, lst) = RunList(source);
+
+    Assert.That(code, Is.Not.EqualTo(0));
+    Assert.That(err, Does.Contain("single near segment"));
+    Assert.That(lst, Is.Empty);
+  }
+
+  [Test]
+  public void SegmentEach_WithoutList_ThenItIsRefused() {
+    var path = Path.Combine(Path.GetTempPath(), $"pbc_lst_{Guid.NewGuid():N}.bas");
+    File.WriteAllText(path, "PRINT 1\n");
+    try {
+      var stderr = new StringWriter();
+      var code = Driver.Run(["--segment-each", path], new StringWriter(), stderr);
+
+      Assert.That(code, Is.EqualTo(1));
+      Assert.That(stderr.ToString(), Does.Contain("--segment-each").And.Contain("--list"));
+    } finally {
+      File.Delete(path);
+      foreach (var built in new[] { ".EXE", ".COM" })
+        if (File.Exists(Path.ChangeExtension(path, built)))
+          File.Delete(Path.ChangeExtension(path, built));
+    }
+  }
+
+  [Test]
+  public void List_WithSegmentEach_GivenAUnit_ThenItIsRefused() {
+    var (code, _, err, lst) = RunList("$COMPILE UNIT\nFUNCTION Twice%(BYVAL n%)\n  Twice% = n% + n%\nEND FUNCTION\n", null,
+      "--segment-each");
+
+    Assert.That(code, Is.Not.EqualTo(0));
+    Assert.That(err, Does.Contain("--segment-each"));
     Assert.That(lst, Is.Empty);
   }
 }

@@ -372,11 +372,10 @@ public sealed partial class IrLowering {
   /// that a VIRTUAL array really went to EMS, which is exactly what DIFF17 asserts.
   ///
   /// <para>
-  /// Every OTHER spelling is an advisory 32767 - memory management is not modelled on either path -
-  /// and the argument is still evaluated, because discarding it is not free. A STRING argument is a
-  /// handle the call RELEASES, which is what <c>FRE("")</c> means: compact the heap. Dropping the
-  /// handle instead of freeing it would have the two paths disagree about ownership, which is why
-  /// this used to decline rather than answer.
+  /// Every OTHER spelling asks <c>rt_fre</c> about pbc's own memory: -1 the array heap, -2 the stack,
+  /// any other number the string space. A STRING argument is a handle the call RELEASES, which is
+  /// what <c>FRE("")</c> means: compact the heap and report the string space. The figures are pbc's,
+  /// not PBC 3.50's (docs/QUIRKS.md), because a program uses them to decide whether an allocation fits.
   /// </para>
   /// </summary>
   private IrValue LowerFre(CallOrIndexExpr call) {
@@ -388,12 +387,16 @@ public sealed partial class IrLowering {
       return this.Coerce(this._b.Call(IrType.I32, this.RuntimeFn("rt_ems_fre", IrType.I32)),
         PbType.Long, this._model.TypeOf(call));
 
+    // pbc's own memory, not PBC 3.50's figures (#973, docs/QUIRKS.md): -1 the array heap, -2 the
+    // stack, anything else - a string among it - the free string space
+    IrValue kind = new IrConstantInt(IrType.I16, 0);
     foreach (var other in call.Arguments)
       if (this._model.TypeOf(other) is StringType or FlexType)
         this._b.Call(IrType.Void, this.RuntimeFn("rt_str_free", IrType.Void, IrType.Ptr),
           this.LowerStringExpr(other));               // FRE(s$) consumes the handle it is given
       else
-        this.LowerExpr(other);                        // evaluated for its effects, then dropped
-    return this.Coerce(new IrConstantInt(IrType.I32, 0x7FFF), PbType.Long, this._model.TypeOf(call));
+        kind = this.Coerce(this.LowerExpr(other), this._model.TypeOf(other), PbType.Integer);
+    return this.Coerce(this._b.Call(IrType.I32, this.RuntimeFn("rt_fre", IrType.I32, IrType.I16), kind),
+      PbType.Long, this._model.TypeOf(call));
   }
 }

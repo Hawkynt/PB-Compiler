@@ -2855,7 +2855,9 @@ public sealed partial class InstructionSelector {
     // function even though the target can materialize the near pointer in one MOV and then apply
     // the same offset arithmetic as for an SSA register base.
     if (baseOp is not MOperand.Register baseReg) {
-      if (baseOp is not (MOperand.Memory or MOperand.StackSlot or MOperand.DataCell or MOperand.ParamCell))
+      // an immediate is the null base of an array that provably holds no block at this point: the
+      // address is formed on a path its element count keeps from running
+      if (baseOp is not (MOperand.Memory or MOperand.StackSlot or MOperand.DataCell or MOperand.ParamCell or MOperand.Immediate))
         return this.Decline("gep: non-register base");
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destOp, baseOp],
         MovEffect(destOp, baseOp)));
@@ -3047,8 +3049,10 @@ public sealed partial class InstructionSelector {
     if (!this.TryOperandPair(left, out var lhsLo, out var lhsHi)
         || !this.TryOperandPair(right, out var rhsLo, out var rhsHi))
       return false;
-    if (lhsHi is not MOperand.Register || lhsLo is not MOperand.Register)
-      return this.Decline("compare as a value: 32-bit with an immediate left operand");
+    // CMP takes no immediate or second memory operand on its left: a constant the unoptimized build did
+    // not fold, or a variable in memory, goes into a word register of its own first (#967).
+    lhsLo = this.InRegister(lhsLo);
+    lhsHi = this.InRegister(lhsHi);
 
     var dest = MReg.Virtual(this._nextVreg++, MRegSize.Word);
     this._vregs[cmp] = dest;
@@ -3094,6 +3098,15 @@ public sealed partial class InstructionSelector {
     this._function.Blocks.Add(doneBlock);
     this._current = doneBlock;
     return true;
+  }
+
+  /// <summary>A word operand as a register: itself when it is one, otherwise a fresh one it is moved into.</summary>
+  private MOperand InRegister(MOperand operand) {
+    if (operand is MOperand.Register)
+      return operand;
+    var register = new MOperand.Register(this.FreshVreg(IrType.I16));
+    this.Add(MOpcode.Mov, register, operand);
+    return register;
   }
 
   private static bool IsWideZeroCompare(IrCmp cmp)
@@ -3973,6 +3986,10 @@ public sealed partial class InstructionSelector {
         }
         if (!this.TryOperand(cast.Value, out var pointer))
           return false;
+        // A constant address - the null data pointer of a dynamic array nothing has dimensioned yet,
+        // forwarded into the descriptor a call passes (#957) - is a word like any other immediate.
+        if (pointer is MOperand.Immediate)
+          pointer = this.InRegister(pointer);
         if (pointer is not MOperand.Register held)
           return this.Decline("ptrtoint: the address is not in a register");
         this._vregs[cast] = held.Reg with { Size = MRegSize.Word };

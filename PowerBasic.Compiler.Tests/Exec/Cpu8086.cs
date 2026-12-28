@@ -54,7 +54,13 @@ public sealed partial class Cpu8086 {
   /// <summary>Directories the program has created; there is no host file system behind this.</summary>
   private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
   private int _nextHandle = 5;                          // 0..4 are the standard handles
-  private ushort _nextFreeSegment = 0x2000;             // where INT 21h/48h hands out blocks
+  /// <summary>
+  /// The DOS memory INT 21h 48h/49h/4Ah hand out: from 2000h to the A000h top of conventional memory,
+  /// first fit, each block its paragraph count. A free or resize of a segment it did not hand out
+  /// succeeds and changes nothing, as the program's own block and its environment do.
+  /// </summary>
+  private readonly SortedDictionary<ushort, ushort> _dosBlocks = [];
+  private const ushort _DOS_ARENA_START = 0x2000, _DOS_ARENA_END = 0xA000;
   private ushort _nextEmsHandle = 1;
   private ushort _dtaSegment;
   private ushort _dtaOffset;
@@ -145,6 +151,9 @@ public sealed partial class Cpu8086 {
   /// video memory at B800 and A000 is ordinary memory and reads back what was written to it.
   /// </summary>
   public byte MemoryAt(ushort segment, int offset) => this.ReadByte(Linear(segment, (ushort)offset));
+
+  /// <summary>The DOS blocks still allocated, segment to paragraphs.</summary>
+  public IReadOnlyDictionary<ushort, ushort> DosBlocks => this._dosBlocks;
 
   /// <summary>Whether the program created (and did not remove) the named directory.</summary>
   public bool DirectoryExists(string name) => this._directories.Contains(name);
@@ -887,6 +896,7 @@ public sealed partial class Cpu8086 {
         return;
       }
       case 0xC9: { this._r[_SP] = this._r[_BP]; this._r[_BP] = this.Pop(); return; }
+      case 0xCA: { var pop = this.FetchWord(); this._ip = this.Pop(); this._cs = this.Pop(); this._r[_SP] += pop; return; }
       case 0xCB: { this._ip = this.Pop(); this._cs = this.Pop(); return; }
       case 0xCD: this.Interrupt(this.Fetch()); return;
       case 0xCF: {
@@ -2463,13 +2473,53 @@ public sealed partial class Cpu8086 {
         }
         return;
       }
-      case 0x48: {                                             // allocate paragraphs
-        this._r[_AX] = this._nextFreeSegment;
-        this._nextFreeSegment += this._r[_BX] == 0 ? (ushort)1 : this._r[_BX];
-        this._cf = false;
+      case 0x48: {                                             // allocate paragraphs, first fit
+        var need = this._r[_BX] == 0 ? 1 : this._r[_BX];
+        var cursor = (int)_DOS_ARENA_START;
+        var largest = 0;
+        int? placed = null;
+        foreach (var (segment, paragraphs) in this._dosBlocks) {
+          if (segment - cursor >= need) {
+            placed = cursor;
+            break;
+          }
+          largest = Math.Max(largest, segment - cursor);
+          cursor = segment + paragraphs;
+        }
+        if (placed is null && _DOS_ARENA_END - cursor >= need)
+          placed = cursor;
+        if (placed is { } at) {
+          this._dosBlocks[(ushort)at] = (ushort)need;
+          this._r[_AX] = (ushort)at;
+          this._cf = false;
+        } else {
+          this._r[_AX] = 8;                                    // insufficient memory
+          this._r[_BX] = (ushort)Math.Max(largest, _DOS_ARENA_END - cursor);
+          this._cf = true;
+        }
         return;
       }
-      case 0x49 or 0x4A: this._cf = false; return;             // free / resize - the arena is never exhausted here
+      case 0x49:                                               // free the block at ES
+        this._dosBlocks.Remove(this._es);
+        this._cf = false;
+        return;
+      case 0x4A: {                                             // resize the block at ES in place
+        if (!this._dosBlocks.ContainsKey(this._es)) {
+          this._cf = false;
+          return;
+        }
+        var limit = this._dosBlocks.Keys.Where(segment => segment > this._es).Select(segment => (int)segment)
+          .DefaultIfEmpty(_DOS_ARENA_END).Min();
+        if (this._es + this._r[_BX] <= limit) {
+          this._dosBlocks[this._es] = this._r[_BX];
+          this._cf = false;
+        } else {
+          this._r[_AX] = 8;
+          this._r[_BX] = (ushort)(limit - this._es);
+          this._cf = true;
+        }
+        return;
+      }
       case 0x1A:                                               // set disk-transfer area to DS:DX
         this._dtaSegment = this._ds;
         this._dtaOffset = this._r[_DX];

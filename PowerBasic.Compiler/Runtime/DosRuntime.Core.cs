@@ -31,6 +31,12 @@ public sealed partial class DosRuntime {
   /// <summary>Marks the startup's <c>ADD AX,1000h</c> that puts the string heap behind the 64 KiB main segment.</summary>
   public const string HeapBaseLabel = "rt_heapbase";
 
+  /// <summary>The DGROUP cell holding the heaps' paragraph offset from the main segment, under <see cref="HeapBaseInCell"/>.</summary>
+  public const string HeapBaseCellLabel = "rt_heapbase_paras";
+
+  /// <summary>The startup reads the heaps' paragraph offset from <see cref="HeapBaseCellLabel"/>, which its owner defines and fills in.</summary>
+  public bool HeapBaseInCell { get; set; }
+
   /// <summary>
   /// Dialect whose runtime behavior to replicate. Turbo Basic formats every
   /// float with 16 significant digits, zero-padded three-digit exponents
@@ -278,7 +284,12 @@ public sealed partial class DosRuntime {
     // the heaps sit behind the main segment and any far segments of a multi-segment link,
     // whose linker raises this immediate by their paragraphs (CodeGenerator.PlaceHeapsBehindFarSegments)
     asm.MarkLabel(HeapBaseLabel);
-    asm.Add(Reg.AX, 0x1000);
+    // a program with $SEGMENTs keeps the paragraph in a cell its image layout fills in (#891): the
+    // optimizer may rewrite this instruction, the cell it reads stays where it is
+    if (this.HeapBaseInCell)
+      asm.Add(Reg.AX, Mem.Word(asm.Lbl(HeapBaseCellLabel)));
+    else
+      asm.Add(Reg.AX, 0x1000);
     asm.Mov(Mem.Word(asm.Lbl("rt_strseg")), Reg.AX);
     asm.Add(Reg.AX, 0x1000);
     asm.Mov(Mem.Word(asm.Lbl("rt_arrseg")), Reg.AX);
@@ -357,6 +368,7 @@ public sealed partial class DosRuntime {
     ("array_realloc", this.EmitArrayRealloc),
     ("array_ptr", this.EmitArrayPointerHelpers),
     ("lowlevel", this.EmitLowLevelProcedures),
+    ("unwind", this.EmitUnwindProcedures),
     ("misc", this.EmitMiscProcedures),
     ("cls", this.EmitCls),
     ("pixels", this.EmitPixelProcedures),
@@ -378,6 +390,8 @@ public sealed partial class DosRuntime {
     ("quad", this.EmitQuadProcedures),
     ("qword", this.EmitQwordProcedures),
     ("print_u64", this.EmitQwordPrint),
+    ("fre", this.EmitFreProcedures),
+    ("dosblock", this.EmitDosBlockProcedures),
     ("ems", this.EmitEmsProcedures),
     ("pagedcopy", this.EmitPagedCopyProcedures),
     ("fields", this.EmitFieldProcedures),
@@ -394,6 +408,9 @@ public sealed partial class DosRuntime {
     new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
       ["qword"] = ["rt_qmul", "rt_qudiv", "rt_qumod"],
       ["print_u64"] = ["rt_print_u64", "rt_str_u64"],
+      ["fre"] = ["rt_fre"],
+      ["unwind"] = ["rt_unwind_to", "rt_unwind_push", "rt_unwind_pop"],
+      ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize"],
     };
 
   public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,

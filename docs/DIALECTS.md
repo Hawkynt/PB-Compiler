@@ -164,6 +164,7 @@ every dialect and comparing against the researched matrix:
 | `INCR` / `DECR` | TB 1.0 | never |
 | `DELAY` | TB 1.0 | never (Microsoft has only `SLEEP`) |
 | `SHARED` / `STATIC` in a DIM type clause (`DIM x AS SHARED t`) | TB 1.0 | never - Microsoft spells it `DIM SHARED x` |
+| `DIM SHARED x` (the Microsoft spelling) | **never** - PBC 3.0 and 3.5 answer "Variable expected" at the `SHARED` | QB 1.0 |
 | `PUBLIC` / `EXT` storage | TB 1.0 | never |
 | the extended numeric DEFtypes (`DEFEXT`/`DEFFIX`/`DEFBCD`/`DEFFLX`) | TB 1.0 | never - EXT/FIX/BCD/FLEX are PowerBASIC's alone |
 | `REG` | PB 3.0 | never |
@@ -175,8 +176,10 @@ every dialect and comparing against the researched matrix:
 | `REDIM PRESERVE` | PB 3.5 | **PDS 7.0** - plain QuickBASIC `REDIM` never preserved |
 | `TYPE ... END TYPE` | PB 3.0 | **QB 4.0** |
 
-`DIM SHARED x` (the Microsoft spelling) is accepted in both, since nothing establishes that
-PowerBASIC rejects it and refusing a real QuickBASIC program would be the worse error.
+`DIM SHARED x` (the Microsoft spelling) is refused in every PowerBASIC / Turbo Basic dialect,
+pb36 included: genuine PBC 3.0 and 3.5 stop at the `SHARED` with "Variable expected", while QB 4.5
+and PDS take it. Write PowerBASIC's `DIM x AS SHARED t`, or compile the QuickBASIC program with
+`--dialect qb45` (#961).
 
 Note that the `SHIFT`/`ROTATE` **statements** (PB 3.0) and the `<<` / `>>` **operators** (PB 3.6) are
 different features that spell the same idea fifteen years apart.
@@ -337,6 +340,12 @@ The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
 - The MZ header caps MAXALLOC at the actually used paragraphs, so DOS 48h
   allocations (HUGE), EMS handles and SHELL/EXECUTE/CHAIN child processes
   have the rest of conventional memory available.
+- FRE reports PB-Compiler's own memory, not PBC 3.50's: `FRE(-1)` the array
+  heap, `FRE(-2)` the stack above the `$STACK` threshold, `FRE(0)`/`FRE(s$)`
+  the compacted string segment, `FRE(-11)` free EMS. Output that prints FRE
+  differs from PBC by design (QUIRKS.md, #973). The runtime also carries
+  DOS-block routines (`rt_dosblk_alloc`/`_free`/`_resize` over INT 21h
+  48h/49h/4Ah, zero-filled, error 7 or 9), emitted only when referenced.
 - FIELD #n binds dynamic-string windows onto RANDOM records: bare GET/PUT
   move the record through them (512-byte record cap, 32 entries); LSET/RSET
   justify into both dynamic and fixed strings (DIFF20/DIFF14).

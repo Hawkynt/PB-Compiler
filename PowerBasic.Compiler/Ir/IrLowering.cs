@@ -144,14 +144,15 @@ public sealed partial class IrLowering {
   /// question that must have one.
   /// </summary>
   public static IrModule? TryLowerModule(SemanticModel model,
-      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause) {
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause, bool unwindRecords = false) {
     ArgumentNullException.ThrowIfNull(model);
-    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause);
+    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause, unwindRecords: unwindRecords);
   }
 
   /// <summary>Builds MIR from an already formed HIR module.</summary>
   internal static IrModule? LowerHirToMir(HirModule hir,
-      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause, bool flatArrayDescriptors = false) {
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause,
+      bool flatArrayDescriptors = false, bool unwindRecords = false) {
     ArgumentNullException.ThrowIfNull(hir);
     declinedBecause = null;
     var hirErrors = HirVerifier.Verify(hir);
@@ -161,7 +162,7 @@ public sealed partial class IrLowering {
     }
     var model = hir.BoundModel;
     var hirProcedures = hir.Functions.Where(function => !function.IsEntryPoint).ToArray();
-    // FRE may lower to an advisory constant, but it is a heap query in the source contract.
+    // FRE is a heap query: sinking an allocation past it would change what it reports.
     // Keep this fact even if its body or result is subsequently folded away.
     static bool ContainsFre(IReadOnlyList<Statement> body) => AstWalker.DescendantNodes(body).Any(node => node switch {
       NameExpr name => name.Name.Equals("FRE", StringComparison.OrdinalIgnoreCase),
@@ -170,6 +171,8 @@ public sealed partial class IrLowering {
     });
     var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
       FlatArrayDescriptors = flatArrayDescriptors,
+      UnwindRecords = unwindRecords,
+      FarProcedures = model.ProcedureList.Any(proc => proc.CodeSegment > 0),
       AllocationSinkingDenied = ContainsFre(model.MainBody)
         || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
         || model.MetaStatements.Any(meta => meta.Command.Equals("STRING", StringComparison.OrdinalIgnoreCase)),
@@ -470,7 +473,10 @@ public sealed partial class IrLowering {
     }
     if (IsWideResultProcedure(proc))
       args.Add(new IrArgument(IrType.Ptr, args.Count, "wide.result"));
-    fn = new IrFunction(IrNameOf(proc), ret, args) { NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure };
+    fn = new IrFunction(IrNameOf(proc), ret, args) {
+      NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure,
+      CodeSegment = proc.CodeSegment,
+    };
     return true;
   }
 
@@ -570,6 +576,14 @@ public sealed partial class IrLowering {
     if (this._isModuleEventDispatcher)
       this.EmitModuleEventEntry();
     this.LowerChainCommonLoad();
+
+    // The procedure's own dynamic arrays get their descriptors - and the flags every return reads - up
+    // front, so a return the source puts before an array's DIM still gives its block back.
+    if (proc is not null)
+      foreach (var symbol in proc.Variables.Values.Distinct(ReferenceEqualityComparer.Instance).Cast<VariableSymbol>())
+        if (symbol.Type is ArrayType { IsDynamic: true } own && this.ReleasedAtReturn(symbol))
+          this.DynDescriptor(symbol, own.Rank);
+    this.LinkUnwindRecord(fn);
 
     this.LowerHirStatements(body);
     this.FinishEventPolling();
@@ -681,7 +695,9 @@ public sealed partial class IrLowering {
   private IrBasicBlock NewBlock(string hint) => this._fn.CreateBlock($"{hint}{this._seq++}");
 
   private void ReturnFromFunction() {
+    this.UnlinkUnwindRecord();
     this.ReleaseOwnedProcedureStrings();
+    this.ReleaseOwnedProcedureArrays();
     if (this._resultVar is null || this._proc?.HasSretParam == true || this._resultVar.Type is WideIntType) {
       this._b.Ret();
       return;
@@ -709,17 +725,29 @@ public sealed partial class IrLowering {
   /// its handle back to the caller, so neither belongs in this teardown.
   /// </summary>
   private void ReleaseOwnedProcedureStrings() {
+    foreach (var (slot, count) in this.OwnedStrings().ToList())
+      if (count == 1)
+        this.FreeOwnedStringSlot(slot);
+      else
+        this.ReleaseStaticElements(slot, count);
+  }
+
+  /// <summary>The string cells <see cref="ReleaseOwnedProcedureStrings"/> releases: where each run starts, and how many cells it has.</summary>
+  private IEnumerable<(IrValue Slot, int Count)> OwnedStrings() {
     if (this._proc is null)
-      return;
+      yield break;
 
     var seen = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
     foreach (var symbol in this._proc.Variables.Values)
       if (symbol is { Storage: VariableStorage.Local, Type: StringType }
           && !ReferenceEquals(symbol, this._resultVar) && seen.Add(symbol))
-        this.FreeOwnedStringSlot(this.SlotFor(symbol));
+        yield return (this.SlotFor(symbol), 1);
+      else if (symbol is { Storage: VariableStorage.Local, Type: ArrayType { IsDynamic: false, Element: StringType } array }
+          && seen.Add(symbol))
+        yield return (this.SlotFor(symbol), array.ElementCount);
     foreach (var parameter in this._proc.Parameters)
       if (parameter is { ByVal: true, Type: StringType } && seen.Add(parameter))
-        this.FreeOwnedStringSlot(this.SlotFor(parameter));
+        yield return (this.SlotFor(parameter), 1);
   }
 
   /// <summary>Consumes the one owned handle stored in a dynamic-string cell.</summary>
@@ -942,6 +970,9 @@ public sealed partial class IrLowering {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(elem) {
         Count = count, Name = symbol.Name, IsNumericArray = arr.Element is ScalarType,
       });
+      // a single cell can leave memory altogether, where no target's frame clearing reaches it
+      if (count == 1 && arr.Element is StringType)
+        this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrNullPtr(), alloca));
     } else if (symbol.Type is UdtType udt) {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I8) {
         Count = udt.Size, Name = symbol.Name, AggregatePadding = GetAggregatePadding(udt),
@@ -1216,6 +1247,15 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers resolved array-access HIR into target-independent address arithmetic.</summary>
   private (IrValue Address, PbType Element) ElementAddress(HirArrayElementAccess access, bool farAllowed = false) {
+    var result = this.ElementAddressOf(access, farAllowed);
+    // Every array starts with empty elements - a frame or global array is zeroed, and the array heap
+    // hands out zeroed blocks - so the string an element holds can be released when it is replaced (#974).
+    if (result.Element is StringType)
+      this._nullInitialisedStrings.Add(result.Address);
+    return result;
+  }
+
+  private (IrValue Address, PbType Element) ElementAddressOf(HirArrayElementAccess access, bool farAllowed) {
     var symbol = access.Target;
     var arr = access.Type;
 
@@ -1466,7 +1506,105 @@ public sealed partial class IrLowering {
     }
     var descriptor = new DynArr(data, lo, size);
     this._dynArrays[symbol] = descriptor;
+    // no elements until a DIM or REDIM says so: ERASE and REDIM release that many strings
+    if (symbol.Type is ArrayType { Element: StringType })
+      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I32, 0), size[0]));
+    if (this.ReleasedAtReturn(symbol)) {
+      // Allocas are uninitialised, so whether the array holds a block is a flag of its own that starts
+      // at 0: the data cell of an array that was never dimensioned holds whatever the frame contained.
+      var live = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I16) { Name = symbol.Name + ".live" });
+      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I16, 0), live));
+      this._releasedArrays.Add((symbol, live));
+    }
     return descriptor;
+  }
+
+  /// <summary>
+  /// The frame-local dynamic arrays of this procedure, each with the flag that says it holds a block,
+  /// in the order their descriptors were made. A procedure's own dynamic array lives as long as its
+  /// call, as in PBC 3.50 (#979), so every return gives the blocks back - in reverse, because the far
+  /// array heap is a bump allocator that only takes back its topmost block.
+  /// </summary>
+  private readonly List<(VariableSymbol Symbol, IrValue Live)> _releasedArrays = [];
+
+  /// <summary>
+  /// Whether a dynamic array is this procedure's own: a LOCAL (or DIM) array of the far array heap.
+  /// A parameter's, a SHARED or STATIC one, and those of the other allocators - arena, huge, virtual,
+  /// EMS, XMS - outlive the call or are freed elsewhere.
+  /// </summary>
+  private bool ReleasedAtReturn(VariableSymbol symbol)
+    => this._proc is not null && symbol.Storage == VariableStorage.Local
+      && symbol.ArrayClass is ArrayClass.Default or ArrayClass.Dynamic;
+
+  /// <summary>Records whether a released-at-return array holds a block now.</summary>
+  private void MarkLive(VariableSymbol symbol, bool live) {
+    foreach (var (released, cell) in this._releasedArrays)
+      if (ReferenceEquals(released, symbol))
+        this._b.Store(new IrConstantInt(IrType.I16, live ? 1 : 0), cell);
+  }
+
+  /// <summary>Gives back the block of every array of <see cref="_releasedArrays"/> that holds one, the last made first.</summary>
+  private void ReleaseOwnedProcedureArrays() {
+    for (var index = this._releasedArrays.Count - 1; index >= 0; --index) {
+      var (symbol, live) = this._releasedArrays[index];
+      var arr = (ArrayType)symbol.Type;
+      var free = this.NewBlock("ret.array.free");
+      var next = this.NewBlock("ret.array.next");
+      this._b.CondBr(this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I16, live), new IrConstantInt(IrType.I16, 0)), free, next);
+      this._b.Position(free);
+      this.FreeDynamicBlock(this._dynArrays[symbol], arr);
+      this._b.Br(next);
+      this._b.Position(next);
+    }
+  }
+
+  /// <summary>Gives a dynamic array's block back to the far array heap; the byte count travels with the pointer (see <c>rt_arr_free</c>).</summary>
+  private void FreeDynamicBlock(DynArr descriptor, ArrayType arr) {
+    var count = this.DynElementCount(descriptor, arr.Rank);
+    if (arr.Element is StringType)
+      this.ReleaseElements(descriptor, new IrConstantInt(IrType.I32, 0), count);
+    var block = this._b.Load(IrType.FarPtr, descriptor.Data);
+    if (arr.Element is StringType)
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free_ptr", IrType.Void, IrType.FarPtr, IrType.I32), block, count);
+    else
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32),
+        block, this.ArrayBytes(count, arr));
+  }
+
+  /// <summary>Releases the strings of a dynamic string array's elements <paramref name="from"/> up to <paramref name="to"/>, exclusive (#975).</summary>
+  private void ReleaseElements(DynArr descriptor, IrValue from, IrValue to) {
+    var segment = descriptor.Segment is { } segmentCell ? this._b.Load(IrType.I16, segmentCell) : null;
+    var data = this._b.Load(segment is null ? IrType.FarPtr : IrType.I16, descriptor.Data);
+    this.ReleaseStrings(from, to, index => segment is null
+      ? this._b.Gep(data, index, IrType.Ptr)
+      : this._b.FarPtr(segment, this._b.Add(data,
+          this._b.Trunc(this._b.Mul(index, new IrConstantInt(IrType.I32, 2)), IrType.I16))));
+  }
+
+  /// <summary>
+  /// Releases a run of string cells and leaves each one empty: an array parameter can name a static
+  /// array of the caller, whose cells stay in use after an ERASE in the callee.
+  /// </summary>
+  private void ReleaseStrings(IrValue from, IrValue to, Func<IrValue, IrValue> cellAt) {
+    var counter = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I32) { Name = "release.i" });
+    this._b.Store(from, counter);
+    var header = this.NewBlock("release.head");
+    var body = this.NewBlock("release.body");
+    var exit = this.NewBlock("release.exit");
+    this._b.Br(header);
+
+    this._b.Position(header);
+    var index = this._b.Load(IrType.I32, counter);
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Slt, index, to), body, exit);
+
+    this._b.Position(body);
+    var cell = cellAt(index);
+    this.FreeOwnedStringSlot(cell);
+    this._b.Store(new IrNullPtr(IrType.Ptr), cell);
+    this._b.Store(this._b.Add(index, new IrConstantInt(IrType.I32, 1)), counter);
+    this._b.Br(header);
+
+    this._b.Position(exit);
   }
 
   /// <summary>
@@ -2327,7 +2465,7 @@ public sealed partial class IrLowering {
         break;
       // GET$ fh, count, target$ - count bytes read raw; a short read yields what there was
       case CommandStmt { Keyword: "GET$", Arguments: [{ } getFile, { } getCount, { } getTarget] }:
-        this._b.Store(
+        this.ReplaceString(
           this._b.Call(IrType.Ptr, this.RuntimeFn("rt_fget_str", IrType.Ptr, IrType.I32, IrType.I32),
             this.FileNum(getFile), this.WordArg(getCount)),   // rt_fgetstr takes the count in CX
           this.StringTargetAddress(getTarget));
@@ -2495,7 +2633,9 @@ public sealed partial class IrLowering {
       }
       var (address, element) = this.ElementDataAddress(indexed);
       if (element is StringType) {
-        this._b.Store(this.LowerStringExpr(a.Value), address);   // a string array element holds an immutable handle
+        var elementValue = this.LowerStringExpr(a.Value);   // first, as for a scalar: the value may read this very element
+        this.FreeReplacedString(address);
+        this._b.Store(elementValue, address);
         return;
       }
       // a RECORD element is copied whole, as a record variable is - it has no single value to load,
@@ -2592,6 +2732,12 @@ public sealed partial class IrLowering {
       this._b.Load(IrType.Ptr, slot));
   }
 
+
+  /// <summary>Stores an owned handle over a string cell, releasing the string the cell held.</summary>
+  private void ReplaceString(IrValue handle, IrValue slot) {
+    this.FreeReplacedString(slot);
+    this._b.Store(handle, slot);
+  }
 
   /// <summary>Whether a slot is the zero-initialised global cell of one shared or STATIC string.</summary>
   private bool IsZeroedSharedString(IrValue slot)
@@ -3568,7 +3714,7 @@ public sealed partial class IrLowering {
       ? this._b.Call(IrType.Ptr, this.RuntimeFn("rt_finput_line", IrType.Ptr, IrType.I32), zero)
       : this._b.Call(IrType.Ptr, this.RuntimeFn("rt_fget_str", IrType.Ptr, IrType.I32, IrType.I32),
         zero, this.WordArg(stdIn.Count ?? throw new IrLoweringException("STDIN with neither LINE nor a count")));
-    this._b.Store(line, this.StringTargetAddress(stdIn.Target));
+    this.ReplaceString(line, this.StringTargetAddress(stdIn.Target));
   }
 
   private void LowerPrintItem(IrValue? file, Expression expr) {
@@ -4200,6 +4346,7 @@ public sealed partial class IrLowering {
     // the bare form jumps through the armed cell, which the runtime does itself: a call that does
     // not come back, like RESUME's
     if (ef.AtLabel is not { } label) {
+      this.UnwindTo("rt_efar_sp");
       this._b.Call(IrType.Void, this.RuntimeFn("rt_efar_go", IrType.Void));
       this._b.Unreachable();
       return;
@@ -4441,7 +4588,7 @@ public sealed partial class IrLowering {
     var elementType = sym?.Type is ArrayType at ? at.Element : sym?.Type ?? this._model.TypeOf(target);
     if (elementType is StringType) {
       var address = target is CallOrIndexExpr ce ? this.ElementAddress(ce).Address : this.SlotFor(sym!);
-      this._b.Store(handle, address);                  // a string item is stored as its handle
+      this.ReplaceString(handle, address);             // a string item is stored as its handle
       return;
     }
     // A FIXED-length string is a buffer rather than a handle cell, so the item is padded or truncated
@@ -4569,7 +4716,7 @@ public sealed partial class IrLowering {
       return;
     }
 
-    this.AllocateDynamicArray(symbol, arr, dims, operation.Preserve);
+    this.AllocateDynamicArray(symbol, arr, dims, operation.Preserve, replaces: true);
   }
 
   /// <summary>
@@ -4584,12 +4731,13 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void AllocateDynamicArray(VariableSymbol symbol, ArrayType arr,
-      IReadOnlyList<(Expression? Lower, Expression Upper)> dims, bool preserve) {
+      IReadOnlyList<(Expression? Lower, Expression Upper)> dims, bool preserve, bool replaces) {
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "REDIM");
     var isString = arr.Element is StringType;
+    var releases = isString && replaces && symbol.ArrayClass != ArrayClass.Arena;   // a DIM finds no strings
     // REDIM PRESERVE carries the old contents over, so all OLD descriptor values that are needed
     // after the rewrite are captured before the first new bound is stored.
-    var oldCount = preserve ? this.DynElementCount(descriptor, arr.Rank) : null;
+    var oldCount = preserve || releases ? this.DynElementCount(descriptor, arr.Rank) : null;
     var old = preserve ? this._b.Load(IrType.FarPtr, descriptor.Data) : null;
 
     // A far-heap pointer value is its OFFSET tagged with address space; offset zero is a valid first
@@ -4606,6 +4754,10 @@ public sealed partial class IrLowering {
       this._b.Position(next);
     }
 
+    // Until the new block is in place the descriptor describes neither shape: an error in between must
+    // not have the array released by it.
+    if (replaces)
+      this.MarkLive(symbol, false);
     IrValue? count = null;
     for (var k = 0; k < dims.Count; ++k) {
       var (lower, upper) = dims[k];
@@ -4640,6 +4792,12 @@ public sealed partial class IrLowering {
       count = count is null ? size : this._b.Mul(count, size);
     }
 
+    // The strings the new shape has no room for go before the block does: all of them for a plain REDIM,
+    // the tail for a shrinking PRESERVE - the elements that stay are a prefix, since only the last
+    // dimension may change (#975).
+    if (releases)
+      this.ReleaseElements(descriptor, preserve ? count! : new IrConstantInt(IrType.I32, 0), oldCount!);
+
     IrValue data;
     if (symbol.ArrayClass == ArrayClass.Arena) {
       this.RaiseWhen(this._b.Cmp(IrCmpPred.Sgt, count!,
@@ -4667,6 +4825,7 @@ public sealed partial class IrLowering {
       return;
     }
     this._b.Store(data, descriptor.Data);
+    this.MarkLive(symbol, true);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
   }
@@ -4713,6 +4872,11 @@ public sealed partial class IrLowering {
       return;
     }
 
+    if (!arr.IsDynamic && arr.Element is StringType) {
+      this.ReleaseStaticElements(this.SlotFor(symbol), arr.ElementCount);
+      return;
+    }
+
     if (!arr.IsDynamic) {
       // A static array is not freed - PB zeroes it where it stands, and the storage stays. The
       // direct emitter writes a REP STOSW over the word-rounded size; the portable spelling of
@@ -4727,16 +4891,33 @@ public sealed partial class IrLowering {
     // The byte count travels with the pointer: the DOS heap is a bump allocator that can only give
     // a block back when it is the topmost one, and "is this block on top" is `offset + bytes == top`.
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "ERASE");
-    var count = this.DynElementCount(descriptor, arr.Rank);
-    var block = this._b.Load(IrType.FarPtr, descriptor.Data);
-    if (arr.Element is StringType)
-      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free_ptr", IrType.Void, IrType.FarPtr, IrType.I32), block, count);
-    else
-      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32),
-        block, this.ArrayBytes(count, arr));
-    this._b.Store(new IrNullPtr(IrType.FarPtr), descriptor.Data);
+    this.FreeDynamicBlock(descriptor, arr);
+    this._b.Store(new IrNullPtr(descriptor.Segment is null ? IrType.FarPtr : IrType.Ptr), descriptor.Data);
+    this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]);
+    this.MarkLive(symbol, false);
+    if (descriptor.Segment is not null)
+      this.WriteBackParameterDescriptor(symbol, arr, descriptor);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
+  }
+
+  /// <summary>
+  /// Releases every string of a static array and leaves the elements empty. The storage is addressed
+  /// element by element because a string cell is as wide as the target's pointer, not as the DOS
+  /// handle <see cref="PbType.Size"/> counts (#959).
+  /// </summary>
+  private void ReleaseStaticElements(IrValue slot, int count) {
+    const int UnrollLimit = 2;
+    if (count > UnrollLimit) {
+      this.ReleaseStrings(new IrConstantInt(IrType.I32, 0), new IrConstantInt(IrType.I32, count),
+        index => this._b.Gep(slot, index, IrType.Ptr));
+      return;
+    }
+    for (var i = 0; i < count; ++i) {
+      var cell = this._b.Gep(slot, new IrConstantInt(IrType.I32, i), IrType.Ptr);
+      this.FreeOwnedStringSlot(cell);
+      this._b.Store(new IrNullPtr(IrType.Ptr), cell);
+    }
   }
 
   // ---- ARRAY SORT / ARRAY SCAN ---------------------------------------------
@@ -5163,7 +5344,7 @@ public sealed partial class IrLowering {
         continue;                                    // static array or scalar: laid out at compile time
       if (dims.Count != arr.Rank)
         throw new IrLoweringException("DIM rank mismatch");
-      this.AllocateDynamicArray(symbol, arr, this._model.ArrayBoundsOf(v), preserve: false);
+      this.AllocateDynamicArray(symbol, arr, this._model.ArrayBoundsOf(v), preserve: false, replaces: false);
     }
   }
 
@@ -5418,23 +5599,35 @@ public sealed partial class IrLowering {
     };
     clauses.AddRange(conditional.ElseIfs);
 
-    foreach (var (cond, body) in clauses) {
-      var then = this.NewBlock("if.then");
-      var next = this.NewBlock("if.next");
-      this._b.CondBr(this.LowerCondition(cond), then, next);
-      this._b.Position(then);
-      this.LowerHirStatements(body);
-      if (!this.Terminated)
-        this._b.Br(endif);
-      this._b.Position(next);
-    }
+    // a block IF is what EXIT IF leaves (#960): it sits on the loop stack like a SELECT, which a
+    // bare EXIT LOOP / ITERATE steps over
+    if (stmt.IsBlock)
+      this._loops.Push(new LoopContext(ExitKind.If, endif, endif));
+    try {
+      foreach (var (cond, body) in clauses) {
+        var then = this.NewBlock("if.then");
+        var next = this.NewBlock("if.next");
+        this._b.CondBr(this.LowerCondition(cond), then, next);
+        this._b.Position(then);
+        this.LowerHirStatements(body);
+        if (!this.Terminated)
+          this._b.Br(endif);
+        this._b.Position(next);
+      }
 
-    if (conditional.ElseBody is { } elseBody)
-      this.LowerHirStatements(elseBody);
+      if (conditional.ElseBody is { } elseBody)
+        this.LowerHirStatements(elseBody);
+    } finally {
+      if (stmt.IsBlock)
+        this._loops.Pop();
+    }
     if (!this.Terminated)
       this._b.Br(endif);
     this._b.Position(endif);
   }
+
+  /// <summary>A SELECT or block IF on the loop stack is no loop: a bare EXIT LOOP / ITERATE passes it.</summary>
+  private static bool IsLoopContext(LoopContext context) => context.Kind is not (ExitKind.Select or ExitKind.If);
 
   private static bool ContainsDeferredSource(IEnumerable<HirStatement> statements)
     => BoundSources(statements).Any(ContainsDeferredSource);
@@ -5967,7 +6160,7 @@ public sealed partial class IrLowering {
         foreach (var loop in this._loops)
           // a bare EXIT LOOP means the nearest real loop - a SELECT sits on the same stack but is
           // not one, so it is stepped over rather than jumped out of
-          if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && loop.Kind is not ExitKind.Select)) {
+          if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && IsLoopContext(loop))) {
             this._b.Br(loop.Exit);
             return;
           }
@@ -5977,7 +6170,7 @@ public sealed partial class IrLowering {
 
   private void LowerIterate(IterateStmt it) {
     foreach (var loop in this._loops)
-      if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && loop.Kind is not ExitKind.Select)) {
+      if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && IsLoopContext(loop))) {
         this._b.Br(loop.Continue);
         return;
       }
@@ -6438,9 +6631,9 @@ public sealed partial class IrLowering {
     // way the program compiles. ERRCLEAR is the pending code and the cell cleared behind it.
     "ERDEV" => this.Coerce(new IrConstantInt(IrType.I16, 0), PbType.Integer, this._model.TypeOf(name)),
     "ERRCLEAR" => this.Coerce(this.LowerErrClear(), PbType.Integer, this._model.TypeOf(name)),
-    // FRE written bare is the free-memory advisory with no argument to weigh - the same large stable
-    // figure the direct emitter answers, because memory management is not modelled on either path.
-    "FRE" => this.Coerce(new IrConstantInt(IrType.I32, 0x7FFF), PbType.Long, this._model.TypeOf(name)),
+    // FRE written bare is FRE(0): the free string space (DosRuntime.Fre.cs)
+    "FRE" => this.Coerce(this._b.Call(IrType.I32, this.RuntimeFn("rt_fre", IrType.I32, IrType.I16),
+      new IrConstantInt(IrType.I16, 0)), PbType.Long, this._model.TypeOf(name)),
     "CSRLIN" => this._b.Call(IrType.I16, this.RuntimeFn("rt_csrlin", IrType.I16)),
     "CONSIN" => this._b.Call(IrType.I16, this.RuntimeFn("rt_consin", IrType.I16)),
     "INSTAT" => this._b.Call(IrType.I16, this.RuntimeFn("rt_instat", IrType.I16)),
@@ -8484,6 +8677,9 @@ public sealed partial class IrLowering {
       // as the class it was bound to.
       case "DYNAMIC":
       case "STATIC":
+      // $SEGMENT places the procedures after it in a code segment, which the binder recorded on each
+      // of them (ProcedureSymbol.CodeSegment); the statement itself does nothing where it stands
+      case "SEGMENT":
       // $ISA picks what happens to an instruction the declared CPU cannot execute - native, emulated,
       // or an error. It is policy the CODE GENERATOR holds, read out of model.MetaStatements by
       // RuntimeIsaPolicyForRuntime in a pre-pass, which is the same argument $STRING above is ignored

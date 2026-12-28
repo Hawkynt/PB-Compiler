@@ -20,7 +20,8 @@ namespace PowerBasic.Compiler.CodeGen;
 /// </summary>
 public sealed partial class CodeGenerator(SemanticModel model) {
 
-  private readonly Assembler _asm = new();
+  // swapped for a far segment's own assembler while one of its procedures is emitted (#891)
+  private Assembler _asm = new();
   private readonly DosRuntime _rt = new() { Dialect = model.Dialect, CompatDialect = model.CompatDialect };
   private readonly Dictionary<VariableSymbol, Label> _variableSlots = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<string, Label> _stringLiterals = new(StringComparer.Ordinal);
@@ -73,17 +74,25 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// </para>
   /// </summary>
   private bool RaiseWhenRoutingIsMandatoryAndSomethingDeclined() {
-    var declined = false;
-    foreach (var (name, reason) in this.BackendDeclines) {
-      if (reason.StartsWith("filter: external declaration", StringComparison.Ordinal))
-        continue;
-      declined = true;
+    var declines = this.BackendDeclines.Where(decline => !decline.Reason.StartsWith("filter: external declaration", StringComparison.Ordinal)).ToList();
+    // A decline that only follows from another one - a call to a body that did not route, an array
+    // handed to the direct emitter because a user of it did not route - buries its cause among dozens
+    // of its kind. The cause comes first, with its own reason from the first routing (#967).
+    var causes = this._firstRoutingDeclines
+      .Where(first => !IsConsequence(first.Reason) && declines.Any(decline => decline.Name == first.Name && IsConsequence(decline.Reason)))
+      .ToList();
+    var following = declines.Count(decline => IsConsequence(decline.Reason) && !causes.Any(cause => cause.Name == decline.Name));
+    foreach (var (name, reason) in causes)
+      this.Errors.Add(new(new("", 0, 0),
+        $"routing is mandatory and '{name}' was not taken by the x86-16 back end: {reason}"
+        + (following > 0 ? $" - {following} further error{(following == 1 ? "" : "s")} follow{(following == 1 ? "s" : "")} from {(causes.Count == 1 ? "this" : "these")}" : "")));
+    foreach (var (name, reason) in declines.Where(decline => !causes.Any(cause => cause.Name == decline.Name)))
       this.Errors.Add(new(new("", 0, 0),
         $"routing is mandatory and '{name}' was not taken by the x86-16 back end: {reason}"));
-    }
-    if (!declined)
+    if (declines.Count == 0)
       return false;
-    foreach (var message in EarlierRoutingDeclineMessages(this._earlierRoutingDeclines, this._backendDeclines))
+    // what an earlier attempt declined and neither this attempt nor a cause above reports (#952)
+    foreach (var message in EarlierRoutingDeclineMessages(this._earlierRoutingDeclines, this._backendDeclines.Concat(causes)))
       this.Errors.Add(new(new("", 0, 0), message));
     return true;
   }
@@ -108,6 +117,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     }
   }
 
+  /// <summary>Whether a decline only follows from another body's: it calls one that did not route, or a shared array went to the direct emitter because a user of it did not route.</summary>
+  private static bool IsConsequence(string reason)
+    => reason.EndsWith("which is not routed", StringComparison.Ordinal) || reason.Contains("is the direct emitter's", StringComparison.Ordinal);
+
   /// <summary>
   /// Whether every routed frame fits the stack the single near segment leaves: the stack starts at
   /// <c>FFFE</c> and grows down toward the end of the program's resident data, where the stack probe
@@ -119,6 +132,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// </summary>
   /// <summary>The bytes <c>$STACK n</c> reserves below the segment top; null when the program does not say.</summary>
   private int? _stackReservation;
+
+  /// <summary>Where the module body starts, for the size report (#913).</summary>
+  private Label? _userMain;
 
   private List<(string Name, IrMachineFunction Machine)> RoutedFunctions() {
     var routed = new List<(string Name, IrMachineFunction Machine)>();
@@ -135,7 +151,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   private int LargestRoutedFrame() => this.RoutedFunctions().Select(pair => FrameBytes(pair.Machine)).DefaultIfEmpty(0).Max();
 
   private bool FramesFitTheStack(string container, int residentEnd) {
-    var room = 0xFFFE - (residentEnd + 256);
+    var room = 0xFFFE - (residentEnd + _STACK_PROBE_MARGIN);
     var fits = true;
     foreach (var (name, machine) in this.RoutedFunctions()) {
       var frame = FrameBytes(machine);
@@ -145,7 +161,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         + $"{Math.Max(room, 0)} bytes of stack behind the {residentEnd}-byte program; DIM DYNAMIC puts a large array on the array heap"));
       fits = false;
     }
-    return fits;
+    return fits && this.LeavesAStack(container, residentEnd);
   }
 
   public byte[] EmitExecutable() => this.EmitExecutable([], []);
@@ -218,7 +234,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       this.Errors.Add(new(default, "sample capture and other post-link profiles are mutually exclusive"));
       return [];
     }
-    var autoCom = !sampleLink && !emitCom && this.ChoosesComContainer();
+    var autoCom = !sampleLink && !emitCom && !this.HasCodeSegments && this.ChoosesComContainer();
     emitCom |= autoCom;
 
     // BASICA/GW dead interpreter text, decided before anything rewrites the body: which
@@ -267,6 +283,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         return [];
     } catch (InvalidDataException exception) when (this.ProfileOutput is not null) {
       this.Errors.Add(new(default, exception.Message));
+      return [];
+    }
+    if (this.CodeSegmentRefusal(emitCom, sampleLink) is { } segmentRefusal) {
+      this.Errors.Add(new(default, segmentRefusal));
       return [];
     }
     this._rt.ProfileSnapshot = this._profileSnapshot;
@@ -329,7 +349,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // movement. Only the standalone SIZE image has its final target layout here.
     asm.EnableJumpTableCompression = standalone && this.Optimize && this.OptimizeSize;
     asm.EnableBranchTailMerge = standalone && this.OptimizeSize && !this.OptimizeSpeed;
-    var userMain = asm.DefineLabel("user_main");
+    var userMain = this._userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
     this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
@@ -337,6 +357,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this._rt.EnableUmb = this.Optimize && !this._allowExternalCalls && !this._isUnit;   // C6: HUGE-array heap prefers upper memory
     this._rt.EnableArena = AstWalker.DescendantNodes(model.MainBody).OfType<ArenaStmt>().Any()
       || model.ProcedureList.Any(p => p.Body != null && AstWalker.DescendantNodes(p.Body).OfType<ArenaStmt>().Any());
+    this._rt.RaiseUnwinds = !this._isUnit && IrLowering.NeedsUnwindRecords(model);   // #984
     this._rt.EnableFastVideo = model.FastVideo;   // R1: $OPTION VIDEO direct-video console PRINT
     this._rt.ResizeComBlock = emitCom;
     this._rt.Target = this.RuntimeTargetForRuntime();
@@ -354,6 +375,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // sits after the target is known because SelectionTarget reads it, and before the first byte is
     // emitted; it deliberately reuses the selector's notion of the CPU floor rather than a second one.
     asm.Allow186ImmediateShifts = this.SelectionTarget.Cpu186OrLater;
+    this._rt.HeapBaseInCell = this.HasCodeSegments;
     this._rt.EmitEntry(asm, userMain);
 
     // pb36 (docs/PB36-OPTIMIZER.md P1): the runtime is emitted AFTER user code, trimmed
@@ -428,12 +450,13 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this.EmitBackendProcedures(standalone);
 
     this.EmitFarThunks();
+    this.EmitFarBridges();
     if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
       return [];
 
     if (!trimRuntime) {
       // the on-demand sections the whole-runtime block left out, for the calls that name them
-      var called = asm.LabelReferences().Select(r => r.Target)
+      var called = this.CodeReferences().Select(r => r.Target)
         .Where(t => t is { Name: not null, IsBound: false }).Select(t => t.Name!)
         .ToHashSet(StringComparer.OrdinalIgnoreCase);
       this._rt.EmitProcedures(asm, section => DosRuntime.OnDemandSections.TryGetValue(section, out var entries)
@@ -444,10 +467,11 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     if (trimRuntime) {
       // seed = every named label user code (and the entry stub) references
       // that no user code bound - exactly the runtime's surface in use
-      var seed = asm.LabelReferences()
+      var seed = this.CodeReferences()
         .Select(r => r.Target)
         .Where(t => t is { Name: not null, IsBound: false })
         .Select(t => t.Name!)
+        .Concat(this._rt.RaiseUnwinds ? ["rt_unwind_to"] : [])
         .Distinct(StringComparer.OrdinalIgnoreCase);
       var analysis = RuntimeTrimmer.Instance;
       trimmedSections = analysis.CloseOver(seed);
@@ -475,7 +499,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
 
         // The second closure is seeded by the real assembler references produced by the deferred
         // code, not by a second, inevitably incomplete catalogue of machine instruction effects.
-        trimmedSections.UnionWith(analysis.CloseOver(asm.LabelReferences()
+        trimmedSections.UnionWith(analysis.CloseOver(this.CodeReferences()
           .Select(reference => reference.Target)
           .Where(target => target is { Name: not null, IsBound: false })
           .Select(target => target.Name!)));
@@ -485,6 +509,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     }
 
     this._listingCodeLength = asm.Position; // listing: code ends, data area begins here
+    this.EmitFarVectors();
     this.EmitDataArea(trimmedSections);
     this._listingDataLength = asm.Position - this._listingCodeLength;
     this._rt.PlaceBss(asm, this._stackReservation ?? this.LargestRoutedFrame()); // P3 zero blobs and the #955 descriptor table live behind the image
@@ -505,6 +530,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       : emitCom
         ? (comImage = asm.ToRelocatable()).Image
         : asm.ToArray();
+    // the far segments assemble once the main one has its final layout: their data and bridges live there
+    var farSegments = this.AssembleFarSegments();
+    if (farSegments is null)
+      return [];
     if (image.Length == 0)
       return []; // link/format errors already reported
 
@@ -516,7 +545,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
           return [];
         return ComWriter.Write(comImage!, virtualEnd);
       } catch (InvalidDataException e) {
-        this.Errors.Add(new(default, "COM: " + e.Message
+        var tooLarge = this._rt.HasVirtualTail ? asm.Lbl("rt_bss_end").Position > 0x10000 : image.Length > 0x10000;
+        var (position, shares) = tooLarge ? this.DescribeSize() : (default, "");
+        this.Errors.Add(new(position, "COM: " + e.Message + shares
           + (autoCom ? " (this program became a COM because it is optimized and self-contained; $COMPILE EXE keeps the MZ header)" : "")));
         return [];
       }
@@ -526,8 +557,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       ? Math.Max(image.Length, asm.Lbl("rt_bss_end").Position)
       : image.Length;
     if ((!this._allowExternalCalls || this._closedLto) && residentEnd > 0x10000) {
-      this.Errors.Add(new(default, $"EXE: standalone image plus virtual BSS is {residentEnd} bytes; "
-        + "at most 65536 bytes fit in the single near segment"));
+      var (position, shares) = this.DescribeSize();
+      this.Errors.Add(new(position, $"EXE: standalone image plus virtual BSS is {residentEnd} bytes; "
+        + "at most 65536 bytes fit in the single near segment" + shares));
       return [];
     }
     if ((!this._allowExternalCalls || this._closedLto) && !this.FramesFitTheStack("EXE", residentEnd))
@@ -538,7 +570,10 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // pb36 trimming unused heap segments are not reserved at all (P4)
     // (a multi-segment link's image already spans the whole main segment plus its paragraph-
     // aligned far segments, so only the heaps remain)
-    var extraParagraphs = linkedImage && this._linkedFarParagraphs > 0
+    IReadOnlyList<int> relocations = linkedImage ? this._linkedSegmentSites : asm.SegmentRelocations;
+    if (farSegments.Count > 0)
+      (image, relocations) = this.LayOutFarSegments(image, farSegments);
+    var extraParagraphs = linkedImage && this._linkedFarParagraphs > 0 || farSegments.Count > 0
       ? (ushort)heapParagraphs
       : (ushort)((0x10000 - image.Length % 0x10000 + 15) / 16 + heapParagraphs);
     var writer = new MzExeWriter(image) {
@@ -551,7 +586,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       // conventional memory for SHELL/EXEC and DOS 48h allocations (HUGE arrays)
       MaxExtraParagraphs = extraParagraphs,
     };
-    writer.AddRelocations(linkedImage ? this._linkedSegmentSites : asm.SegmentRelocations);
+    writer.AddRelocations(relocations);
     return writer.ToArray();
   }
 
@@ -642,7 +677,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // LiteralOf(), so every pooled label is materialized here.
     this.EmitStringLiterals(asm);
 
+    var poolStart = asm.Position;
     this.EmitBackendDataPool(asm);
+    this._backendDataPoolBytes = asm.Position - poolStart;
     if (this._profileSnapshot is { } snapshot) {
       asm.MarkLabel("rt_profile_data");
       asm.Db(snapshot);

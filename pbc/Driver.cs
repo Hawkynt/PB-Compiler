@@ -51,6 +51,7 @@ public static class Driver {
     var linkPaths = new List<string>();
     var dumpStage = "";
     var listing = false;
+    var segmentEach = false;
     string? sampleMap = null;
     string? sampleUse = null;
     string? sampleLauncher = null;
@@ -161,6 +162,9 @@ public static class Driver {
         case "--list":
           listing = true;
           break;
+        case "--segment-each":
+          segmentEach = true;
+          break;
         case "--version":
           stdout.WriteLine($"pbc {Version}");
           return 0;
@@ -227,6 +231,11 @@ public static class Driver {
         stderr.WriteLine($"pbc: --profile-use '{profilePath}': {e.Message}");
         return 1;
       }
+    }
+
+    if (segmentEach && !listing) {
+      stderr.WriteLine("pbc: --segment-each is a size probe and needs --list");
+      return 1;
     }
 
     if (sampleLauncher is not null && sampleMap is null) {
@@ -376,6 +385,8 @@ public static class Driver {
           SampleProfile = sampleProfile,
           PostLinkSamples = postLinkSamples,
           CapturePostLinkSamples = sampleMap is not null,
+          MeasureProcedures = listing,
+          SegmentEach = segmentEach,
         };
         if (optimize is { } opt)
           result.Optimize = opt;
@@ -424,6 +435,10 @@ public static class Driver {
 
       if (listing) {
         PbuFile? listedUnit = null;
+        if (segmentEach && IsUnitCompile(model)) {
+          stderr.WriteLine("error: --segment-each: a unit is one segment; a program with more than one code segment needs $COMPILE EXE");
+          return 1;
+        }
         if (IsUnitCompile(model)) {
           var unitName = Path.GetFileNameWithoutExtension(source).ToUpperInvariant();
           listedUnit = generator.EmitUnit(unitName);
@@ -1106,6 +1121,7 @@ public static class Driver {
     w.WriteLine("  --emit-llvm    optimize through the IR middle end and emit textual LLVM");
     w.WriteLine("  --emit-c       optimize through the IR middle end and emit portable C99");
     w.WriteLine("  --list         write a human-readable .LST map of the compiled image");
+    w.WriteLine("  --segment-each with --list: measure every procedure in a far code segment of its own");
     w.WriteLine("  --version      print the version and the commit pbc was built from");
     w.WriteLine("  -h, --help     show this help");
   }

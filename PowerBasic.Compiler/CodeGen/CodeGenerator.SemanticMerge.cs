@@ -132,12 +132,12 @@ public sealed partial class CodeGenerator {
     this.AlignBackendFunction(helper.Function.Name);
     this._asm.MarkLabel(this._asm.Lbl(helper.Function.Name));
     X86ProductionEmitter.EmitFunction(
-      this._asm, helper.MachineProduct, helper.ParameterOffsets, helper.ParameterBytes,
+      this._asm, helper.MachineProduct, this.FarParameterOffsets(helper.ParameterOffsets), helper.ParameterBytes,
       this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops,
       allowFrameElision: helper.ElideFrame,
       emitInlineAsm: this.EmitRoutedInlineAsm, procedureEntry: this._asm.Lbl(helper.Function.Name),
-      deferShutdown: this.ShutdownFragmentSink);
+      deferShutdown: this.ShutdownFragmentSink, far: this.FarCallsFor(0, procedure: true));
     this._backendEmittedNames.Add(helper.Function.Name);
   }
 

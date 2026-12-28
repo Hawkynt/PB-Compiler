@@ -396,18 +396,16 @@ public sealed class BackendPagedArrayTests {
   }
 
   /// <summary>
-  /// <c>FRE(-11)</c> is the free EMS byte count, which the runtime really can answer. Every other
-  /// spelling is an advisory constant - memory management is not modelled on either path - and the
-  /// argument is still evaluated, because discarding it is not free.
+  /// <c>FRE(-11)</c> is the free EMS byte count, which only the EMM can answer. Every other spelling
+  /// asks <c>rt_fre</c> about pbc's own memory (docs/QUIRKS.md).
   ///
   /// <para>
   /// A STRING argument is a handle the call RELEASES: that is what <c>FRE("")</c> MEANS, compact the
-  /// heap. Dropping it rather than freeing it would have the two paths disagree about ownership,
-  /// which is why this used to decline instead of answering - and is what the free below is.
+  /// heap and report the string space - and is what the free below is.
   /// </para>
   /// </summary>
   [Test]
-  public void Lower_GivenFre_ThenTheEmsFormAsksTheRuntimeAndTheRestAnswerAnAdvisory() {
+  public void Lower_GivenFre_ThenTheEmsFormAsksTheEmmAndTheRestAskTheRuntime() {
     Assert.That(IrLowering.TryLowerModule(Bind("PRINT FRE(-11)"), out _), Is.Not.Null);
 
     var module = IrLowering.TryLowerModule(Bind("a$ = \"x\"\nPRINT FRE(a$)"), out var reason);
@@ -419,5 +417,6 @@ public sealed class BackendPagedArrayTests {
       .ToList();
     Assert.That(calls, Does.Contain("rt_str_free"), "FRE(s$) consumes the handle it is given");
     Assert.That(calls, Does.Not.Contain("rt_ems_fre"), "only FRE(-11) asks the EMS driver");
+    Assert.That(calls, Does.Contain("rt_fre"), "FRE(s$) reports pbc's string space");
   }
 }

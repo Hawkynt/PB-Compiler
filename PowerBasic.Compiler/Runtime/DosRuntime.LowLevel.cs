@@ -359,6 +359,10 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_eresume")), Reg.AX);
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_resumenext")));
       asm.Mov(Mem.Word(asm.Lbl("rt_eresumenext")), Reg.AX);
+      if (this.RaiseUnwinds) {
+        asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_onerr_sp")));
+        asm.Call(asm.Lbl("rt_unwind_to"));
+      }
       asm.Mov(Reg.SP, Mem.Word(asm.Lbl("rt_onerr_sp")));
       asm.Mov(Reg.BP, Mem.Word(asm.Lbl("rt_onerr_bp")));
       asm.Jmp(Mem.Word(asm.Lbl("rt_onerr")));

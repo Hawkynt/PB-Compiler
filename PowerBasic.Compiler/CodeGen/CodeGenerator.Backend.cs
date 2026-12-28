@@ -267,7 +267,9 @@ public sealed partial class CodeGenerator {
     // emits. Imported calls are checked individually after lowering: a linked BASIC/PASCAL
     // declaration crosses a selectable stack ABI, while a missing link input or register convention
     // declines its caller before selection.
-    var module = IrLowering.TryLowerModule(model, this._unreachableDeferred, out var moduleDeclinedBecause);
+    this.PlaceEachProcedureInItsOwnSegment();
+    var module = IrLowering.TryLowerModule(model, this._unreachableDeferred, out var moduleDeclinedBecause,
+      unwindRecords: !this._isUnit && IrLowering.NeedsUnwindRecords(model));
     this._moduleLoweringDecline = moduleDeclinedBecause;
     if (module is null) {
       // Every procedure in the program goes with it, and each is recorded rather than left out: a
@@ -277,6 +279,7 @@ public sealed partial class CodeGenerator {
         this._backendDeclines.Add((proc.Name, "lowering: " + (moduleDeclinedBecause ?? "the module did not lower to IR")));
       return this._backendProcs;
     }
+    this.KeepErrorHandlersInTheMainSegment(module);
     module.Profile = this.Profile;
     this._closedLto = false;
     if (this._isUnit)
@@ -597,6 +600,7 @@ public sealed partial class CodeGenerator {
     this._backendMain = null;
     this.ResetBackendSemanticMerges();
     this._earlierRoutingDeclines.AddRange(this._backendDeclines);
+    this._firstRoutingDeclines = [.. this._backendDeclines];
     this._backendDeclines.Clear();
     return this.RouteMain();
   }
@@ -750,7 +754,8 @@ public sealed partial class CodeGenerator {
         asm.Jmp(this._rt.Exit);
       }, alignLoops: this.Optimize && this.Cost.AlignHotLoops, emitInlineAsm: this.EmitRoutedInlineAsm,
       observeBlock: this.SampleObserver(this._backendModule?.FindFunction("main")),
-      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine));
+      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine),
+      far: this.FarCallsFor(0, procedure: false));
     this.EndLayoutCaller("main", layoutStart);
     this._backendEmittedNames.Add("main");
     this.EmitBackendSemanticMerges();
@@ -936,6 +941,13 @@ public sealed partial class CodeGenerator {
   /// routed - null until <see cref="SharedDynArrayUsersRouteTogether"/> has refused one.
   /// </summary>
   private string? _backendDynArraySplit;
+
+  /// <summary>
+  /// The declines of the first routing when it was decided again (#967). The second routing hands the
+  /// split arrays to the direct emitter, so a procedure that declined for a reason of its own the first
+  /// time declines the second time only as a consequence - and its own reason is the work item.
+  /// </summary>
+  private List<(string Name, string Reason)> _firstRoutingDeclines = [];
 
   /// <summary>
   /// Why a global has no cell, said in terms somebody can act on. A <c>.dyn.g.*</c> name is a SHARED
@@ -1429,6 +1441,13 @@ public sealed partial class CodeGenerator {
     procedures = [.. TailCallLayout.Order(procedures, proc => backend[proc].Machine.Function, this.CanPlaceTailCalls())];
     // Opaque assembly anywhere in the module may depend on the original physical procedure order.
     var optimize = standalone && this._backendModule?.Functions.Any(function => function.HasInlineAsm) == false;
+    if (this.HasCodeSegments) {
+      // the main segment's procedures first, then each far segment's in source order; far procedures
+      // never tail-transfer, so no fall-through chain exists to keep
+      foreach (var proc in procedures.OrderBy(proc => proc.CodeSegment))
+        this.EmitBackendFunction(proc);
+      return;
+    }
     if (!optimize) {
       foreach (var proc in procedures)
         this.EmitBackendFunction(proc);
@@ -1444,14 +1463,25 @@ public sealed partial class CodeGenerator {
   /// <summary>Emits a back-end-compiled function, eliding its BP frame only when O0070's IR and final-machine proofs both hold.</summary>
   private void EmitBackendFunction(ProcedureSymbol proc, bool isFallThroughTarget = false) {
     var (machine, elideFrame) = this.BackendProcs()[proc];
-    if (this.TryDeferShutdownFunction(machine.Function.Name, () => this.EmitBackendFunction(proc)))
+    var segment = proc.CodeSegment;
+    if (segment == 0 && this.TryDeferShutdownFunction(machine.Function.Name, () => this.EmitBackendFunction(proc)))
       return;
+    this.InCodeSegment(segment, () => this.EmitBackendFunctionBody(proc, machine, elideFrame, isFallThroughTarget));
+    this._backendEmittedNames.Add(proc.Name);
+    this.EmitBackendSemanticMerges();
+    this.EmitBackendGeneratedFunctions();
+  }
+
+  private void EmitBackendFunctionBody(ProcedureSymbol proc, IrMachineFunction machine, bool elideFrame,
+      bool isFallThroughTarget) {
     var asm = this._asm;
+    var segment = proc.CodeSegment;
     var paramBytes = this.LayoutFrame(proc);       // assigns each parameter its [BP+offset]
     // Padding would separate an O0385 fall-through target from its predecessor's tail.
     if (!isFallThroughTarget)
       this.AlignBackendFunction(IrLowering.IrNameOf(proc));
-    this.EmitLayoutEntryPadding(IrLowering.IrNameOf(proc));
+    if (segment == 0)
+      this.EmitLayoutEntryPadding(IrLowering.IrNameOf(proc));
     var entryLabel = this.ProcLabelOf(proc);
     asm.MarkLabel(entryLabel);
     var paramOffsets = proc.Parameters.Select(p => p.Offset).ToArray();
@@ -1489,22 +1519,29 @@ public sealed partial class CodeGenerator {
     // for its caller. Register spills are frame storage discarded by MOV SP,BP in either convention.
     // The registers its prologue spills come from the same IR layout as its parameter offsets.
     var spillRegs = irLayoutSpills?.ToArray() ?? RegisterSpillOrder(proc, convention);
-    X86ProductionEmitter.EmitFunction(asm, machine, paramOffsets, calleeCleanupBytes, this.CalleeLabel, this.DataCellOf,
+    // a far segment keeps nothing of its procedures in the main segment: no shutdown fragment, no
+    // literal pool, no sampling probe
+    var near = segment == 0;
+    X86ProductionEmitter.EmitFunction(asm, machine, this.FarParameterOffsets(paramOffsets), calleeCleanupBytes,
+      this.CalleeLabel, this.DataCellOf,
       alignLoops: this.Optimize && this.Cost.AlignHotLoops, allowFrameElision: elideFrame, registerSpills: spillRegs,
       emitInlineAsm: this.EmitRoutedInlineAsm,
-      observeBlock: this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))),
+      observeBlock: near ? this.SampleObserver(this._backendModule?.FindFunction(IrLowering.IrNameOf(proc))) : null,
       procedureEntry: this.ProcLabelOf(proc),
-      deferShutdown: this.ShutdownFragmentSink, afterBlock: this.HotLiteralPoolsAfter(machine));
-    this.EndLayoutCaller(IrLowering.IrNameOf(proc), entryLabel);
-    if (this._allowExternalCalls || this._isUnit) {
+      deferShutdown: near ? this.ShutdownFragmentSink : null, afterBlock: near ? this.HotLiteralPoolsAfter(machine) : null,
+      far: this.FarCallsFor(segment, procedure: true));
+    if (near)
+      this.EndLayoutCaller(IrLowering.IrNameOf(proc), entryLabel);
+    var tracked = this._allowExternalCalls || this._isUnit;
+    if (tracked || this.MeasureProcedures) {
       // The final machine block can contain its own anonymous table labels. Record the actual end,
       // before emitting any generated helpers, rather than treating those data labels as boundaries.
       var end = asm.DefineLabel();
       asm.MarkLabel(end);
-      this.TrackPostLinkFunction(proc, machine.Function, this.ProcLabelOf(proc), end);
+      if (tracked)
+        this.TrackPostLinkFunction(proc, machine.Function, this.ProcLabelOf(proc), end);
+      if (this.MeasureProcedures)
+        this._procedureEnds[proc] = end;
     }
-    this._backendEmittedNames.Add(proc.Name);
-    this.EmitBackendSemanticMerges();
-    this.EmitBackendGeneratedFunctions();
   }
 }

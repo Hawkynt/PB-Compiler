@@ -345,9 +345,17 @@ public sealed class ParserControlFlowTests {
   [TestCase("EXIT FUNCTION", ExitKind.Function)]
   [TestCase("EXIT DEF", ExitKind.Def)]
   [TestCase("EXIT SELECT", ExitKind.Select)]
-  [TestCase("EXIT IF", ExitKind.If)]
   public void Parse_GivenExitForm_WhenParsed_ThenKindMatches(string source, ExitKind expected)
     => Assert.That(ParseSingle<ExitStmt>(source).Kind, Is.EqualTo(expected));
+
+  /// <summary>EXIT IF needs a block IF around it (#960); the block form is marked as such.</summary>
+  [Test]
+  public void Parse_GivenExitIfInABlockIf_WhenParsed_ThenKindMatchesAndTheIfIsABlock() {
+    var stmt = ParseSingle<IfStmt>("IF x THEN\n  EXIT IF\nEND IF");
+    Assert.That(stmt.IsBlock, Is.True);
+    Assert.That(((ExitStmt)stmt.Then[0]).Kind, Is.EqualTo(ExitKind.If));
+    Assert.That(ParseSingle<IfStmt>("IF x THEN y = 1").IsBlock, Is.False);
+  }
 
   [Test]
   public void Parse_GivenExitInsideNestedLoops_WhenParsed_ThenItStaysInTheInnerBody() {

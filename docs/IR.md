@@ -219,7 +219,15 @@ Supported today:
   lowering forming `count * elementSize` itself at 32 bits (`IrLowering.ArrayBytes`). The
   `_ptr` variants — `rt_arr_alloc_ptr`, `rt_arr_realloc_ptr`, `rt_arr_free_ptr` — take element
   **counts** instead, because their element is a target pointer whose width only the runtime
-  knows. Element access uses PowerBASIC's first-subscript-fastest flattening relative to the bounds;
+  knows. A procedure's own `DIM DYNAMIC`/`REDIM` arrays (local, not `STATIC` or `SHARED`) carry a
+  live flag that is cleared at entry, set by the allocation and cleared by `ERASE`; the common return
+  path frees every live one in reverse declaration order, as genuine PBC 3.50 does (#979). The heap is a
+  bump allocator, so a block that a newer one buries stays until the heap can release below its top
+  (#954). An error or `EXIT FAR` that leaves the procedure skips the return path; on DOS the runtime
+  releases the frame from its unwind record instead (#984, see X86-BACKEND.md, "Unwinding").
+  A string array's strings are released before its block, element by element, by `ERASE`, `REDIM` and
+  the return path alike (#974, #975); `ERASE` also zeroes the element count.
+  Element access uses PowerBASIC's first-subscript-fastest flattening relative to the bounds;
   `LBOUND`/`UBOUND` fold to constants for static arrays and read the descriptor for dynamic;
 - **strings** via a runtime-handle ABI (`rt_str_*`): assignment, `&` concat, all
   comparisons, `LEN`, `LEFT$`/`RIGHT$`/`MID$`, `CHR$`/`ASC`, `STR$`/`VAL`,

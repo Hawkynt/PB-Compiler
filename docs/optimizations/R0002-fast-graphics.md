@@ -24,8 +24,10 @@ In-bounds solid horizontal lines, filled rectangles and discovered PAINT scanlin
 span addresses once in Mode 13h, using REP STOSW on 8086 or CPU-gated REP STOSD with word/byte tails on 386+.
 Mode 12h solid filled rectangles now have a separate, guarded four-plane VGA path: Write Mode 2
 broadcasts one 4-bit color to all planes, full eight-pixel groups use REP STOSB, and masked
-edge bytes explicitly preload the VGA latches before writing. GC/SQ port indices and modified
-registers are restored. It is not a generic A000h wide-write transformation.
+edge bytes explicitly preload the VGA latches before writing. The rectangle is filled by columns
+- the left edge bytes of every row, the full middle spans, the right edge bytes - so the bit mask
+is selected at most three times, not once per row (#983): a 32-row rectangle writes the Graphics
+Controller as often as a one-row one. GC/SQ port indices and modified registers are restored. It is not a generic A000h wide-write transformation.
 
 For Mode 12h horizontal `LINE` with a 16-bit style, the optimized path also
 accumulates **selected pixel positions** into an eight-bit mask for each VGA

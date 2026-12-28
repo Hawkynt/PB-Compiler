@@ -35,6 +35,39 @@ public sealed partial class Assembler {
   /// </summary>
   private readonly List<Label> _boundLabels = [];
 
+  /// <summary>The main segment a far code segment belongs to; null for the main segment itself.</summary>
+  private readonly Assembler? _main;
+
+  /// <summary>An assembler for the main segment: code, DGROUP data and the stack share one segment.</summary>
+  public Assembler() { }
+
+  /// <summary>The far code segments of this main segment, whose labels its own code must not reference.</summary>
+  private readonly List<Assembler> _farSegments = [];
+
+  private Assembler(Assembler main) {
+    this._main = main;
+    this._namedLabels = main._namedLabels;
+    main._farSegments.Add(this);
+  }
+
+  /// <summary>
+  /// An assembler for one far code segment of <paramref name="main"/> ($SEGMENT, #891). Its labels
+  /// are offsets in its own segment; its named labels ARE the main segment's, for the data and the
+  /// runtime live there. DS stays on DGROUP, so what it keeps in its own code stream it reads
+  /// through CS (<see cref="InCode"/>), and it may reach the main segment only by an absolute
+  /// offset - a data cell, or the offset word of a far call - never by a relative jump.
+  /// </summary>
+  public static Assembler ForFarSegment(Assembler main) {
+    ArgumentNullException.ThrowIfNull(main);
+    return new(main._main ?? main);
+  }
+
+  /// <summary>True for the assembler of a far code segment (<see cref="ForFarSegment"/>).</summary>
+  public bool IsFarSegment => this._main is not null;
+
+  /// <summary>A memory operand that lies in this assembler's own code stream: through CS in a far segment.</summary>
+  public Mem InCode(Mem operand) => this.IsFarSegment ? operand.Cs() : operand;
+
   /// <summary>Current emit offset within the image.</summary>
   public int Position => this._buffer.Count;
 
@@ -63,6 +96,10 @@ public sealed partial class Assembler {
 
   /// <summary>Creates a fresh, unbound label.</summary>
   public Label DefineLabel(string? name = null) => new(name);
+
+  /// <summary>The named labels of the runtime (<c>rt_*</c>).</summary>
+  internal IEnumerable<Label> RuntimeLabels()
+    => this._namedLabels.Where(pair => pair.Key.StartsWith("rt_", StringComparison.Ordinal)).Select(pair => pair.Value);
 
   /// <summary>Gets or creates the named label (case-insensitive).</summary>
   public Label Lbl(string name) {
@@ -122,6 +159,7 @@ public sealed partial class Assembler {
 
   /// <summary>Resolves all fixups and returns the assembled image.</summary>
   public byte[] ToArray() {
+    this.RefuseForeignReferences();
     this.RunLoadForwarding();
     this.RunSchedule();
     this.RunPeephole();
@@ -149,6 +187,7 @@ public sealed partial class Assembler {
   /// labels count as external too - units import runtime symbols by name).
   /// </summary>
   public RelocatableImage ToRelocatable() {
+    this.RefuseForeignReferences();
     this.RunLoadForwarding();
     this.RunSchedule();
     this.RunPeephole();
@@ -196,6 +235,38 @@ public sealed partial class Assembler {
       .ToDictionary(pair => pair.Key, pair => pair.Value.Position, StringComparer.OrdinalIgnoreCase);
     return new(result, relocations, bound);
   }
+
+  /// <summary>
+  /// A label bound by another assembler is an offset in another segment. A far segment may name the
+  /// main segment's labels by their absolute offset (its data, the offset word of a far call); a
+  /// relative jump or call across segments, and any reference from the main segment into a far
+  /// one, would silently land at the right offset in the wrong segment. To a far segment every
+  /// label it did not bind itself is foreign, including the zero blobs the runtime positions behind
+  /// the main image without binding them (#977): its cuts must not slide them.
+  /// </summary>
+  private void RefuseForeignReferences() {
+    IEnumerable<Label> foreign;
+    if (this._main is null)
+      foreign = this._farSegments.SelectMany(far => far._boundLabels);
+    else {
+      var own = new HashSet<Label>(this._boundLabels, ReferenceEqualityComparer.Instance);
+      foreign = this._namedLabels.Values.Concat(this._fixups.Select(fixup => fixup.Target))
+        .Where(label => label.IsBound && !own.Contains(label));
+    }
+    this._foreignLabels = new HashSet<Label>(foreign, ReferenceEqualityComparer.Instance);
+    foreach (var fixup in this._fixups)
+      if (this._foreignLabels.Contains(fixup.Target) && !(this._main is not null && fixup.Kind == FixupKind.Abs16))
+        throw new InvalidOperationException(
+          $"Label {fixup.Target} lives in another code segment and cannot be reached from here.");
+  }
+
+  /// <summary>Labels another segment's assembler bound: a pass that slides this image's labels leaves them where they are.</summary>
+  private HashSet<Label>? _foreignLabels;
+
+  /// <summary>Whether a pass over this image may move <paramref name="label"/>: bound, an offset, and bound by this assembler.</summary>
+  private bool Moves(Label label) => label.IsBound && !label.IsConstant && this._foreignLabels?.Contains(label) != true;
+
+
 
   /// <summary>
   /// When set, jump fixups whose bound target lands on an unconditional JMP are retargeted to

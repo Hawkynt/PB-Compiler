@@ -792,7 +792,6 @@ What still declines inside those classes, each measured rather than assumed:
 | `REDIM PRESERVE` above rank one | the prefix copy is defined for rank one only |
 | `ERASE` of an `EMS`/`XMS` array | the direct emitter has arms for `HUGE` and `VIRTUAL` and none for these two, so one falls through to the conventional reclaim and gives a 20-byte HV descriptor to the heap allocator. Reproducing that would copy a defect into a second place |
 | the ADDRESS of an element (BYREF, VARPTR, a record copy) | `IrFarPtr`'s own rule, unchanged: a far pointer used as a near one loses its segment silently |
-| `FRE` other than `FRE(-11)` | `FRE(-11)` is the free EMS byte count and is real information; every other spelling answers an advisory 32767 after CONSUMING a string argument, which is an ownership rule the IR does not model |
 
 **A `DIM` whose bound is not a constant was allocating nothing at all, and the routed decline was
 hiding it.** `INPUT n% : DIM a%(1 TO n%)` makes a DYNAMIC array whose only allocation point is the
@@ -1131,22 +1130,17 @@ measured. The corpus contains all three constructs and noticed none of them.
 `BackendStringLifetimeTests` pins all three by execution, and each case was checked to FAIL without
 the fix - the `SELECT` one in both optimizer states.
 
-**What is left is one cause at three write sites, and it is deliberately NOT fixed here: the handle a
-string ARRAY ELEMENT held is never released.** `a$(i) = v$`, `MID$(a$(i),…) = v$` and `ASC(a$(i),…) = c`
-all store over the element without freeing it, for static and dynamic arrays alike, and 600 iterations
-of any of them exhausts the heap routed where the direct emitter finishes.
-
-The repair is not the one-liner the scalar case was, and the reason is worth recording because it
-blocks the obvious version. A free is only sound once the element storage is NULL-INITIALISED (rule 2),
-and only two of the three storage kinds are: `rt_arr_alloc` zero-fills on both runtimes, and a global
-is zero in the data section, but a STATIC array is an `IrAlloca` and the C emitter renders that as a
-bare C array with no initialiser. The portable null-fill for it cannot be spelled as a byte-count
-`memset`, because `StringType.Size` is **2** - the DOS handle width, baked into the type model - while
-a C target's pointer is eight. That is not a new problem: `LowerErase` already memsets `arr.Size` bytes
-over a static string array and therefore under-clears it on a 64-bit C build today. Closing this
-properly wants a count-taking runtime zero-fill, the way `rt_arr_alloc_ptr` already takes a count
-rather than bytes, plus the matching releases in `ERASE` and in `REDIM PRESERVE` when it shrinks -
-three more sites, each of which can turn a leak into a double free.
+**String array elements own their strings too (#974, #975).** Every write to an element -
+assignment, `MID$`, `ASC`, `REPLACE`, `READ`, `GET$`, `STDIN` - releases the string it replaces, which is
+sound because every element starts as the null handle: the array heap hands out zeroed blocks, globals
+are zero, the native back ends clear the declared frame storage, and the C and LLVM emitters
+initialise a frame array of handles. The strings an array still holds go with it: at `ERASE`, at a
+`REDIM` (all of them, or the cut tail under `PRESERVE`) and at the return of the procedure that owns the
+array. A released cell is left null, and `ERASE` sets the element count to zero, so a second `ERASE`
+finds nothing - it used to give back a block that by then belonged to another array. An `ERASE` inside a
+procedure reaches the caller's descriptor. `StringArrayReleaseTests` runs each case 3000 times on DOS,
+x86-32 and x64; genuine PBC 3.50 runs `ERASE`, `REDIM`, the shrink and the local array flat as well. An
+error that unwinds the procedure still skips the release (#984).
 
 **All of it is middle-end, so `--emit-c` and `--emit-llvm` share every one.** The `SELECT` fault is a
 wrong answer there too; the leaks are invisible only because that runtime `malloc`s into a heap large
@@ -1502,6 +1496,58 @@ directions -
 `Emit_GivenArrayReadLoop_WhenMultiStatementBody` wants it WITHHELD where the routed path makes it
 anyway. The third is `Emit_GivenLoopInvariantLen`, already explained above: it wants an idiom pass over
 the `dup`/`len` pair, not a purity row.
+
+### An undimensioned local dynamic array passed to a `SUB` declined its caller - FIXED (#957)
+
+A `LOCAL` dynamic array nothing has dimensioned has the null constant as its data pointer, and the
+descriptor block a call passes takes the pointer's near half through a `ptrtoint`. The selector found
+an immediate rather than a register there and declined the caller with "ptrtoint: the address is not
+in a register", which fails the build once a shared dynamic array makes routing mandatory. A constant
+address now goes into a register like any other immediate word. `UndimensionedArrayArgumentTests`
+runs the issue's program, and a `SUB` caller passing BYTE elements as the first parameter, STRING
+elements as the last and a LONG array it dimensioned itself, under the CPU model and DOSBox, for pb35
+and pb36, optimizer on and off.
+
+### A 32-bit compare of two constants declined, and the shared-array cascade hid the reason - FIXED (#967)
+
+Without the optimizer `IF NOT 0 AND NOT -1 THEN` reaches the x86-16 selector as a 32-bit compare of two
+constants. The value path mirrors a constant left operand onto the right, which cannot help when both
+are constant, and then declined: "compare as a value: 32-bit with an immediate left operand". It now
+moves the left halves into registers, as the 16-bit path already did, and the issue's program prints
+` 7` as genuine PBC 3.50's build does; a constant or a variable in memory against a LONG goes the same
+way. The second half is the diagnostic. When a body declines beside a shared dynamic array, the routing
+is decided again with the array left to the other side, and in that attempt every user of the array
+declines for the split - the body included - so its own reason appeared in no error. The body that
+caused it now comes first, with its reason from the first attempt and the count of the errors that
+only follow from it: `routing is mandatory and 'X' was not taken by the x86-16 back end: selection:
+inline asm: ... - 3 further errors follow from this`; the earlier-attempt messages (#952) leave out a
+cause already reported. `ConstantConditionRoutingTests` and `WideConstantCompareTests` run the issue's
+program and LONG compares under the CPU model and DOSBox, and check the order of the errors, for pb35
+and pb36, optimizer on and off.
+
+### ERASE of a static string array kept its elements on the flat targets - FIXED (#959)
+
+`LowerErase` cleared a static array with a memset over its `PbType.Size`, which counts a string
+element as the two bytes of a DOS handle. On x86-32 and x64 a string element is a target pointer of
+four or eight bytes, so `ERASE s$` of `DIM s$(2)` cleared six bytes: x64 kept `s$(1)` and printed
+`[one]`, and x86-32 kept half a pointer and crashed. A static string array is now cleared element by
+element through a pointer-typed GEP, which each back end scales by its own pointer size, unrolled up to
+eight elements and a counted loop past that. DOS output is unchanged. `EraseStaticStringArrayTests`
+runs a one- and a two-dimensional array on x86-32, x64, the 6502 and DOS, for pb35 and pb36, optimizer
+on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, needs the
+PB 3.5 manual or the vintage oracle and is not settled here.
+
+### `EXIT IF` parsed but never lowered - FIXED (#960)
+
+The parser took `EXIT IF`, but `LowerExit` searched the loop stack, which never held an IF, so every
+`EXIT IF` stopped with "outside a matching loop". The parser now marks the block form of IF
+(`IfStmt.IsBlock`), and the IR lowering puts a block IF on the loop stack like a `SELECT`: `EXIT IF`
+jumps to its `END IF`, and a bare `EXIT LOOP` or `ITERATE` steps over it. A single-line IF is a
+statement, not a block, so `IF c THEN EXIT IF` leaves the block IF around it; an `EXIT IF` with no
+block IF around it is a parse error, not a back-end failure. The pb35 back-emitter keeps such a
+single-line IF on one line, since a block would change what it leaves. `ExitIfTests` holds the issue's
+program, an `EXIT IF` in every arm, and loops inside and around a block IF, for pb35 and pb36,
+optimizer on and off. No genuine PBC run checked the single-line reading.
 
 ### A `SELECT CASE` after a label nothing reaches was invalid MIR - FIXED (#924)
 
@@ -2201,7 +2247,7 @@ direct emitter today and a compile failure the day `CodeGen/` goes:
 
 **And what neither path implements**, found the same way and reported rather than fixed: `DATE$`,
 `TIME$` and `FORMAT$` do not exist (`DATE$` binds as an undeclared string variable and prints empty);
-`$SEGMENT` does not parse; `SELECT CASE` over a QUAD subject ends the compilation with
+`$SEGMENT` did not parse (FIXED, #891); `SELECT CASE` over a QUAD subject ends the compilation with
 `not yet generated: SelectStmt`; and `RESTORE <label>` from inside a `SUB` was `undefined label`
 (FIXED, #916). The
 `PRINT USING` gaps a probe turns up — `$$`, `**`, `+`/trailing `-` and `^^^^` printing as the literal
