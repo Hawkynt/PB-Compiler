@@ -195,7 +195,7 @@ public sealed partial class IrLowering {
     // is what left "$lambda$1 has no lowered function" and every second overload behind.
     foreach (var function in hirProcedures) {
       var proc = function.Procedure!;
-      if (!TrySignature(model, proc, out var irfn))
+      if (!TrySignature(model, proc, flatArrayDescriptors, out var irfn))
         continue;
       procMap.Add(proc, irfn!);
       module.AddFunction(irfn!);
@@ -389,7 +389,7 @@ public sealed partial class IrLowering {
     => proc.OverloadIndex == 0 ? proc.Name : $"{proc.Name}__{proc.OverloadIndex}";
 
   /// <summary>Builds an IR signature for a procedure, or false if it is outside the supported subset.</summary>
-  private static bool TrySignature(SemanticModel model, ProcedureSymbol proc, out IrFunction? fn) {
+  private static bool TrySignature(SemanticModel model, ProcedureSymbol proc, bool flat, out IrFunction? fn) {
     fn = null;
     // A CAPTURING lambda reads its outer locals through the environment that arrives in BX:CX, and
     // both halves of that now exist here: the prologue receives the pair (IrAlloca.EnvRole) and the
@@ -411,7 +411,7 @@ public sealed partial class IrLowering {
       // is the ADDRESS of the closure the body built; where the bytes go is an ABI fact, recorded on
       // the function - see IrFunction.ReturnsClosure.
       else if (proc.ReturnType is ProcPtrType)
-        (ret, returnsClosure) = (IrType.Ptr, true);
+        (ret, returnsClosure) = flat ? (IrType.U64, false) : (IrType.Ptr, true);   // flat: the eight bytes themselves
       else if (proc.ReturnType is MbfType && !proc.IsExternal)
         ret = IrType.F80;                              // local numeric channel; storage stays encoded
       else if (proc.ReturnType is BcdType { IsFixedPoint: true })
@@ -473,6 +473,8 @@ public sealed partial class IrLowering {
     }
     if (IsWideResultProcedure(proc))
       args.Add(new IrArgument(IrType.Ptr, args.Count, "wide.result"));
+    if (flat && proc.ClosureEnvPtr is not null)
+      args.Add(new IrArgument(IrType.Ptr, args.Count, Passes.ProcedureOrdinals.EnvironmentParameter));
     fn = new IrFunction(IrNameOf(proc), ret, args) {
       NoInline = proc.NoInline, ForceInline = proc.ForceInline, ReturnsClosure = returnsClosure,
       CodeSegment = proc.CodeSegment,
@@ -705,6 +707,10 @@ public sealed partial class IrLowering {
     // A DELEGATE result is storage, not a value - there is nothing to load out of it - so the address
     // of the closure the body assembled is what goes back. The epilogue turns that into the four
     // registers the ABI puts it in.
+    if (this._resultVar.Type is ProcPtrType && this.FlatDescriptors) {
+      this._b.Ret(this._b.Load(IrType.U64, this.SlotFor(this._resultVar)));
+      return;
+    }
     if (this._resultVar.Type is ProcPtrType) {
       this._b.Ret(this.SlotFor(this._resultVar));
       return;
@@ -904,7 +910,8 @@ public sealed partial class IrLowering {
     // record, reached through the environment pointer the closure carried - so its address is that
     // far pointer plus the capture's offset, and never a slot of this frame's own.
     if (symbol.Storage == VariableStorage.Captured)
-      return this._addr[symbol] = this.CapturedAddress(symbol);
+      // computed where it is used and not kept: the first use may be in one arm of an IF, the next in the other
+      return this.CapturedAddress(symbol);
     // A PB INTERNAL variable (pbvFixDigits, pbvScrnCols, pbvDefSeg, ...) is not storage this pass may
     // invent. It names a cell the RUNTIME owns, initialises and reads: pbvFixDigits is the very count
     // rt_fixdn scales by, and pbvScrnCols is refreshed from the BIOS data area at startup. A frame
@@ -8133,6 +8140,7 @@ public sealed partial class IrLowering {
     var result = directCall.ReturnType switch {
       BcdType { IsFixedPoint: true } fix => this.Coerce(call, PbType.Ext, fix),
       MbfType mbf => this.CaptureMbfReturn(call, mbf),
+      ProcPtrType when this.FlatDescriptors => this.ClosureOf(call),
       _ => (IrValue)call,
     };
     foreach (var temporary in stringTemporaries)
