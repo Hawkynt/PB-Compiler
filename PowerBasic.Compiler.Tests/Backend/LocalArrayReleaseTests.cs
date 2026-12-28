@@ -125,7 +125,7 @@ public sealed class LocalArrayReleaseTests {
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
   public void Return_GivenManyBuriedLocalArrays_ThenTheHeapRunsOut_Issue954(Dialect dialect) {
-    Assert.That(Run(string.Format(_NOT_TOP, 400), dialect), Is.EqualTo("OUT OF ARRAY SPACE\n"));
+    Assert.That(Run(string.Format(_NOT_TOP, 400), dialect), Does.StartWith("ERR 7 "));
   }
 
   private const string _UNWIND = """

@@ -1942,8 +1942,13 @@ runtimes take bytes. The element size is a compile-time property of the source t
 belongs where the type is known, where it folds to a literal for constant bounds, and where it can be
 done at 32 bits. That last part is not incidental: 20000 LONGs is 80000 bytes, a 16-bit product says
 14464, and the difference between the two is a program that writes 65 KB past the end of its array
-versus one that gets the runtime's own Error 7. The `_ptr` entries stay count-based for the opposite
+versus one that gets the runtime's refusal. The `_ptr` entries stay count-based for the opposite
 reason — their element is a target pointer, whose width only the runtime knows.
+
+That refusal is the run-time error genuine PBC 3.50 raises (#980): a block of 64 KiB or more is error 9
+(`rt_err_arr_big`), one the far array heap has no room for is error 7 (`rt_err_arr`). Under `ON ERROR`
+both go through `rt_raise` to the handler, and `RESUME NEXT` continues after the failed `DIM`/`REDIM`;
+without a handler the program still ends with `OUT OF ARRAY SPACE`.
 
 ### The part that was not a signature question
 
