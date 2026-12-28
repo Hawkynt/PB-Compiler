@@ -91,18 +91,16 @@ public sealed partial class DosRuntime {
     asm.Mov(Mem.Word(asm.Lbl("rt_st0")), Reg.AX);      // the file number, past rt_fhandle's use of BX
     asm.Mov(Mem.Word(asm.Lbl("rt_st1")), Reg.DX);      // the byte count
     asm.Mov(Mem.Word(asm.Lbl("rt_st2")), Reg.SI);      // the buffer's segment
-    // a record number of zero means "wherever the file already is", which is what the lowering
-    // passes when the statement names none
-    asm.Mov(Reg.AX, Reg.BX);
-    asm.Or(Reg.AX, Reg.CX);
-    asm.Jz(atPosition);
+    // a statement that names no record passes the lowest LONG: "wherever the file already is"
+    asm.Cmp(Reg.BX, 0x8000);
+    asm.Je(atPosition);
     asm.Mov(Reg.DX, Reg.BX);                           // DX:CX = the 1-based position
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
     asm.Call(asm.Lbl("rt_fsetpos"));
     asm.MarkLabel(atPosition);
     asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_st0")));
-    asm.Call(asm.Lbl("rt_fhandle"));                   // BX = the DOS handle
     asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_st1")));
+    asm.Call(asm.Lbl("rt_frec_begin"));                // BX = the DOS handle
     asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_st2")));
     asm.Mov(Reg.DX, Reg.DI);                           // SI:DX = the buffer
     asm.Call(transfer);
@@ -246,6 +244,8 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(Reg.BX, asm.Lbl("rt_reclen")), Reg.CX);
       asm.Mov(Reg.CX, Mem.Word(asm.Lbl("rt_st1")));
       asm.Mov(Mem.Word(Reg.BX, asm.Lbl("rt_fmode")), Reg.CX);
+      asm.Mov(Mem.Word(Reg.BX, asm.Lbl("rt_fshort")), (Imm)0);
+      asm.Mov(Mem.Word(Reg.BX, asm.Lbl("rt_ffields")), (Imm)0);
       // APPEND: position at the end
       asm.Cmp(Mem.Word(asm.Lbl("rt_st1")), (Imm)2);
       asm.Jne(done);
@@ -337,50 +337,7 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
-    // GET/PUT positions are 1-based (records for RANDOM, bytes for BINARY);
-    // positions below 1 clamp to the start (the corpus uses GET f,0 and GET f,1
-    // interchangeably for byte 0)
-    this.FSetPos = asm.MarkLabel("rt_fsetpos");
-    {
-      var inRange = asm.DefineLabel();
-      asm.Push(Reg.AX);
-      asm.Push(Reg.BX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.DX);
-      asm.Push(Reg.SI);
-      asm.Call(this.FHandle);
-      asm.Mov(Reg.SI, Reg.AX);
-      asm.Shl(Reg.SI, 1);
-      asm.Mov(Reg.SI, Mem.Word(Reg.SI, asm.Lbl("rt_reclen")));
-      asm.Sub(Reg.CX, (Imm)1);              // 1-based -> 0-based
-      asm.Sbb(Reg.DX, (Imm)0);
-      asm.Test(Reg.DX, Reg.DX);
-      asm.Jns(inRange);
-      asm.Xor(Reg.CX, Reg.CX);
-      asm.Xor(Reg.DX, Reg.DX);
-      asm.MarkLabel(inRange);
-      asm.Jmp(asm.Lbl("rt_fseek_core"));
-    }
-
-    // PB's SEEK statement: raw 0-based byte offset for BINARY, 1-based records for RANDOM
-    asm.MarkLabel("rt_fseekstmt");
-    {
-      var core = asm.Lbl("rt_fseek_core");
-      asm.Push(Reg.AX);
-      asm.Push(Reg.BX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.DX);
-      asm.Push(Reg.SI);
-      asm.Call(this.FHandle);
-      asm.Mov(Reg.SI, Reg.AX);
-      asm.Shl(Reg.SI, 1);
-      asm.Mov(Reg.SI, Mem.Word(Reg.SI, asm.Lbl("rt_reclen")));
-      asm.Cmp(Reg.SI, 2);
-      asm.Jb(core);
-      asm.Sub(Reg.CX, (Imm)1);
-      asm.Sbb(Reg.DX, (Imm)0);
-      asm.Jmp(core);
-    }
+    this.EmitFilePositions(asm);
 
     // common tail: DX:CX = 0-based position (record index when reclen > 1), BX = DOS handle
     asm.MarkLabel("rt_fseek_core");
@@ -411,7 +368,7 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
-    this.FPos = asm.MarkLabel("rt_fpos");
+    asm.MarkLabel("rt_fbyte");
     {
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
@@ -419,7 +376,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Reg.AX, 0x4201);
       asm.Xor(Reg.CX, Reg.CX);
       asm.Xor(Reg.DX, Reg.DX);
-      asm.Int(0x21);                        // DX:AX = 0-based position (PB BINARY convention)
+      asm.Int(0x21);                        // DX:AX = the byte the file is at, from 0
       asm.Pop(Reg.CX);
       asm.Pop(Reg.BX);
       asm.Ret();
@@ -443,11 +400,21 @@ public sealed partial class DosRuntime {
       asm.Ret();
     }
 
+    this.EmitFileCharacters(asm);
+
     this.FGetStr = asm.MarkLabel("rt_fgetstr");
+    this.RequireMode(asm, FileModes.Binary);
+    asm.MarkLabel("rt_fgettext");
     {
       var done = asm.DefineLabel();
       var empty = asm.DefineLabel();
       var fits = asm.DefineLabel();
+      var length = asm.DefineLabel();
+      asm.Test(Reg.CX, Reg.CX);             // no string is that long, or its length is negative
+      asm.Jns(length);
+      asm.Mov(Reg.AX, 15);
+      asm.Jmp(asm.Lbl("rt_raise"));
+      asm.MarkLabel(length);
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
       asm.Push(Reg.DX);
@@ -455,6 +422,9 @@ public sealed partial class DosRuntime {
       asm.Push(Reg.DI);
       asm.Call(this.FHandle);
       asm.Jcxz(empty);
+      asm.Mov(Reg.SI, Reg.AX);
+      asm.Shl(Reg.SI, 1);
+      asm.Mov(Mem.Word(asm.Lbl("rt_recfile")), Reg.SI);
       asm.Call(this.StrAlloc);              // CX=length -> AX=handle
       asm.Mov(Reg.DI, Reg.AX);
       asm.Mov(Reg.SI, Reg.AX);
@@ -463,6 +433,7 @@ public sealed partial class DosRuntime {
       asm.Mov(Reg.DX, this.Descriptor(Reg.SI));   // data offset
       asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_strseg")));
       asm.Call(this.FRead);                 // AX = actual count
+      asm.Call(asm.Lbl("rt_frec_note"));
       asm.Cmp(Reg.AX, Reg.CX);
       asm.Jae(fits);
       asm.Mov(Reg.SI, Reg.DI);              // short read: shrink the descriptor
@@ -486,22 +457,19 @@ public sealed partial class DosRuntime {
     // raw write: AX=PB file number, DX=string handle (kept)
     this.FPutRaw = asm.MarkLabel("rt_fputraw");
     {
-      var skip = asm.DefineLabel();
       asm.Push(Reg.AX);
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
       asm.Push(Reg.DX);
       asm.Push(Reg.SI);
-      asm.Call(this.FHandle);
       asm.Mov(Reg.SI, Reg.DX);
       asm.Shl(Reg.SI, 1);
       asm.Shl(Reg.SI, 1);
       asm.Mov(Reg.CX, this.Descriptor(Reg.SI, 2));
       asm.Mov(Reg.DX, this.Descriptor(Reg.SI));
-      asm.Jcxz(skip);
+      asm.Call(asm.Lbl("rt_frec_begin"));
       asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_strseg")));
-      asm.Call(this.FWrite);
-      asm.MarkLabel(skip);
+      asm.Call(asm.Lbl("rt_frec_write"));
       asm.Pop(Reg.SI);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
@@ -512,6 +480,7 @@ public sealed partial class DosRuntime {
 
     this.FPutStr = asm.MarkLabel("rt_fputstr");
     {
+      this.RequireMode(asm, FileModes.Binary);
       asm.Call(this.FPutRaw);
       asm.Push(Reg.AX);
       asm.Mov(Reg.AX, Reg.DX);
@@ -524,22 +493,19 @@ public sealed partial class DosRuntime {
     // current LEN bytes in place (PB GET semantics on a pre-sized string)
     this.FGetInto = asm.MarkLabel("rt_fgetinto");
     {
-      var skip = asm.DefineLabel();
       asm.Push(Reg.AX);
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
       asm.Push(Reg.DX);
       asm.Push(Reg.SI);
-      asm.Call(this.FHandle);
       asm.Mov(Reg.SI, Reg.DX);
       asm.Shl(Reg.SI, 1);
       asm.Shl(Reg.SI, 1);
       asm.Mov(Reg.CX, this.Descriptor(Reg.SI, 2));
       asm.Mov(Reg.DX, this.Descriptor(Reg.SI));
-      asm.Jcxz(skip);
+      asm.Call(asm.Lbl("rt_frec_begin"));
       asm.Mov(Reg.SI, Mem.Word(asm.Lbl("rt_strseg")));
-      asm.Call(this.FRead);
-      asm.MarkLabel(skip);
+      asm.Call(asm.Lbl("rt_frec_read"));
       asm.Pop(Reg.SI);
       asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
@@ -620,12 +586,12 @@ public sealed partial class DosRuntime {
     // sit there across both calls.
     this.FRecGet = asm.MarkLabel("rt_frec_get");
     {
-      EmitRecordTransfer(asm, this.FRead);
+      EmitRecordTransfer(asm, asm.Lbl("rt_frec_read"));
     }
 
     this.FRecPut = asm.MarkLabel("rt_frec_put");
     {
-      EmitRecordTransfer(asm, this.FWrite);
+      EmitRecordTransfer(asm, asm.Lbl("rt_frec_write"));
     }
 
     // and the float form, which needs no conversion at all: rt_val already answers on ST0, which is
@@ -708,6 +674,7 @@ public sealed partial class DosRuntime {
 
     this.FSelect = asm.MarkLabel("rt_fselect");
     {
+      this.RequireMode(asm, FileModes.Output | FileModes.Append | FileModes.Random);
       asm.Push(Reg.BX);
       asm.Cmp(Reg.AX, 1);
       asm.Jl(badFile);
@@ -759,9 +726,24 @@ public sealed partial class DosRuntime {
       asm.Push(Reg.DX);
       asm.Push(Reg.SI);
       asm.Push(Reg.DI);
+      asm.Cmp(Reg.AX, 15);
+      asm.Ja(badFile);
+      this.RequireMode(asm, FileModes.Input | FileModes.Random | FileModes.Binary);
       asm.Mov(Reg.BX, Reg.AX);
       asm.Shl(Reg.BX, 1);
       asm.Push(Mem.Word(Reg.BX, asm.Lbl("rt_fmode")));
+      if (this.PowerBasicFiles) {
+        // a RANDOM or BINARY file is at its end once a GET came up short, not before
+        var text = asm.DefineLabel();
+        asm.Cmp(Mem.Word(Reg.BX, files), (Imm)0);
+        asm.Je(badFile);
+        asm.Cmp(Mem.Word(Reg.BX, asm.Lbl("rt_fmode")), (Imm)3);
+        asm.Jb(text);
+        asm.Mov(Reg.AX, Mem.Word(Reg.BX, asm.Lbl("rt_fshort")));
+        asm.Pop(Reg.CX);
+        asm.Jmp(asm.Lbl("rt_eof_done"));
+        asm.MarkLabel(text);
+      }
       asm.Mov(Reg.BX, Mem.Word(Reg.BX, files));
       asm.Test(Reg.BX, Reg.BX);
       asm.Jz(badFile);
@@ -982,6 +964,9 @@ public sealed partial class DosRuntime {
     this.ZeroBlob(asm, "rt_fmode", 32);
     asm.MarkLabel("rt_reclen");
     asm.Db(new byte[32]);
+    this.ZeroBlob(asm, "rt_fshort", 32);
+    this.ZeroBlob(asm, "rt_ffields", 32);
+    this.ZeroBlob(asm, "rt_recfile", 2);
     this.ZeroBlob(asm, "rt_namebuf", 128);
     this.ZeroBlob(asm, "rt_linebuf", 256);
     this.ZeroBlob(asm, "rt_line_text", 2);

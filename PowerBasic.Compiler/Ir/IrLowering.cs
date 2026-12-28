@@ -2563,6 +2563,13 @@ public sealed partial class IrLowering {
   }
 
   private void LowerAssign(AssignStmt a) {
+    // ERR = n: the low byte becomes the error code, as in PBC 3.50 (ERR = 300 reads back 44)
+    if (a.Target is NameExpr { Name: var target } && target.Equals("ERR", StringComparison.OrdinalIgnoreCase)
+        && !this._model.VariableBindings.ContainsKey(a.Target)) {
+      this._b.Store(this._b.And(this.Coerce(this.LowerExpr(a.Value), this._model.TypeOf(a.Value), PbType.Integer),
+        new IrConstantInt(IrType.I16, 255)), this.RuntimeCell("rt_err", IrType.I16));
+      return;
+    }
     if (this.TryLowerMbfStorageCopy(a))
       return;
     if (this.IsWideAssignment(a, out var wideTarget)) {
@@ -3907,7 +3914,7 @@ public sealed partial class IrLowering {
     var fileNo = this.FileNum(s.FileNumber);
     var recNo = s.RecordNumber is { } rn
       ? this.Coerce(this.LowerExpr(rn), this._model.TypeOf(rn), PbType.Long)
-      : new IrConstantInt(IrType.I32, 0);             // 0 = the current/next record
+      : new IrConstantInt(IrType.I32, int.MinValue);  // the next record; 0 is a position of its own in a BINARY file
     this._b.Call(IrType.Void, this.RuntimeFn(s.IsGet ? "rt_file_get" : "rt_file_put", IrType.Void, IrType.I32, IrType.I32, IrType.Ptr, IrType.I32),
       fileNo, recNo, address, new IrConstantInt(IrType.I32, recordSize));
   }
@@ -5210,14 +5217,16 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void LowerField(FieldStmt field) {
+    // every FIELD statement starts at the front of the record again: a second one describes the same bytes
+    IrValue offset = new IrConstantInt(IrType.I32, 0);
     foreach (var (width, target) in field.Fields) {
       if (this._model.TypeOf(target) is not StringType)
         throw new IrLoweringException("FIELD target that is not a dynamic string");
+      var bytes = this.Coerce(this.LowerExpr(width), this._model.TypeOf(width), PbType.Long);
       this._b.Call(IrType.Void,
-        this.RuntimeFn("rt_field_add", IrType.Void, IrType.I32, IrType.I32, IrType.Ptr),
-        this.FileNum(field.FileNumber),
-        this.Coerce(this.LowerExpr(width), this._model.TypeOf(width), PbType.Long),
-        this.StringTargetAddress(target));
+        this.RuntimeFn("rt_field_add", IrType.Void, IrType.I32, IrType.I32, IrType.I32, IrType.Ptr),
+        this.FileNum(field.FileNumber), bytes, offset, this.StringTargetAddress(target));
+      offset = this._b.Add(offset, bytes);
     }
   }
 
@@ -6857,7 +6866,7 @@ public sealed partial class IrLowering {
         "CVDWD" => this.LowerCv(call, "rt_str_cvdwd", IrType.U32, 4),
         "CVS" => this.LowerCv(call, "rt_str_cvs", IrType.F32, 4),
         "CVD" => this.LowerCv(call, "rt_str_cvd", IrType.F64, 8),
-        _ => this.LowerCv(call, "rt_str_cve", IrType.F80, 8),
+        _ => this.LowerCv(call, "rt_str_cve", IrType.F80, 10),
       };
     // PEEK takes one argument or two - PEEK(offset) and the pb36 PEEK(seg:offset) - so it is answered
     // ahead of the one-argument guard rather than inside it
@@ -7077,7 +7086,7 @@ public sealed partial class IrLowering {
       "CVDWD" => this.LowerCv(call, "rt_str_cvdwd", IrType.U32, 4),
       "CVS" => this.LowerCv(call, "rt_str_cvs", IrType.F32, 4),
       "CVD" => this.LowerCv(call, "rt_str_cvd", IrType.F64, 8),
-      "CVE" => this.LowerCv(call, "rt_str_cve", IrType.F80, 8),
+      "CVE" => this.LowerCv(call, "rt_str_cve", IrType.F80, 10),
       "POS" => this.LowerPos(call),
       "LPOS" => this.LowerLPos(call),
       // RND and RND(n): the next value in [0, 1). A reseed argument is EVALUATED and then dropped,
@@ -7097,14 +7106,14 @@ public sealed partial class IrLowering {
       "CONSIN" => this._b.Call(IrType.I16, this.RuntimeFn("rt_consin", IrType.I16)),
       "INSTAT" => this._b.Call(IrType.I16, this.RuntimeFn("rt_instat", IrType.I16)),
       "CONSOUT" => this._b.Call(IrType.I16, this.RuntimeFn("rt_consout", IrType.I16)),
-      // LOF(n) is the file's length and SEEK(n)/LOC(n) the current position - all LONG, all reached
-      // by the file number alone. SEEK and LOC share a routine: PB reports the same number for a
-      // sequential file, and the direct emitter calls rt_fpos for both.
+      // LOF(n) is the file's length, SEEK(n) where the next GET or PUT goes and LOC(n) the last record of
+      // a RANDOM file, the 128-byte block of a sequential one (#1005) - all LONG, all reached by the
+      // file number alone.
       "LOF" => this.Coerce(
         this._b.Call(IrType.I32, this.RuntimeFn("rt_file_length", IrType.I32, IrType.I32),
           this.FileNum(call.Arguments[0])), PbType.Long, this._model.TypeOf(call)),
       "SEEK" or "LOC" => this.Coerce(
-        this._b.Call(IrType.I32, this.RuntimeFn("rt_file_pos", IrType.I32, IrType.I32),
+        this._b.Call(IrType.I32, this.RuntimeFn(name.Equals("LOC", StringComparison.OrdinalIgnoreCase) ? "rt_file_loc" : "rt_file_pos", IrType.I32, IrType.I32),
           this.FileNum(call.Arguments[0])), PbType.Long, this._model.TypeOf(call)),
       // EOF(n): the file number in, PB's -1/0 truth out - the runtime answers in the same shape the
       // direct emitter's callers expect, so there is nothing to normalise here
@@ -7674,7 +7683,7 @@ public sealed partial class IrLowering {
       "MKD$" when this._model.EffectiveDialect.HasMbfStorage() => this.EncodeMbfString(ci, isDouble: true),
       "MKS$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mks", IrType.Ptr, IrType.F32), Val(0, PbType.Single)),
       "MKD$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mkd", IrType.Ptr, IrType.F64), Val(0, PbType.Double)),
-      "MKE$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mkd", IrType.Ptr, IrType.F64), Val(0, PbType.Double)),
+      "MKE$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mke", IrType.Ptr, IrType.F80), Val(0, PbType.Ext)),
       "LEFT$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_left", IrType.Ptr, IrType.Ptr, IrType.I32), Str(0), Count(1)),
       "RIGHT$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_right", IrType.Ptr, IrType.Ptr, IrType.I32), Str(0), Count(1)),
       "MID$" when ci.Arguments.Count >= 3 => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mid", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32), Str(0), Count(1), Count(2)),
@@ -7746,7 +7755,7 @@ public sealed partial class IrLowering {
       "INPUT$" when ci.Arguments.Count == 1 =>
         this._b.Call(IrType.Ptr, this.RuntimeFn("rt_key_input", IrType.Ptr, IrType.I16), this.WordArg(ci.Arguments[0])),
       "INPUT$" when ci.Arguments.Count == 2 =>
-        this._b.Call(IrType.Ptr, this.RuntimeFn("rt_fget_str", IrType.Ptr, IrType.I16, IrType.I16),
+        this._b.Call(IrType.Ptr, this.RuntimeFn("rt_finput_chars", IrType.Ptr, IrType.I16, IrType.I16),
           this.WordArg(ci.Arguments[1] is FileNumberExpr f ? f.Number : ci.Arguments[1]),
           this.WordArg(ci.Arguments[0])),
       // PEEK$(offset, count): the bytes at DEF SEG:offset, as a string. That is exactly the routine a

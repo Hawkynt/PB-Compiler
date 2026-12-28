@@ -243,7 +243,7 @@ Supported today:
   via `rt_print_*` / `rt_input_*` / `rt_file_*` declarations; **random/binary record I/O**
   (`OPEN … FOR RANDOM/BINARY … LEN=`, `GET`/`PUT #n, rec, var`) of a fixed-size scalar
   variable via `rt_file_get`/`rt_file_put`; the **FIELD-buffer form** as well - `FIELD #n, w AS a$`
-  registers a window on the record buffer (`rt_field_add`), `LSET`/`RSET` justify inside that
+  registers a window at its offset in the record buffer (`rt_field_add`), `LSET`/`RSET` justify inside that
   window without replacing the handle (`rt_str_justify`), and a bare `GET`/`PUT #n [, rec]`
   positions (`rt_file_setpos`) and then scatters/gathers the whole record through the
   registered names (`rt_field_get`/`rt_field_put`). A FIELD variable is forced into module

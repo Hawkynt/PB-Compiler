@@ -90,17 +90,7 @@ public static partial class PortableRuntime {
         w.B.Call(IrType.Void, this.ErrorFunction, w.I32(67));
         w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, 0));
       },
-      "rt_eof" => w => {
-        var slot = w.ToIndex(w.Function.Parameters[0]);
-        var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-        w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => w.Return(IrBuilder.ConstInt(w.Function.ReturnType, -1)));
-        this.Unread(w, slot, next);
-        // byte 26 ends a file open FOR INPUT, and only such a one is text
-        w.If(w.B.And(w.Cmp(IrCmpPred.Eq, next, w.Ix(EndOfText)), w.Cmp(IrCmpPred.Eq, w.B.Load(w.Index, this.Cell(w, this.Modes, slot)), w.Ix(0))),
-          () => w.Return(IrBuilder.ConstInt(w.Function.ReturnType, -1)));
-        w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, 0));
-      },
+      "rt_eof" => this.EndOfFile,
       "rt_kill" => w => {
         var path = w.B.Call(IrType.Ptr, this.PathOf, w.Function.Parameters[0], w.Buffer(PathBytes));
         var removed = this.System(w, this.UnlinkCall, path);
@@ -112,7 +102,8 @@ public static partial class PortableRuntime {
         w.B.Call(IrType.Void, this.FileOut, w.ToIndex(w.Function.Parameters[0]), w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]));
         w.B.Ret();
       },
-      "rt_fprint_strvar" or "rt_fput_str" => w => {
+      "rt_fput_str" => this.PutBytes,
+      "rt_fprint_strvar" => w => {
         var (n, handle) = (w.ToIndex(w.Function.Parameters[0]), w.Function.Parameters[1]);
         var (bytes, length) = this.View(w, handle, w.Ix(1), this.Length(w, handle));
         w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(0)), () => w.B.Call(IrType.Void, this.FileOut, n, bytes, length));
@@ -151,6 +142,7 @@ public static partial class PortableRuntime {
         w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, slot, w.B.Call(w.Index, this.FileDescriptor, slot), w.Ix(WholeLine)));
       },
       "rt_fget_str" => this.GetBytes,
+      "rt_finput_chars" => this.InputCharacters,
       "rt_file_put" => w => this.RecordTransfer(w, write: true),
       "rt_file_get" => w => this.RecordTransfer(w, write: false),
       "rt_file_length" => w => {
@@ -160,20 +152,11 @@ public static partial class PortableRuntime {
         this.System(w, this.SeekCall, fd, here, w.Ix(0));
         w.B.Ret(w.FromIndex(end, w.Function.ReturnType));
       },
-      "rt_file_pos" => w => {
-        // the look-ahead byte has been read from the file but not yet by the program
-        var slot = w.ToIndex(w.Function.Parameters[0]);
-        var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        var here = this.System(w, this.SeekCall, fd, w.Ix(0), w.Ix(1));
-        var pending = w.Cmp(IrCmpPred.Ne, w.B.Load(w.Index, this.Cell(w, this.LookAhead, slot)), w.Ix(0));
-        w.B.Ret(w.FromIndex(w.B.Sub(here, w.B.Select(pending, w.Ix(1), w.Ix(0))), w.Function.ReturnType));
-      },
+      "rt_file_pos" => w => this.FileLocation(w, last: false),
+      "rt_file_loc" => w => this.FileLocation(w, last: true),
       "rt_file_seek" => w => {
         var slot = w.ToIndex(w.Function.Parameters[0]);
-        var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        var position = w.ToIndex(w.Function.Parameters[1]);
-        this.System(w, this.SeekCall, fd, w.B.Select(w.Cmp(IrCmpPred.Slt, position, w.Ix(0)), w.Ix(0), position), w.Ix(0));
-        w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, slot));
+        this.Position(w, slot, w.B.Call(w.Index, this.FileDescriptor, slot), w.Function.Parameters[1], bytesFrom: 0);
         w.B.Ret();
       },
       _ => null,
@@ -225,6 +208,7 @@ public static partial class PortableRuntime {
       var text = w.Variable(IrType.Ptr, new IrNullPtr());
       var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
       var anything = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
+      this.RequireMode(w, slot, FileMode.Input, FileMode.Random);   // the console's slot 0 reads as INPUT
       var state = w.Variable(w.Index, w.B.Select(w.Cmp(IrCmpPred.Eq, kind, w.Ix(WholeLine)), w.Ix(Content), w.Ix(Lead)));
 
       void Done() => reading.Set(IrBuilder.ConstBool(false));
@@ -343,11 +327,14 @@ public static partial class PortableRuntime {
       w.B.Store(w.Ix(0), this.Cell(w, this.Columns, n));
       w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, n));
       w.B.Store(mode, this.Cell(w, this.Modes, n));
+      w.B.Store(w.Ix(0), this.Cell(w, this.CameShort, n));
       if (this.TracksRecords) {
-        // a RANDOM file's record length is its LEN, 128 when it gave none; GET and PUT position by it
+        // a RANDOM file's record is its LEN, 128 bytes when it gave none, a BINARY one's a byte
         var length = w.ToIndex(w.Function.Parameters[3]);
-        w.B.Store(w.B.Select(w.B.And(w.Cmp(IrCmpPred.Eq, mode, w.Ix(3)), w.Cmp(IrCmpPred.Sle, length, w.Ix(0))), w.Ix(128), length),
-          this.Cell(w, this.RecordLengths, n));
+        w.B.Store(w.B.Select(this.InMode(w, n, FileMode.Random), w.B.Select(w.Cmp(IrCmpPred.Sle, length, w.Ix(0)), w.Ix(128), length),
+          w.B.Select(this.InMode(w, n, FileMode.Binary), w.Ix(1), w.Ix(0))), this.Cell(w, this.RecordLengths, n));
+        // the system appends without saying so: SEEK(n) starts at the end
+        w.If(this.InMode(w, n, FileMode.Append), () => this.System(w, this.SeekCall, fd, w.Ix(0), w.Ix(2)));
       }
       this.Consume(w, name);
       w.B.Ret();
@@ -400,6 +387,8 @@ public static partial class PortableRuntime {
           w.B.Store(w.Ix(0), cell);
           w.B.Store(w.Ix(0), this.Cell(w, this.Columns, n));
           w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, n));
+          if (module.FindFunction("rt_field_add") is not null)
+            this.ForgetFields(w, n);
         });
       });
     }
@@ -408,6 +397,7 @@ public static partial class PortableRuntime {
     private IrFunction FileOut => this._fileOut ??= this.Internal("rt.fileOut", IrType.Void, [this.Index, IrType.Ptr, this.Index], w => {
       var (n, bytes, length) = (w.Function.Parameters[0], w.Function.Parameters[1], w.Function.Parameters[2]);
       var fd = w.B.Call(w.Index, this.FileDescriptor, n);
+      this.RequireMode(w, n, FileMode.Output, FileMode.Append, FileMode.Random);
       var column = this.Cell(w, this.Columns, n);
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
@@ -477,53 +467,6 @@ public static partial class PortableRuntime {
       var length = w.B.Call(w.Index, format, value, buffer);
       w.SetByte(buffer, length, w.I8(' '));
       w.B.Call(IrType.Void, this.FileOut, w.ToIndex(w.Function.Parameters[0]), buffer, w.B.Add(length, w.Ix(1)));
-      w.B.Ret();
-    }
-
-    /// <summary>GET$ #n, count: up to that many bytes, fewer at the end of the file.</summary>
-    private void GetBytes(IrWriter w) {
-      var slot = w.ToIndex(w.Function.Parameters[0]);
-      var count = this.NonNegative(w, w.ToIndex(w.Function.Parameters[1]));
-      var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-      var handle = w.B.Call(IrType.Ptr, this.NewString, count);
-      var got = w.Variable(w.Index, w.Ix(0));
-      var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
-      w.While(() => w.B.And(reading.Get(), w.Cmp(IrCmpPred.Slt, got.Get(), count)), () => {
-        var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-        w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => reading.Set(IrBuilder.ConstBool(false)), () => {
-          w.SetByte(Bytes(w, handle), got.Get(), w.B.Trunc(next, IrType.I8));
-          got.Set(w.B.Add(got.Get(), w.Ix(1)));
-        });
-      });
-      w.B.Store(got.Get(), handle);
-      w.B.Ret(handle);
-    }
-
-    /// <summary>
-    /// PUT/GET #n, record, variable: one fixed-size value at a 1-based record, or where the file is
-    /// for record 0. A short read leaves zeros, not stale bytes.
-    /// </summary>
-    private void RecordTransfer(IrWriter w, bool write) {
-      var (slot, record, value, size) = (w.ToIndex(w.Function.Parameters[0]), w.ToIndex(w.Function.Parameters[1]),
-        w.Function.Parameters[2], this.NonNegative(w, w.ToIndex(w.Function.Parameters[3])));
-      var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-      w.If(w.Cmp(IrCmpPred.Sgt, record, w.Ix(0)), () => this.Position(w, slot, fd, record, size));
-      if (write) {
-        this.System(w, this.WriteCall, fd, value, size);
-        w.B.Ret();
-        return;
-      }
-      var i = w.Variable(w.Index, w.Ix(0));
-      var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
-      w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), size), () => {
-        w.If(reading.Get(), () => {
-          var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-          w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => reading.Set(IrBuilder.ConstBool(false)),
-            () => w.SetByte(value, i.Get(), w.B.Trunc(next, IrType.I8)));
-        });
-        w.If(w.B.Xor(reading.Get(), IrBuilder.ConstBool(true)), () => w.SetByte(value, i.Get(), w.I8(0)));
-        i.Set(w.B.Add(i.Get(), w.Ix(1)));
-      });
       w.B.Ret();
     }
   }

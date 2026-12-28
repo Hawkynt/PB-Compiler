@@ -113,6 +113,7 @@ void *rt_str_mkl(int32_t v);
 void *rt_str_mkdwd(int32_t v);
 void *rt_str_mks(float v);
 void *rt_str_mkd(double v);
+void *rt_str_mke(long double v);
 int16_t rt_str_cvi(void *s);
 /* CVBYT and CVWRD read UNSIGNED cells - a WORD's 50000 is 50000, not -15536 - and the IR
    declares them u16, so the C signature has to say so too or the emitted prototype conflicts
@@ -196,9 +197,11 @@ void rt_file_put(int32_t n, int32_t record, void *value, int32_t size);
 void rt_file_get(int32_t n, int32_t record, void *value, int32_t size);
 int32_t rt_file_length(int32_t n);
 int32_t rt_file_pos(int32_t n);
+int32_t rt_file_loc(int32_t n);
 void rt_file_seek(int32_t n, int32_t position);
 void rt_fput_str(int32_t n, void *s);
 void *rt_fget_str(int32_t n, int32_t count);
+void *rt_finput_chars(int16_t n, int16_t count);
 
 /* O0297 expression-local string views. The optimized IR carries a stable handle plus a 1-based
    start and byte length. These helpers borrow the handle: they never allocate, copy, or free it.

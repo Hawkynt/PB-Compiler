@@ -1856,7 +1856,7 @@ public sealed partial class Binder {
     }
     foreach (var s in body) {
       switch (s) {
-        case AssignStmt { Target: NameExpr a }: names.TryAdd(a.Name, a.Suffix); break;
+        case AssignStmt { Target: NameExpr a } when !IsErrorCode(a): names.TryAdd(a.Name, a.Suffix); break;
         case IncrDecrStmt { Target: NameExpr d }: names.TryAdd(d.Name, d.Suffix); break;
         case ForStmt { Variable: NameExpr c }: names.TryAdd(c.Name, c.Suffix); break;
         case ForEachStmt { Variable: NameExpr v }: names.TryAdd(v.Name, v.Suffix); break;
@@ -2824,6 +2824,14 @@ public sealed partial class Binder {
 
       case AssignStmt a when a.Target is NameExpr et && this._events.TryGetValue(et.Name, out var evInfo):
         this.BindEventAddRemove(a, et.Name, evInfo, scope);
+        break;
+
+      // ERR = n sets the error code itself; it never makes a variable of that name
+      case AssignStmt { Target: NameExpr errorCode } setError when IsErrorCode(errorCode)
+          && this.LookupVariable(VariableKey(errorCode.Name, errorCode.Suffix), scope) is null:
+        this._model.ExpressionTypes[errorCode] = PbType.Integer;
+        if (this.BindExpression(setError.Value, scope) is not (ScalarType or WideIntType))
+          this.Error(setError.Position, "ERR takes a number");
         break;
 
       case AssignStmt a: {
@@ -4427,6 +4435,10 @@ public sealed partial class Binder {
       this._expectedSignature = previous;
     }
   }
+
+  /// <summary>Whether <paramref name="name"/> spells <c>ERR</c>, the error code a program may also set.</summary>
+  private static bool IsErrorCode(NameExpr name)
+    => name.Suffix == TypeSuffix.None && name.Name.Equals("ERR", StringComparison.OrdinalIgnoreCase);
 
   private PbType BindAssignTarget(Expression target, Scope scope) {
     // plain name targets always bind as variables - never as parameterless

@@ -241,7 +241,7 @@ public sealed class WideIntegerStatementTests {
     text.Append("PRINT r\nPRINT s\n");
     var binary = new StringBuilder($"DIM r AS {type}, s AS {type}\n");
     binary.Append("OPEN \"W.BIN\" FOR BINARY AS #2\nPUT #2, , b\nPUT #2, , a\nPRINT LOF(2)\nCLOSE #2\n");
-    binary.Append("OPEN \"W.BIN\" FOR BINARY AS #2\nGET #2, 1, s\nGET #2, , r\nCLOSE #2\n");
+    binary.Append("OPEN \"W.BIN\" FOR BINARY AS #2\nGET #2, 0, s\nGET #2, , r\nCLOSE #2\n");
     binary.Append("PRINT s\nPRINT r\n");
     var textExpected = D(a) + "\n" + D(b) + "," + D(a) + "\n" + N(a) + "\n" + N(b) + "\n";
     var binaryExpected = $" {bits / 4} \n" + N(b) + "\n" + N(a) + "\n";

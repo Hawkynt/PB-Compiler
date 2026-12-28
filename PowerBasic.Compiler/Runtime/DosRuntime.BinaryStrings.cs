@@ -11,6 +11,7 @@ public sealed partial class DosRuntime {
   public Label Mkdwd { get; private set; } = null!;
   public Label Mks { get; private set; } = null!;
   public Label Mkd { get; private set; } = null!;
+  public Label Mke { get; private set; } = null!;
 
   /// <summary>
   /// MK encoders stage their input at <c>rt_scratch</c>, then copy those bytes into a new owned
@@ -18,13 +19,7 @@ public sealed partial class DosRuntime {
   /// their declared IEEE width, exactly like the direct emitter's inline sequence.
   /// </summary>
   private void EmitBinaryStringProcedures(Assembler asm) {
-    void Finish(int length) {
-      asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_scratch")));
-      asm.Mov(Reg.CX, length);
-      asm.Mov(Reg.DX, Reg.DS);
-      asm.Call(this.StrMem);
-      asm.Ret();
-    }
+    void Finish(int length) => this.EmitScratchString(asm, length);
 
     this.Mkbyt = asm.MarkLabel("rt_mkbyt");
     asm.Mov(Mem.Byte(asm.Lbl("rt_scratch")), Reg.AL);
@@ -47,5 +42,20 @@ public sealed partial class DosRuntime {
     this.Mkd = asm.MarkLabel("rt_mkd");
     asm.Fstp(Mem.Qword(asm.Lbl("rt_scratch")));
     Finish(8);
+  }
+
+  /// <summary>MKE$, a section of its own: under software floating point its 80-bit store is a large routine nothing else needs.</summary>
+  private void EmitMke(Assembler asm) {
+    this.Mke = asm.MarkLabel("rt_mke");
+    asm.Fstp(Mem.Tbyte(asm.Lbl("rt_scratch")));
+    this.EmitScratchString(asm, 10);
+  }
+
+  private void EmitScratchString(Assembler asm, int length) {
+    asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_scratch")));
+    asm.Mov(Reg.CX, length);
+    asm.Mov(Reg.DX, Reg.DS);
+    asm.Call(this.StrMem);
+    asm.Ret();
   }
 }
