@@ -240,6 +240,7 @@ nearest meaning it can keep:
 | `DIM HUGE` / `VIRTUAL` / `EMS` / `XMS` | segment stepping, the EMS page window | an ordinary dynamic array | likewise, within the heap |
 | An array passed to a procedure | the DOS descriptor: segment, offset, element size, rank, word bounds | a flat descriptor: a pointer-width data address, then LONG bounds (`IrModule.FlatArrayDescriptors`) | likewise |
 | `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`) | likewise |
+| `CODEPTR32(procedure)`, `CALL DWORD`, delegates, lambdas, closures, `EVENT` | a far code pointer to the procedure's entry thunk, and a far environment pointer | the procedure's own address, which fits the DWORD because the image is linked low, and the environment's address; a call through one is an indirect near call, with the environment handed over in a cell a capturing lambda reads first (`IrModule.FlatClosures`, #1012; `FlatTargetProcedureValueTests`) | declines (a far entry thunk) |
 | `CONSIN` / `CONSOUT` | DOS IOCTL | whether the descriptor is a terminal (`TIOCGWINSZ`) | always the console |
 | `$ERROR STACK ON` | headroom probe, error 201 | 201 once 4 MB of stack is used | 201 when the processor stack is nearly full; the soft stack raises 7 itself |
 | `DIR$` | FindFirst / FindNext | `getdents64`, the mask matched as DOS matches it | the 1541's directory listing (`"$"`) |

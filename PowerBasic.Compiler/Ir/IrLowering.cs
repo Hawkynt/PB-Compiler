@@ -133,9 +133,10 @@ public sealed partial class IrLowering {
 
   /// <summary>As above, skipping the BASICA/GW-BASIC text <paramref name="unreachableDeferred"/> names, which control cannot reach.</summary>
   public static IrModule? TryLowerModule(SemanticModel model, bool flatArrayDescriptors,
-      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause) {
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause, bool flatClosures = false) {
     ArgumentNullException.ThrowIfNull(model);
-    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause, flatArrayDescriptors);
+    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause, flatArrayDescriptors,
+      flatClosures: flatClosures);
   }
 
   /// <summary>
@@ -152,7 +153,7 @@ public sealed partial class IrLowering {
   /// <summary>Builds MIR from an already formed HIR module.</summary>
   internal static IrModule? LowerHirToMir(HirModule hir,
       IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause,
-      bool flatArrayDescriptors = false, bool unwindRecords = false) {
+      bool flatArrayDescriptors = false, bool unwindRecords = false, bool flatClosures = false) {
     ArgumentNullException.ThrowIfNull(hir);
     declinedBecause = null;
     var hirErrors = HirVerifier.Verify(hir);
@@ -171,6 +172,7 @@ public sealed partial class IrLowering {
     });
     var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
       FlatArrayDescriptors = flatArrayDescriptors,
+      FlatClosures = flatClosures,
       UnwindRecords = unwindRecords,
       FarProcedures = model.ProcedureList.Any(proc => proc.CodeSegment > 0),
       AllocationSinkingDenied = ContainsFre(model.MainBody)
@@ -195,7 +197,7 @@ public sealed partial class IrLowering {
     // is what left "$lambda$1 has no lowered function" and every second overload behind.
     foreach (var function in hirProcedures) {
       var proc = function.Procedure!;
-      if (!TrySignature(model, proc, out var irfn))
+      if (!TrySignature(model, proc, flatClosures, out var irfn))
         continue;
       procMap.Add(proc, irfn!);
       module.AddFunction(irfn!);
@@ -389,7 +391,7 @@ public sealed partial class IrLowering {
     => proc.OverloadIndex == 0 ? proc.Name : $"{proc.Name}__{proc.OverloadIndex}";
 
   /// <summary>Builds an IR signature for a procedure, or false if it is outside the supported subset.</summary>
-  private static bool TrySignature(SemanticModel model, ProcedureSymbol proc, out IrFunction? fn) {
+  private static bool TrySignature(SemanticModel model, ProcedureSymbol proc, bool flatClosures, out IrFunction? fn) {
     fn = null;
     // A CAPTURING lambda reads its outer locals through the environment that arrives in BX:CX, and
     // both halves of that now exist here: the prologue receives the pair (IrAlloca.EnvRole) and the
@@ -461,6 +463,11 @@ public sealed partial class IrLowering {
       if (p.Type is ProcPtrType) {
         if (!p.ByVal || proc.CallConv is not (CallConvention.Basic or CallConvention.Pascal))
           return false;                                // BYREF / a right-to-left convention would reorder them
+        if (flatClosures) {                            // a flat closure: its code and environment addresses
+          args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name + ".code"));
+          args.Add(new IrArgument(IrType.Ptr, args.Count, p.Name + ".env"));
+          continue;
+        }
         args.Add(new IrArgument(IrType.I16, args.Count, p.Name + ".envseg"));
         args.Add(new IrArgument(IrType.I16, args.Count, p.Name + ".envoff"));
         args.Add(new IrArgument(IrType.I16, args.Count, p.Name + ".codeseg"));
@@ -522,7 +529,7 @@ public sealed partial class IrLowering {
             this._addr[p] = fn.Parameters[argument];   // BYREF record: use the caller's storage
         } else if (p.Type is ProcPtrType) {
           this.BindClosureParameter(p, fn, argument);
-          argument += ClosureWords - 1;
+          argument += (this.FlatClosures ? 2 : ClosureWords) - 1;
         } else if (p.ByVal)
           this._b.Store(fn.Parameters[argument], this.SlotFor(p));
         else {
@@ -982,8 +989,7 @@ public sealed partial class IrLowering {
       alloca = this._entry.InsertAt(this._entryAllocaCount++,
         new IrAlloca(IrType.I16) { Count = wide.Words, Name = symbol.Name });   // a run of words - see IrLowering.WideIntegers
     } else if (symbol.Type is ProcPtrType) {
-      alloca = this._entry.InsertAt(this._entryAllocaCount++,
-        new IrAlloca(IrType.I16) { Count = ClosureWords, Name = symbol.Name });   // a fat closure - see IrLowering.Delegates
+      alloca = this._entry.InsertAt(this._entryAllocaCount++, this.ClosureAlloca(symbol.Name));   // a fat closure - see IrLowering.Delegates
     } else {
       alloca = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(MapType(symbol.Type)) { Name = symbol.Name });
     }
@@ -6860,6 +6866,8 @@ public sealed partial class IrLowering {
       if (name.Equals("CODEPTR", StringComparison.OrdinalIgnoreCase))
         return this.Coerce(this._b.Cast(IrCastOp.PtrToInt, codeFn, IrType.U16),
           PbType.Word, this._model.TypeOf(call));
+      if (this.FlatClosures)                       // a flat code address fits a DWORD (see IrLowering.Delegates)
+        return this.Coerce(this._b.Cast(IrCastOp.PtrToInt, codeFn, IrType.U32), PbType.Dword, this._model.TypeOf(call));
       var entry = this._b.Cast(IrCastOp.PtrToInt, new IrFarEntry(codeFn), IrType.U16);
       var codeSegment = this._b.Shl(
         this._b.ZExt(this._b.Call(IrType.I16, this.RuntimeFn("rt_codeseg", IrType.I16)), IrType.U32),

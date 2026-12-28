@@ -38,6 +38,9 @@ public sealed partial class IrLowering {
   /// <summary>The two cells a lifted lambda's environment pointer arrives in - offset, then segment.</summary>
   private (IrValue Offset, IrValue Segment)? _closureEnv;
 
+  /// <summary>The cell a lifted lambda's flat environment address is kept in (#1012).</summary>
+  private IrValue? _flatClosureEnv;
+
   /// <summary>
   /// The capture record's layout for <paramref name="enclosing"/>: every local any of its lambdas
   /// captures, each rounded up to an even size.
@@ -90,6 +93,14 @@ public sealed partial class IrLowering {
   /// mark on each alloca says; see <see cref="IrAlloca.EnvRole"/>.
   /// </summary>
   private void SetUpClosureEntry() {
+    if (this.FlatClosures) {
+      // the caller left the environment in the hand-over cell; it is taken before anything else can
+      // call another closure and overwrite it
+      var cell = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.Ptr) { Name = "env" });
+      this._b.Store(this._b.Load(IrType.Ptr, this.FlatClosureEnvironment()), cell);
+      this._flatClosureEnv = cell;
+      return;
+    }
     var offset = this._entry.InsertAt(this._entryAllocaCount++,
       new IrAlloca(IrType.I16) { Name = "env.off", EnvRole = ClosureEnvRole.Offset });
     var segment = this._entry.InsertAt(this._entryAllocaCount++,
@@ -103,7 +114,7 @@ public sealed partial class IrLowering {
   /// and the lambda cannot tell which - nor does it need to, which is the whole point of the pair.
   /// </summary>
   private IrValue CapturedAddress(VariableSymbol captured) {
-    if (this._closureEnv is not { } env)
+    if (this._flatClosureEnv is null && this._closureEnv is not { })
       throw new IrLoweringException($"captured name {captured.Name} outside a capturing lambda");
     if (this._proc is not { } lambda || lambda.Captures.Count <= captured.Offset)
       throw new IrLoweringException($"captured name {captured.Name} has no environment slot");
@@ -113,6 +124,9 @@ public sealed partial class IrLowering {
     var (offsets, _) = CaptureRecord(this._model, this._model.LambdaEnclosing.GetValueOrDefault(lambda));
     if (!offsets.TryGetValue(lambda.Captures[captured.Offset], out var within))
       throw new IrLoweringException($"captured name {captured.Name} is not in its environment record");
+    if (this._flatClosureEnv is { } flat)
+      return this._b.Gep(this._b.Load(IrType.Ptr, flat), new IrConstantInt(IrType.I32, within));
+    var env = this._closureEnv!.Value;
     return this._b.FarPtr(this._b.Load(IrType.I16, env.Segment),
       this._b.Add(this._b.Load(IrType.I16, env.Offset), new IrConstantInt(IrType.I16, (short)within)));
   }
@@ -138,6 +152,10 @@ public sealed partial class IrLowering {
     if (this._captureRecord is not { } record)
       throw new IrLoweringException($"lambda {lifted.Name} captures locals this body has no record for");
 
+    if (this.FlatClosures) {
+      this._b.Store(lifted.IsEscapingClosure ? this.EscapedRecord(lifted, record) : record, this.FlatClosureCell(closure, 1));
+      return;
+    }
     if (!lifted.IsEscapingClosure) {
       this._b.Store(this._b.Cast(IrCastOp.PtrToInt, record, IrType.U16), this.ClosureWord(closure, ClosureEnvWord));
       this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn("rt_stack_seg", IrType.I16)),
@@ -145,14 +163,20 @@ public sealed partial class IrLowering {
       return;
     }
 
+    var block = this.EscapedRecord(lifted, record);
+    this._b.Store(this._b.Cast(IrCastOp.PtrToInt, block, IrType.U16), this.ClosureWord(closure, ClosureEnvWord));
+    this._b.Store(this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16)),
+      this.ClosureWord(closure, ClosureEnvWord + 1));
+  }
+
+  /// <summary>A heap copy of the capture record, which an escaping closure takes as its environment.</summary>
+  private IrValue EscapedRecord(ProcedureSymbol lifted, IrValue record) {
     var (_, size) = CaptureRecord(this._model, this._model.LambdaEnclosing.GetValueOrDefault(lifted));
     var block = this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arr_alloc", IrType.FarPtr, IrType.I32),
       new IrConstantInt(IrType.I32, size));
     this._b.Call(IrType.Void,
       this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
       block, record, new IrConstantInt(IrType.I32, size), IrBuilder.ConstBool(false));
-    this._b.Store(this._b.Cast(IrCastOp.PtrToInt, block, IrType.U16), this.ClosureWord(closure, ClosureEnvWord));
-    this._b.Store(this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16)),
-      this.ClosureWord(closure, ClosureEnvWord + 1));
+    return block;
   }
 }

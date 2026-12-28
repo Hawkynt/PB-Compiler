@@ -21,8 +21,31 @@ namespace PowerBasic.Compiler.Ir;
 /// operation performed on the whole thing is a far call through a cell, which needs an address
 /// anyway.
 /// </para>
+/// <para>
+/// The native flat x86 targets (#1012, <see cref="IrModule.FlatClosures"/>) have no segments, so their
+/// closure is two pointer cells instead: the procedure's
+/// own address, then the environment's. A call through it is an ordinary near call to the loaded
+/// address, and the environment travels in <see cref="FlatClosureEnvironmentName"/>, which a capturing
+/// lambda reads first thing; a target that captures nothing never reads it, which is what lets a named
+/// procedure and a lambda share one calling convention. A bare code pointer (<c>CODEPTR32</c>, an event
+/// handler, <c>CALL DWORD</c>) is still a DWORD: those images are linked low enough that every code
+/// address fits in 32 bits.
+/// </para>
 /// </summary>
 public sealed partial class IrLowering {
+
+  /// <summary>The cell a flat closure call leaves its environment in for the callee.</summary>
+  internal const string FlatClosureEnvironmentName = "closure.env";
+
+  /// <summary>Whether closures take the flat layout: a code address and an environment address.</summary>
+  private bool FlatClosures => this._module?.FlatClosures == true;
+
+  /// <summary>One of a flat closure's two cells: 0 the code address, 1 the environment address.</summary>
+  private IrValue FlatClosureCell(IrValue closure, int index)
+    => this._b.Gep(closure, new IrConstantInt(IrType.I32, index), IrType.Ptr);
+
+  /// <summary>The flat closure environment's hand-over cell.</summary>
+  private IrGlobalVariable FlatClosureEnvironment() => this.RuntimeCell(FlatClosureEnvironmentName, IrType.Ptr);
 
   /// <summary>Words in a fat closure: code offset, code segment, environment offset, environment segment.</summary>
   private const int ClosureWords = 4;
@@ -35,16 +58,27 @@ public sealed partial class IrLowering {
 
   /// <summary>A fresh eight-byte closure object in the frame.</summary>
   private IrValue ClosureStorage(string name)
-    => this._entry.InsertAt(this._entryAllocaCount++,
-      new IrAlloca(IrType.I16) { Count = ClosureWords, Name = name });
+    => this._entry.InsertAt(this._entryAllocaCount++, this.ClosureAlloca(name));
+
+  /// <summary>A closure's storage: four words on DOS, two pointers on a flat target.</summary>
+  private IrAlloca ClosureAlloca(string name)
+    => this.FlatClosures
+      ? new IrAlloca(IrType.Ptr) { Count = 2, Name = name }
+      : new IrAlloca(IrType.I16) { Count = ClosureWords, Name = name };
 
   private IrValue ClosureWord(IrValue closure, int index)
     => this._b.Gep(closure, new IrConstantInt(IrType.I16, index), IrType.I16);
 
-  private void CopyClosure(IrValue destination, IrValue source)
-    => this._b.Call(IrType.Void,
+  private void CopyClosure(IrValue destination, IrValue source) {
+    if (this.FlatClosures) {
+      for (var cell = 0; cell < 2; ++cell)
+        this._b.Store(this._b.Load(IrType.Ptr, this.FlatClosureCell(source, cell)), this.FlatClosureCell(destination, cell));
+      return;
+    }
+    this._b.Call(IrType.Void,
       this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
       destination, source, new IrConstantInt(IrType.I32, ClosureBytes), IrBuilder.ConstBool(false));
+  }
 
   /// <summary>The segment every code address in this program shares.</summary>
   private IrValue CodeSegment() => this._b.Call(IrType.I16, this.RuntimeFn("rt_codeseg", IrType.I16));
@@ -92,9 +126,13 @@ public sealed partial class IrLowering {
     if (value is LambdaExpr lambda && this._model.LambdaProcs.TryGetValue(lambda, out var lifted)) {
       if (this._procMap is null || !this._procMap.TryGetValue(lifted, out var liftedFn))
         throw new IrLoweringException($"lambda {lifted.Name} has no lowered function");
-      this._b.Store(this._b.Cast(IrCastOp.PtrToInt, new IrFarEntry(liftedFn), IrType.U16),
-        this.ClosureWord(closure, 0));
-      this._b.Store(this.CodeSegment(), this.ClosureWord(closure, 1));
+      if (this.FlatClosures) {
+        this._b.Store(liftedFn, this.FlatClosureCell(closure, 0));
+      } else {
+        this._b.Store(this._b.Cast(IrCastOp.PtrToInt, new IrFarEntry(liftedFn), IrType.U16),
+          this.ClosureWord(closure, 0));
+        this._b.Store(this.CodeSegment(), this.ClosureWord(closure, 1));
+      }
       this.StoreClosureEnvironment(lifted, closure);
       return;
     }
@@ -106,6 +144,11 @@ public sealed partial class IrLowering {
     var valueType = this._model.TypeOf(value);
     if (valueType is ScalarType { IsFloat: false, ByteSize: 4 }) {
       var pointer = this.Coerce(this.LowerExpr(value), valueType, PbType.Dword);
+      if (this.FlatClosures) {
+        this._b.Store(this._b.Cast(IrCastOp.IntToPtr, pointer, IrType.Ptr), this.FlatClosureCell(closure, 0));
+        this.StoreNullEnvironment(closure);
+        return;
+      }
       this._b.Store(this._b.Trunc(pointer, IrType.I16), this.ClosureWord(closure, 0));
       this._b.Store(
         this._b.Trunc(this._b.Binary(IrBinaryOp.LShr, pointer, new IrConstantInt(IrType.U32, 16)), IrType.I16),
@@ -125,12 +168,18 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("a capturing lambda as a bare code pointer (it has no environment here)");
     if (this._procMap is null || !this._procMap.TryGetValue(lifted, out var liftedFn))
       throw new IrLoweringException($"lambda {lifted.Name} has no lowered function");
+    if (this.FlatClosures)
+      return this.Coerce(this._b.Cast(IrCastOp.PtrToInt, liftedFn, IrType.U32), PbType.Dword, wanted);
     var entry = this._b.ZExt(this._b.Cast(IrCastOp.PtrToInt, new IrFarEntry(liftedFn), IrType.U16), IrType.U32);
     var segment = this._b.Shl(this._b.ZExt(this.CodeSegment(), IrType.U32), new IrConstantInt(IrType.U32, 16));
     return this.Coerce(this._b.Or(segment, entry), PbType.Dword, wanted);
   }
 
   private void StoreNullEnvironment(IrValue closure) {
+    if (this.FlatClosures) {
+      this._b.Store(new IrNullPtr(), this.FlatClosureCell(closure, 1));
+      return;
+    }
     this._b.Store(new IrConstantInt(IrType.I16, 0), this.ClosureWord(closure, ClosureEnvWord));
     this._b.Store(new IrConstantInt(IrType.I16, 0), this.ClosureWord(closure, ClosureEnvWord + 1));
   }
@@ -162,7 +211,7 @@ public sealed partial class IrLowering {
   /// </summary>
   private IrValue LowerClosureCall(CallOrIndexExpr call, ProcPtrType signature) {
     var closure = this.CallableClosure(call);
-    var arguments = new List<IrValue> {
+    var arguments = this.FlatClosures ? [] : new List<IrValue> {
       this._b.Load(IrType.I16, this.ClosureWord(closure, ClosureEnvWord)),      // environment offset -> BX
       this._b.Load(IrType.I16, this.ClosureWord(closure, ClosureEnvWord + 1)),  // environment segment -> CX
     };
@@ -176,7 +225,12 @@ public sealed partial class IrLowering {
     }
 
     var resultType = signature.ReturnType is null ? IrType.Void : MapType(signature.ReturnType);
-    return this._b.Call(resultType, closure, IrCallConvention.BasicClosure, arguments);
+    if (!this.FlatClosures)
+      return this._b.Call(resultType, closure, IrCallConvention.BasicClosure, arguments);
+    // the environment is handed over last, once no argument expression can call another closure
+    this._b.Store(this._b.Load(IrType.Ptr, this.FlatClosureCell(closure, 1)), this.FlatClosureEnvironment());
+    return this._b.Call(resultType, this._b.Load(IrType.Ptr, this.FlatClosureCell(closure, 0)),
+      IrCallConvention.BasicClosure, arguments);
   }
 
   /// <summary>
@@ -198,6 +252,11 @@ public sealed partial class IrLowering {
   private void LowerCallPtr(CallPtrStmt cp) {
     var pointerType = this._model.TypeOf(cp.Pointer);
     var pointer = this.Coerce(this.LowerExpr(cp.Pointer), pointerType, PbType.Dword);
+    if (this.FlatClosures) {
+      var target = this._b.Cast(IrCastOp.IntToPtr, pointer, IrType.Ptr);
+      this._b.Call(IrType.Void, target, IrCallConvention.BasicClosure, this.CallPtrArguments(cp, []));
+      return;
+    }
     var closure = this.ClosureStorage("callptr");
     this._b.Store(this._b.Trunc(pointer, IrType.I16), this.ClosureWord(closure, 0));
     this._b.Store(
@@ -205,7 +264,12 @@ public sealed partial class IrLowering {
       this.ClosureWord(closure, 1));
     this.StoreNullEnvironment(closure);
 
-    var arguments = new List<IrValue> { new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0) };
+    var arguments = this.CallPtrArguments(cp, [new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0)]);
+    this._b.Call(IrType.Void, closure, IrCallConvention.BasicClosure, arguments);
+  }
+
+  /// <summary>A <c>CALL DWORD</c>'s arguments after <paramref name="arguments"/>: BYREF as near addresses, BYVAL as values.</summary>
+  private List<IrValue> CallPtrArguments(CallPtrStmt cp, List<IrValue> arguments) {
     foreach (var argument in cp.Arguments) {
       if (argument is ByValArgExpr byValue) {
         var valueType = this._model.TypeOf(byValue.Value);
@@ -216,7 +280,7 @@ public sealed partial class IrLowering {
       }
       arguments.Add(this.AddressOfArgument(argument, this._model.TypeOf(argument)));
     }
-    this._b.Call(IrType.Void, closure, IrCallConvention.BasicClosure, arguments);
+    return arguments;
   }
 
   /// <summary>
@@ -244,6 +308,11 @@ public sealed partial class IrLowering {
   /// </summary>
   private void AddClosureArgument(Expression argument, List<IrValue> arguments) {
     var closure = this.ClosureArgumentStorage(argument);
+    if (this.FlatClosures) {
+      for (var cell = 0; cell < 2; ++cell)
+        arguments.Add(this._b.Load(IrType.Ptr, this.FlatClosureCell(closure, cell)));
+      return;
+    }
     for (var word = ClosureWords - 1; word >= 0; --word)
       arguments.Add(this._b.Load(IrType.I16, this.ClosureWord(closure, word)));
   }
@@ -254,6 +323,11 @@ public sealed partial class IrLowering {
   /// </summary>
   private void BindClosureParameter(VariableSymbol parameter, IrFunction fn, int firstArgument) {
     var slot = this.SlotFor(parameter);
+    if (this.FlatClosures) {
+      for (var cell = 0; cell < 2; ++cell)
+        this._b.Store(fn.Parameters[firstArgument + cell], this.FlatClosureCell(slot, cell));
+      return;
+    }
     for (var word = 0; word < ClosureWords; ++word)
       this._b.Store(fn.Parameters[firstArgument + ClosureWords - 1 - word], this.ClosureWord(slot, word));
   }

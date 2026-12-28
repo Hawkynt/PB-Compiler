@@ -12,9 +12,10 @@ public static class HirToMir {
     => Lower(hir, null, out declinedBecause);
 
   public static IrModule? Lower(HirModule hir, IReadOnlySet<DeferredSourceStmt>? unreachableDeferred,
-      out string? declinedBecause, bool flatArrayDescriptors = false, bool unwindRecords = false) {
+      out string? declinedBecause, bool flatArrayDescriptors = false, bool unwindRecords = false, bool flatClosures = false) {
     ArgumentNullException.ThrowIfNull(hir);
-    var module = IrLowering.LowerHirToMir(hir, unreachableDeferred, out declinedBecause, flatArrayDescriptors, unwindRecords);
+    var module = IrLowering.LowerHirToMir(hir, unreachableDeferred, out declinedBecause, flatArrayDescriptors, unwindRecords,
+      flatClosures);
     if (module is null)
       return null;
 

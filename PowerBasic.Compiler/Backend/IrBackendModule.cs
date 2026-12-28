@@ -52,7 +52,8 @@ public sealed class IrBackendModule {
       : null;
     var module = IrLowering.TryLowerModule(model,
       flatArrayDescriptors: options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35),
-      unreachableDeferred, out declinedBecause);
+      unreachableDeferred, out declinedBecause,
+      flatClosures: options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64);
     if (module is null)
       return null;
     if (options.LinkedModules.Count > 0) {

@@ -431,6 +431,13 @@ public sealed partial class X86Assembler(X86Machine machine) {
     this.End();
   }
 
+  /// <summary><c>CALL reg</c> (FF /2): a near call to the address in a register, at the target's own width.</summary>
+  public void CallIndirect(X86Reg target) {
+    this.Byte(0xFF);
+    this.Byte(0xD0 | (int)target);
+    this.End();
+  }
+
   private void Branch(X86Cond? condition, X86Label target) {
     if (condition is { } code) {
       this.Byte(0x0F);

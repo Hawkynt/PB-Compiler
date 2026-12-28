@@ -147,8 +147,11 @@ public static partial class X86NativeCompiler {
             return new AddressOperand(this.Place(alloca));
           case IrGep gep when this.FoldedAddress(gep) is { } folded:
             return new AddressOperand(folded);
+          // a procedure's address, which a closure or CALL DWORD calls through (#1012)
+          case IrFunction target when module._entries.TryGetValue(target, out var entry):
+            return new AddressOperand(X86Mem.At(entry));
           case IrFunction:
-            throw Decline($"'{function.Name}' takes a procedure's address, which has no native lowering yet");
+            throw Decline($"'{function.Name}' takes the address of a procedure that has no body here");
           default:
             if (value is IrInstruction instruction && this._frame.Registers.TryGetValue(instruction, out var register))
               return new RegisterOperand(register);
@@ -957,11 +960,15 @@ public static partial class X86NativeCompiler {
 
       private void LowerCall(IrCall call) {
         module.CountProfile(call);
-        if (call.Callee is not IrFunction callee)
-          throw Decline($"'{function.Name}' calls through a pointer, which has no native lowering yet");
-        if (call.Convention == IrCallConvention.BasicClosure)
-          throw Decline("delegates have no native lowering yet");
         var arguments = call.Args.ToList();
+        // A call through a closure or CALL DWORD (#1012). The flat lowering passes the environment in a
+        // cell of its own, so what is left is an ordinary call whose target is a value.
+        if (call.Callee is not IrFunction callee) {
+          this.CallThrough(call.Callee, arguments.Select(this.Of).ToList(), arguments.Select(argument => argument.Type).ToList());
+          if (this.Stored(call))
+            this.CopyMemory(X86Mem.At(module._returnArea), this.Place(call), module.SizeOf(call.Type));
+          return;
+        }
         if (callee.IsDeclaration) {
           if (callee.Name == Ir.Passes.PackedLoopVectorization.GatherKernel && this.Is64) {
             this.LowerGather(arguments);
@@ -994,7 +1001,22 @@ public static partial class X86NativeCompiler {
       }
 
       /// <summary>Writes the arguments into a stack area the callee finds above its frame pointer, calls, and drops the area.</summary>
-      private void CallFunction(IrFunction callee, IReadOnlyList<Operand> arguments, IReadOnlyList<IrType> types) {
+      private void CallFunction(IrFunction callee, IReadOnlyList<Operand> arguments, IReadOnlyList<IrType> types)
+        => this.CallWith(arguments, types, () => this._asm.Call(module._entries[callee]));
+
+      /// <summary>
+      /// As <see cref="CallFunction"/>, to the procedure whose address <paramref name="target"/> holds. The
+      /// address is read after the arguments are in place, into AX, which no argument copy needs then.
+      /// </summary>
+      private void CallThrough(IrValue target, IReadOnlyList<Operand> arguments, IReadOnlyList<IrType> types) {
+        var address = this.Of(target);
+        this.CallWith(arguments, types, () => {
+          this.Load(X86Reg.Ax, address, this.Word);
+          this._asm.CallIndirect(X86Reg.Ax);
+        });
+      }
+
+      private void CallWith(IReadOnlyList<Operand> arguments, IReadOnlyList<IrType> types, Action call) {
         var slots = types.Select(module.ArgumentSlot).ToList();
         var area = (slots.Sum() + 15) / 16 * 16;
         if (area > 0)
@@ -1004,7 +1026,7 @@ public static partial class X86NativeCompiler {
           this.Copy(arguments[i], module.SizeOf(types[i]), X86Mem.At(X86Reg.Sp, offset));
           offset += slots[i];
         }
-        this._asm.Call(module._entries[callee]);
+        call();
         if (area > 0)
           this._asm.AluImmediate(X86Alu.Add, this.Word, X86Reg.Sp, area);
       }

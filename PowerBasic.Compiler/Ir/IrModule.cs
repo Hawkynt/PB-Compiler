@@ -123,6 +123,14 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public bool FlatArrayDescriptors { get; init; }
 
   /// <summary>
+  /// Whether a closure holds a near code address and an environment address rather than DOS's far code
+  /// and far environment pointers (#1012). Only the native flat x86 images take it: they are linked low
+  /// enough that a code address also fits the DWORD of <c>CODEPTR32</c>, which a hosted C or LLVM
+  /// program, placed wherever its loader likes, cannot promise.
+  /// </summary>
+  public bool FlatClosures { get; init; }
+
+  /// <summary>
   /// Whether a procedure that owns strings or arrays links a record of them for the runtime to release
   /// them by when an error or <c>EXIT FAR</c> leaves it (#984). Only the DOS runtime walks the records.
   /// </summary>
