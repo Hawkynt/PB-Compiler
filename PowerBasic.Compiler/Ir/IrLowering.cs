@@ -161,7 +161,7 @@ public sealed partial class IrLowering {
     }
     var model = hir.BoundModel;
     var hirProcedures = hir.Functions.Where(function => !function.IsEntryPoint).ToArray();
-    // FRE may lower to an advisory constant, but it is a heap query in the source contract.
+    // FRE is a heap query: sinking an allocation past it would change what it reports.
     // Keep this fact even if its body or result is subsequently folded away.
     static bool ContainsFre(IReadOnlyList<Statement> body) => AstWalker.DescendantNodes(body).Any(node => node switch {
       NameExpr name => name.Name.Equals("FRE", StringComparison.OrdinalIgnoreCase),
@@ -6493,9 +6493,9 @@ public sealed partial class IrLowering {
     // way the program compiles. ERRCLEAR is the pending code and the cell cleared behind it.
     "ERDEV" => this.Coerce(new IrConstantInt(IrType.I16, 0), PbType.Integer, this._model.TypeOf(name)),
     "ERRCLEAR" => this.Coerce(this.LowerErrClear(), PbType.Integer, this._model.TypeOf(name)),
-    // FRE written bare is the free-memory advisory with no argument to weigh - the same large stable
-    // figure the direct emitter answers, because memory management is not modelled on either path.
-    "FRE" => this.Coerce(new IrConstantInt(IrType.I32, 0x7FFF), PbType.Long, this._model.TypeOf(name)),
+    // FRE written bare is FRE(0): the free string space (DosRuntime.Fre.cs)
+    "FRE" => this.Coerce(this._b.Call(IrType.I32, this.RuntimeFn("rt_fre", IrType.I32, IrType.I16),
+      new IrConstantInt(IrType.I16, 0)), PbType.Long, this._model.TypeOf(name)),
     "CSRLIN" => this._b.Call(IrType.I16, this.RuntimeFn("rt_csrlin", IrType.I16)),
     "CONSIN" => this._b.Call(IrType.I16, this.RuntimeFn("rt_consin", IrType.I16)),
     "INSTAT" => this._b.Call(IrType.I16, this.RuntimeFn("rt_instat", IrType.I16)),

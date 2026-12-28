@@ -412,7 +412,7 @@ public static class AllocationSinking {
             return true;
           continue;
         }
-        if (callee.Name is "rt_ems_fre" or "rt_str_append_lit" or "rt_str_append_var"
+        if (callee.Name is "rt_ems_fre" or "rt_fre" or "rt_str_append_lit" or "rt_str_append_var"
             or "rt_str_concat" or "rt_str_concat_n" or "rt_str_coalesce_begin"
             or "rt_str_coalesce_end")
           return true;

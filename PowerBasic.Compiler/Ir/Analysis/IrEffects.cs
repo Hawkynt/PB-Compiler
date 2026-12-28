@@ -185,6 +185,7 @@ public static class IrEffects {
       "rt_ems_free" => _release,
       "rt_ems_frame" => _readWriteMayTrap,
       "rt_ems_fre" => _read,
+      "rt_fre" => _readWrite,           // FRE of the string space compacts it first
       "rt_ems_map2" or "rt_ems_zero" => _writeMayTrap,
       "rt_ems_copy" => _readWriteMayTrap,
 

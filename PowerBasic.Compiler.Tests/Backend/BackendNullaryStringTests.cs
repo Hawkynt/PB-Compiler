@@ -128,7 +128,9 @@ public sealed class BackendNullaryStringTests {
       // the low half of the 32-bit spelling is the 16-bit one. A LONG holds it because a frame offset near the top of the segment does not fit
       // an INTEGER, and truncating it compared -6 against 65530.
       Assert.That(routed, Does.Contain("-1 |-1 |-1 |"), "each 32-bit pointer's low half is the 16-bit one, and PEEK$ reads v");
-      Assert.That(routed, Does.Contain(" 0  32767  32767 "), "nothing is typed, and free memory is the advisory figure");
+      Assert.That(routed, Does.Match(@"\| 0  [1-9][0-9]*  [1-9][0-9]* \|"), "nothing is typed, and bare FRE and FRE(0) are the string space");
+      var free = System.Text.RegularExpressions.Regex.Match(routed, @"\| 0  ([0-9]+)  ([0-9]+) \|");
+      Assert.That(free.Groups[1].Value, Is.EqualTo(free.Groups[2].Value), "bare FRE is FRE(0)");
       Assert.That(routed, Does.EndWith("hello"), "INPUT$ read five characters back out of the file");
     });
   }
