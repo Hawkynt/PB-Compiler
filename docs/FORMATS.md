@@ -24,7 +24,8 @@ are resolved at their final DOS offsets; the writer validates relocation legalit
 and strips the prefix. Relative CALL/JMP/Jcc displacements are position-independent.
 
 COM output is accepted only when the file plus virtual BSS fits in the 0xFF00
-bytes available above the PSP and when no segment or unresolved-external
+bytes available above the PSP, when that leaves at least 768 bytes for the stack (the
+same holds for a one-segment EXE), and when no segment or unresolved-external
 relocation remains. `$LINK` therefore requires EXE output.
 
 ## .PBU — compiled unit  (`$COMPILE UNIT`)
