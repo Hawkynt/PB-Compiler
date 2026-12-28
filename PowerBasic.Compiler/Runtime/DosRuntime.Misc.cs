@@ -830,21 +830,26 @@ public sealed partial class DosRuntime {
 
     this.Tab = asm.MarkLabel("rt_tab");
     {
-      // CX = 1-based target column; spaces forward only
-      var done = asm.DefineLabel();
-      asm.Push(Reg.AX);
+      // CX = 1-based target column; anything outside 1 to 256 is column 1. A column already passed
+      // starts a new line first, as PBC 3.50 does (#1004).
+      var inRange = asm.DefineLabel();
+      var pad = asm.DefineLabel();
+      asm.Push(Reg.BX);
       asm.Push(Reg.CX);
       asm.Dec(Reg.CX);
-      asm.Push(Reg.BX);                              // TAB targets the ACTIVE column (screen or per-file)
-      asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_colptr")));
+      asm.Test(Reg.CH, Reg.CH);
+      asm.Jz(inRange);
+      asm.Xor(Reg.CX, Reg.CX);
+      asm.MarkLabel(inRange);
+      asm.Mov(Reg.BX, Mem.Word(asm.Lbl("rt_colptr")));   // the ACTIVE column (screen or per-file)
+      asm.Cmp(Mem.Word(Reg.BX), Reg.CX);
+      asm.Jbe(pad);
+      asm.Call(this.PrintNewLine);                       // leaves the column at 0
+      asm.MarkLabel(pad);
       asm.Sub(Reg.CX, Mem.Word(Reg.BX));
-      asm.Pop(Reg.BX);
-      asm.Cmp(Reg.CX, (Imm)0);
-      asm.Jle(done);
       asm.Call(this.Spc);
-      asm.MarkLabel(done);
       asm.Pop(Reg.CX);
-      asm.Pop(Reg.AX);
+      asm.Pop(Reg.BX);
       asm.Ret();
     }
 

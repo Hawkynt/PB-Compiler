@@ -304,13 +304,18 @@ public static partial class PortableRuntime {
 
     private void PrintTab(IrWriter w) {
       var target = w.Variable(w.Index, w.ToIndex(w.Function.Parameters[0]));
-      w.If(w.Cmp(IrCmpPred.Slt, target.Get(), w.Ix(1)), () => target.Set(w.Ix(1)));
+      ClampTabColumn(w, target);
       w.While(() => w.Cmp(IrCmpPred.Sgt, this.GetColumn(w), w.B.Sub(target.Get(), w.Ix(1))),
         () => this.OutByte(w, w.I8('\n')));
       w.While(() => w.Cmp(IrCmpPred.Slt, this.GetColumn(w), w.B.Sub(target.Get(), w.Ix(1))),
         () => this.OutByte(w, w.I8(' ')));
       w.B.Ret();
     }
+
+    /// <summary>A <c>TAB</c> column outside 1 to 256 is column 1, as in PBC 3.50 (#1004).</summary>
+    private static void ClampTabColumn(IrWriter w, IrWriter.Local target)
+      => w.If(w.B.Or(w.Cmp(IrCmpPred.Slt, target.Get(), w.Ix(1)), w.Cmp(IrCmpPred.Sgt, target.Get(), w.Ix(256))),
+        () => target.Set(w.Ix(1)));
 
     private void PrintSpaces(IrWriter w) {
       var count = w.Variable(w.Index, w.ToIndex(w.Function.Parameters[0]));

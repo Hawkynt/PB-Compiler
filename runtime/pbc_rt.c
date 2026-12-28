@@ -621,7 +621,7 @@ static int16_t rt_defseg;
 void rt_defseg_reset(void) { rt_defseg = 0; }
 
 void rt_print_tab(int32_t column) {
-  if (column < 1) column = 1;
+  if (column < 1 || column > 256) column = 1;   /* as PBC 3.50 */
   while (rt_column > column - 1) rt_print_nl();
   while (rt_column < column - 1) rt_out(" ", 1);
 }

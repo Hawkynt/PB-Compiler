@@ -441,7 +441,7 @@ public static partial class PortableRuntime {
     private void FilePrintTab(IrWriter w) {
       var n = w.ToIndex(w.Function.Parameters[0]);
       var target = w.Variable(w.Index, w.ToIndex(w.Function.Parameters[1]));
-      w.If(w.Cmp(IrCmpPred.Slt, target.Get(), w.Ix(1)), () => target.Set(w.Ix(1)));
+      ClampTabColumn(w, target);
       var column = this.Cell(w, this.Columns, n);
       var character = w.Buffer(1);
       w.If(w.Cmp(IrCmpPred.Sgt, w.B.Load(w.Index, column), w.B.Sub(target.Get(), w.Ix(1))), () => {

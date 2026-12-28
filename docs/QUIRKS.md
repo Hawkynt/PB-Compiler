@@ -32,6 +32,7 @@ tools/pb30/ - byte-identical as of the first oracle run).
 | 2.34 | SWAP of UDT array elements with variable index swaps wrong cells (3.0–3.2) | Fixed behavior; **pending oracle** for pb30–pb32 emulation (which wrong cells is undocumented) |
 | 3.1 | BIN$/HEX$/OCT$ accept 32-bit LONG values only since 3.1 | **Dialect-emulated, oracle-verified vs genuine PBC 3.0c**: pb30 and older render 16 bits (`HEX$(-1)` = `FFFF`, `OCT$(-1)` = `177777`); pb31+ render 32 |
 | — | PRINT goes directly to video memory; only STDOUT/PRINT# redirect | Our PRINT currently writes via DOS (redirectable, like QB). Divergence documented; STDOUT/STDIN provided for the portable path. Differential tests compare via files. |
+| — | `TAB(n)` with the column already past `n` starts a new line and pads to `n`; `n` outside 1 to 256 counts as 1 | Same, on the screen, in files and on every target. PBC also takes a screen column modulo the 80-column width; ours isn't, so `TAB(100)` on the screen differs |
 | — | Compiled EXEs embed environment-dependent bytes at 0x9C/0xA0 (3.x) | Not replicated; our images are deterministic |
 | — | *PTR/*SEG functions return unsigned 0–64k unless `$OPTION SIGNED` | Same |
 
