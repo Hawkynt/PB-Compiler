@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | ✅ Implemented |
-| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `WalkRelations`, `ProjectRelations`, `DecideRelation` |
+| **Source** | `Ir/Analysis/IrRangeAnalysis.cs` — `WalkRelations`, `ProjectRelations`, `DecideRelation`, `Offset` |
 | **Gate** | `--optimize` |
-| **Verified by** | `RelationalRangePropagationTests`, `BackendDialectDifferentialTests`, `RELRANGE.BAS` |
+| **Verified by** | `RelationalRangePropagationTests`, `OffsetRelationTests`, `BackendDialectDifferentialTests`, `RELRANGE.BAS` |
 | **Stage** | SSA mid-end |
 | **Related** | [O0016](O0016-value-fact-analysis.md), [O0097](O0097-repeated-comparison-elimination.md), [O0117](O0117-bounds-check-merging.md) |
 
@@ -47,9 +47,14 @@ END IF
   without a dominating proof remains unknown. Relations name actual SSA values;
   never substitute a wrapped arithmetic expression for a different SSA value.
   Arithmetic and casts continue to use O0016's fit checks.
+- **Must:** decide `x + C` or `x - C` against `x` itself from `C`'s sign when
+  `x`'s interval keeps the sum inside its type (#1008). That is the one affine
+  relation the pb36 edge-safe FOR guard `limit + step < limit` asks; for a limit
+  like `LEN`, at most 32 767, the guard folds and the loop's edge-safe copy goes.
+  A sum that may wrap, or any other operation, stays undecided.
 - **Should:** bound the sparse walk's work; stopping early loses precision only.
 - **Could:** recover relations common to multiple incoming edges and derive
-  affine equalities from non-wrapping arithmetic in future extensions.
+  further affine equalities from non-wrapping arithmetic in future extensions.
 - **Won't:** introduce a dense octagon solver, floating-point relations, or
   cross-signedness reinterpretation in this pass.
 
@@ -61,6 +66,8 @@ END IF
   then its in-range subscript check is removed; without the guard it stays.
 - Given a false edge, equality, or direct disequality, when querying its
   consequences, then only consequences of that edge are folded.
+- Given `FOR k& = 1 TO LEN(s$) STEP 2` under pb36, when optimized, then the loop
+  has no edge-safe copy; `FOR k& = 1 TO n& STEP 2` over an unknown `n&` keeps it.
 - Given a join, incompatible signedness, or possibly wrapping increment,
   when a proof is missing, then the comparison or runtime check stays.
 - Given the same program in faithful and optimized modes, then observable
