@@ -97,6 +97,10 @@ public sealed partial class Assembler {
   /// <summary>Creates a fresh, unbound label.</summary>
   public Label DefineLabel(string? name = null) => new(name);
 
+  /// <summary>The named labels of the runtime (<c>rt_*</c>).</summary>
+  internal IEnumerable<Label> RuntimeLabels()
+    => this._namedLabels.Where(pair => pair.Key.StartsWith("rt_", StringComparison.Ordinal)).Select(pair => pair.Value);
+
   /// <summary>Gets or creates the named label (case-insensitive).</summary>
   public Label Lbl(string name) {
     ArgumentException.ThrowIfNullOrWhiteSpace(name);

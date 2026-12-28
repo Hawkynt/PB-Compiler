@@ -133,6 +133,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   /// <summary>The bytes <c>$STACK n</c> reserves below the segment top; null when the program does not say.</summary>
   private int? _stackReservation;
 
+  /// <summary>Where the module body starts, for the size report (#913).</summary>
+  private Label? _userMain;
+
   private List<(string Name, IrMachineFunction Machine)> RoutedFunctions() {
     var routed = new List<(string Name, IrMachineFunction Machine)>();
     if (this._backendMain is { } main)
@@ -148,7 +151,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   private int LargestRoutedFrame() => this.RoutedFunctions().Select(pair => FrameBytes(pair.Machine)).DefaultIfEmpty(0).Max();
 
   private bool FramesFitTheStack(string container, int residentEnd) {
-    var room = 0xFFFE - (residentEnd + 256);
+    var room = 0xFFFE - (residentEnd + _STACK_PROBE_MARGIN);
     var fits = true;
     foreach (var (name, machine) in this.RoutedFunctions()) {
       var frame = FrameBytes(machine);
@@ -158,7 +161,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
         + $"{Math.Max(room, 0)} bytes of stack behind the {residentEnd}-byte program; DIM DYNAMIC puts a large array on the array heap"));
       fits = false;
     }
-    return fits;
+    return fits && this.LeavesAStack(container, residentEnd);
   }
 
   public byte[] EmitExecutable() => this.EmitExecutable([], []);
@@ -346,7 +349,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // movement. Only the standalone SIZE image has its final target layout here.
     asm.EnableJumpTableCompression = standalone && this.Optimize && this.OptimizeSize;
     asm.EnableBranchTailMerge = standalone && this.OptimizeSize && !this.OptimizeSpeed;
-    var userMain = asm.DefineLabel("user_main");
+    var userMain = this._userMain = asm.DefineLabel("user_main");
     this._scratch = asm.DefineLabel("cg_scratch");
 
     this._rt.EnableBss = this.Optimize && !this._allowExternalCalls && !this._isUnit && !sampleLink;
@@ -540,7 +543,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
           return [];
         return ComWriter.Write(comImage!, virtualEnd);
       } catch (InvalidDataException e) {
-        this.Errors.Add(new(default, "COM: " + e.Message
+        var tooLarge = this._rt.HasVirtualTail ? asm.Lbl("rt_bss_end").Position > 0x10000 : image.Length > 0x10000;
+        var (position, shares) = tooLarge ? this.DescribeSize() : (default, "");
+        this.Errors.Add(new(position, "COM: " + e.Message + shares
           + (autoCom ? " (this program became a COM because it is optimized and self-contained; $COMPILE EXE keeps the MZ header)" : "")));
         return [];
       }
@@ -550,8 +555,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
       ? Math.Max(image.Length, asm.Lbl("rt_bss_end").Position)
       : image.Length;
     if ((!this._allowExternalCalls || this._closedLto) && residentEnd > 0x10000) {
-      this.Errors.Add(new(default, $"EXE: standalone image plus virtual BSS is {residentEnd} bytes; "
-        + "at most 65536 bytes fit in the single near segment"));
+      var (position, shares) = this.DescribeSize();
+      this.Errors.Add(new(position, $"EXE: standalone image plus virtual BSS is {residentEnd} bytes; "
+        + "at most 65536 bytes fit in the single near segment" + shares));
       return [];
     }
     if ((!this._allowExternalCalls || this._closedLto) && !this.FramesFitTheStack("EXE", residentEnd))
@@ -669,7 +675,9 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     // LiteralOf(), so every pooled label is materialized here.
     this.EmitStringLiterals(asm);
 
+    var poolStart = asm.Position;
     this.EmitBackendDataPool(asm);
+    this._backendDataPoolBytes = asm.Position - poolStart;
     if (this._profileSnapshot is { } snapshot) {
       asm.MarkLabel("rt_profile_data");
       asm.Db(snapshot);
