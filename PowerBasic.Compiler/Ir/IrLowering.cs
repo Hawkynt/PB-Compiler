@@ -1506,9 +1506,9 @@ public sealed partial class IrLowering {
     }
     var descriptor = new DynArr(data, lo, size);
     this._dynArrays[symbol] = descriptor;
-    // no elements until a DIM or REDIM says so: ERASE and REDIM release that many strings
-    if (symbol.Type is ArrayType { Element: StringType })
-      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I32, 0), size[0]));
+    // no elements until a DIM or REDIM says so: ERASE and REDIM release that many strings, and LBOUND and
+    // UBOUND of an array without elements raise error 5
+    this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I32, 0), size[0]));
     if (this.ReleasedAtReturn(symbol)) {
       // Allocas are uninitialised, so whether the array holds a block is a flag of its own that starts
       // at 0: the data cell of an array that was never dimensioned holds whatever the frame contained.
@@ -4864,11 +4864,13 @@ public sealed partial class IrLowering {
       if (!this._absoluteSegments.TryGetValue(symbol, out var segmentCell))
         throw new IrLoweringException($"ERASE of {symbol.Name} before its DIM ... AT was lowered");
       this._b.Store(new IrConstantInt(IrType.I16, 0), segmentCell);
+      this._b.Store(new IrConstantInt(IrType.I32, 0), this.DynDescriptor(symbol, arr.Rank).Size[0]);
       return;
     }
 
     if (this.IsPaged(operation.ArrayClass)) {
       this.LowerPagedErase(symbol, arr);
+      this._b.Store(new IrConstantInt(IrType.I32, 0), this.DynDescriptor(symbol, arr.Rank).Size[0]);
       return;
     }
 
@@ -7298,7 +7300,12 @@ public sealed partial class IrLowering {
     => this._b.Store(this.Coerce(this.LowerExpr(segment), this._model.TypeOf(segment), PbType.Integer),
         this.RuntimeCell("rt_defseg", IrType.I16));
 
-  /// <summary>LBOUND/UBOUND of an array dimension: a compile-time constant for static arrays, a descriptor read for dynamic ones.</summary>
+  /// <summary>
+  /// LBOUND/UBOUND of an array dimension: a compile-time constant for static arrays, a descriptor read
+  /// for dynamic ones. A dynamic array that was erased or never dimensioned has no bounds, and asking
+  /// for one raises error 5, whichever dimension is asked about (#995). Its first extent says so: it is
+  /// zero until a DIM and after an ERASE, and an array that has storage has at least one element.
+  /// </summary>
   private IrValue LowerArrayBound(CallOrIndexExpr call, bool upper) {
     if (!this._model.VariableBindings.TryGetValue(call.Arguments[0], out var sym) || sym.Type is not ArrayType arr)
       throw new IrLoweringException("LBOUND/UBOUND of a non-array");
@@ -7316,6 +7323,8 @@ public sealed partial class IrLowering {
       result = new IrConstantInt(IrType.I32, upper ? bounds[dim].Upper : bounds[dim].Lower);
     } else {
       var descriptor = this.DynDescriptor(sym, arr.Rank);
+      this.RaiseWhen(this._b.Cmp(IrCmpPred.Sle, this._b.Load(IrType.I32, descriptor.Size[0]),
+        new IrConstantInt(IrType.I32, 0)), 5, "array.bound");
       var lo = this._b.Load(IrType.I32, descriptor.Lo[dim]);
       result = upper
         ? this._b.Sub(this._b.Add(lo, this._b.Load(IrType.I32, descriptor.Size[dim])), new IrConstantInt(IrType.I32, 1))

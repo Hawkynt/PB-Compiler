@@ -138,8 +138,10 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   (`x = n \ d` after the handler changed `d`) is retried as expected. To have the condition tested
   again, `RESUME` to a label in front of the `IF`. PB-Compiler matches this byte for byte.
 - **`ERASE` leaves nothing to ask about.** `LBOUND` and `UBOUND` of an erased dynamic array raise error 5,
-  a second `ERASE` does nothing, and `REDIM PRESERVE` starts afresh. `ERASE` of an array parameter erases
-  the caller's array. PB-Compiler matches all but the first: it answers `LBOUND - 1` for `UBOUND` (#995).
+  whichever dimension is asked about, and so do those of an array that was never dimensioned and of an
+  erased `HUGE` or `ABSOLUTE` one. A second `ERASE` does nothing, and `REDIM PRESERVE` starts afresh.
+  `ERASE` of an array parameter erases the caller's array. A static array keeps its bounds. PB-Compiler
+  matches (#995).
 
 ### Implementation divergences (documented, observably benign)
 

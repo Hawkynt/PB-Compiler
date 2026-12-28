@@ -228,7 +228,8 @@ Supported today:
   A string array's strings are released before its block, element by element, by `ERASE`, `REDIM` and
   the return path alike (#974, #975); `ERASE` also zeroes the element count.
   Element access uses PowerBASIC's first-subscript-fastest flattening relative to the bounds;
-  `LBOUND`/`UBOUND` fold to constants for static arrays and read the descriptor for dynamic;
+  `LBOUND`/`UBOUND` fold to constants for static arrays and read the descriptor for dynamic; a first
+  extent of zero means no storage - before a `DIM` or after an `ERASE` - and raises error 5 (#995);
 - **strings** via a runtime-handle ABI (`rt_str_*`): assignment, `&` concat, all
   comparisons, `LEN`, `LEFT$`/`RIGHT$`/`MID$`, `CHR$`/`ASC`, `STR$`/`VAL`,
   `SPACE$`/`STRING$`, `HEX$`/`OCT$`, `UCASE$`/`LCASE$`/`LTRIM$`/`RTRIM$`, `INSTR`
