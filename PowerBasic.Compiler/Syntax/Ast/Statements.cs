@@ -361,8 +361,8 @@ public sealed record YieldStmt(SourcePosition Position, Expression Value) : Stat
 
 #region error handling & events
 
-/// <summary>ON ERROR GOTO label|0 / RESUME NEXT-style registration.</summary>
-public sealed record OnErrorStmt(SourcePosition Position, string? Target, bool ResumeNext) : Statement(Position);
+/// <summary>ON [LOCAL] ERROR GOTO label|0 / RESUME NEXT-style registration. Every handler here belongs to the procedure that set it, which is what LOCAL asks for.</summary>
+public sealed record OnErrorStmt(SourcePosition Position, string? Target, bool ResumeNext, bool Local = false) : Statement(Position);
 
 public enum ResumeKind { SameStatement, Next, Label }
 

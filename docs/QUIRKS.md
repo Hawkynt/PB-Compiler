@@ -162,6 +162,19 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   page boundary always map; `FRE(-11)` reflects that allocation.
 - ARRAY SORT/SCAN cover dynamic-string arrays (the vendor corpus's usage);
   numeric element sorting and TAGARRAY are diagnosed as unsupported.
+- `--dialect pb35` takes some source PBC 3.50 rejects or reads differently (#896). `--emit-basic`
+  writes only the genuine form, and `scripts/run-diff-tests.sh` builds the lifted showcase with PBC:
+  - `BYREF` in a parameter list (error 414), and a `TYPE` parameter passed `BYVAL` (error 480).
+  - `LOCAL x AS type`, `STATIC x AS type`, `SHARED x AS type` (error 527); PBC writes
+    `DIM x AS LOCAL type`.
+  - The same label in two procedures (error 466).
+  - A keyword such as `POINT` or `WINDOW` as a variable, `TYPE` or field name.
+  - `CALL DWORD (p)(args)` (error 426); PBC wants the convention, `CALL DWORD p BDECL (args)`.
+  - A function name read in its own body: PBC calls the function again, PB-Compiler reads the result.
+  - `SHARED x` in a procedure after a module-level `DIM x AS LONG`: PBC does not connect the two
+    unless the declaration says `DIM x AS SHARED LONG`.
+  - `ON ERROR GOTO` in a procedure: PBC runs the handler in the frame of whichever procedure failed.
+    `ON LOCAL ERROR GOTO` returns to the procedure that set it; PB-Compiler does that for both.
 
 ### Documented deviation: FRE reports pbc's own memory (#973)
 

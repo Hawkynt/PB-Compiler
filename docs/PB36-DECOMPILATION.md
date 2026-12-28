@@ -180,11 +180,11 @@ PRINT P.X; P.Y
 
 ```basic
 
-TYPE Point
+TYPE Point_
   X AS INTEGER
   Y AS INTEGER
 END TYPE
-DIM P AS Point
+DIM P AS Point_
 P.X = 3
 P.Y = 4
 PRINT P.X; P.Y
@@ -215,11 +215,11 @@ PRINT Area(4); Area(3, 5)
 ```basic
 PRINT Area(4); Area__1(3, 5)
 
-FUNCTION Area(BYREF s AS INTEGER) AS INTEGER
+FUNCTION Area(s AS INTEGER) AS INTEGER
   Area = s * s
 END FUNCTION
 
-FUNCTION Area__1(BYREF w AS INTEGER, BYREF h AS INTEGER) AS INTEGER
+FUNCTION Area__1(w AS INTEGER, h AS INTEGER) AS INTEGER
   Area__1 = w * h
 END FUNCTION
 ```
@@ -527,7 +527,7 @@ NEXT
 DIM b AS INTEGER
 slice1_lo& = 3
 slice1_hi& = UBOUND(a) - (2 - 1)
-REDIM b(0 TO slice1_hi& - slice1_lo&)
+REDIM b(0 TO CQUD(slice1_hi&) - slice1_lo&)
 FOR slice1_i& = slice1_lo& TO slice1_hi&
   b(slice1_i& - slice1_lo&) = a(slice1_i&)
 NEXT
@@ -580,7 +580,7 @@ END FUNCTION
 DECLARE FUNCTION Add(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
 DECLARE FUNCTION Twice(BYVAL x AS LONG) AS LONG
 DECLARE FUNCTION Inc2(BYVAL x AS LONG) AS LONG
-DIM Scap_Demo_n AS LONG
+DIM Scap_Demo_n AS SHARED LONG
 Demo
 
 FUNCTION Add(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
@@ -606,11 +606,11 @@ SUB Demo()
   DIM pbtmp2 AS LONG
   pbtmp2 = 10
   DIM pbtmp1 AS LONG
-  CALL DWORD (add5)(pbtmp2, pbtmp1)
+  CALL DWORD add5 BDECL (pbtmp2, pbtmp1)
   DIM pbtmp4 AS LONG
   pbtmp4 = 20
   DIM pbtmp3 AS LONG
-  CALL DWORD (h)(pbtmp4, pbtmp3)
+  CALL DWORD h BDECL (pbtmp4, pbtmp3)
   PRINT pbtmp1; pbtmp3
 END SUB
 
@@ -718,7 +718,7 @@ PRINT Pay(5); Pay(5, 20)
 ```basic
 PRINT Pay(5, 10); Pay(5, 20)
 
-FUNCTION Pay(BYREF x AS INTEGER, BYREF y AS INTEGER) AS INTEGER
+FUNCTION Pay(x AS INTEGER, y AS INTEGER) AS INTEGER
   Pay = x + y
 END FUNCTION
 ```
@@ -745,7 +745,7 @@ Show(Y := 2, X := 1)
 ```basic
 Show 1, 2
 
-SUB Show(BYREF X AS INTEGER, BYREF Y AS INTEGER)
+SUB Show(X AS INTEGER, Y AS INTEGER)
   PRINT X; Y
 END SUB
 ```
@@ -801,7 +801,7 @@ DIM A(1 TO 3) AS INTEGER
 A(1) = 10
 A(2) = 20
 A(3) = 30
-PRINT A(UBOUND(A) - 1 + 1)
+PRINT A(CQUD(UBOUND(A)) - 1 + 1)
 ```
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
@@ -919,14 +919,14 @@ PRINT Outer(7)
 ```basic
 PRINT Outer(7)
 
-FUNCTION Outer(BYREF n AS INTEGER) AS INTEGER
+FUNCTION Outer(n AS INTEGER) AS INTEGER
   DIM total AS INTEGER
   Outer_Bump total, n
   Outer_Bump total, n
   Outer = total
 END FUNCTION
 
-SUB Outer_Bump(BYREF total AS INTEGER, BYREF n AS INTEGER)
+SUB Outer_Bump(total AS INTEGER, n AS INTEGER)
   total = total + n
 END SUB
 ```
@@ -955,7 +955,7 @@ square = CODEPTR32(Sthunk1)
 DIM pbtmp2 AS LONG
 pbtmp2 = 9
 DIM pbtmp1 AS LONG
-CALL DWORD (square)(pbtmp2, pbtmp1)
+CALL DWORD square BDECL (pbtmp2, pbtmp1)
 PRINT pbtmp1
 
 FUNCTION S_lambda_1(BYVAL x AS LONG) AS LONG
@@ -996,7 +996,7 @@ f = CODEPTR32(Sthunk1)
 DIM pbtmp2 AS LONG
 pbtmp2 = 8
 DIM pbtmp1 AS LONG
-CALL DWORD (f)(pbtmp2, pbtmp1)
+CALL DWORD f BDECL (pbtmp2, pbtmp1)
 PRINT pbtmp1
 
 FUNCTION Triple&(BYVAL n AS LONG)
@@ -1035,7 +1035,7 @@ pbtmp2 = 9
 DIM pbtmp3 AS LONG
 pbtmp3 = 4
 DIM pbtmp1 AS LONG
-CALL DWORD (cmp)(pbtmp2, pbtmp3, pbtmp1)
+CALL DWORD cmp BDECL (pbtmp2, pbtmp3, pbtmp1)
 PRINT pbtmp1
 
 FUNCTION S_lambda_1(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
@@ -1112,14 +1112,14 @@ CALL Work()
 
 SUB Work()
   Stryerr1% = 0
-  ON ERROR GOTO Strycatch1
+  ON LOCAL ERROR GOTO Strycatch1
     PRINT "working"
   GOTO Stryjoin1
 Strycatch1:
   Stryerr1% = ERR
   RESUME Stryjoin1
 Stryjoin1:
-  ON ERROR GOTO 0
+  ON LOCAL ERROR GOTO 0
   PRINT "cleanup"
   IF Stryerr1% <> 0 THEN ERROR Stryerr1%
 END SUB
@@ -1176,15 +1176,15 @@ CALL pbWSub128(a, a, c)
 lo& = a.l
 PRINT lo&
 
-SUB pbWF128(BYREF r AS pbW128, BYVAL f AS WORD)
-  LOCAL k AS INTEGER
+SUB pbWF128(r AS pbW128, BYVAL f AS WORD)
+  DIM k AS LOCAL INTEGER
   FOR k = 0 TO 7
     r.w(k) = f
   NEXT
 END SUB
 
-SUB pbWAdd128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
-  LOCAL x AS pbW128, k AS INTEGER, s AS LONG
+SUB pbWAdd128(r AS pbW128, a AS pbW128, b AS pbW128)
+  DIM x AS LOCAL pbW128, k AS LOCAL INTEGER, s AS LOCAL LONG
   s = 0
   FOR k = 0 TO 7
     s = s + a.w(k) + b.w(k)
@@ -1194,8 +1194,8 @@ SUB pbWAdd128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
   r = x
 END SUB
 
-SUB pbWSub128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
-  LOCAL x AS pbW128, k AS INTEGER, s AS LONG, c AS LONG
+SUB pbWSub128(r AS pbW128, a AS pbW128, b AS pbW128)
+  DIM x AS LOCAL pbW128, k AS LOCAL INTEGER, s AS LOCAL LONG, c AS LOCAL LONG
   c = 0
   FOR k = 0 TO 7
     s = a.w(k)
@@ -1247,7 +1247,7 @@ q& = S_destr1.Item1
 r& = S_destr1.Item2
 PRINT q&; r&
 
-SUB DivMod(BYVAL a AS LONG, BYVAL b AS LONG, BYREF S_sret AS S_tup_Long_Long)
+SUB DivMod(BYVAL a AS LONG, BYVAL b AS LONG, S_sret AS S_tup_Long_Long)
   S_sret.Item1 = a \ b
   S_sret.Item2 = a MOD b
 END SUB
@@ -1311,7 +1311,7 @@ Demo
 **Decompiled (lowered to PB 3.5):**
 
 ```basic
-DIM Scap_Demo_base AS LONG
+DIM Scap_Demo_base AS SHARED LONG
 Demo
 
 SUB Demo()
@@ -1323,7 +1323,7 @@ SUB Demo()
   DIM pbtmp2 AS LONG
   pbtmp2 = 5
   DIM pbtmp1 AS LONG
-  CALL DWORD (add)(pbtmp2, pbtmp1)
+  CALL DWORD add BDECL (pbtmp2, pbtmp1)
   PRINT pbtmp1
 END SUB
 
@@ -1364,11 +1364,11 @@ PRINT P.X; P.Y
 
 ```basic
 
-TYPE Point
+TYPE Point_
   X AS INTEGER
   Y AS INTEGER
 END TYPE
-DIM P AS Point
+DIM P AS Point_
 P.X = 3
 P.Y = 4
 PRINT P.X; P.Y
@@ -1515,8 +1515,8 @@ pbtmp11.q = CQUD(65280&)
 CALL pbWBitExt64(pbtmp9, pbtmp10, pbtmp11, 64)
 PRINT HEX$(pbtmp4.w(0)); " "; HEX$(pbtmp6.w(0)); " "; HEX$(pbtmp9.q)
 
-FUNCTION pbWBitCnt64(BYREF a AS pbW64, BYVAL nb AS INTEGER, BYVAL kind AS INTEGER) AS INTEGER
-  LOCAL i AS INTEGER, s AS INTEGER, c AS INTEGER, inv AS INTEGER, v AS INTEGER
+FUNCTION pbWBitCnt64(a AS pbW64, BYVAL nb AS INTEGER, BYVAL kind AS INTEGER) AS INTEGER
+  DIM i AS LOCAL INTEGER, s AS LOCAL INTEGER, c AS LOCAL INTEGER, inv AS LOCAL INTEGER, v AS LOCAL INTEGER
   inv = 0
   IF kind = 1 OR kind >= 4 THEN inv = 1
   c = 0
@@ -1540,8 +1540,8 @@ FUNCTION pbWBitCnt64(BYREF a AS pbW64, BYVAL nb AS INTEGER, BYVAL kind AS INTEGE
   pbWBitCnt64 = c
 END FUNCTION
 
-SUB pbWBitSwp64(BYREF r AS pbW64, BYREF s AS pbW64, BYVAL nbytes AS INTEGER)
-  LOCAL x AS pbW64, k AS INTEGER, c AS INTEGER
+SUB pbWBitSwp64(r AS pbW64, s AS pbW64, BYVAL nbytes AS INTEGER)
+  DIM x AS LOCAL pbW64, k AS LOCAL INTEGER, c AS LOCAL INTEGER
   CALL pbWF64(x, 0)
   FOR k = 0 TO nbytes - 1
     CALL pbWBitSB64(x, nbytes - 1 - k, pbWBitGB64(s, k))
@@ -1549,8 +1549,8 @@ SUB pbWBitSwp64(BYREF r AS pbW64, BYREF s AS pbW64, BYVAL nbytes AS INTEGER)
   r = x
 END SUB
 
-SUB pbWBitDep64(BYREF r AS pbW64, BYREF s AS pbW64, BYREF m AS pbW64, BYVAL nb AS INTEGER)
-  LOCAL x AS pbW64, i AS INTEGER, j AS INTEGER
+SUB pbWBitDep64(r AS pbW64, s AS pbW64, m AS pbW64, BYVAL nb AS INTEGER)
+  DIM x AS LOCAL pbW64, i AS LOCAL INTEGER, j AS LOCAL INTEGER
   CALL pbWF64(x, 0)
   j = 0
   FOR i = 0 TO nb - 1
@@ -1562,8 +1562,8 @@ SUB pbWBitDep64(BYREF r AS pbW64, BYREF s AS pbW64, BYREF m AS pbW64, BYVAL nb A
   r = x
 END SUB
 
-SUB pbWBitExt64(BYREF r AS pbW64, BYREF s AS pbW64, BYREF m AS pbW64, BYVAL nb AS INTEGER)
-  LOCAL x AS pbW64, i AS INTEGER, j AS INTEGER
+SUB pbWBitExt64(r AS pbW64, s AS pbW64, m AS pbW64, BYVAL nb AS INTEGER)
+  DIM x AS LOCAL pbW64, i AS LOCAL INTEGER, j AS LOCAL INTEGER
   CALL pbWF64(x, 0)
   j = 0
   FOR i = 0 TO nb - 1
@@ -1575,14 +1575,14 @@ SUB pbWBitExt64(BYREF r AS pbW64, BYREF s AS pbW64, BYREF m AS pbW64, BYVAL nb A
   r = x
 END SUB
 
-SUB pbWF64(BYREF r AS pbW64, BYVAL f AS WORD)
-  LOCAL k AS INTEGER
+SUB pbWF64(r AS pbW64, BYVAL f AS WORD)
+  DIM k AS LOCAL INTEGER
   FOR k = 0 TO 3
     r.w(k) = f
   NEXT
 END SUB
 
-FUNCTION pbWBitGB64(BYREF a AS pbW64, BYVAL k AS INTEGER) AS INTEGER
+FUNCTION pbWBitGB64(a AS pbW64, BYVAL k AS INTEGER) AS INTEGER
   IF (k AND 1) = 0 THEN
     pbWBitGB64 = a.w(k \ 2) AND 255
   ELSE
@@ -1590,8 +1590,8 @@ FUNCTION pbWBitGB64(BYREF a AS pbW64, BYVAL k AS INTEGER) AS INTEGER
   END IF
 END FUNCTION
 
-SUB pbWBitSB64(BYREF x AS pbW64, BYVAL k AS INTEGER, BYVAL c AS INTEGER)
-  LOCAL y AS LONG
+SUB pbWBitSB64(x AS pbW64, BYVAL k AS INTEGER, BYVAL c AS INTEGER)
+  DIM y AS LOCAL LONG
   y = x.w(k \ 2)
   IF (k AND 1) = 0 THEN
     y = y + c
@@ -1601,8 +1601,8 @@ SUB pbWBitSB64(BYREF x AS pbW64, BYVAL k AS INTEGER, BYVAL c AS INTEGER)
   x.w(k \ 2) = y
 END SUB
 
-SUB pbWBitSet64(BYREF x AS pbW64, BYVAL i AS INTEGER)
-  LOCAL m AS WORD
+SUB pbWBitSet64(x AS pbW64, BYVAL i AS INTEGER)
+  DIM m AS LOCAL WORD
   m = 1
   SHIFT LEFT m, i AND 15
   x.w(i \ 16) = x.w(i \ 16) OR m
@@ -1644,7 +1644,7 @@ c.Value = 10
 Counter_Bump c, 5
 PRINT c.Value
 
-SUB Counter_Bump(BYREF THIS AS Counter, BYVAL by AS LONG)
+SUB Counter_Bump(THIS AS Counter, BYVAL by AS LONG)
   THIS.Value = THIS.Value + by
 END SUB
 ```
@@ -1685,11 +1685,11 @@ DIM x AS Box
 Box_set_Size x, 7
 PRINT Box_get_Size(x)
 
-FUNCTION Box_get_Size(BYREF THIS AS Box) AS INTEGER
+FUNCTION Box_get_Size(THIS AS Box) AS INTEGER
   Box_get_Size = THIS.Count
 END FUNCTION
 
-SUB Box_set_Size(BYREF THIS AS Box, BYVAL VALUE AS INTEGER)
+SUB Box_set_Size(THIS AS Box, BYVAL VALUE AS INTEGER)
   THIS.Count = VALUE
 END SUB
 ```
@@ -1730,7 +1730,7 @@ q.X = 4
 Vec_op_Add p, q, s
 PRINT s.X
 
-SUB Vec_op_Add(BYREF THIS AS Vec, BYREF o AS Vec, BYREF S_sret AS Vec)
+SUB Vec_op_Add(THIS AS Vec, o AS Vec, S_sret AS Vec)
   S_sret.X = THIS.X + o.X
 END SUB
 ```
@@ -1769,6 +1769,14 @@ PRINT s.Ticks
 **Decompiled (lowered to PB 3.5):**
 
 ```basic
+UNION pbW64
+  w(3) AS WORD
+  q AS QUAD
+  l AS LONG
+  d AS DWORD
+  i AS INTEGER
+  b AS BYTE
+END UNION
 
 TYPE StatusReg
   S_bits0 AS BYTE
@@ -1785,7 +1793,63 @@ PRINT r.S_bits0 \ 16
 DIM s AS Stamp
 s.S_bits0 = s.S_bits0 AND -8589934592&& OR 4294967301&&
 s.S_bits0 = s.S_bits0 AND -8589934593&& OR 8589934592&&
-PRINT s.S_bits0 AND 8589934591&&
+PRINT pbU64S(s.S_bits0 AND 8589934591&&) + " "
+
+FUNCTION pbU64S(a AS QUAD) AS STRING
+  DIM x AS LOCAL pbW64
+  x.q = a
+  pbU64S = pbWS64(x, 0)
+END FUNCTION
+
+FUNCTION pbWS64(a AS pbW64, BYVAL sg AS INTEGER) AS STRING
+  DIM x AS LOCAL pbW64, k AS LOCAL INTEGER, ng AS LOCAL INTEGER, nz AS LOCAL LONG
+  DIM cur AS LOCAL DOUBLE, rest AS LOCAL DOUBLE, qq AS LOCAL DOUBLE, s AS LOCAL STRING, g AS LOCAL STRING
+  x = a
+  ng = 0
+  IF sg <> 0 AND x.w(3) > 32767 THEN
+    ng = 1
+    CALL pbWNeg64(x, x)
+  END IF
+  s = ""
+  DO
+    rest = 0
+    FOR k = 3 TO 0 STEP -1
+      cur = rest * 65536 + x.w(k)
+      qq = INT(cur / 10000)
+      x.w(k) = qq
+      rest = cur - qq * 10000
+    NEXT
+    nz = 0
+    FOR k = 0 TO 3
+      nz = nz OR x.w(k)
+    NEXT
+    g = LTRIM$(STR$(CINT(rest)))
+    IF nz <> 0 THEN g = RIGHT$("000" + g, 4)
+    s = g + s
+  LOOP WHILE nz <> 0
+  IF ng <> 0 THEN
+    pbWS64 = "-" + s
+  ELSE
+    pbWS64 = " " + s
+  END IF
+END FUNCTION
+
+SUB pbWNeg64(r AS pbW64, a AS pbW64)
+  DIM x AS LOCAL pbW64, k AS LOCAL INTEGER, s AS LOCAL LONG, c AS LOCAL LONG
+  c = 0
+  FOR k = 0 TO 3
+    s = a.w(k)
+    s = 0 - s - c
+    IF s < 0 THEN
+      x.w(k) = s + 65536
+      c = 1
+    ELSE
+      x.w(k) = s
+      c = 0
+    END IF
+  NEXT
+  r = x
+END SUB
 ```
 
 _With the optimizer: identical — this feature lowers entirely in the binder; the optimizer changes nothing at the source level._
@@ -1901,16 +1965,16 @@ PRINT p.y
 
 ```basic
 
-TYPE Point
+TYPE Point_
   x AS LONG
   y AS LONG
 END TYPE
-DIM p AS Point
+DIM p AS Point_
 Point_Point p, 3, 4
 PRINT p.x
 PRINT p.y
 
-SUB Point_Point(BYREF THIS AS Point, BYVAL px AS LONG, BYVAL py AS LONG)
+SUB Point_Point(THIS AS Point_, BYVAL px AS LONG, BYVAL py AS LONG)
   THIS.x = px
   THIS.y = py
 END SUB
@@ -1951,7 +2015,7 @@ DIM v AS Vec2
 Vec2_Vec2 v, 1, 2
 PRINT v.x; v.y
 
-SUB Vec2_Vec2(BYREF THIS AS Vec2, BYVAL ax AS LONG, BYVAL ay AS LONG)
+SUB Vec2_Vec2(THIS AS Vec2, BYVAL ax AS LONG, BYVAL ay AS LONG)
   THIS.x = ax
   THIS.y = ay
 END SUB
@@ -2028,7 +2092,7 @@ DIM b AS Box_Long
 Box_Long_Put b, 42
 PRINT b.Item
 
-SUB Box_Long_Put(BYREF THIS AS Box_Long, BYVAL v AS LONG)
+SUB Box_Long_Put(THIS AS Box_Long, BYVAL v AS LONG)
   THIS.Item = v
 END SUB
 ```
@@ -2125,11 +2189,11 @@ DO WHILE Squares_MoveNext(S_foreach1)
   PRINT v
 LOOP
 
-FUNCTION Squares_get_Current(BYREF THIS AS Squares) AS LONG
+FUNCTION Squares_get_Current(THIS AS Squares) AS LONG
   Squares_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Squares_MoveNext(BYREF THIS AS Squares) AS INTEGER
+FUNCTION Squares_MoveNext(THIS AS Squares) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
       GOTO S_start
@@ -2158,7 +2222,7 @@ S_done:
   Squares_MoveNext = 0
 END FUNCTION
 
-SUB Squares_Reset(BYREF THIS AS Squares)
+SUB Squares_Reset(THIS AS Squares)
   THIS.S_state = 0
 END SUB
 ```
@@ -2204,11 +2268,11 @@ DO WHILE Squares_MoveNext(e)
   PRINT Squares_get_Current(e)
 LOOP
 
-FUNCTION Squares_get_Current(BYREF THIS AS Squares) AS LONG
+FUNCTION Squares_get_Current(THIS AS Squares) AS LONG
   Squares_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Squares_MoveNext(BYREF THIS AS Squares) AS INTEGER
+FUNCTION Squares_MoveNext(THIS AS Squares) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
       GOTO S_start
@@ -2237,7 +2301,7 @@ S_done:
   Squares_MoveNext = 0
 END FUNCTION
 
-SUB Squares_Reset(BYREF THIS AS Squares)
+SUB Squares_Reset(THIS AS Squares)
   THIS.S_state = 0
 END SUB
 ```
@@ -2317,11 +2381,11 @@ DO WHILE S_seq3_MoveNext(S_foreach1)
 LOOP
 PRINT S_reduce4(0&)
 
-FUNCTION Numbers_get_Current(BYREF THIS AS Numbers) AS INTEGER
+FUNCTION Numbers_get_Current(THIS AS Numbers) AS INTEGER
   Numbers_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Numbers_MoveNext(BYREF THIS AS Numbers) AS INTEGER
+FUNCTION Numbers_MoveNext(THIS AS Numbers) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
       GOTO S_start
@@ -2350,7 +2414,7 @@ S_done:
   Numbers_MoveNext = 0
 END FUNCTION
 
-SUB Numbers_Reset(BYREF THIS AS Numbers)
+SUB Numbers_Reset(THIS AS Numbers)
   THIS.S_state = 0
 END SUB
 
@@ -2366,11 +2430,11 @@ FUNCTION Add(BYVAL acc AS LONG, BYVAL x AS INTEGER) AS LONG
   Add = acc + x
 END FUNCTION
 
-FUNCTION S_seq1_get_Current(BYREF THIS AS S_seq1) AS INTEGER
+FUNCTION S_seq1_get_Current(THIS AS S_seq1) AS INTEGER
   S_seq1_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION S_seq1_MoveNext(BYREF THIS AS S_seq1) AS INTEGER
+FUNCTION S_seq1_MoveNext(THIS AS S_seq1) AS INTEGER
   S_seq1_MoveNext = 0
   IF THIS.S_state < 0 THEN
     EXIT FUNCTION
@@ -2383,16 +2447,16 @@ FUNCTION S_seq1_MoveNext(BYREF THIS AS S_seq1) AS INTEGER
   THIS.S_state = -1
 END FUNCTION
 
-SUB S_seq1_Reset(BYREF THIS AS S_seq1)
+SUB S_seq1_Reset(THIS AS S_seq1)
   Numbers_Reset THIS.S_source
   THIS.S_state = 0
 END SUB
 
-FUNCTION S_seq2_get_Current(BYREF THIS AS S_seq2) AS INTEGER
+FUNCTION S_seq2_get_Current(THIS AS S_seq2) AS INTEGER
   S_seq2_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION S_seq2_MoveNext(BYREF THIS AS S_seq2) AS INTEGER
+FUNCTION S_seq2_MoveNext(THIS AS S_seq2) AS INTEGER
   S_seq2_MoveNext = 0
   IF THIS.S_state < 0 THEN
     EXIT FUNCTION
@@ -2407,16 +2471,16 @@ FUNCTION S_seq2_MoveNext(BYREF THIS AS S_seq2) AS INTEGER
   THIS.S_state = -1
 END FUNCTION
 
-SUB S_seq2_Reset(BYREF THIS AS S_seq2)
+SUB S_seq2_Reset(THIS AS S_seq2)
   S_seq1_Reset THIS.S_source
   THIS.S_state = 0
 END SUB
 
-FUNCTION S_seq3_get_Current(BYREF THIS AS S_seq3) AS INTEGER
+FUNCTION S_seq3_get_Current(THIS AS S_seq3) AS INTEGER
   S_seq3_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION S_seq3_MoveNext(BYREF THIS AS S_seq3) AS INTEGER
+FUNCTION S_seq3_MoveNext(THIS AS S_seq3) AS INTEGER
   S_seq3_MoveNext = 0
   IF THIS.S_state < 0 THEN
     EXIT FUNCTION
@@ -2437,18 +2501,20 @@ FUNCTION S_seq3_MoveNext(BYREF THIS AS S_seq3) AS INTEGER
   THIS.S_state = -1
 END FUNCTION
 
-SUB S_seq3_Reset(BYREF THIS AS S_seq3)
+SUB S_seq3_Reset(THIS AS S_seq3)
   S_seq2_Reset THIS.S_source
   THIS.S_state = 0
 END SUB
 
 FUNCTION S_reduce4(BYVAL S_arg0 AS LONG) AS LONG
+  DIM S_reduce4_result AS LOCAL LONG
   DIM S_iterator AS Numbers
   S_iterator.S_state = 0
-  S_reduce4 = S_arg0
+  S_reduce4_result = S_arg0
   DO WHILE Numbers_MoveNext(S_iterator)
-    S_reduce4 = Add(S_reduce4, Numbers_get_Current(S_iterator))
+    S_reduce4_result = Add(S_reduce4_result, Numbers_get_Current(S_iterator))
   LOOP
+  S_reduce4 = S_reduce4_result
 END FUNCTION
 ```
 
@@ -2540,7 +2606,7 @@ PRINT o.Value; o.ErrorCode
 Twice -1, o
 PRINT o.ErrorCode
 
-SUB Fetch(BYVAL k AS LONG, BYREF S_sret AS S_outcome_Long)
+SUB Fetch(BYVAL k AS LONG, S_sret AS S_outcome_Long)
   IF k < 0 THEN
     S_sret.ErrorCode = 5
   ELSE
@@ -2548,7 +2614,7 @@ SUB Fetch(BYVAL k AS LONG, BYREF S_sret AS S_outcome_Long)
   END IF
 END SUB
 
-SUB Twice(BYVAL k AS LONG, BYREF S_sret AS S_outcome_Long)
+SUB Twice(BYVAL k AS LONG, S_sret AS S_outcome_Long)
   DIM S_outcome1 AS S_outcome_Long
   Fetch k, S_outcome1
   IF S_outcome1.ErrorCode <> 0 THEN
@@ -2626,13 +2692,13 @@ PRINT r
 
 ```basic
 
-TYPE Point
+TYPE Point_
   X AS LONG
   Y AS LONG
 END TYPE
 
 TYPE S_nul_Point
-  Value AS Point
+  Value AS Point_
   HasValue AS INTEGER
 END TYPE
 DIM p AS S_nul_Point
@@ -2685,7 +2751,7 @@ OnClick__evh(OnClick__evn) = CODEPTR32(Log1)
 OnClick__evn = OnClick__evn + 1
 OnClick__evh__a1_0& = 42
 FOR OnClick__evh__r1% = 0 TO OnClick__evn - 1
-  CALL DWORD (OnClick__evh(OnClick__evh__r1%))(BYVAL OnClick__evh__a1_0&)
+  CALL DWORD OnClick__evh(OnClick__evh__r1%) BDECL (BYVAL OnClick__evh__a1_0&)
 NEXT
 OnClick__evh__h2??? = CODEPTR32(Log1)
 FOR OnClick__evh__i2% = 0 TO OnClick__evn - 1
@@ -2699,7 +2765,7 @@ FOR OnClick__evh__i2% = 0 TO OnClick__evn - 1
 NEXT
 OnClick__evh__a3_0& = 7
 FOR OnClick__evh__r3% = 0 TO OnClick__evn - 1
-  CALL DWORD (OnClick__evh(OnClick__evh__r3%))(BYVAL OnClick__evh__a3_0&)
+  CALL DWORD OnClick__evh(OnClick__evh__r3%) BDECL (BYVAL OnClick__evh__a3_0&)
 NEXT
 
 SUB Log1(BYVAL x AS LONG)
@@ -2743,24 +2809,24 @@ OnClick__evh(OnClick__evn) = CODEPTR32(Log1)
 OnClick__evn = OnClick__evn + 1
 OnClick__evh__a1_0& = 1
 FOR OnClick__evh__r1% = 0 TO OnClick__evn - 1
-  CALL DWORD (OnClick__evh(OnClick__evh__r1%))(BYVAL OnClick__evh__a1_0&)
+  CALL DWORD OnClick__evh(OnClick__evh__r1%) BDECL (BYVAL OnClick__evh__a1_0&)
 NEXT
 OnClick__evh__a2_0& = 2
 FOR OnClick__evh__r2% = 0 TO OnClick__evn - 1
-  CALL DWORD (OnClick__evh(OnClick__evh__r2%))(BYVAL OnClick__evh__a2_0&)
+  CALL DWORD OnClick__evh(OnClick__evh__r2%) BDECL (BYVAL OnClick__evh__a2_0&)
 NEXT
 OnClick__evh__a3_0& = 3
 FOR OnClick__evh__r3% = 0 TO OnClick__evn - 1
-  CALL DWORD (OnClick__evh(OnClick__evh__r3%))(BYVAL OnClick__evh__a3_0&)
+  CALL DWORD OnClick__evh(OnClick__evh__r3%) BDECL (BYVAL OnClick__evh__a3_0&)
 NEXT
 DIM x AS DWORD
 x = CODEPTR32(Sthunk1)
 DIM pbtmp1 AS INTEGER
 pbtmp1 = 15
-CALL DWORD (x)(pbtmp1)
+CALL DWORD x BDECL (pbtmp1)
 DIM pbtmp2 AS INTEGER
 pbtmp2 = 20
-CALL DWORD (x)(pbtmp2)
+CALL DWORD x BDECL (pbtmp2)
 
 SUB Log1(BYVAL x AS LONG)
   PRINT x
@@ -2855,11 +2921,11 @@ TYPE Res
 END TYPE
 Work
 
-SUB Res_Res(BYREF THIS AS Res, BYVAL h AS LONG)
+SUB Res_Res(THIS AS Res, BYVAL h AS LONG)
   THIS.Handle = h
 END SUB
 
-SUB Res_Dispose(BYREF THIS AS Res)
+SUB Res_Dispose(THIS AS Res)
   PRINT "disposed"; THIS.Handle
 END SUB
 
@@ -2867,14 +2933,14 @@ SUB Work()
   DIM r AS Res
   Res_Res r, 42
   Stryerr1% = 0
-  ON ERROR GOTO Strycatch1
+  ON LOCAL ERROR GOTO Strycatch1
     PRINT "using"; r.Handle
   GOTO Stryjoin1
 Strycatch1:
   Stryerr1% = ERR
   RESUME Stryjoin1
 Stryjoin1:
-  ON ERROR GOTO 0
+  ON LOCAL ERROR GOTO 0
   Res_Dispose r
   IF Stryerr1% <> 0 THEN ERROR Stryerr1%
 END SUB
@@ -2962,11 +3028,11 @@ PRINT FIELDNAME$(Point, 2); FIELDOFFSET(Point, Y); FIELDSIZE(Point, Y)
 
 ```basic
 
-TYPE Point
+TYPE Point_
   X AS INTEGER
   Y AS LONG
 END TYPE
-DIM p AS Point
+DIM p AS Point_
 PRINT 6&
 PRINT "Point"
 PRINT 2

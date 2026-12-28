@@ -143,7 +143,7 @@ public sealed class SizedIntegerLiftTests {
     var (lifted, _) = LiftAndRun(_int8Source, optimize: false);
     Assert.Multiple(() => {
       Assert.That(lifted, Does.Contain("f AS BYTE"), "a TYPE field keeps its one byte, so LEN and the offsets match");
-      Assert.That(lifted, Does.Contain("BYREF v AS BYTE"), "a BYREF parameter passes the BYTE itself");
+      Assert.That(lifted, Does.Contain("SUB Down(v AS BYTE)"), "a BYREF parameter passes the BYTE itself");
       Assert.That(lifted, Does.Contain("FUNCTION pbS8").And.Contain("FUNCTION pbU8"), "the read and wrap helpers are written once");
       Assert.That(lifted, Does.Not.Match(@"ROTATE \w+ \w+, [A-Za-z(]"),
         "a rotate by a run-time count is the shift pair pb35 accepts");
@@ -331,7 +331,7 @@ public sealed class SizedIntegerLiftTests {
     var (lifted, output) = LiftAndRun(_wideProceduresSource, optimize);
     Assert.Multiple(() => {
       Assert.That(lifted, Does.Contain("value AS pbW128"), "a wide field keeps its sixteen bytes");
-      Assert.That(lifted, Does.Contain("SUB Plus(BYREF x AS pbW128, BYVAL k AS INTEGER, BYREF pbres AS pbW128)"),
+      Assert.That(lifted, Does.Contain("SUB Plus(x AS pbW128, BYVAL k AS INTEGER, pbres AS pbW128)"),
         "a wide result travels in a trailing BYREF parameter, and a BYVAL wide parameter receives the caller's copy");
       Assert.That(Lines(output), Is.EqualTo(Lines(expected.ToString())), lifted);
     });

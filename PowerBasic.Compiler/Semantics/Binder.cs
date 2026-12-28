@@ -3198,6 +3198,10 @@ public sealed partial class Binder {
           scope.PendingLabelRefs.Add((target, og.Position));
         break;
 
+      case OnErrorStmt { Local: true } when scope.Proc is null:
+        this.Error(statement.Position, "ON LOCAL ERROR needs a SUB, FUNCTION or DEF FN");   // PBC 3.50: error 484
+        break;
+
       case OnErrorStmt oe when oe.Target is { } target:
         scope.PendingLabelRefs.Add((target, oe.Position));
         break;

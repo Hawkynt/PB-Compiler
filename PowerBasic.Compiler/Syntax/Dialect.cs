@@ -179,6 +179,7 @@ public enum LanguageFeature {
   ExtStorage,
   /// <summary>LOCAL as a declaration inside a procedure. BC answers it "Statement unrecognizable".</summary>
   LocalStorage,
+  OnLocalError,
   /// <summary>OPEN's LOCK SHARED. Microsoft spells that mode as a bare SHARED and answers the pair "Syntax error"; LOCK READ / WRITE are in both lineages.</summary>
   LockShared,
 
@@ -386,6 +387,8 @@ public static class DialectFacts {
     // needs a display), so the claim is pinned no further back than the dialect that does have it.
     [LanguageFeature.ExtStorage] = (Dialect.Pb36, "EXT storage declarations"),
     [LanguageFeature.LocalStorage] = (Dialect.Tb10, "LOCAL declarations"),
+    // PBC 3.0 and 3.5 take it; PB 2.1 has no command line to ask
+    [LanguageFeature.OnLocalError] = (Dialect.Pb30, "ON LOCAL ERROR"),
     [LanguageFeature.LockShared] = (Dialect.Tb10, "OPEN's LOCK SHARED (Microsoft spells that mode as a bare SHARED)"),
     [LanguageFeature.ViewPrint] = (null, "VIEW PRINT"),
     [LanguageFeature.PCopy] = (null, "PCOPY"),
