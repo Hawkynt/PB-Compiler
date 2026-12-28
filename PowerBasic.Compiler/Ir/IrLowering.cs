@@ -568,6 +568,7 @@ public sealed partial class IrLowering {
     // lowered: RESUME NEXT can name a statement that ran long before the handler was armed
     this._resumeTracking = ContainsHirResume(body);
     this._errorHandling = ContainsHirErrorHandling(body);
+    this.FindLandings(body);
 
     // ...and the other half of CHAIN: whatever the PREVIOUS image left in PBCHAIN.$$$ is absorbed
     // into the COMMON cells before the first statement runs. The direct emitter writes this at the
@@ -594,6 +595,7 @@ public sealed partial class IrLowering {
 
     if (!this.Terminated)
       this.ReturnFromFunction();
+    this.FinishArmedLandings();
   }
 
   private void LowerHirStatements(IReadOnlyList<HirStatement> statements) {
@@ -1873,11 +1875,14 @@ public sealed partial class IrLowering {
     this._b.Call(IrType.Void, this.RuntimeFn("rt_resume_mark", IrType.Void, IrType.Ptr, IrType.Ptr),
       new IrBlockAddress(start), new IrBlockAddress(after));
 
+    var handovers = this._arrayHandovers.Count;
     lower();
 
     if (!this.Terminated)
       this._b.Br(after);
     this._b.Position(after);
+    if (this._landsBehindStatements)
+      this.RecoverArrays(handovers);
   }
 
   private void LowerHirStatement(HirStatement statement) {
@@ -4145,14 +4150,14 @@ public sealed partial class IrLowering {
     // must not erase the error before the CATCH can inspect it.
     var errorCell = this.RuntimeCell("rt_err", IrType.I16);
     var error = arm.PreserveError ? this._b.Load(IrType.I16, errorCell) : null;
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr),
+    var armed = this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr),
       new IrBlockAddress(handler));
     if (error is not null)
       this._b.Store(error, errorCell);
 
     // As with ordinary TRY, retain the otherwise implicit exceptional CFG edge.
     var next = this.NewBlock("gen.handler.next");
-    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._armedLandings.Add(new(armed, handler, this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next)));
     this._b.Position(next);
   }
 
@@ -4171,14 +4176,14 @@ public sealed partial class IrLowering {
     }
     if (!this._labels.TryGetValue(oe.Target, out var handler))
       throw new IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}");
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
+    var armed = this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
 
     // Like TRY, expose the non-local landing to the verifier without actually branching to it.
     // Otherwise a handler reached only by a fault has no dominator tree, and its own values cannot
     // flow into successor blocks (for example an EMS page remap). The actual fault edge remains
     // implicit, so HasErrorHandler must still keep CFG-based optimization disabled.
     var next = this.NewBlock("onerr.next");
-    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._armedLandings.Add(new(armed, handler, this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next)));
     this._b.Position(next);
   }
 
@@ -4254,6 +4259,7 @@ public sealed partial class IrLowering {
     // from CFG simplification, so this structural edge survives until instruction selection.
     this._b.CondBr(new IrConstantInt(IrType.I1, 0), dispatch, body);
     this._b.Position(body);
+    var handovers = this._arrayHandovers.Count;
 
     void CleanupOnOutcomeReturn() {
       if (stmt.Finally is { } finallyBody)
@@ -4274,6 +4280,7 @@ public sealed partial class IrLowering {
     // the caught edge: rt_raise arrives here with the frame restored and ERR set
     this._b.Position(dispatch);
     Restore();
+    this.RecoverArrays(handovers);
     if (stmt.Catch is { } caught) {
       this.LowerOutcomeProtectedBody(caught, CleanupOnOutcomeReturn);
       if (!this.Terminated)
@@ -4357,7 +4364,8 @@ public sealed partial class IrLowering {
     if (!this._labels.TryGetValue(label, out var target))
       throw new IrLoweringException($"EXIT FAR AT unknown label {label}");
     this._fn.HasErrorHandler = true;
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_efar_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(target));
+    this._armedLandings.Add(new(
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_efar_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(target)), target, null));
   }
 
   private void LowerErrorStatement(ErrorStmt err)
@@ -8177,7 +8185,8 @@ public sealed partial class IrLowering {
     }
     if (IsWideResultProcedure(directCall.Target))
       args.Add(wideResult ?? this.WideTemp((WideIntType)directCall.Target.ReturnType!));
-    var call = this._b.Call(callee.ReturnType, callee, IrConventionOf(directCall.CallConvention), args);
+    var call = this.HandArraysOver(
+      () => this._b.Call(callee.ReturnType, callee, IrConventionOf(directCall.CallConvention), args), arrayArguments);
     // The descriptor handed over is a block built for this call, so a REDIM or ERASE inside the
     // callee changed THAT and not the caller's own cells. Reading it back is what makes the caller
     // see the new bounds - which is what genuine PBC 3.50 does, and what tests/diff/DIFF124.BAS pins.
@@ -8223,6 +8232,13 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("array argument that is not an array");
     if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute or ArrayClass.Arena)
       throw new IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}");
+
+    // A parameter passed on hands over the very block it came in: what the callee does to the array then
+    // reaches the array's owner even when an error leaves this frame on the way (#1003).
+    if (symbol.Storage == VariableStorage.Parameter && this._addr.TryGetValue(symbol, out var incoming)) {
+      record?.Add((incoming, symbol, arr));
+      return incoming;
+    }
 
     if (this.FlatDescriptors)
       return this.FlatArrayDescriptorArgument(symbol, arr, record);

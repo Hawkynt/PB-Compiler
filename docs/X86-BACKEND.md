@@ -128,6 +128,11 @@ of records:
   an abandoned frame. The handler's own procedure keeps what it owns, because its record is above.
 - The releasing function is ordinary IR and shares its code with the return path. It takes no argument
   (`rt_unwind_record` names the record), because the runtime calls it.
+- A dynamic array handed to a procedure is described by a block the call passes, which the caller reads
+  back behind the call - and an error skips that. So a procedure an error can land in flags its calls that
+  hand arrays over and reads their blocks back at the landing (`IrLowering.ArrayHandover.cs`, #1003), and a
+  releasing function reads the block of a call that was still running. An array parameter passed on hands
+  over the block it came in, so the frames in between have nothing to pass back.
 - Only a program that arms a handler or uses `TRY`, `ARENA` or `EXIT FAR` pays for this
   (`IrLowering.NeedsUnwindRecords`). A `$COMPILE UNIT` links no records, and neither do the flat targets.
 
