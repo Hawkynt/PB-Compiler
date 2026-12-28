@@ -236,12 +236,19 @@ public sealed partial class Assembler {
   /// A label bound by another assembler is an offset in another segment. A far segment may name the
   /// main segment's labels by their absolute offset (its data, the offset word of a far call); a
   /// relative jump or call across segments, and any reference from the main segment into a far
-  /// one, would silently land at the right offset in the wrong segment.
+  /// one, would silently land at the right offset in the wrong segment. To a far segment every
+  /// label it did not bind itself is foreign, including the zero blobs the runtime positions behind
+  /// the main image without binding them (#977): its cuts must not slide them.
   /// </summary>
   private void RefuseForeignReferences() {
-    var foreign = this._main is { } main
-      ? main._boundLabels
-      : this._farSegments.SelectMany(far => far._boundLabels);
+    IEnumerable<Label> foreign;
+    if (this._main is null)
+      foreign = this._farSegments.SelectMany(far => far._boundLabels);
+    else {
+      var own = new HashSet<Label>(this._boundLabels, ReferenceEqualityComparer.Instance);
+      foreign = this._namedLabels.Values.Concat(this._fixups.Select(fixup => fixup.Target))
+        .Where(label => label.IsBound && !own.Contains(label));
+    }
     this._foreignLabels = new HashSet<Label>(foreign, ReferenceEqualityComparer.Instance);
     foreach (var fixup in this._fixups)
       if (this._foreignLabels.Contains(fixup.Target) && !(this._main is not null && fixup.Kind == FixupKind.Abs16))

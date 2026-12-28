@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Asm;
+using PowerBasic.Compiler.Runtime;
 
 namespace PowerBasic.Compiler.Tests.Asm;
 
@@ -166,5 +167,110 @@ public sealed class FarCodeSegmentTests {
     var image = far.ToArray();
     Assert.That(bridge.Position, Is.EqualTo(0x10));
     Assert.That(image[^6..^1], Is.EqualTo(new byte[] { 0x9A, 0x10, 0x00, 0x00, 0x00 }));
+  }
+
+  /// <summary>
+  /// A zero blob the runtime lays out behind the image (<c>PlaceBss</c>) is positioned, not bound
+  /// by <see cref="Assembler.MarkLabel(Label)"/>: it is still the main segment's, and a far
+  /// segment's cuts leave it where it is (#977).
+  /// </summary>
+  [TestCase(0x100)]
+  [TestCase(0x04)]
+  [TestCase(0x03)]
+  [TestCase(0x02)]
+  public void FarSegment_GivenItsOwnCodeShrinks_ThenAPositionedMainLabelStaysWhereItIs(int at) {
+    var main = new Assembler();
+    main.Db(new byte[0x10]);
+    var blob = main.Lbl("rt_blob");
+    blob.Position = at;
+    main.ToArray();
+    var far = Assembler.ForFarSegment(main);
+    far.EnableJumpRelaxation = true;
+    var over = far.DefineLabel();
+    far.JmpNear(over);                 // a jump to the next instruction: relaxation cuts [0, 3)
+    far.MarkLabel(over);
+    far.Mov(Mem.Word(far.Lbl("rt_blob")), Reg.AX);
+    far.Retf();
+
+    var image = far.ToArray();
+    Assert.That(blob.Position, Is.EqualTo(at));
+    Assert.That(over.Position, Is.EqualTo(0));
+    Assert.That(image, Is.EqualTo(new byte[] { 0xA3, (byte)at, (byte)(at >> 8), 0xCB }));
+  }
+
+  [Test]
+  public void FarSegment_GivenAJumpToAPositionedMainLabel_ThenAssemblyRefusesIt() {
+    var main = new Assembler();
+    var blob = main.Lbl("rt_blob");
+    blob.Position = 0x20;
+    var far = Assembler.ForFarSegment(main);
+    far.Jmp(far.Lbl("rt_blob"));
+
+    var error = Assert.Throws<InvalidOperationException>(() => far.ToArray());
+    Assert.That(error!.Message, Does.Contain("rt_blob").And.Contain("another code segment"));
+  }
+
+  /// <summary>
+  /// The runtime's own BSS, laid out by <see cref="DosRuntime.PlaceBss"/>: the zero blobs (here the
+  /// concat list <c>rt_catlist</c>) and the <c>rt_bss_off</c>/<c>rt_bss_end</c> addresses are
+  /// positioned, <c>rt_bss_words</c> is a constant. None of them moves when a far segment cuts (#977).
+  /// </summary>
+  [Test]
+  public void FarSegment_GivenItsOwnCodeShrinks_ThenTheRuntimesBssStaysWhereItIs() {
+    var main = new Assembler();
+    var runtime = new DosRuntime { EnableBss = true };
+    runtime.EmitData(main);
+    runtime.PlaceBss(main);
+    main.ToArray();
+    string[] names = ["rt_catlist", "rt_bss_off", "rt_bss_end", "rt_bss_words"];
+    var before = names.Select(name => main.Lbl(name).Position).ToArray();
+    var far = Assembler.ForFarSegment(main);
+    far.EnableJumpRelaxation = true;
+    var over = far.DefineLabel();
+    far.JmpNear(over);                 // a jump to the next instruction: relaxation cuts [0, 3)
+    far.MarkLabel(over);
+    far.Mov(Mem.Word(far.Lbl("rt_catlist")), Reg.AX);
+    far.Mov(Mem.Word(far.Lbl("rt_bss_end")), Reg.AX);
+    far.Mov(Reg.DI, Imm.OffsetOf(far.Lbl("rt_bss_off")));
+    far.Mov(Reg.CX, Imm.OffsetOf(far.Lbl("rt_bss_words")));
+    far.Retf();
+
+    var image = far.ToArray();
+    Assert.That(names.Select(name => main.Lbl(name).Position), Is.EqualTo(before));
+    Assert.That(image, Is.EqualTo(new byte[] {
+      0xA3, (byte)before[0], (byte)(before[0] >> 8),
+      0xA3, (byte)before[2], (byte)(before[2] >> 8),
+      0xBF, (byte)before[1], (byte)(before[1] >> 8),
+      0xB9, (byte)before[3], (byte)(before[3] >> 8),
+      0xCB,
+    }));
+  }
+
+  /// <summary>
+  /// What the main segment binds with <see cref="Assembler.MarkLabel(Label)"/> - its data cells,
+  /// literal pool and far vectors - stays put behind a far segment's cut, while the far segment's
+  /// own labels behind the cut slide with its code.
+  /// </summary>
+  [Test]
+  public void FarSegment_GivenItsOwnCodeShrinks_ThenMainDataStaysAndItsOwnLabelsSlide() {
+    var main = new Assembler();
+    main.Db(new byte[0x40]);
+    var cell = main.MarkLabel("rt_cell");
+    main.Dw(0);
+    main.ToArray();
+    var far = Assembler.ForFarSegment(main);
+    far.EnableJumpRelaxation = true;
+    var over = far.DefineLabel();
+    var behind = far.DefineLabel();
+    far.JmpNear(over);
+    far.MarkLabel(over);
+    far.Mov(Reg.AX, Mem.Word(far.Lbl("rt_cell")));
+    far.MarkLabel(behind);
+    far.Retf();
+
+    var image = far.ToArray();
+    Assert.That(cell.Position, Is.EqualTo(0x40));
+    Assert.That(behind.Position, Is.EqualTo(4));
+    Assert.That(image, Is.EqualTo(new byte[] { 0x8B, 0x06, 0x40, 0x00, 0xCB }));
   }
 }
