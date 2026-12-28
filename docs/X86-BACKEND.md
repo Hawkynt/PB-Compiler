@@ -1063,6 +1063,23 @@ for a function whose blocks hold the same labels, successors and instruction obj
 exactly what it replaced (`SpillerRoundsTests`, against the old spill test on random functions), so the
 moves, and the code, are unchanged.
 
+**How many rounds (#997).** Linear rounds still add up to a square when the number of rounds grows
+with the function: a translated constructor that sets a table up per variant has a value recomputed,
+spilled or split beside each of its calls, and one move per round walked the whole procedure once per
+value (forty cases of the `SpillScalingTests` generator took 275 s). The first
+`LinearScanAllocator.SingleMoveRounds` (32) rounds still make one move each, so every function that
+needs no more allocates exactly as before. After them `RematerializeSome`, `SpillSome` and
+`SplitCrossingSome` make up to `BatchFor(round)` moves - doubling from 2 to a cap of 65 536 - from one
+analysis, and the batch is kept only when the measure falls, as every move is; otherwise the round
+offers the single move. A value is taken in a batch only while that analysis still describes it:
+recomputing and splitting change instructions only in the blocks naming the value they move, so a
+later value must be named in no block touched yet (and, recomputed, read no virtual register; split,
+not have been moved before); spilling rewrites in place, so a later value must share no instruction
+with one already moved. The work then grows with the procedure rather than its square: 10, 20 and 40 cases
+walk 354 050, 756 904 and 1 740 892 instructions, against four times as many per doubling before, and
+forty cases build in 12 s. The other moves (local and per-region call splits, the pressure split) are
+still one per round.
+
 Refusing to rematerialize an already-rematerialized value was the obvious repair and was **not**
 correct: measured, it took `DIFF36`'s module body from 122 virtual registers to 296 with the optimizer
 ON and lost the allocation outright. The recomputation the ping-pong performs is doing real work as
