@@ -265,8 +265,8 @@ floor under how many they accept - they are this section's to-do list.
   in a pipe and the C64's 46 KB.
   Compile time under `$OPTIMIZE SPEED` (`DIFF83`, `DIFF94`, `DIFF95`) dropped from tens of minutes
   to one or two per flat target: predecessors come from a cached map, dominance is a constant-time
-  query, and frame-cell packing and liveness are no longer quadratic. The battery stays explicit
-  until it has a CI job of its own (#903).
+  query, and frame-cell packing and liveness are no longer quadratic. CI runs the battery in a job of
+  its own, two shards.
 - **Smaller 6502 code.** Code is dominated by `LDA`/`STA` between memory cells, every SSA value
   living in one. Done: frames overlay along the call graph (the innermost in page zero), values
   whose lives never meet share a cell, a narrowing cast takes its source's cell, phi copies move

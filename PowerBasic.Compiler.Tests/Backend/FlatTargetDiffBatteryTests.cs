@@ -19,11 +19,20 @@ public sealed class FlatTargetDiffBatteryTests {
 
   private static string DiffRoot => Path.Combine(_repoRoot, "tests", "diff");
 
+  /// <summary>Which programs a run takes: <c>DIFF_SHARD=k/n</c> is every n-th from the k-th on, as in <c>scripts/run-diff-tests.sh</c>; without it, all.</summary>
+  private static IEnumerable<string> Shard(IEnumerable<string> files, string? shard) {
+    if (shard?.Split('/') is not [var k, var n])
+      return files;
+    var (index, count) = (int.Parse(k) - 1, int.Parse(n));
+    return files.Where((_, i) => i % count == index);
+  }
+
   public static IEnumerable<TestCaseData> Cases() {
     var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "tests", "diff"));
     if (!Directory.Exists(root))
       yield break;
-    foreach (var file in Directory.EnumerateFiles(root, "*.BAS", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase))
+    var files = Directory.EnumerateFiles(root, "*.BAS", SearchOption.AllDirectories).Order(StringComparer.OrdinalIgnoreCase);
+    foreach (var file in Shard(files, Environment.GetEnvironmentVariable("DIFF_SHARD")))
       foreach (var platform in (string[])["x86-32", "x64", "6502"])
         yield return new TestCaseData(platform, Path.GetRelativePath(root, file).Replace('\\', '/'));
   }
@@ -160,9 +169,9 @@ public sealed class FlatTargetDiffBatteryTests {
   private static Pin? Pinned(Pin[] pins, string platform, string program)
     => pins.SingleOrDefault(pin => pin.On(platform) && pin.Program.Equals(program, StringComparison.OrdinalIgnoreCase));
 
-  // 549 programs on three targets take hours, more than a CI shard's budget: the battery runs when a
-  // filter names this method (FullyQualifiedName~FlatTargetDiffBatteryTests.Run_); the pin guard always runs
-  [TestCaseSource(nameof(Cases)), Explicit("hours long: run it by name")]
+  // 549 programs on three targets take about half an hour, so the battery is a CI job of its own and runs
+  // when a filter names this method (FullyQualifiedName~FlatTargetDiffBatteryTests.Run_)
+  [TestCaseSource(nameof(Cases)), Explicit("half an hour long: run it by name")]
   public void Run_GivenADiffProgram_ThenTheFlatBuildDoesWhatTheDosBuildDoes(string platform, string program) {
     var flat = OnFlat(platform, program, out var declined);
     var decline = Pinned(_declines, platform, program);
@@ -182,6 +191,14 @@ public sealed class FlatTargetDiffBatteryTests {
     Assert.That(flat, Is.Not.EqualTo(dos), $"{program} agrees with DOS on {platform} now: take it off the divergence list");
     Assert.That(flat, Does.Match(divergence.Evidence), $"{program} diverges on {platform} otherwise than it is pinned for");
     Assert.Pass($"pinned divergence: {divergence.Why}");
+  }
+
+  [Test]
+  public void Shard_GivenEveryShard_ThenEachProgramIsInExactlyOne() {
+    string[] files = ["a", "b", "c", "d", "e", "f", "g"];
+    Assert.That(Enumerable.Range(1, 3).SelectMany(k => Shard(files, $"{k}/3")), Is.EquivalentTo(files));
+    Assert.That(Shard(files, "2/3"), Is.EqualTo(new[] { "b", "e" }));
+    Assert.That(Shard(files, null), Is.EqualTo(files));
   }
 
   [Test]
