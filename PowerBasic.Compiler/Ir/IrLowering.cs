@@ -4735,6 +4735,11 @@ public sealed partial class IrLowering {
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "REDIM");
     var isString = arr.Element is StringType;
     var releases = isString && replaces && symbol.ArrayClass != ArrayClass.Arena;   // a DIM finds no strings
+    var bounds = this.LowerBounds(dims);
+    if (symbol.ArrayClass != ArrayClass.Arena)
+      this.RaiseWhenReversed(bounds, preserve ? null
+        : replaces ? () => this.EraseDescriptor(symbol, arr, descriptor)
+        : () => this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]));
     // REDIM PRESERVE carries the old contents over, so all OLD descriptor values that are needed
     // after the rewrite are captured before the first new bound is stored.
     var oldCount = preserve || releases ? this.DynElementCount(descriptor, arr.Rank) : null;
@@ -4754,26 +4759,16 @@ public sealed partial class IrLowering {
       this._b.Position(next);
     }
 
-    // Until the new block is in place the descriptor describes neither shape: an error in between must
-    // not have the array released by it.
-    if (replaces)
-      this.MarkLive(symbol, false);
-    IrValue? count = null;
-    for (var k = 0; k < dims.Count; ++k) {
-      var (lower, upper) = dims[k];
-      var lo = lower is null
-        ? new IrConstantInt(IrType.I32, 0)
-        : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
-
+    // Every check comes before the first new bound is stored: an error leaves the array as it was.
+    var sizes = new IrValue[bounds.Count];
+    for (var k = 0; k < bounds.Count; ++k) {
+      var (lo, hi) = bounds[k];
       if (preserve) {
         // PowerBASIC permits no lower-bound change under PRESERVE. RaisePreserveShapeWhen guards the
         // comparison with oldCount: a zero count means there is no old shape and this is a fresh REDIM.
         var oldLo = this._b.Load(IrType.I32, descriptor.Lo[k]);
         RaisePreserveShapeWhen(this._b.Cmp(IrCmpPred.Ne, lo, oldLo));
       }
-      this._b.Store(lo, descriptor.Lo[k]);
-
-      var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
       if (symbol.ArrayClass == ArrayClass.Arena) {
         var min = new IrConstantInt(IrType.I32, short.MinValue);
         var max = new IrConstantInt(IrType.I32, short.MaxValue);
@@ -4782,14 +4777,24 @@ public sealed partial class IrLowering {
           9, "arena.bounds");
       }
       var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
+      sizes[k] = size;
       if (preserve && k < dims.Count - 1) {
         // With the lower bound already proven identical, an identical extent is exactly an identical
         // upper bound. Only the final dimension is allowed to differ.
         var oldSize = this._b.Load(IrType.I32, descriptor.Size[k]);
         RaisePreserveShapeWhen(this._b.Cmp(IrCmpPred.Ne, size, oldSize));
       }
-      this._b.Store(size, descriptor.Size[k]);
-      count = count is null ? size : this._b.Mul(count, size);
+    }
+
+    // Until the new block is in place the descriptor describes neither shape: an error in between must
+    // not have the array released by it.
+    if (replaces)
+      this.MarkLive(symbol, false);
+    IrValue? count = null;
+    for (var k = 0; k < bounds.Count; ++k) {
+      this._b.Store(bounds[k].Lower, descriptor.Lo[k]);
+      this._b.Store(sizes[k], descriptor.Size[k]);
+      count = count is null ? sizes[k] : this._b.Mul(count, sizes[k]);
     }
 
     // The strings the new shape has no room for go before the block does: all of them for a plain REDIM,
@@ -4829,6 +4834,48 @@ public sealed partial class IrLowering {
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
   }
+
+  /// <summary>The bounds of a DIM or REDIM as LONGs, evaluated once and in source order; an omitted lower bound is 0.</summary>
+  private List<(IrValue Lower, IrValue Upper)> LowerBounds(IReadOnlyList<(Expression? Lower, Expression Upper)> dims) {
+    var bounds = new List<(IrValue, IrValue)>(dims.Count);
+    foreach (var (lower, upper) in dims)
+      bounds.Add((lower is null
+          ? new IrConstantInt(IrType.I32, 0)
+          : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long),
+        this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long)));
+    return bounds;
+  }
+
+  /// <summary>
+  /// Error 9 when a dimension's upper bound lies below its lower one, as in PBC 3.50 (#999). A plain
+  /// REDIM has given the old array up by then, which <paramref name="abandon"/> does; REDIM PRESERVE
+  /// keeps it, elements included.
+  /// </summary>
+  private void RaiseWhenReversed(IReadOnlyList<(IrValue Lower, IrValue Upper)> bounds, Action? abandon) {
+    IrValue? reversed = null;
+    foreach (var (lower, upper) in bounds) {
+      if (ConstantBound(lower) is { } from && ConstantBound(upper) is { } to && from <= to)
+        continue;
+      var below = this._b.Cmp(IrCmpPred.Slt, upper, lower);
+      reversed = reversed is null ? below : this._b.Or(reversed, below);
+    }
+    if (reversed is null)
+      return;
+    var bad = this.NewBlock("array.reversed");
+    var ok = this.NewBlock("array.ordered");
+    this._b.CondBr(reversed, bad, ok);
+    this._b.Position(bad);
+    abandon?.Invoke();
+    this.Raise(new IrConstantInt(IrType.I32, 9));
+    this._b.Position(ok);
+  }
+
+  /// <summary>The value of a bound written as a literal, which reaches here as a widening of an INTEGER constant.</summary>
+  private static long? ConstantBound(IrValue bound) => bound switch {
+    IrConstantInt literal => IrConstFold.Wrap(literal.Value, literal.Type),
+    IrCast { Op: IrCastOp.SExt, Value: IrConstantInt { Type.Signed: true } narrow } => IrConstFold.Wrap(narrow.Value, narrow.Type),
+    _ => null,
+  };
 
   /// <summary>
   /// Copies a widened parameter descriptor back into the caller's own block, in the direct emitter's
@@ -4890,9 +4937,13 @@ public sealed partial class IrLowering {
       return;
     }
 
+    this.EraseDescriptor(symbol, arr, this.MutableDynDescriptor(symbol, arr.Rank, "ERASE"));
+  }
+
+  /// <summary>Gives a dynamic array's strings and block back and leaves it without storage.</summary>
+  private void EraseDescriptor(VariableSymbol symbol, ArrayType arr, DynArr descriptor) {
     // The byte count travels with the pointer: the DOS heap is a bump allocator that can only give
     // a block back when it is the topmost one, and "is this block on top" is `offset + bytes == top`.
-    var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "ERASE");
     this.FreeDynamicBlock(descriptor, arr);
     this._b.Store(new IrNullPtr(descriptor.Segment is null ? IrType.FarPtr : IrType.Ptr), descriptor.Data);
     this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]);
@@ -5396,12 +5447,10 @@ public sealed partial class IrLowering {
         throw new IrLoweringException("DIM AT over a dynamic-string element type");
 
       var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "DIM ... AT");
-      for (var k = 0; k < dims.Count; ++k) {
-        var (lower, upper) = dims[k];
-        var lo = lower is null
-          ? new IrConstantInt(IrType.I32, 0)
-          : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
-        var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+      var bounds = this.LowerBounds(dims);
+      this.RaiseWhenReversed(bounds, () => this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]));
+      for (var k = 0; k < bounds.Count; ++k) {
+        var (lo, hi) = bounds[k];
         this._b.Store(lo, descriptor.Lo[k]);
         this._b.Store(this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1)), descriptor.Size[k]);
       }
