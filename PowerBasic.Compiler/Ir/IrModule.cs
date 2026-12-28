@@ -123,6 +123,12 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public bool FlatArrayDescriptors { get; init; }
 
   /// <summary>
+  /// Whether a procedure that owns strings or arrays links a record of them for the runtime to release
+  /// them by when an error or <c>EXIT FAR</c> leaves it (#984). Only the DOS runtime walks the records.
+  /// </summary>
+  public bool UnwindRecords { get; init; }
+
+  /// <summary>
   /// The program has more than one code segment ($SEGMENT, #891), so every procedure is a FAR one,
   /// as in PBC 3.50: entered by a far call, left by RETF, its arguments a word further from BP.
   /// </summary>

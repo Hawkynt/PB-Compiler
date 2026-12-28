@@ -99,8 +99,10 @@ public sealed partial class CodeGenerator {
       ? new(segment, procedure, this.CodeSegmentOf, this.FarVectorOf, this.FarBridgeOf)
       : null;
 
-  /// <summary>Every procedure is far; the runtime (and anything unrouted) answers null.</summary>
+  /// <summary>Every procedure is far; the runtime, what it calls, and anything unrouted answer null.</summary>
   private int? CodeSegmentOf(string name) {
+    if (this._backendModule?.FindFunction(name) is { CalledByRuntime: true })
+      return null;
     if (this.GeneratedCalleeLabel(name) is not null || this.IsBackendSemanticMerge(name))
       return 0;
     return model.ProcedureList.FirstOrDefault(proc => !proc.IsExternal

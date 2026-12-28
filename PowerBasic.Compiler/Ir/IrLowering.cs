@@ -144,14 +144,15 @@ public sealed partial class IrLowering {
   /// question that must have one.
   /// </summary>
   public static IrModule? TryLowerModule(SemanticModel model,
-      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause) {
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause, bool unwindRecords = false) {
     ArgumentNullException.ThrowIfNull(model);
-    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause);
+    return HirToMir.Lower(BoundAstToHir.Lower(model), unreachableDeferred, out declinedBecause, unwindRecords: unwindRecords);
   }
 
   /// <summary>Builds MIR from an already formed HIR module.</summary>
   internal static IrModule? LowerHirToMir(HirModule hir,
-      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause, bool flatArrayDescriptors = false) {
+      IReadOnlySet<DeferredSourceStmt>? unreachableDeferred, out string? declinedBecause,
+      bool flatArrayDescriptors = false, bool unwindRecords = false) {
     ArgumentNullException.ThrowIfNull(hir);
     declinedBecause = null;
     var hirErrors = HirVerifier.Verify(hir);
@@ -170,6 +171,7 @@ public sealed partial class IrLowering {
     });
     var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
       FlatArrayDescriptors = flatArrayDescriptors,
+      UnwindRecords = unwindRecords,
       FarProcedures = model.ProcedureList.Any(proc => proc.CodeSegment > 0),
       AllocationSinkingDenied = ContainsFre(model.MainBody)
         || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
@@ -581,6 +583,7 @@ public sealed partial class IrLowering {
       foreach (var symbol in proc.Variables.Values.Distinct(ReferenceEqualityComparer.Instance).Cast<VariableSymbol>())
         if (symbol.Type is ArrayType { IsDynamic: true } own && this.ReleasedAtReturn(symbol))
           this.DynDescriptor(symbol, own.Rank);
+    this.LinkUnwindRecord(fn);
 
     this.LowerHirStatements(body);
     this.FinishEventPolling();
@@ -692,6 +695,7 @@ public sealed partial class IrLowering {
   private IrBasicBlock NewBlock(string hint) => this._fn.CreateBlock($"{hint}{this._seq++}");
 
   private void ReturnFromFunction() {
+    this.UnlinkUnwindRecord();
     this.ReleaseOwnedProcedureStrings();
     this.ReleaseOwnedProcedureArrays();
     if (this._resultVar is null || this._proc?.HasSretParam == true || this._resultVar.Type is WideIntType) {
@@ -721,20 +725,29 @@ public sealed partial class IrLowering {
   /// its handle back to the caller, so neither belongs in this teardown.
   /// </summary>
   private void ReleaseOwnedProcedureStrings() {
+    foreach (var (slot, count) in this.OwnedStrings().ToList())
+      if (count == 1)
+        this.FreeOwnedStringSlot(slot);
+      else
+        this.ReleaseStaticElements(slot, count);
+  }
+
+  /// <summary>The string cells <see cref="ReleaseOwnedProcedureStrings"/> releases: where each run starts, and how many cells it has.</summary>
+  private IEnumerable<(IrValue Slot, int Count)> OwnedStrings() {
     if (this._proc is null)
-      return;
+      yield break;
 
     var seen = new HashSet<VariableSymbol>(ReferenceEqualityComparer.Instance);
     foreach (var symbol in this._proc.Variables.Values)
       if (symbol is { Storage: VariableStorage.Local, Type: StringType }
           && !ReferenceEquals(symbol, this._resultVar) && seen.Add(symbol))
-        this.FreeOwnedStringSlot(this.SlotFor(symbol));
+        yield return (this.SlotFor(symbol), 1);
       else if (symbol is { Storage: VariableStorage.Local, Type: ArrayType { IsDynamic: false, Element: StringType } array }
           && seen.Add(symbol))
-        this.ReleaseStaticElements(this.SlotFor(symbol), array.ElementCount);
+        yield return (this.SlotFor(symbol), array.ElementCount);
     foreach (var parameter in this._proc.Parameters)
       if (parameter is { ByVal: true, Type: StringType } && seen.Add(parameter))
-        this.FreeOwnedStringSlot(this.SlotFor(parameter));
+        yield return (this.SlotFor(parameter), 1);
   }
 
   /// <summary>Consumes the one owned handle stored in a dynamic-string cell.</summary>
@@ -4333,6 +4346,7 @@ public sealed partial class IrLowering {
     // the bare form jumps through the armed cell, which the runtime does itself: a call that does
     // not come back, like RESUME's
     if (ef.AtLabel is not { } label) {
+      this.UnwindTo("rt_efar_sp");
       this._b.Call(IrType.Void, this.RuntimeFn("rt_efar_go", IrType.Void));
       this._b.Unreachable();
       return;
@@ -4740,6 +4754,10 @@ public sealed partial class IrLowering {
       this._b.Position(next);
     }
 
+    // Until the new block is in place the descriptor describes neither shape: an error in between must
+    // not have the array released by it.
+    if (replaces)
+      this.MarkLive(symbol, false);
     IrValue? count = null;
     for (var k = 0; k < dims.Count; ++k) {
       var (lower, upper) = dims[k];

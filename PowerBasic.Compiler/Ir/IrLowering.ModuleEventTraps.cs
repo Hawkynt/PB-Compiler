@@ -141,6 +141,7 @@ public sealed partial class IrLowering {
         }
     // As with EXIT FAR, this intrinsic never returns; the target belongs to the original
     // activation of this same function, not to the temporary poll-only frame.
+    this.UnwindTo("rt_event_unwind_sp");
     this._b.Call(IrType.Void, this.RuntimeFn("rt_event_unwind_go", IrType.Void, IrType.Ptr),
       new IrBlockAddress(target));
     this._b.Unreachable();

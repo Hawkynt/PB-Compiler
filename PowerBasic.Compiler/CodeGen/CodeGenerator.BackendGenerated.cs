@@ -243,7 +243,7 @@ public sealed partial class CodeGenerator {
       registerSpills: [.. generated.StackLayout.Spills], emitInlineAsm: this.EmitRoutedInlineAsm,
       observeBlock: this.SampleObserver(generated.Ir),
       procedureEntry: this.GeneratedCalleeLabel(generated.Ir.Name), deferShutdown: this.ShutdownFragmentSink,
-      afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct), far: this.FarCallsFor(0, procedure: true));
+      afterBlock: this.HotLiteralPoolsAfter(generated.MachineProduct), far: this.FarCallsFor(0, procedure: !generated.Ir.CalledByRuntime));
     this._backendEmittedNames.Add(generated.Ir.Name);
   }
 
