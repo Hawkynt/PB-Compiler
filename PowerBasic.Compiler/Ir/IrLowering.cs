@@ -575,6 +575,13 @@ public sealed partial class IrLowering {
       this.EmitModuleEventEntry();
     this.LowerChainCommonLoad();
 
+    // The procedure's own dynamic arrays get their descriptors - and the flags every return reads - up
+    // front, so a return the source puts before an array's DIM still gives its block back.
+    if (proc is not null)
+      foreach (var symbol in proc.Variables.Values.Distinct(ReferenceEqualityComparer.Instance).Cast<VariableSymbol>())
+        if (symbol.Type is ArrayType { IsDynamic: true } own && this.ReleasedAtReturn(symbol))
+          this.DynDescriptor(symbol, own.Rank);
+
     this.LowerHirStatements(body);
     this.FinishEventPolling();
 
@@ -686,6 +693,7 @@ public sealed partial class IrLowering {
 
   private void ReturnFromFunction() {
     this.ReleaseOwnedProcedureStrings();
+    this.ReleaseOwnedProcedureArrays();
     if (this._resultVar is null || this._proc?.HasSretParam == true || this._resultVar.Type is WideIntType) {
       this._b.Ret();
       return;
@@ -1470,7 +1478,64 @@ public sealed partial class IrLowering {
     }
     var descriptor = new DynArr(data, lo, size);
     this._dynArrays[symbol] = descriptor;
+    if (this.ReleasedAtReturn(symbol)) {
+      // Allocas are uninitialised, so whether the array holds a block is a flag of its own that starts
+      // at 0: the data cell of an array that was never dimensioned holds whatever the frame contained.
+      var live = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.I16) { Name = symbol.Name + ".live" });
+      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I16, 0), live));
+      this._releasedArrays.Add((symbol, live));
+    }
     return descriptor;
+  }
+
+  /// <summary>
+  /// The frame-local dynamic arrays of this procedure, each with the flag that says it holds a block,
+  /// in the order their descriptors were made. A procedure's own dynamic array lives as long as its
+  /// call, as in PBC 3.50 (#979), so every return gives the blocks back - in reverse, because the far
+  /// array heap is a bump allocator that only takes back its topmost block.
+  /// </summary>
+  private readonly List<(VariableSymbol Symbol, IrValue Live)> _releasedArrays = [];
+
+  /// <summary>
+  /// Whether a dynamic array is this procedure's own: a LOCAL (or DIM) array of the far array heap.
+  /// A parameter's, a SHARED or STATIC one, and those of the other allocators - arena, huge, virtual,
+  /// EMS, XMS - outlive the call or are freed elsewhere.
+  /// </summary>
+  private bool ReleasedAtReturn(VariableSymbol symbol)
+    => this._proc is not null && symbol.Storage == VariableStorage.Local
+      && symbol.ArrayClass is ArrayClass.Default or ArrayClass.Dynamic;
+
+  /// <summary>Records whether a released-at-return array holds a block now.</summary>
+  private void MarkLive(VariableSymbol symbol, bool live) {
+    foreach (var (released, cell) in this._releasedArrays)
+      if (ReferenceEquals(released, symbol))
+        this._b.Store(new IrConstantInt(IrType.I16, live ? 1 : 0), cell);
+  }
+
+  /// <summary>Gives back the block of every array of <see cref="_releasedArrays"/> that holds one, the last made first.</summary>
+  private void ReleaseOwnedProcedureArrays() {
+    for (var index = this._releasedArrays.Count - 1; index >= 0; --index) {
+      var (symbol, live) = this._releasedArrays[index];
+      var arr = (ArrayType)symbol.Type;
+      var free = this.NewBlock("ret.array.free");
+      var next = this.NewBlock("ret.array.next");
+      this._b.CondBr(this._b.Cmp(IrCmpPred.Ne, this._b.Load(IrType.I16, live), new IrConstantInt(IrType.I16, 0)), free, next);
+      this._b.Position(free);
+      this.FreeDynamicBlock(this._dynArrays[symbol], arr);
+      this._b.Br(next);
+      this._b.Position(next);
+    }
+  }
+
+  /// <summary>Gives a dynamic array's block back to the far array heap; the byte count travels with the pointer (see <c>rt_arr_free</c>).</summary>
+  private void FreeDynamicBlock(DynArr descriptor, ArrayType arr) {
+    var count = this.DynElementCount(descriptor, arr.Rank);
+    var block = this._b.Load(IrType.FarPtr, descriptor.Data);
+    if (arr.Element is StringType)
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free_ptr", IrType.Void, IrType.FarPtr, IrType.I32), block, count);
+    else
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32),
+        block, this.ArrayBytes(count, arr));
   }
 
   /// <summary>
@@ -4671,6 +4736,7 @@ public sealed partial class IrLowering {
       return;
     }
     this._b.Store(data, descriptor.Data);
+    this.MarkLive(symbol, true);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
   }
@@ -4736,14 +4802,9 @@ public sealed partial class IrLowering {
     // The byte count travels with the pointer: the DOS heap is a bump allocator that can only give
     // a block back when it is the topmost one, and "is this block on top" is `offset + bytes == top`.
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "ERASE");
-    var count = this.DynElementCount(descriptor, arr.Rank);
-    var block = this._b.Load(IrType.FarPtr, descriptor.Data);
-    if (arr.Element is StringType)
-      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free_ptr", IrType.Void, IrType.FarPtr, IrType.I32), block, count);
-    else
-      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32),
-        block, this.ArrayBytes(count, arr));
+    this.FreeDynamicBlock(descriptor, arr);
     this._b.Store(new IrNullPtr(IrType.FarPtr), descriptor.Data);
+    this.MarkLive(symbol, false);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
   }
