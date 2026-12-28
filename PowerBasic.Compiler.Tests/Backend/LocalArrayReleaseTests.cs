@@ -149,13 +149,13 @@ public sealed class LocalArrayReleaseTests {
     """;
 
   /// <summary>
-  /// Pins today's limit (#984): an error that unwinds a procedure skips its return path, so its arrays
-  /// stay allocated. Genuine PBC 3.50 prints "done 400"; this test changes once the unwind releases them.
+  /// An error that unwinds a procedure releases its arrays although its return path never runs (#984).
+  /// Genuine PBC 3.50 prints "done 400".
   /// </summary>
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
-  public void Unwind_GivenAnErrorLeavingAProcedureWithAnArray_ThenTheBlockStays_Issue984(Dialect dialect) {
-    Assert.That(Run(_UNWIND, dialect), Is.EqualTo("OUT OF ARRAY SPACE\n"));
+  public void Unwind_GivenAnErrorLeavingAProcedureWithAnArray_ThenTheBlockIsReleased_Issue984(Dialect dialect) {
+    Assert.That(Run(_UNWIND, dialect), Is.EqualTo("done 400 \n"));
   }
 
   private static string Run(string source, Dialect dialect) {

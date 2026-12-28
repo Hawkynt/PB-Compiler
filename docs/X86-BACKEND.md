@@ -111,6 +111,26 @@ emitter writes inline. Three pieces of machinery make that possible:
   `.RunOnModule` → `Inliner.Run` → re-run → `IrVerifier.Verify` → emit. The new backend
   slots a lowering pass in the same spot, after optimisation, before emission.
 
+#### Unwinding
+
+A handler in a caller is reached by restoring that caller's `BP` and `SP`, so the procedures in between
+never return and their release code never runs. PBC 3.50 still gives their strings and arrays back
+(#984: 0 bytes used after 1000 rounds each of a local string, a string array, a `BYVAL` string, a
+function result and an `EXIT FAR`). `IrLowering.Unwind.cs` and `DosRuntime.Unwind.cs` do it with a chain
+of records:
+
+- Each procedure that owns strings or dynamic arrays has a record on its frame: `+0` the previous
+  record, `+2` the near address of its releasing function `<name>.unwind`, then the addresses of the
+  cells that function reads. `rt_unwind_push` links it after the cells are initialised, and
+  `rt_unwind_pop` unlinks it at the head of the return path.
+- `rt_raise`, a bare `EXIT FAR` and a non-local event `RETURN` call `rt_unwind_to` with the stack
+  pointer they are about to restore. The stack grows down, so every record below that address belongs to
+  an abandoned frame. The handler's own procedure keeps what it owns, because its record is above.
+- The releasing function is ordinary IR and shares its code with the return path. It takes no argument
+  (`rt_unwind_record` names the record), because the runtime calls it.
+- Only a program that arms a handler or uses `TRY`, `ARENA` or `EXIT FAR` pays for this
+  (`IrLowering.NeedsUnwindRecords`). A `$COMPILE UNIT` links no records, and neither do the flat targets.
+
 ## Machine IR (Stage 1)
 
 A target-level IR over virtual registers, distinct from the SSA IR. Sketch:

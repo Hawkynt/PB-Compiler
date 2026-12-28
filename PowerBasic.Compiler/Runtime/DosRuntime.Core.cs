@@ -368,6 +368,7 @@ public sealed partial class DosRuntime {
     ("array_realloc", this.EmitArrayRealloc),
     ("array_ptr", this.EmitArrayPointerHelpers),
     ("lowlevel", this.EmitLowLevelProcedures),
+    ("unwind", this.EmitUnwindProcedures),
     ("misc", this.EmitMiscProcedures),
     ("cls", this.EmitCls),
     ("pixels", this.EmitPixelProcedures),
@@ -408,6 +409,7 @@ public sealed partial class DosRuntime {
       ["qword"] = ["rt_qmul", "rt_qudiv", "rt_qumod"],
       ["print_u64"] = ["rt_print_u64", "rt_str_u64"],
       ["fre"] = ["rt_fre"],
+      ["unwind"] = ["rt_unwind_to", "rt_unwind_push", "rt_unwind_pop"],
       ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize"],
     };
 

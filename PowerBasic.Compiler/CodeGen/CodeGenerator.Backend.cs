@@ -268,7 +268,8 @@ public sealed partial class CodeGenerator {
     // declaration crosses a selectable stack ABI, while a missing link input or register convention
     // declines its caller before selection.
     this.PlaceEachProcedureInItsOwnSegment();
-    var module = IrLowering.TryLowerModule(model, this._unreachableDeferred, out var moduleDeclinedBecause);
+    var module = IrLowering.TryLowerModule(model, this._unreachableDeferred, out var moduleDeclinedBecause,
+      unwindRecords: !this._isUnit && IrLowering.NeedsUnwindRecords(model));
     this._moduleLoweringDecline = moduleDeclinedBecause;
     if (module is null) {
       // Every procedure in the program goes with it, and each is recorded rather than left out: a

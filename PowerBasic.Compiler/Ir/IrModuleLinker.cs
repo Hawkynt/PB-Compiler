@@ -126,6 +126,7 @@ public static class IrModuleLinker {
 
       var linked = linkedFunctions[name];
       linked.MayGainCallers = source.MayGainCallers;
+      linked.CalledByRuntime = source.CalledByRuntime;
       linked.HasErrorHandler = source.HasErrorHandler;
       linked.HasInlineAsm = source.HasInlineAsm;
 

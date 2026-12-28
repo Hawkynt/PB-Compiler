@@ -202,6 +202,12 @@ public sealed class IrFunction : IrGlobalValue {
   /// </summary>
   public bool MayGainCallers { get; set; }
 
+  /// <summary>
+  /// True for a function the runtime calls: it is entered and left near, in the main code segment, also
+  /// where every procedure is far (<c>$SEGMENT</c>).
+  /// </summary>
+  public bool CalledByRuntime { get; set; }
+
   public IrArgument AddParameter(IrArgument argument) {
     argument.Parent = this;
     this._parameters.Add(argument);
