@@ -112,11 +112,33 @@ internal static partial class Spiller {
   /// at a time then wants sixteen. Recomputing puts each back beside the one instruction that reads it.
   /// </para>
   /// </summary>
-  internal static bool RematerializeOne(X86MachineFunction function, TargetCost? cost = null) {
+  internal static bool RematerializeOne(X86MachineFunction function, TargetCost? cost = null)
+    => RematerializeSome(function, cost, 1) > 0;
+
+  /// <summary>
+  /// <see cref="RematerializeOne"/> up to <paramref name="limit"/> times from one census, answering how
+  /// many values it recomputed (#997). A procedure with a constant beside each of a thousand calls needs
+  /// a thousand of these, and a census and a walk of the whole procedure for each is what made the
+  /// allocator's time grow with the square of the procedure.
+  ///
+  /// <para>
+  /// The census stays true of everything recomputing a value leaves alone: a value's definitions, uses
+  /// and positions change only in the blocks holding that value's definition and uses, and a copy of a
+  /// definition that reads no virtual register mentions nothing that was there before. So after the
+  /// first value, and only when that one read no virtual register, a further one is taken only when
+  /// its definition reads no virtual register either and none of its blocks was touched yet - and then
+  /// every test it passes here is the test it would pass against a fresh census. What is left over is
+  /// offered in the next round.
+  /// </para>
+  /// </summary>
+  internal static int RematerializeSome(X86MachineFunction function, TargetCost? cost, int limit) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
     if (TryReloadAddressArgument(function))
-      return true;
+      return 1;
 
     var census = ValueCensus.Of(function);
+    var touched = new HashSet<MBlock>(ReferenceEqualityComparer.Instance);
+    var done = 0;
     LivenessAnalysis.Liveness? liveness = null;
     SpillVerdicts? verdicts = null;
     var writtenArguments = WrittenArguments(function);
@@ -124,6 +146,9 @@ internal static partial class Spiller {
       foreach (var instr in block.Instructions.ToList()) {
         if (instr.Operands is not [MOperand.Register { Reg: { IsVirtual: true } target }, { } source]
             || !IsRecomputable(instr, source, writtenArguments))
+          continue;
+        // after the first value only what the census still describes - see the summary
+        if (done > 0 && (ReadsVirtual(source) || census.NamedIn(target.VirtualId, touched)))
           continue;
         if (census.DefinitionsOf(target.VirtualId) != 1 || census.UsesOf(target.VirtualId).Count == 0)
           continue;
@@ -139,11 +164,17 @@ internal static partial class Spiller {
                 liveness ??= LivenessAnalysis.Analyze(function)))
             continue;
         }
+        census.Touch(target.VirtualId, touched);
         Rematerialize(function, census, instr, target.VirtualId);
-        return true;
+        // copies of a definition that reads a virtual register add uses of that register elsewhere
+        if (++done == limit || ReadsVirtual(source))
+          return done;
       }
-    return false;
+    return done;
   }
+
+  private static bool ReadsVirtual(MOperand source)
+    => source is MOperand.Memory memory && (HasVirtualInput(memory) || memory.Segment is { IsVirtual: true });
 
   /// <summary>
   /// Whether a two-operand definition can simply be written again wherever its value is wanted: an
@@ -465,17 +496,22 @@ internal static partial class Spiller {
     private readonly Dictionary<int, (int Definitions, List<MInstr> Uses)> _values = [];
     private readonly Dictionary<MInstr, (MBlock Block, int Index)> _positions =
       new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<int, HashSet<MBlock>> _blocks = [];
 
     public static ValueCensus Of(X86MachineFunction function) {
       var census = new ValueCensus();
       var mentioned = new List<int>();
-      foreach (var block in function.Blocks)
+      foreach (var block in function.Blocks) {
+        AllocatorWork.Walked(block.Instructions.Count);
         for (var i = 0; i < block.Instructions.Count; ++i) {
           var instruction = block.Instructions[i];
           census._positions[instruction] = (block, i);
           var writes = LivenessAnalysis.RegistersOf(instruction).Writes;
           Mentioned(instruction, mentioned);
           foreach (var value in mentioned) {
+            if (!census._blocks.TryGetValue(value, out var blocks))
+              census._blocks[value] = blocks = new(ReferenceEqualityComparer.Instance);
+            blocks.Add(block);
             if (!census._values.TryGetValue(value, out var entry))
               census._values[value] = entry = (0, []);
             if (writes.Contains(value))
@@ -484,11 +520,26 @@ internal static partial class Spiller {
               entry.Uses.Add(instruction);
           }
         }
+      }
       return census;
     }
 
     public (MBlock Block, int Index)? PositionOf(MInstr instruction)
       => this._positions.TryGetValue(instruction, out var position) ? position : null;
+
+    /// <summary>The blocks of <paramref name="function"/> naming <paramref name="value"/>, in their order.</summary>
+    public IEnumerable<MBlock> BlocksNaming(X86MachineFunction function, int value)
+      => this._blocks.TryGetValue(value, out var blocks) ? function.Blocks.Where(blocks.Contains) : [];
+
+    /// <summary>Whether any block naming <paramref name="value"/> is in <paramref name="touched"/>.</summary>
+    public bool NamedIn(int value, HashSet<MBlock> touched)
+      => this._blocks.TryGetValue(value, out var blocks) && blocks.Overlaps(touched);
+
+    /// <summary>Adds every block naming <paramref name="value"/> to <paramref name="touched"/>.</summary>
+    public void Touch(int value, HashSet<MBlock> touched) {
+      if (this._blocks.TryGetValue(value, out var blocks))
+        touched.UnionWith(blocks);
+    }
 
     public IReadOnlyList<MInstr> UsesOf(int value)
       => this._values.TryGetValue(value, out var entry) ? entry.Uses : [];
@@ -634,7 +685,9 @@ internal static partial class Spiller {
   /// </summary>
   private static void Rematerialize(X86MachineFunction function, ValueCensus census, MInstr definition, int virtualId) {
     var target = ((MOperand.Register)definition.Operands[0]).Reg;
-    foreach (var block in function.Blocks)
+    // only the blocks naming the value: a walk of the whole procedure per value is the square #997 removes
+    var naming = census.BlocksNaming(function, virtualId).ToList();
+    foreach (var block in naming)
       for (var i = block.Instructions.Count - 1; i >= 0; --i) {
         var instr = block.Instructions[i];
         if (ReferenceEquals(instr, definition) || !Mentions(instr, virtualId))
@@ -655,7 +708,7 @@ internal static partial class Spiller {
         i = at;
       }
 
-    foreach (var block in function.Blocks)
+    foreach (var block in naming)
       for (var i = 0; i < block.Instructions.Count; ++i)
         if (ReferenceEquals(block.Instructions[i], definition)) {
           block.Instructions.RemoveAt(i);          // the ORIGINAL, ahead of every copy inserted above
@@ -785,10 +838,17 @@ internal static partial class Spiller {
   /// KIND to be tried, and a caller cannot try what it cannot name.
   /// </para>
   /// </summary>
-  internal static bool SplitCrossingOne(X86MachineFunction function) {
+  internal static bool SplitCrossingOne(X86MachineFunction function) => SplitCrossingSome(function, 1) > 0;
+
+  /// <summary>
+  /// <see cref="SplitCrossingOne"/> up to <paramref name="limit"/> times from one census and one liveness,
+  /// answering how many ranges it took apart (#997) - see <see cref="TrySplitLongest"/>.
+  /// </summary>
+  internal static int SplitCrossingSome(X86MachineFunction function, int limit) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
     var clobbers = GetClobberIndices(function);
     return TrySplitLongest(function, ValueCensus.Of(function), LivenessAnalysis.Compute(function)
-      .Where(interval => CrossingsOf(clobbers, interval) > 0));
+      .Where(interval => CrossingsOf(clobbers, interval) > 0), limit);
   }
 
   /// <summary>
@@ -806,7 +866,7 @@ internal static partial class Spiller {
   /// </summary>
   internal static bool SplitPressureOne(X86MachineFunction function)
     => TrySplitLongest(function, ValueCensus.Of(function), LivenessAnalysis.Compute(function)
-      .Where(interval => !function.MovedValues.Contains(interval.VirtualId)));
+      .Where(interval => !function.MovedValues.Contains(interval.VirtualId)), 1) > 0;
 
   /// <summary>
   /// Splits the longest of the offered live ranges that can be split, if any can - the shared half of
@@ -816,9 +876,18 @@ internal static partial class Spiller {
   /// This also handles shapes such as <c>MOV value,[array-element]</c>: direct spilling would require an
   /// illegal memory-to-memory MOV, while the explicit store/reloads are ordinary register-memory
   /// instructions.
+  ///
+  /// <para>
+  /// Up to <paramref name="limit"/> ranges are taken apart from the one census and the one liveness
+  /// (#997), and the count is the answer. Taking a range apart rewrites and inserts instructions only in
+  /// the blocks that name its value, and what it inserts names only fresh values, so the census stays
+  /// true of every value named in no block touched yet - and its range still crosses what it crossed.
+  /// After the first, a range is therefore taken only when its value has not been moved before and no
+  /// block naming it was touched in this call; what is left over is offered in the next round.
+  /// </para>
   /// </summary>
-  private static bool TrySplitLongest(X86MachineFunction function, ValueCensus census,
-      IEnumerable<LivenessAnalysis.LiveInterval> offered) {
+  private static int TrySplitLongest(X86MachineFunction function, ValueCensus census,
+      IEnumerable<LivenessAnalysis.LiveInterval> offered, int limit) {
     // A value the spiller has not moved yet is offered before one it has, whatever their lengths: taking
     // a range apart a second time is the move that may settle nothing at all, and the longest range in
     // the function is exactly the one most likely to have been taken apart already.
@@ -834,14 +903,25 @@ internal static partial class Spiller {
         .ThenByDescending(interval => interval.End - interval.Start)
         .ThenBy(interval => interval.VirtualId);
 
+    var touched = new HashSet<MBlock>(ReferenceEqualityComparer.Instance);
+    var split = 0;
     foreach (var interval in candidates) {
+      if (split > 0
+          && (function.MovedValues.Contains(interval.VirtualId)
+            || census.NamedIn(interval.VirtualId, touched)))
+        continue;
+      var naming = census.BlocksNaming(function, interval.VirtualId).ToList();
       var argumentAt = function.ArgumentLoads.FindIndex(load => load.VirtualId == interval.VirtualId);
       if (argumentAt >= 0) {
-        if (TrySplitArgument(function, census, interval.VirtualId, function.ArgumentLoads[argumentAt]))
-          return true;
+        var load = function.ArgumentLoads[argumentAt];
+        if (!TrySplitArgument(function, census, interval.VirtualId, load, naming))
+          continue;
+        census.Touch(interval.VirtualId, touched);
+        if (++split == limit)
+          return split;
         continue;
       }
-      if (!TryFindDefinitions(function, interval.VirtualId, out var definitions, out var target))
+      if (!TryFindDefinitions(function, interval.VirtualId, out var definitions, out var target, naming))
         continue;
       var definitionSet = new HashSet<MInstr>(definitions);
 
@@ -849,7 +929,7 @@ internal static partial class Spiller {
       function.StackSlots.Add(StorageBytes(target.Size));
       var cell = new MOperand.StackSlot(slot, target.Size);
 
-      foreach (var block in function.Blocks)
+      foreach (var block in naming)
         for (var i = block.Instructions.Count - 1; i >= 0; --i) {
           var instruction = block.Instructions[i];
           if (definitionSet.Contains(instruction) || !Mentions(instruction, interval.VirtualId))
@@ -865,7 +945,7 @@ internal static partial class Spiller {
         }
 
       var stored = 0;
-      foreach (var block in function.Blocks)
+      foreach (var block in naming)
         for (var i = block.Instructions.Count - 1; i >= 0; --i) {
           var instruction = block.Instructions[i];
           if (!definitionSet.Contains(instruction))
@@ -890,10 +970,13 @@ internal static partial class Spiller {
         throw new BackendInvariantException("Spiller.SplitLiveRange",
           $"{definitions.Count} definitions of v{interval.VirtualId} were found and {stored} stored - "
             + "the rewriting between the two walks neither removes nor hides a definition");
-      return true;
+      census.Touch(interval.VirtualId, touched);
+      if (++split == limit)
+        return split;
     }
-    return false;
+    return split;
   }
+
 
   /// <summary>
   /// Reloads an immutable argument from its caller-owned cell immediately before every use. Direct
@@ -901,16 +984,16 @@ internal static partial class Spiller {
   /// keeps the eventual instruction register-memory and gives every use its own short live range.
   /// </summary>
   private static bool TrySplitArgument(X86MachineFunction function, ValueCensus census, int virtualId,
-      (int VirtualId, int ArgumentIndex, int ByteDelta) load) {
-    if (function.AllInstructions.Any(instruction =>
-          LivenessAnalysis.RegistersOf(instruction).Writes.Contains(virtualId)))
+      (int VirtualId, int ArgumentIndex, int ByteDelta) load, IReadOnlyList<MBlock> naming) {
+    var instructions = naming.SelectMany(block => block.Instructions).ToList();
+    if (instructions.Any(instruction => LivenessAnalysis.RegistersOf(instruction).Writes.Contains(virtualId)))
       return false;
-    var size = FindVirtualSize(function, virtualId);
+    var size = FindVirtualSize(instructions, virtualId);
     if (size is null)
       return false;
 
     var found = false;
-    foreach (var block in function.Blocks)
+    foreach (var block in naming)
       for (var i = block.Instructions.Count - 1; i >= 0; --i) {
         var instruction = block.Instructions[i];
         if (!Mentions(instruction, virtualId))
@@ -929,9 +1012,12 @@ internal static partial class Spiller {
     return true;
   }
 
-  private static MRegSize? FindVirtualSize(X86MachineFunction function, int virtualId) {
+  private static MRegSize? FindVirtualSize(X86MachineFunction function, int virtualId)
+    => FindVirtualSize(function.AllInstructions, virtualId);
+
+  private static MRegSize? FindVirtualSize(IEnumerable<MInstr> instructions, int virtualId) {
     MRegSize? result = null;
-    foreach (var instruction in function.AllInstructions)
+    foreach (var instruction in instructions)
       foreach (var operand in instruction.Operands)
         switch (operand) {
           case MOperand.Register { Reg: { IsVirtual: true } register }
@@ -989,10 +1075,11 @@ internal static partial class Spiller {
 
   /// <summary>Finds every compatible instruction defining a virtual value.</summary>
   private static bool TryFindDefinitions(X86MachineFunction function, int virtualId, out List<MInstr> definitions,
-      out MReg target) {
+      out MReg target, IEnumerable<MBlock>? naming = null) {
     definitions = [];
     target = default;
-    foreach (var instruction in function.AllInstructions) {
+    var instructions = naming?.SelectMany(block => block.Instructions) ?? function.AllInstructions;
+    foreach (var instruction in instructions) {
       var registers = LivenessAnalysis.RegistersOf(instruction);
       if (!registers.Writes.Contains(virtualId))
         continue;
@@ -1011,7 +1098,23 @@ internal static partial class Spiller {
       .OfType<MOperand.Register>()
       .FirstOrDefault(register => register.Reg.IsVirtual && register.Reg.VirtualId == virtualId);
 
-  internal static bool SpillOne(X86MachineFunction function) {
+  internal static bool SpillOne(X86MachineFunction function) => SpillSome(function, 1) > 0;
+
+  /// <summary>
+  /// <see cref="SpillOne"/> up to <paramref name="limit"/> times from one liveness and one set of
+  /// verdicts, answering how many values it moved (#997). A procedure with a value live across each of
+  /// a thousand calls needs a thousand of these, and a liveness and a walk of the whole procedure for
+  /// each is what made the allocator's time grow with the square of the procedure.
+  ///
+  /// <para>
+  /// Moving a value to a cell rewrites only the instructions that name it, in place, so the ranking
+  /// stays true of every other value: no instruction moves and no other range changes. What can change
+  /// is a verdict - an instruction that now reads memory may refuse a second memory operand - so a
+  /// value that shares an instruction with one already moved in this round is left for the next.
+  /// </para>
+  /// </summary>
+  internal static int SpillSome(X86MachineFunction function, int limit) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
     var length = new Dictionary<int, int>();
     foreach (var interval in LivenessAnalysis.Compute(function))
       length[interval.VirtualId] = interval.End - interval.Start;
@@ -1036,21 +1139,48 @@ internal static partial class Spiller {
         .ThenBy(v => v);
 
     var verdicts = SpillVerdicts.Of(function);
+    // one round that may move several values finds each value's instructions from one walk
+    var places = limit > 1 ? Places(function) : null;
+    var shared = new HashSet<int>();
+    var moved = 0;
     foreach (var virtualId in candidates) {
-      if (!verdicts.CanSpill(virtualId, arguments.ContainsKey(virtualId)))
+      if (!verdicts.CanSpill(virtualId, arguments.ContainsKey(virtualId)) || shared.Contains(virtualId))
         continue;
+      var at = places?[virtualId];
+      var named = at?.Select(place => place.Block.Instructions[place.Index]) ?? function.AllInstructions;
+      var size = FindVirtualSize(named, virtualId) ?? MRegSize.Word;
       if (arguments.TryGetValue(virtualId, out var load)) {
-        var size = FindVirtualSize(function, virtualId) ?? MRegSize.Word;
-        Rewrite(function, virtualId, new MOperand.ParamCell(load.ArgumentIndex, load.ByteDelta, size));
+        Rewrite(function, virtualId, new MOperand.ParamCell(load.ArgumentIndex, load.ByteDelta, size), at);
         function.ArgumentLoads.RemoveAll(a => a.VirtualId == virtualId);
       } else {
-        var size = FindVirtualSize(function, virtualId) ?? MRegSize.Word;
         function.StackSlots.Add(StorageBytes(size));
-        Rewrite(function, virtualId, new MOperand.StackSlot(function.StackSlots.Count - 1, size));
+        Rewrite(function, virtualId, new MOperand.StackSlot(function.StackSlots.Count - 1, size), at);
       }
-      return true;
+      if (++moved == limit)
+        return moved;
+      var mentioned = new List<int>();
+      foreach (var (block, index) in at!) {
+        ValueCensus.Mentioned(block.Instructions[index], mentioned);
+        shared.UnionWith(mentioned);
+      }
     }
-    return false;
+    return moved;
+  }
+
+  /// <summary>Where each virtual value is named: the block and index of every instruction naming it.</summary>
+  private static Dictionary<int, List<(MBlock Block, int Index)>> Places(X86MachineFunction function) {
+    var places = new Dictionary<int, List<(MBlock Block, int Index)>>();
+    var mentioned = new List<int>();
+    foreach (var block in function.Blocks)
+      for (var i = 0; i < block.Instructions.Count; ++i) {
+        ValueCensus.Mentioned(block.Instructions[i], mentioned);
+        foreach (var value in mentioned) {
+          if (!places.TryGetValue(value, out var list))
+            places[value] = list = [];
+          list.Add((block, i));
+        }
+      }
+    return places;
   }
 
   /// <summary>
@@ -1136,24 +1266,26 @@ internal static partial class Spiller {
     }
   }
 
-  private static void Rewrite(X86MachineFunction function, int virtualId, MOperand cell) {
-    foreach (var block in function.Blocks)
-      for (var i = 0; i < block.Instructions.Count; ++i) {
-        var instr = block.Instructions[i];
-        var positions = Positions(instr, virtualId);
-        if (positions.Count == 0)
-          continue;
-        var operands = instr.Operands.ToArray();
-        var writes = LivenessAnalysis.RegistersOf(instr).Writes.Contains(virtualId);
-        foreach (var at in positions) {
-          var size = ((MOperand.Register)operands[at]).Reg.Size;
-          operands[at] = WithSize(cell, size);
-        }
-        // the descriptor's read/write indices still describe the same operand positions; the operand
-        // simply stops naming a register there, and the instruction now touches memory
-        block.Instructions[i] = new MInstr(instr.Opcode, operands,
-          instr.Effect with { ReadsMemory = true, WritesMemory = instr.Effect.WritesMemory || writes },
-          instr.Condition, instr.Clobbers);
+  private static void Rewrite(X86MachineFunction function, int virtualId, MOperand cell,
+      IEnumerable<(MBlock Block, int Index)>? places = null) {
+    places ??= function.Blocks
+      .SelectMany(block => Enumerable.Range(0, block.Instructions.Count).Select(i => (block, i)));
+    foreach (var (block, i) in places) {
+      var instr = block.Instructions[i];
+      var positions = Positions(instr, virtualId);
+      if (positions.Count == 0)
+        continue;
+      var operands = instr.Operands.ToArray();
+      var writes = LivenessAnalysis.RegistersOf(instr).Writes.Contains(virtualId);
+      foreach (var at in positions) {
+        var size = ((MOperand.Register)operands[at]).Reg.Size;
+        operands[at] = WithSize(cell, size);
+      }
+      // the descriptor's read/write indices still describe the same operand positions; the operand
+      // simply stops naming a register there, and the instruction now touches memory
+      block.Instructions[i] = new MInstr(instr.Opcode, operands,
+        instr.Effect with { ReadsMemory = true, WritesMemory = instr.Effect.WritesMemory || writes },
+        instr.Condition, instr.Clobbers);
       }
   }
 

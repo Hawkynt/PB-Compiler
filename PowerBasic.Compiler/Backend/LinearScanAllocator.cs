@@ -158,6 +158,7 @@ public sealed partial class LinearScanAllocator {
     var cost = target.Cost ?? CodeGen.TargetCost.For(target.CpuLevel, target.OptimizeSpeed, target.OptimizeSize);
     var progress = Spiller.Progress.Of(candidate);
     var compareOriginal = removed > 0;
+    var round = 0;
     for (var budget = moveBudget ?? BudgetFor(candidate); budget > 0; --budget) {
       // recomputed each round: coalescing and spilling both move instructions, and an asm block's
       // hold is an instruction range
@@ -175,7 +176,7 @@ public sealed partial class LinearScanAllocator {
       }
       if (assignment is not null)
         return AdoptWithRegisterCache(function, candidate, target, assignment);
-      if (!AdvanceSpiller(candidate, ref progress, target, cost))
+      if (!AdvanceSpiller(candidate, ref progress, target, cost, BatchFor(round++)))
         return null;
       ++rounds;
     }
@@ -254,6 +255,7 @@ public sealed partial class LinearScanAllocator {
   private static IReadOnlyDictionary<int, Reg>? AllocatePlain(X86MachineFunction function, SelectionTarget target,
       int? moveBudget, ref int rounds, out string? reason) {
     var progress = Spiller.Progress.Of(function);
+    var round = 0;
     for (var budget = moveBudget ?? BudgetFor(function); budget > 0; --budget) {
       // recomputed each round, because spilling renumbers the instructions the windows are measured in
       var asmHeld = AsmHeldByIndex(function, out var asmConflict, out var asmNamed);
@@ -267,7 +269,7 @@ public sealed partial class LinearScanAllocator {
         reason = null;
         return assignment;
       }
-      if (!AdvanceSpiller(function, ref progress, SelectionTarget.Baseline)) {
+      if (!AdvanceSpiller(function, ref progress, SelectionTarget.Baseline, batch: BatchFor(round++))) {
         // nothing left to move, so the choice is no longer between a better allocation and a worse one
         // but between an allocation and none. The reservations the asm text NAMED still stand; the ones
         // merely inferred from a statement nobody could read are given up, because the alternative is
@@ -291,37 +293,46 @@ public sealed partial class LinearScanAllocator {
   /// to memory itself. Splitting is two moves rather than one so that a rejected split of a range
   /// caught across a clobber still leaves the pressure split to be tried.
   /// </summary>
+  private static readonly Func<X86MachineFunction, TargetCost?, bool> _rematerializeOne
+    = Spiller.RematerializeOne;
+
+  private static readonly Func<X86MachineFunction, TargetCost?, bool> _spillOne
+    = (function, _) => Spiller.SpillOne(function);
+
+  private static readonly Func<X86MachineFunction, TargetCost?, bool> _splitCrossingOne
+    = (function, _) => Spiller.SplitCrossingOne(function);
+
   private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _spillerMoves = [
-    Spiller.RematerializeOne,
-    (function, _) => Spiller.SpillOne(function),
-    (function, _) => Spiller.SplitCrossingOne(function),
+    _rematerializeOne,
+    _spillOne,
+    _splitCrossingOne,
     (function, _) => Spiller.SplitPressureOne(function),
   ];
 
   // O0176: under 386+ SPEED a call-crossing range may first be split locally around the call.
   private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _pressureSpillerMoves = [
-    Spiller.RematerializeOne,
+    _rematerializeOne,
     (function, _) => Spiller.SplitLocalCallOne(function),
-    (function, _) => Spiller.SpillOne(function),
-    (function, _) => Spiller.SplitCrossingOne(function),
+    _spillOne,
+    _splitCrossingOne,
     (function, _) => Spiller.SplitPressureOne(function),
   ];
 
   // O0264: on 386+ x86-16 a call-crossing value may keep one register per call-free region.
   private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _callSplittingMoves = [
-    Spiller.RematerializeOne,
+    _rematerializeOne,
     (function, _) => Spiller.SplitCallRegionsOne(function),
-    (function, _) => Spiller.SpillOne(function),
-    (function, _) => Spiller.SplitCrossingOne(function),
+    _spillOne,
+    _splitCrossingOne,
     (function, _) => Spiller.SplitPressureOne(function),
   ];
 
   private static readonly Func<X86MachineFunction, TargetCost?, bool>[] _pressureCallSplittingMoves = [
-    Spiller.RematerializeOne,
+    _rematerializeOne,
     (function, _) => Spiller.SplitLocalCallOne(function),
     (function, _) => Spiller.SplitCallRegionsOne(function),
-    (function, _) => Spiller.SpillOne(function),
-    (function, _) => Spiller.SplitCrossingOne(function),
+    _spillOne,
+    _splitCrossingOne,
     (function, _) => Spiller.SplitPressureOne(function),
   ];
 
@@ -363,7 +374,7 @@ public sealed partial class LinearScanAllocator {
   /// </para>
   /// </summary>
   private static bool AdvanceSpiller(X86MachineFunction function, ref Spiller.Progress progress,
-      SelectionTarget target, TargetCost? cost = null) {
+      SelectionTarget target, TargetCost? cost = null, int batch = 1) {
     var pressure = target.Optimize && target.OptimizeSpeed && target.Cpu386OrLater;
     // O0264: a 386+ x86-16 target may keep one register per call-free region.
     var splitCalls = target.Optimize && target.Cpu386OrLater && target.TargetFamily == MachineTargetFamily.X86_16;
@@ -374,18 +385,61 @@ public sealed partial class LinearScanAllocator {
       _ => _spillerMoves,
     };
     foreach (var move in moves) {
-      var candidate = function.Clone();
-      if (!move(candidate, cost))
-        continue;
-      var moved = Spiller.Progress.Of(candidate);
-      if (!moved.IsBelow(progress))
-        continue;
-      function.Adopt(candidate);
-      progress = moved;
-      return true;
+      // recomputing, spilling and splitting across calls are the moves a large procedure needs by the
+      // hundred
+      if (batch > 1 && Batched(move, batch) is { } batched && TryMove(function, ref progress, batched, cost))
+        return true;
+      if (TryMove(function, ref progress, move, cost))
+        return true;
     }
     return false;
   }
+
+  /// <summary>
+  /// The form of <paramref name="move"/> that makes up to <paramref name="batch"/> moves from one
+  /// analysis of the function, if it has one (#997).
+  /// </summary>
+  private static Func<X86MachineFunction, TargetCost?, bool>? Batched(
+      Func<X86MachineFunction, TargetCost?, bool> move, int batch)
+    => ReferenceEquals(move, _rematerializeOne)
+        ? (candidate, cost) => Spiller.RematerializeSome(candidate, cost, batch) > 0
+      : ReferenceEquals(move, _spillOne) ? (candidate, _) => Spiller.SpillSome(candidate, batch) > 0
+      : ReferenceEquals(move, _splitCrossingOne)
+        ? (candidate, _) => Spiller.SplitCrossingSome(candidate, batch) > 0
+      : null;
+
+  /// <summary>
+  /// Applies <paramref name="move"/> to a copy, and adopts the copy when the measure fell below
+  /// <paramref name="progress"/>.
+  /// </summary>
+  private static bool TryMove(X86MachineFunction function, ref Spiller.Progress progress,
+      Func<X86MachineFunction, TargetCost?, bool> move, TargetCost? cost) {
+    var candidate = function.Clone();
+    if (!move(candidate, cost))
+      return false;
+    var moved = Spiller.Progress.Of(candidate);
+    if (!moved.IsBelow(progress))
+      return false;
+    function.Adopt(candidate);
+    progress = moved;
+    return true;
+  }
+
+  /// <summary>The rounds that make one move each before the moves come in batches (#997).</summary>
+  internal const int SingleMoveRounds = 32;
+
+  /// <summary>
+  /// How many values one round may recompute, move to memory or split across calls (#997). Every round
+  /// walks the whole function - the allocation sweep, the copy, the census and liveness of the move and
+  /// those of the measure - so a function that needs a value recomputed, spilled or split beside each of
+  /// its calls took rounds in proportion to its size, and time in proportion to its square. The first
+  /// <see cref="SingleMoveRounds"/> rounds make one move each, as before, so a function that needs no more
+  /// allocates exactly as it did; after them the batch doubles every round, which leaves a logarithmic
+  /// number of rounds. A batch is offered before the single move and kept only when the measure falls,
+  /// as every move is.
+  /// </summary>
+  internal static int BatchFor(int round)
+    => round < SingleMoveRounds ? 1 : 1 << Math.Min(round - SingleMoveRounds + 1, 16);
 
   /// <summary>
   /// What stopped the last sweep: the first interval that found no register, and the reason the

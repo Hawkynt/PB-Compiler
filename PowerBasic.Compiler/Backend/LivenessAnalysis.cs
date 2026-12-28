@@ -145,6 +145,7 @@ public sealed class LivenessAnalysis {
     var start = new int[n];
     var end = new int[n];
     var reads = new List<int>[CountInstructions(function)];
+    AllocatorWork.Walked(reads.Length);
     var writes = new List<int>[reads.Length];
     var labelToBlock = new Dictionary<string, int>();
     var gi = 0;
