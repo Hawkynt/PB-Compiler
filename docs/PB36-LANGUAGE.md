@@ -902,11 +902,12 @@ is rounded half to even first (`CINT8(2.5)` = 2, `CINT8(-129.5)` = -130 wrapped 
 outside the 64-bit range converted to INT8 or QWORD is unspecified; the wide converters take any real.
 The 16-, 32- and 64-bit types keep their classic converters (`CINT`, `CWRD`, `CLNG`, `CDWD`, `CQUD`).
 
-**Binary string forms.** `MKQ$(q)`/`CVQ(s$)` (QUAD) and `MKQWD$(q)`/`CVQWD(s$)` (QWORD) are the
-eight-byte members of the `MKL$`/`CVL` family. `MKBITS$(x)` writes the W/8 bytes of any integer, low
+**Binary string forms.** `MKQWD$(q)`/`CVQWD(s$)` (QWORD) go with PowerBASIC's own `MKQ$`/`CVQ` (QUAD)
+as eight-byte members of the `MKL$`/`CVL` family. `MKBITS$(x)` writes the W/8 bytes of any integer, low
 byte first, and `CVBITS(type, s$)` reads them back as the named integer type
-(`CVBITS(INT128, s$)`). A string shorter than W/8 bytes reads as if padded with zero bytes; extra
-bytes are ignored.
+(`CVBITS(INT128, s$)`). `CVQWD` and `CVBITS` read a string shorter than W/8 bytes as if
+padded with zero bytes, where `CVQ` and the rest of the classic family raise error 5; extra bytes are
+ignored.
 
 **Names a program already uses.** The names are pb36 built-ins only. A program's own SUB or FUNCTION
 of the same name keeps its meaning in every dialect, pb36 included, and an array or variable of that

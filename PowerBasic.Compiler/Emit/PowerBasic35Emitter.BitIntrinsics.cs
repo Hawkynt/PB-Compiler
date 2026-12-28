@@ -81,12 +81,12 @@ public sealed partial class PowerBasic35Emitter {
           return this.Expr(argument) + ".q";
         return sourceType is ScalarType { IsFloat: false, ByteSize: 8 } ? this.Expr(argument) : $"CQUD({this.Expr(argument)})";
       }
-      case "MKQ$" or "MKQWD$" or "MKBITS$": {
-        var type = name switch { "MKQ$" => PbType.Quad, "MKQWD$" => PbType.QWord, _ => this.LoweredType(call.Arguments[0]) };
+      case "MKQWD$" or "MKBITS$": {
+        var type = name == "MKQWD$" ? PbType.QWord : this.LoweredType(call.Arguments[0]);
         var operand = this.BitOperand(call.Arguments[0], type);
         return $"{this.Need("BitMk", CarrierBits(type))}({operand}, {OperandBits(type) / 8})";
       }
-      case "CVQ" or "CVQWD" or "CVBITS": {
+      case "CVQWD" or "CVBITS": {
         var cell = this.NewWideTempBits(CarrierBits(result));
         this.Line($"CALL {this.Need("BitCv", CarrierBits(result))}({cell}, {this.Expr(call.Arguments[^1])}, {OperandBits(result) / 8})");
         return this.BitView(cell, (ScalarType)result);

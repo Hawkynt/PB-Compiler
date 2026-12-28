@@ -61,14 +61,14 @@ public sealed partial class Binder {
       return BitConverterType(name) ?? (types.Count > 0 ? types[0] : PbType.Integer);
 
     switch (name) {
-      case "CVQ" or "CVQWD":
+      case "CVQWD":
         if (types[0] is not (StringType or FixedStringType or AsciizType))
           this.Error(call.Arguments[0].Position, $"{name} expects a string argument");
-        return name == "CVQ" ? PbType.Quad : PbType.QWord;
-      case "MKQ$" or "MKQWD$": {
+        return PbType.QWord;
+      case "MKQWD$": {
         if (!IsNumeric(types[0]))
           this.Error(call.Arguments[0].Position, $"{name} expects a numeric argument");
-        this.NarrowStoredArithmetic(call.Arguments[0], name == "MKQ$" ? PbType.Quad : PbType.QWord);
+        this.NarrowStoredArithmetic(call.Arguments[0], PbType.QWord);
         return PbType.String;
       }
       case "MKBITS$":
@@ -104,6 +104,25 @@ public sealed partial class Binder {
       default:
         return PbType.Integer;    // the counts
     }
+  }
+
+  /// <summary>MKQ$, MKF$ and MKB$ take a number, CVQ, CVF and CVB a string and, from 3.5 on, the byte to start at.</summary>
+  private PbType BindWideRecordConversion(CallOrIndexExpr call, IntrinsicInfo intrinsic, Scope scope) {
+    var name = intrinsic.Name.ToUpperInvariant();
+    var types = call.Arguments.Select(argument => this.BindExpression(argument, scope)).ToList();
+    var encodes = name.EndsWith('$');
+    if (types.Count > 0 && encodes && !IsNumeric(types[0]))
+      this.Error(call.Arguments[0].Position, $"{name} expects a numeric argument");
+    if (types.Count > 0 && !encodes && types[0] is not (StringType or FixedStringType or AsciizType))
+      this.Error(call.Arguments[0].Position, $"{name} expects a string argument");
+    if (types.Count == 2) {
+      this.Require(LanguageFeature.CvStartOffset, call.Position);
+      if (!IsNumeric(types[1]))
+        this.Error(call.Arguments[1].Position, $"{name} expects a numeric start");
+    }
+    if (types.Count > 0 && name == "MKQ$")
+      this.NarrowStoredArithmetic(call.Arguments[0], PbType.Quad);
+    return this.ReturnTypeOf(intrinsic, types.FirstOrDefault());
   }
 
   /// <summary><c>CVBITS(type, s$)</c>: the first W/8 bytes of the string, low byte first, as the named integer type.</summary>

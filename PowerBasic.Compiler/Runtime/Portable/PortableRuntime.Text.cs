@@ -126,12 +126,14 @@ public static partial class PortableRuntime {
       var handle = w.Function.Parameters[0];
       var size = type.Bits / 8;
       var buffer = w.Buffer(size);
-      for (var i = 0; i < size; ++i)
-        w.SetByte(buffer, w.Ix(i), w.I8(0));
       var (bytes, length) = this.View(w, handle, w.Ix(1), w.Ix(size));
+      w.If(w.Cmp(IrCmpPred.Slt, length, w.Ix(size)), () => {
+        this.Consume(w, handle);
+        w.B.Call(IrType.Void, this.ErrorFunction, w.I32(5));
+      });
       w.B.Call(IrType.Void, this.CopyBytes, buffer, bytes, length);
-      IrValue value = w.B.Load(type, buffer);
       var result = w.Function.ReturnType;
+      IrValue value = w.B.Load(result.IsFloat == type.IsFloat && result.Bits == type.Bits ? result : type, buffer);
       if (!Equals(value.Type, result))
         value = result.IsFloat
           ? w.B.Cast(result.Bits > type.Bits ? IrCastOp.FPExt : IrCastOp.FPTrunc, value, result)

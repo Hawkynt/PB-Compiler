@@ -5679,6 +5679,8 @@ public sealed partial class Binder {
 
       if (Intrinsics.IsBitIntrinsic(intrinsic.Name))
         return this.BindBitIntrinsic(call, intrinsic, scope);
+      if (Intrinsics.IsWideRecordConversion(intrinsic.Name))
+        return this.BindWideRecordConversion(call, intrinsic, scope);
 
       // forms whose arity arrived only in 3.5
       if (intrinsic.Name == "RND" && call.Arguments.Count == 2)

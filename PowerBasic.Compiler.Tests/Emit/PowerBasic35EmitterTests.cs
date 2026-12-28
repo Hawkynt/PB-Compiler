@@ -30,6 +30,12 @@ public sealed class PowerBasic35EmitterTests {
     return basic;
   }
 
+  /// <summary>MKQ$ and CVQ are PBC's own, so they stay calls; MKQ$ of a wide value takes its low 64 bits (#1017).</summary>
+  [Test]
+  public void Render_GivenTheQuadStringOfAWideValue_ThenItIsPbcsOwnCall()
+    => Assert.That(RenderAndRebind("DIM u AS INT128\nu = 5\na$ = MKQ$(u)\nPRINT CVQ(a$, 1)\n", Dialect.Pb36),
+      Does.Contain("MKQ$(u.q)").And.Contain("CVQ(a$, 1)"));
+
   /// <summary>
   /// #960: an EXIT IF in a single-line IF leaves the block IF around it. Written as a block it would
   /// leave only itself, so the single-line form is kept; a block EXIT IF stays a block.

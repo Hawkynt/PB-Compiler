@@ -417,7 +417,7 @@ public sealed class BitIntrinsicTests {
   [TestCase("PRINT POPCNT(x&)")]
   [TestCase("PRINT PDEP(x&, 3)")]
   [TestCase("PRINT CINT8(x&)")]
-  [TestCase("PRINT MKQ$(x&)")]
+  [TestCase("PRINT MKQWD$(x&)")]
   [TestCase("PRINT CVBITS(INT8, \"A\")")]
   public void Pb35_GivenABitIntrinsic_ThenTheErrorNamesThePb36Gate(string line) {
     var errors = BindErrors(line, Dialect.Pb35);
@@ -435,13 +435,13 @@ public sealed class BitIntrinsicTests {
     FUNCTION POPCNT(BYVAL x AS LONG) AS LONG
       POPCNT = x * 10
     END FUNCTION
-    FUNCTION MKQ$(BYVAL x AS INTEGER)
-      MKQ$ = "mine"
+    FUNCTION MKQWD$(BYVAL x AS INTEGER)
+      MKQWD$ = "mine"
     END FUNCTION
     SUB BSWAP(BYVAL x AS INTEGER)
       PRINT "swap"; x
     END SUB
-    PRINT POPCNT(7); MKQ$(1)
+    PRINT POPCNT(7); MKQWD$(1)
     CALL BSWAP(3)
     """;
 

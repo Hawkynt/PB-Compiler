@@ -85,7 +85,7 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
   dynamic/flex strings inside; `FRE(-11)` = free EMS bytes
 - HUGE/VIRTUAL arrays take LONG indexes
 - ERRCLEAR statement/function (synonym of old ERRTEST)
-- CVI/CVL/CVS/CVD/CVE… optional start offset: `CVL(x$, 3)`
+- CVI/CVL/CVS/CVD/CVE… optional start offset: `CVL(x$, 3)`; fewer bytes than the type needs from there on are error 5
 - SIZEOF(var) (storage size; 2 for dynamic strings = the handle)
 - STDIN n, s$ / STDIN LINE, s$ / STDOUT s$ [;] (redirectable standard I/O)
 - CONSIN / CONSOUT (redirection status, −1/0)

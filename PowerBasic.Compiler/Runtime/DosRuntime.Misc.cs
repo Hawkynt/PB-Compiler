@@ -360,50 +360,37 @@ public sealed partial class DosRuntime {
 
     this.Cv = asm.MarkLabel("rt_cv");
     {
-      // AX=handle (consumed), CX=count -> bytes at rt_scratch (zero padded)
-      var copy = asm.DefineLabel();
-      var pad = asm.DefineLabel();
-      var fill = asm.DefineLabel();
-      var done = asm.DefineLabel();
-      asm.Push(Reg.AX);
+      // AX=handle (consumed), CX=count -> bytes at rt_scratch; error 5 when the string has fewer
+      var enough = asm.DefineLabel();
       asm.Push(Reg.BX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.DX);
       asm.Push(Reg.SI);
-      asm.Push(Reg.DI);
-      asm.Push(Reg.ES);
-      asm.Mov(Reg.DI, Imm.OffsetOf(this._scratch));
       asm.Mov(Reg.BX, Reg.AX);
       asm.Shl(Reg.BX, 1);
       asm.Shl(Reg.BX, 1);
       asm.Mov(Reg.SI, this.Descriptor(Reg.BX));        // data offset
-      asm.Mov(Reg.DX, this.Descriptor(Reg.BX, 2));     // length
-      asm.Mov(Reg.ES, Mem.Word(asm.Lbl("rt_strseg")));
-      asm.MarkLabel(copy);
-      asm.Jcxz(done);
-      asm.Test(Reg.DX, Reg.DX);
-      asm.Jz(pad);
-      asm.Mov(Reg.AL, Mem.Byte(Reg.SI).Es());
-      asm.Mov(Mem.Byte(Reg.DI), Reg.AL);
-      asm.Inc(Reg.SI);
-      asm.Inc(Reg.DI);
-      asm.Dec(Reg.DX);
-      asm.Dec(Reg.CX);
-      asm.Jmp(copy);
-      asm.MarkLabel(pad);
-      asm.Jcxz(done);
-      asm.MarkLabel(fill);
-      asm.Mov(Mem.Byte(Reg.DI), (Imm)0);
-      asm.Inc(Reg.DI);
-      asm.Loop(fill);
-      asm.MarkLabel(done);
+      asm.Cmp(this.Descriptor(Reg.BX, 2), Reg.CX);     // length
+      asm.Jae(enough);
+      asm.Call(this.StrFree);
+      asm.Mov(Reg.AX, 5);
+      asm.Jmp(asm.Lbl("rt_raise"));
+      asm.MarkLabel(enough);
+      asm.Push(Reg.CX);
+      asm.Push(Reg.DI);
+      asm.Push(Reg.DS);
+      asm.Push(Reg.ES);
+      asm.Push(Reg.DS);
       asm.Pop(Reg.ES);
+      asm.Mov(Reg.DI, Imm.OffsetOf(this._scratch));
+      asm.Mov(Reg.DS, Mem.Word(asm.Lbl("rt_strseg")));
+      asm.Cld();
+      asm.Rep();
+      asm.Movsb();
+      asm.Pop(Reg.ES);
+      asm.Pop(Reg.DS);
       asm.Pop(Reg.DI);
-      asm.Pop(Reg.SI);
-      asm.Pop(Reg.DX);
       asm.Pop(Reg.CX);
+      asm.Pop(Reg.SI);
       asm.Pop(Reg.BX);
-      asm.Pop(Reg.AX);
       asm.Call(this.StrFree);
       asm.Ret();
     }

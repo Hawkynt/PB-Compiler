@@ -6822,6 +6822,8 @@ public sealed partial class IrLowering {
   private IrValue LowerIntrinsic(CallOrIndexExpr call, string name) {
     if (Intrinsics.IsBitIntrinsic(name))
       return this.LowerBitIntrinsic(call, name);
+    if (Intrinsics.IsWideRecordConversion(name))
+      return this.LowerWideRecordConversion(call, name.ToUpperInvariant());
     if (name.Equals("INSTR", StringComparison.OrdinalIgnoreCase))
       return this.LowerInstr(call);
     // VERIFY(s$, set$) / VERIFY(start%, s$, set$): the first character NOT in the set. The set is the
@@ -7404,16 +7406,11 @@ public sealed partial class IrLowering {
   /// The CV family reads a number from a binary-record string's raw bytes. The two-argument form
   /// starts at an offset, which the direct emitter spells as
   /// <c>MID$(s$, offset, size)</c> before the conversion, so that is what is written here: the size
-  /// is the width the conversion reads, and the composition reuses an entry already mapped.
+  /// is the width the conversion reads, and the composition reuses an entry already mapped. Bytes that
+  /// do not reach that width are error 5, raised by the conversion.
   /// </summary>
   private IrValue LowerCv(CallOrIndexExpr call, string fn, IrType resultType, int size) {
-    var source = this.LowerStringExpr(call.Arguments[0]);
-    if (call.Arguments.Count > 1)
-      source = this._b.Call(IrType.Ptr,
-        this.RuntimeFn("rt_str_mid", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32),
-        source,
-        this.Coerce(this.LowerExpr(call.Arguments[1]), this._model.TypeOf(call.Arguments[1]), PbType.Long),
-        new IrConstantInt(IrType.I32, size));
+    var source = this.RecordBytes(call, size);
     if (this._model.EffectiveDialect.HasMbfStorage() && fn is "rt_str_cvs" or "rt_str_cvd")
       return this.DecodeMbfString(source, fn == "rt_str_cvd");
     return this._b.Call(resultType, this.RuntimeFn(fn, resultType, IrType.Ptr), source);
@@ -7634,7 +7631,9 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-returning intrinsic (LEFT$/RIGHT$/MID$/CHR$) to a runtime call.</summary>
   private IrValue LowerStringIntrinsic(CallOrIndexExpr ci, string name) {
-    if (name.ToUpperInvariant() is "MKQ$" or "MKQWD$" or "MKBITS$")
+    if (Intrinsics.IsWideRecordConversion(name))
+      return this.LowerWideRecordConversion(ci, name.ToUpperInvariant());
+    if (name.ToUpperInvariant() is "MKQWD$" or "MKBITS$")
       return this.LowerBitString(ci, name.ToUpperInvariant());
     IrValue Str(int i) => this.LowerStringExpr(ci.Arguments[i]);
     // A VALUE keeps all 32 bits: HEX$(&HFFFF63C0) prints eight digits, and narrowing it printed four.
