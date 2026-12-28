@@ -96,6 +96,89 @@ public static class IrSlotInitialization {
     }
   }
 
+  /// <summary>
+  /// The words of each unwind record (<see cref="IrAlloca.IsUnwindRecord"/>) of <paramref name="function"/>
+  /// that may be read before the function writes them (#1009). Each constant-word GEP of the record is a
+  /// cell of its own - up to the next cell's word - analysed as <see cref="NeedingZeroStart"/> analyses a
+  /// slot: a store of the cell's type writes it, a load reads it, any other use is an escape and reads.
+  /// The record itself passed to <c>rt_unwind_push</c> is no read; any other use of it reads every word.
+  /// A function with an error handler or inline assembly zeroes every word.
+  /// </summary>
+  public static IReadOnlyDictionary<IrAlloca, IReadOnlySet<int>> NeedingZeroWords(IrFunction function) {
+    ArgumentNullException.ThrowIfNull(function);
+    var result = new Dictionary<IrAlloca, IReadOnlySet<int>>(ReferenceEqualityComparer.Instance);
+    foreach (var record in function.AllInstructions.OfType<IrAlloca>().Where(alloca => alloca.IsUnwindRecord).ToList())
+      result[record] = NeedingZeroWords(function, record);
+    return result;
+  }
+
+  private static IReadOnlySet<int> NeedingZeroWords(IrFunction function, IrAlloca record) {
+    var words = Math.Max(1, record.Count);
+    var all = Enumerable.Range(0, words).ToHashSet();
+    if (function.HasErrorHandler || function.HasInlineAsm || function.Entry is null)
+      return all;
+    var cells = new List<(IrGep Gep, int Word)>();
+    foreach (var user in record.Users)
+      if (user is IrGep { ByteOffset: IrConstantInt index } gep && ReferenceEquals(gep.BasePtr, record)
+          && (gep.ElementType is { } element ? WordBytes(element) : 1) is var stride
+          && index.Value * stride is var bytes && bytes >= 0 && bytes % 2 == 0 && bytes / 2 < words)
+        cells.Add((gep, (int)(bytes / 2)));
+      else if (user is not IrCall { Callee: IrFunction { IsDeclaration: true, Name: "rt_unwind_push" } })
+        return all;
+    var starts = cells.Select(cell => cell.Word).Distinct().Order().ToList();
+    // the cells' words: from a cell's own word up to the next cell's
+    IEnumerable<int> WordsOf(int word) {
+      var next = starts.FirstOrDefault(start => start > word, words);
+      return Enumerable.Range(word, next - word);
+    }
+    var unit = starts.Select((word, index) => (word, index)).ToDictionary(pair => pair.word, pair => pair.index);
+    var units = cells.ToDictionary(cell => cell.Gep, cell => unit[cell.Word]);
+
+    var blocks = function.Blocks.ToList();
+    var atEntry = blocks.ToDictionary(block => block, block => ReferenceEquals(block, function.Entry)
+      ? new BitSet(starts.Count) : BitSet.Full(starts.Count));
+    for (var changed = true; changed;) {
+      changed = false;
+      foreach (var block in blocks) {
+        if (ReferenceEquals(block, function.Entry))
+          continue;
+        var meet = BitSet.Full(starts.Count);
+        var any = false;
+        foreach (var predecessor in block.Predecessors) {
+          meet.IntersectWith(Cells(predecessor, atEntry[predecessor], null));
+          any = true;
+        }
+        if (!any)
+          meet = new BitSet(starts.Count);
+        if (!meet.SetEquals(atEntry[block])) {
+          atEntry[block] = meet;
+          changed = true;
+        }
+      }
+    }
+    var needing = new HashSet<int>();
+    foreach (var block in blocks)
+      Cells(block, atEntry[block], needing);
+    return needing.SelectMany(index => WordsOf(starts[index])).ToHashSet();
+
+    BitSet Cells(IrBasicBlock block, BitSet entry, HashSet<int>? read) {
+      var written = entry.Clone();
+      foreach (var instruction in block.Instructions)
+        foreach (var operand in instruction.Operands)
+          if (operand is IrGep gep && units.TryGetValue(gep, out var index)) {
+            if (instruction is IrStore store && ReferenceEquals(store.Pointer, gep) && !ReferenceEquals(store.Value, gep)
+                && WordBytes(store.Value.Type) >= 2 * WordsOf(starts[index]).Count())
+              written.Add(index);                // a narrower store leaves the rest of the cell unwritten
+            else if (!written.Contains(index))
+              read?.Add(index);
+          }
+      return written;
+    }
+  }
+
+  /// <summary>The bytes an element of this type takes on the x86-16 frame, where unwind records live: a pointer is a word.</summary>
+  private static int WordBytes(IrType type) => type.IsPointer ? 2 : Math.Max(1, (type.Bits + 7) / 8);
+
   /// <summary>A fixed-width set of slot indices.</summary>
   private sealed class BitSet {
     private readonly bool[] _bits;

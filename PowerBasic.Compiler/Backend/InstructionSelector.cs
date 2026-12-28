@@ -40,6 +40,7 @@ public sealed partial class InstructionSelector {
 
   // the allocas whose zero start is observable, under the optimizer; null means every slot keeps one
   private IReadOnlySet<IrAlloca>? _needingZeroStart;
+  private IReadOnlyDictionary<IrAlloca, IReadOnlySet<int>>? _needingZeroWords;
   private IrDefaultSegmentAnalysis? _defaultSegments;
 
   /// <summary>
@@ -201,6 +202,7 @@ public sealed partial class InstructionSelector {
           && call.GetOperand(call.ArgCount) is IrAlloca buffer)
         this._privateAggregateBuffers.Add(buffer);
     this._needingZeroStart = this._target.Optimize ? IrSlotInitialization.NeedingZeroStart(fn) : null;
+    this._needingZeroWords = this._target.Optimize ? IrSlotInitialization.NeedingZeroWords(fn) : null;
     this._defaultSegments = this._target.Optimize ? new IrDefaultSegmentAnalysis(fn) : null;
 
     if (this.UsesNativeDwordRegisters && IrDominators.Build(fn) is { } dominators) {
@@ -2417,7 +2419,12 @@ public sealed partial class InstructionSelector {
     for (var i = 0; i < count; ++i)
       this._function.StackSlots.Add(byteSize);
     this._slots[alloca] = slot;
-    if (this._needingZeroStart?.Contains(alloca) == true)
+    // an unwind record's words are zeroed one by one (#1009); word w is the slot w above its base,
+    // which is the block's last slot
+    if (this._needingZeroWords?.TryGetValue(alloca, out var words) == true) {
+      foreach (var word in words)
+        this._function.ZeroStartSlots!.Add(slot + count - 1 - word);
+    } else if (this._needingZeroStart?.Contains(alloca) == true)
       for (var i = 0; i < count; ++i)
         this._function.ZeroStartSlots!.Add(slot + i);
     // A private aggregate result buffer never crosses the call as an address. Its proven constant
@@ -6655,6 +6662,21 @@ public sealed partial class InstructionSelector {
     return null;
   }
 
+  /// <summary>
+  /// The frame cell a constant GEP into a multi-slot alloca of words names, or null for anything else:
+  /// a byte or wider element, a run-time index, or a displacement outside the block.
+  /// </summary>
+  private MOperand.StackSlot? FrameWord(IrValue pointer, MRegSize size) {
+    if (pointer is not IrGep { BasePtr: IrAlloca { Count: > 1, IsUnwindRecord: true } block, ByteOffset: IrConstantInt index } gep
+        || SizeOf(block.Allocated) != 2 || !this._slots.TryGetValue(block, out var slot))
+      return null;
+    var bytes = index.Value * (gep.ElementType is { } element ? SizeOf(element) : 1);
+    var width = size switch { MRegSize.Byte => 1, MRegSize.Word => 2, MRegSize.Dword => 4, MRegSize.Qword => 8, _ => 10 };
+    return bytes >= 0 && bytes + width <= 2L * block.Count
+      ? new MOperand.StackSlot(slot + block.Count - 1, size) { Disp = (int)bytes }
+      : null;
+  }
+
   private MOperand? PointerMemory(IrValue pointer, MRegSize size) {
     if (this.PrivateAggregateBufferCell(pointer, size) is { } bufferCell)
       return bufferCell;
@@ -6671,6 +6693,11 @@ public sealed partial class InstructionSelector {
       return this.FarMemory(far, size);
     if (pointer is IrAlloca { Count: 1 } scalar && this._slots.TryGetValue(scalar, out var own))
       return new MOperand.StackSlot(own, size);
+    // ...and a constant word of an unwind record names that word: its cells (#1009)
+    // are read and written at fixed words of it, and going through its address spent a register, or a
+    // spill of one, on every access. The block's base is its LAST slot, the lowest address.
+    if (this.FrameWord(pointer, size) is { } word)
+      return word;
     // A GEP at a CONSTANT displacement is an addressing mode, not an address. SelectGep has already
     // put its LEA result in a vreg, and using that vreg here spends a base register per FIELD: six
     // reads of one descriptor became six distinct bases, where the identical body over a shared

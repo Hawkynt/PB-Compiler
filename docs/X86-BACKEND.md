@@ -120,9 +120,19 @@ function result and an `EXIT FAR`). `IrLowering.Unwind.cs` and `DosRuntime.Unwin
 of records:
 
 - Each procedure that owns strings or dynamic arrays has a record on its frame: `+0` the previous
-  record, `+2` the near address of its releasing function `<name>.unwind`, then the addresses of the
-  cells that function reads. `rt_unwind_push` links it after the cells are initialised, and
-  `rt_unwind_pop` unlinks it at the head of the return path.
+  record, `+2` the near address of its releasing function `<name>.unwind`, then the cells that function
+  reads. `rt_unwind_push` links it after the cells are initialised, and `rt_unwind_pop` unlinks it at
+  the head of the return path.
+- The owned cells live in the record itself (#1009): the string slots and each released array's live
+  flag, data pointer and size become words of the record (`IrAlloca.IsUnwindRecord`), and the
+  procedure reaches them as constant `IrGep`s of it, which the selector addresses as plain frame slots
+  (`InstructionSelector.FrameWord`). A cell that cannot move, such as a lambda's capture record, is
+  listed by address instead. The record is zeroed word by word: `IrSlotInitialization.NeedingZeroWords`
+  zeroes only the words some path can read before writing them, and `rt_unwind_push` does not count
+  as a read. Every owned cell is therefore either zero or valid at any point an error can fire,
+  including between its first and second write under `RESUME NEXT` (`UnwindReleaseTests`).
+- The record costs 21 bytes to link and unlink (`UnwindRecordSizeTests`: a procedure that owns nothing
+  pays nothing); what remains is the cells' residency in memory across calls.
 - `rt_raise`, a bare `EXIT FAR` and a non-local event `RETURN` call `rt_unwind_to` with the stack
   pointer they are about to restore. The stack grows down, so every record below that address belongs to
   an abandoned frame. The handler's own procedure keeps what it owns, because its record is above.

@@ -58,6 +58,56 @@ public sealed class UnwindReleaseTests {
         a(0) = n
       END SUB
       """);
+    // #1009: a record's words are zeroed only where the frame may read them unwritten, so these run
+    // where Junk has just left its own words: an error before a cell's first write, or between its first
+    // and second, must leave nothing behind and release nothing it did not make
+    const string junk = """
+      DECLARE SUB Junk(BYVAL n AS LONG)
+      SUB Junk(BYVAL n AS LONG)
+        DIM j(0 TO 31) AS INTEGER, i AS LONG, sum AS LONG
+        FOR i = 0 TO 31
+          j(i) = n + &H5A5A + i
+        NEXT i
+        FOR i = 0 TO 31
+          sum = sum + j(i)
+        NEXT i
+        IF sum = 0 THEN PRINT "never"
+      END SUB
+      """;
+    const string afterJunk = "CALL Junk(k)\n  CALL Work(k)";
+    yield return Case("error before the cells' first write, over a used stack", junk + "\n" + """
+      SUB Work(BYVAL n AS LONG)
+        DIM t AS STRING
+        DIM DYNAMIC a(0 TO 255) AS DWORD
+        IF n > 0 THEN ERROR 5
+        t = STRING$(200, "w") + STR$(n)
+        a(0) = LEN(t)
+        PRINT t; a(0)
+      END SUB
+      """, afterJunk);
+    yield return Case("error between a string's first and second write", junk + "\n" + """
+      SUB Work(BYVAL n AS LONG)
+        DIM t AS STRING
+        t = STRING$(200, "1") + STR$(n)
+        IF LEN(t) > 0 THEN ERROR 5
+        t = STRING$(200, "2") + STR$(n)
+        PRINT t
+      END SUB
+      """, afterJunk);
+    yield return Case("error between an array's first and second REDIM", junk + "\n" + """
+      SUB Work(BYVAL n AS LONG)
+        DIM DYNAMIC a(0 TO 1) AS LONG
+        DIM DYNAMIC b(0 TO 1) AS STRING
+        REDIM a(0 TO 199) AS LONG
+        REDIM b(0 TO 9) AS STRING
+        b(9) = STRING$(100, "b") + STR$(n)
+        a(199) = n
+        IF a(199) > 0 THEN ERROR 5
+        REDIM a(0 TO 299) AS LONG
+        REDIM b(0 TO 19) AS STRING
+        PRINT a(0); b(0)
+      END SUB
+      """, afterJunk);
     yield return Case("local string", """
       SUB Work(BYVAL n AS LONG)
         DIM t AS STRING
@@ -238,6 +288,24 @@ public sealed class UnwindReleaseTests {
         Assert.That(fault, Is.Null, $"{dialect} optimize={optimize}: {fault?.Message}");
         Assert.That(cpu.Output.Replace("\r", ""), Is.EqualTo($"done {hits} keep 1held 2\n"), $"{dialect} optimize={optimize}");
       }
+  }
+
+  [TestCase(false)]
+  [TestCase(true)]
+  public void Error_GivenAStringALambdaCaptures_ThenItIsReleasedThroughTheRecord(bool optimize) {
+    var source = Program(_CALL, """
+      TYPE Op AS FUNCTION(BYVAL k AS LONG) AS LONG
+      SUB Work(BYVAL n AS LONG)
+        LOCAL t AS STRING, f AS Op
+        t = STRING$(200, "c") + STR$(n)
+        f = FUNCTION(BYVAL k AS LONG) AS LONG = LEN(t) + k
+        IF f(n) > 0 THEN ERROR 5
+        PRINT t
+      END SUB
+      """);
+    var cpu = Cpu8086.Run(IssueProgram.Build(source, Dialect.Pb36, optimize), new Dictionary<string, byte[]>(), out var fault, maxSteps: 600_000_000);
+    Assert.That(fault, Is.Null, fault?.Message);
+    Assert.That(cpu.Output.Replace("\r", ""), Is.EqualTo($"done {_ROUNDS} keep 1held 2\n"));
   }
 
   [Test]
