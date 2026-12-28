@@ -239,10 +239,14 @@ public sealed partial class Assembler {
   /// one, would silently land at the right offset in the wrong segment.
   /// </summary>
   private void RefuseForeignReferences() {
+    // the named labels are shared: one a far segment did not bind itself is the main segment's - also a
+    // cell placed behind its image (DosRuntime.PlaceBss), which nothing marks - or another far segment's
     var foreign = this._main is { } main
-      ? main._boundLabels
+      ? main._boundLabels.Concat(this._namedLabels.Values.Where(label => label.IsBound && !label.IsConstant))
       : this._farSegments.SelectMany(far => far._boundLabels);
     this._foreignLabels = new HashSet<Label>(foreign, ReferenceEqualityComparer.Instance);
+    if (this._main is not null)
+      this._foreignLabels.ExceptWith(this._boundLabels);
     foreach (var fixup in this._fixups)
       if (this._foreignLabels.Contains(fixup.Target) && !(this._main is not null && fixup.Kind == FixupKind.Abs16))
         throw new InvalidOperationException(

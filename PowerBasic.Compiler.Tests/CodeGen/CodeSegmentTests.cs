@@ -181,6 +181,49 @@ public sealed class CodeSegmentTests {
     Assert.That(string.Join("; ", generator.Errors), Does.Contain("COM file is one segment"));
   }
 
+  /// <summary>
+  /// A far procedure reaches the runtime's zero-initialized cells directly - the operand list of a
+  /// concatenation, the scratch cell CVI, CVL and CVD answer in - and under the optimizer those lie
+  /// behind the main image. Its own jumps shrinking must not move them.
+  /// </summary>
+  [TestCase(Dialect.Pb35, false)]
+  [TestCase(Dialect.Pb35, true)]
+  [TestCase(Dialect.Pb36, true)]
+  public void FarProcedure_GivenCellsBehindTheMainImage_ThenItReadsWhatTheRuntimeWrote(Dialect dialect, bool optimize) {
+    var (image, generator) = Compile("""
+      DECLARE SUB Work(BYVAL n%, a$, b$)
+      x$ = "ab": y$ = "cd"
+      FOR i% = 1 TO 3
+        READ k%
+        Work k%, x$, y$
+      NEXT
+      END
+      DATA 1, 2, 4
+      $SEGMENT
+      SUB Work(BYVAL n%, a$, b$)
+        IF n% = 1 THEN PRINT "one"
+        IF n% = 2 THEN PRINT "two"
+        IF n% > 2 THEN PRINT "many"
+        PRINT a$ + b$ + a$ + "!" + b$
+        i$ = MKI$(n% + 300): l$ = MKL$(n% + 70000): d$ = MKD$(n% + .5)
+        PRINT CVI(i$); CVL(l$); CVD(d$)
+        IF n% > 3 THEN Work n% - 3, b$, a$
+      END SUB
+
+      """, dialect, optimize);
+    Assert.That(generator.Errors, Is.Empty, string.Join("; ", generator.Errors));
+    Assert.That(image, Has.Length.GreaterThan(0x10000), "the recursion keeps Work in its far segment");
+
+    var cpu = Cpu8086.Run(image, new Dictionary<string, byte[]>(), out var fault);
+    Assert.That(fault, Is.Null, cpu.Output);
+    Assert.That(Lines(cpu.Output), Is.EqualTo(new[] {
+      "one", "abcdab!cd", " 301  70001  1.5 ",
+      "two", "abcdab!cd", " 302  70002  2.5 ",
+      "many", "abcdab!cd", " 304  70004  4.5 ",
+      "one", "cdabcd!ab", " 301  70001  1.5 ",
+    }));
+  }
+
   [Test]
   public void OneSegment_ThenNothingChanges() {
     var (image, generator) = Compile("PRINT 1\nEND\n$SEGMENT\n", Dialect.Pb35, optimize: false);

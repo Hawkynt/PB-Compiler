@@ -167,4 +167,47 @@ public sealed class FarCodeSegmentTests {
     Assert.That(bridge.Position, Is.EqualTo(0x10));
     Assert.That(image[^6..^1], Is.EqualTo(new byte[] { 0x9A, 0x10, 0x00, 0x00, 0x00 }));
   }
+
+  [TestCase(1)]
+  [TestCase(2)]
+  public void FarSegment_GivenItsOwnCodeShrinks_ThenACellPlacedBehindTheMainImageStaysWhereItIs(int jumps) {
+    var main = new Assembler();
+    main.Ret();
+    main.ToArray();
+    var cell = main.Lbl("rt_bss_cell");
+    cell.Position = 0x40;              // as DosRuntime.PlaceBss lays the BSS and the descriptor table out
+    var far = FarSegmentWithRelaxableJumps(main, jumps);
+    far.Mov(Reg.AX, Mem.Word(cell));
+
+    var image = far.ToArray();
+    Assert.That(cell.Position, Is.EqualTo(0x40));
+    Assert.That(image[^4..], Is.EqualTo(new byte[] { 0x8B, 0x06, 0x40, 0x00 }));
+  }
+
+  [TestCase(1)]
+  [TestCase(2)]
+  public void FarSegment_GivenItsOwnCodeShrinks_ThenAnotherFarSegmentsLabelsStayWhereTheyAre(int jumps) {
+    var main = new Assembler();
+    var other = Assembler.ForFarSegment(main);
+    other.Db(new byte[0x40]);
+    var procedure = other.MarkLabel("OTHERPROC");
+    other.Retf();
+    other.ToArray();
+    FarSegmentWithRelaxableJumps(main, jumps).ToArray();
+
+    Assert.That(procedure.Position, Is.EqualTo(0x40));
+  }
+
+  /// <summary>A far segment with <paramref name="jumps"/> near jumps, each of which relaxes to a short one.</summary>
+  private static Assembler FarSegmentWithRelaxableJumps(Assembler main, int jumps) {
+    var far = Assembler.ForFarSegment(main);
+    far.EnableJumpRelaxation = true;
+    for (var i = 0; i < jumps; ++i) {
+      var over = far.DefineLabel();
+      far.JmpNear(over);
+      far.Nop();
+      far.MarkLabel(over);
+    }
+    return far;
+  }
 }
