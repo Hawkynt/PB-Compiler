@@ -7,19 +7,18 @@ namespace PowerBasic.Compiler.Ir;
 /// What an error releases on its way out of a procedure (#984). A handler in a caller is reached by
 /// restoring that caller's frame, so the procedures in between never return and never give their strings
 /// and arrays back - where PBC 3.50 does. In a program with a handler, each procedure that owns any
-/// links a record on its frame: the previous record, the address of a function that releases what the
-/// frame owns, and the addresses of the cells that function reads. The runtime walks the records below
-/// the handler's stack pointer (DosRuntime.Unwind).
+/// links a record on its frame: the previous record, a static table of what the frame owns, and its BP.
+/// The table lists, for each thing owned, a function that releases it and the BP offsets of the cells that
+/// function reads, so a procedure costs a link and data, not code (#1009). The runtime walks the records
+/// below the handler's stack pointer (DosRuntime.Unwind).
 ///
 /// <para>
-/// The releasing function is ordinary IR, so it frees every kind of array the return path frees, by the
-/// same code. It takes no argument - it finds its record in a runtime cell - because the runtime calls
-/// it and no pass may settle on another calling convention for it.
+/// A releasing function is ordinary IR, so it frees every kind of array the return path frees, by the
+/// same code; the procedures share one for each kind. It takes no argument - it finds its cells through
+/// runtime cells - because the runtime calls it and no pass may settle on another calling convention for it.
 /// </para>
 /// </summary>
 public sealed partial class IrLowering {
-
-  private const string UnwindSuffix = ".unwind";
 
   /// <summary>Whether this procedure has linked a record, which every return then unlinks.</summary>
   private bool _unwindLinked;
@@ -50,18 +49,28 @@ public sealed partial class IrLowering {
       this._handedArrays.Add(symbol, handed);
     }
 
-    var release = module.AddFunction(new IrFunction(fn.Name + UnwindSuffix, IrType.Void, []) { NoInline = true, MayGainCallers = true, CalledByRuntime = true });
-    var cells = new UnwindCells();
-    new IrLowering(this._model, this._procMap, module, this._sharedStorage, this._escapesToProcedures)
-      .LowerUnwindInto(release, cells, strings, this._releasedArrays, this._dynArrays, this._handedArrays);
+    var table = new List<IrValue>();
+    foreach (var (cell, count) in strings) {
+      table.Add(this.ReleaseFunction($"unwind.strings.{count}", (release, cells) => {
+        if (count == 1)
+          release.FreeOwnedStringSlot(cells.Next());
+        else
+          release.ReleaseStaticElements(cells.Next(), count);
+      }));
+      table.Add(cell);
+    }
+    // the last made first, as at a return
+    foreach (var (symbol, live) in this._releasedArrays.AsEnumerable().Reverse()) {
+      var (array, frame) = ((ArrayType)symbol.Type, this._dynArrays[symbol]);
+      table.Add(this.ReleaseFunction($"unwind.array.{(array.Element is StringType ? "strings" : array.Element.Size)}.{array.Rank}",
+        (release, cells) => release.ReleaseAbandonedArray(cells, symbol, array)));
+      table.AddRange([.. frame.Size, frame.Data, live, this._handedArrays[symbol]]);
+    }
 
-    var record = this._entry.InsertAt(this._entryAllocaCount++,
-      new IrAlloca(IrType.Ptr) { Count = UnwindCells.First + cells.Addresses.Count, Name = "unwind.record" });
-    this._b.Store(this._b.Cast(IrCastOp.PtrToInt, release, IrType.I16), this._b.Gep(record, new IrConstantInt(IrType.I32, 1), IrType.Ptr));
-    for (var index = 0; index < cells.Addresses.Count; ++index)
-      this._b.Store(cells.Addresses[index],
-        this._b.Gep(record, new IrConstantInt(IrType.I32, UnwindCells.First + index), IrType.Ptr));
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_unwind_push", IrType.Void, IrType.Ptr), record);
+    var record = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.Ptr) { Count = 3, Name = "unwind.record" });
+    var link = module.FindFunction("rt_unwind_link")
+      ?? module.AddFunction(new IrFunction("rt_unwind_link", IrType.Void, [new IrArgument(IrType.Ptr, 0)]) { IsVarArgs = true });
+    this._b.Call(IrType.Void, link, [record, .. table]);
     this._unwindLinked = true;
   }
 
@@ -77,50 +86,66 @@ public sealed partial class IrLowering {
         this._b.Load(IrType.I16, this.RuntimeCell(stackCell, IrType.I16)));
   }
 
-  /// <summary>The frame cells a record lists, in the order the releasing function reads them back.</summary>
-  private sealed class UnwindCells {
-    /// <summary>The words before the addresses: the previous record and the releasing function.</summary>
-    internal const int First = 2;
-    internal readonly List<IrValue> Addresses = [];
+  /// <summary>The module's function of that name, which releases one thing an abandoned frame owned.</summary>
+  private IrFunction ReleaseFunction(string name, Action<IrLowering, AbandonedCells> body) {
+    if (this._module!.FindFunction(name) is { } existing)
+      return existing;
+    var function = this._module.AddFunction(new IrFunction(name, IrType.Void, []) { NoInline = true, MayGainCallers = true, CalledByRuntime = true });
+    var lowering = new IrLowering(this._model, this._procMap, this._module, this._sharedStorage, this._escapesToProcedures) {
+      _fn = function, _entry = function.CreateBlock("entry"),
+    };
+    lowering._b = new IrBuilder(lowering._entry);
+    var cells = new AbandonedCells(lowering);
+    body(lowering, cells);
+    cells.Finish();
+    lowering._b.Ret();
+    return function;
   }
 
-  private void LowerUnwindInto(IrFunction fn, UnwindCells cells, IReadOnlyList<(IrValue Slot, int Count)> strings,
-      IReadOnlyList<(VariableSymbol Symbol, IrValue Live)> arrays, IReadOnlyDictionary<VariableSymbol, DynArr> descriptors,
-      IReadOnlyDictionary<VariableSymbol, IrValue> handedArrays) {
-    this._fn = fn;
-    this._entry = fn.CreateBlock("entry");
-    this._b = new IrBuilder(this._entry);
-    var record = this._b.Load(IrType.Ptr, this.RuntimeCell("rt_unwind_record", IrType.Ptr));
+  /// <summary>The cells a releasing function is for, read out of the abandoned frame's table in order.</summary>
+  private sealed class AbandonedCells {
+    private readonly IrLowering _lowering;
+    private readonly IrValue _cursor;
+    private readonly IrLoad _offsets;
+    private readonly IrLoad _frame;
+    private int _count;
 
-    IrValue Cell(IrValue address) {
-      cells.Addresses.Add(address);
-      return this._b.Load(IrType.Ptr,
-        this._b.Gep(record, new IrConstantInt(IrType.I32, UnwindCells.First + cells.Addresses.Count - 1), IrType.Ptr));
+    internal AbandonedCells(IrLowering lowering) {
+      this._lowering = lowering;
+      this._cursor = lowering.RuntimeCell("rt_unwind_cells", IrType.Ptr);
+      this._offsets = lowering._b.Load(IrType.Ptr, this._cursor);
+      this._frame = lowering._b.Load(IrType.I16, lowering.RuntimeCell("rt_unwind_frame", IrType.I16));
     }
 
-    foreach (var (slot, count) in strings)
-      if (count == 1)
-        this.FreeOwnedStringSlot(Cell(slot));
-      else
-        this.ReleaseStaticElements(Cell(slot), count);
-    foreach (var (symbol, live) in arrays) {
-      var frame = descriptors[symbol];
-      // the bounds matter only as extents here, so the lower ones stay behind
-      var size = frame.Size.Select(Cell).ToArray();
-      this._dynArrays[symbol] = new DynArr(Cell(frame.Data), size, size);
-      this._releasedArrays.Add((symbol, Cell(live)));
-
-      // an array a call was still holding is described by the block it was handed over in (#1003)
-      var block = this._b.Load(IrType.Ptr, Cell(handedArrays[symbol]));
-      var held = this.NewBlock("unwind.handed");
-      var own = this.NewBlock("unwind.own");
-      this._b.CondBr(this._b.Cmp(IrCmpPred.Ne, block, new IrNullPtr()), held, own);
-      this._b.Position(held);
-      this.ReadBackArrayDescriptor(block, symbol, (ArrayType)symbol.Type);
-      this._b.Br(own);
-      this._b.Position(own);
+    internal IrValue Next() {
+      var b = this._lowering._b;
+      var offset = b.Load(IrType.I16, b.Gep(this._offsets, new IrConstantInt(IrType.I32, this._count++), IrType.I16));
+      return b.Cast(IrCastOp.IntToPtr, b.Add(this._frame, offset), IrType.Ptr);
     }
+
+    /// <summary>Moves the runtime's walk over the cells taken.</summary>
+    internal void Finish() {
+      var b = this._lowering._b;
+      b.Store(b.Gep(this._offsets, new IrConstantInt(IrType.I32, this._count), IrType.I16), this._cursor);
+    }
+  }
+
+  /// <summary>Releases a dynamic array by its extents, block, live flag and the call that may still hold it.</summary>
+  private void ReleaseAbandonedArray(AbandonedCells cells, VariableSymbol symbol, ArrayType array) {
+    // the bounds matter only as extents here, so the lower ones stay behind
+    var size = Enumerable.Range(0, array.Rank).Select(_ => cells.Next()).ToArray();
+    this._dynArrays[symbol] = new DynArr(cells.Next(), size, size);
+    this._releasedArrays.Add((symbol, cells.Next()));
+
+    // an array a call was still holding is described by the block it was handed over in (#1003)
+    var block = this._b.Load(IrType.Ptr, cells.Next());
+    var held = this.NewBlock("unwind.handed");
+    var own = this.NewBlock("unwind.own");
+    this._b.CondBr(this._b.Cmp(IrCmpPred.Ne, block, new IrNullPtr()), held, own);
+    this._b.Position(held);
+    this.ReadBackArrayDescriptor(block, symbol, array);
+    this._b.Br(own);
+    this._b.Position(own);
     this.ReleaseOwnedProcedureArrays();
-    this._b.Ret();
   }
 }

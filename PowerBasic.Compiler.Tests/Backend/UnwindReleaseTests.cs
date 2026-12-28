@@ -277,4 +277,24 @@ public sealed class UnwindReleaseTests {
       Assert.That(Needs("ON ERROR GOTO T\nCALL Work(1)\nEND\nT:\nRESUME NEXT\n" + WORK), Is.True);
     });
   }
+
+  /// <summary>
+  /// A procedure pays for its record with a link, an unlink and data: what releases a string or an array is
+  /// shared, so a second procedure like the first adds little more than without a handler (#1009).
+  /// </summary>
+  [TestCase("DIM t AS STRING\n t = STR$(n)\n PRINT t", 44)]
+  [TestCase("DIM DYNAMIC a(0 TO 9) AS LONG\n a(1) = n\n PRINT a(1)", 80)]
+  [TestCase("DIM t AS STRING\n DIM DYNAMIC a(0 TO 9) AS LONG\n DIM DYNAMIC b(0 TO 9) AS LONG\n t = STR$(n)\n a(1) = n\n b(1) = n\n PRINT t; a(1); b(1)", 160)]
+  public void Build_GivenAnotherProcedureThatOwnsTheSameKinds_ThenItsRecordCostsNoReleasingCode(string body, int allowance) {
+    int Size(string handler, int procedures) {
+      var source = handler + string.Concat(Enumerable.Range(1, procedures).Select(i => $"CALL Work{i}({i})\n")) + "END\nTrap:\nEND\n"
+        + string.Concat(Enumerable.Range(1, procedures).Select(i => $"SUB Work{i}(BYVAL n AS LONG)\n {body}\n PRINT {i}\nEND SUB\n"));
+      return IssueProgram.Build(source, Dialect.Pb36, optimize: false).Length;
+    }
+
+    var plain = Size("", 9) - Size("", 1);
+    var unwinding = Size("ON ERROR GOTO Trap\n", 9) - Size("ON ERROR GOTO Trap\n", 1);
+    TestContext.Out.WriteLine($"{(unwinding - plain) / 8} bytes a procedure");
+    Assert.That((unwinding - plain) / 8, Is.LessThanOrEqualTo(allowance));
+  }
 }

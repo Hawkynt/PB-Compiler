@@ -925,6 +925,13 @@ public sealed class MachineEmitter {
           asm.Lea(this.Reg(ops[0]), address);
         break;
       }
+      case MOpcode.LeaFrameTable: {
+        var entries = ops.Skip(1).Select(entry => entry is MOperand.StackSlot slot
+          ? (this._slotDisp[slot.Index] + slot.Disp).ToString(System.Globalization.CultureInfo.InvariantCulture)
+          : ((MOperand.LabelRef)entry).Name);
+        asm.Mov(this.Reg(ops[0]), Imm.OffsetOf(this.DataLabel(FrameTablePrefix + string.Join(FrameTableSeparator, entries))));
+        break;
+      }
       // the read-modify-write pair the peephole folds a load/add/store trio into - one instruction
       // against the cell, and no register spent on a value nobody reads
       case MOpcode.Inc:
@@ -1231,6 +1238,11 @@ public sealed class MachineEmitter {
     var resolved = this.ResolveData(cell.Name);
     return Sized(Asm.Mem.At(resolved.Label!, resolved.Displacement + cell.Disp), cell.Size);
   }
+
+  /// <summary>What a frame table is called where data is laid out: its contents, so equal tables are one.</summary>
+  internal const string FrameTablePrefix = ".frame.";
+
+  internal const char FrameTableSeparator = '|';
 
   /// <summary>The label a named data object was laid out at - the address form, for <c>MOV SI, OFFSET .str0</c>.</summary>
   private Label DataLabel(string name) {

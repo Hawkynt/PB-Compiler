@@ -232,6 +232,11 @@ public readonly record struct MInstrEffect(
 /// <summary>The x86-16 opcodes the selector targets; each maps to an <see cref="Assembler"/> method at emission.</summary>
 public enum MOpcode {
   Mov, Xchg, Lea,
+  /// <summary>
+  /// The address of a static table of the operands behind the first: near code addresses and the BP
+  /// offsets of frame slots, then a zero word. The slots count as address-taken, as under <see cref="Lea"/>.
+  /// </summary>
+  LeaFrameTable,
   /// <summary>386 extending moves: register destination, narrower register or memory source.</summary>
   Movzx, Movsx,
   /// <summary>686+ conditional two-address move, reading the flags and the old destination.</summary>

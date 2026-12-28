@@ -776,6 +776,8 @@ public sealed partial class CodeGenerator {
   private byte[]? _irDataBytes;
   private readonly Dictionary<string, (Asm.Label Label, byte[] Bytes)> _irLookupTables = new(StringComparer.Ordinal);
 
+  private readonly Dictionary<string, Asm.Label> _frameTables = new(StringComparer.Ordinal);
+
   /// <summary>O0287's DS staging block, minted on demand together with the byte count it asked for.</summary>
   private Asm.Label? _irPrintBuf;
   private int _irPrintBufBytes;
@@ -817,6 +819,16 @@ public sealed partial class CodeGenerator {
       asm.Align(2);
       asm.MarkLabel(table.Label);
       asm.Db(table.Bytes);
+    }
+    foreach (var (name, label) in this._frameTables) {
+      asm.Align(2);
+      asm.MarkLabel(label);
+      foreach (var entry in name[MachineEmitter.FrameTablePrefix.Length..].Split(MachineEmitter.FrameTableSeparator))
+        if (short.TryParse(entry, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var offset))
+          asm.Dw((ushort)offset);
+        else
+          asm.Dw(this.CalleeLabel(entry)!);
+      asm.Dw(0);
     }
     // O0287 copies a finished frame object here and prints it in the same breath, so nothing reads
     // the block before it is written; zeroed only because BSS has to be some byte.
@@ -1280,6 +1292,12 @@ public sealed partial class CodeGenerator {
         this._irLookupTables.Add(name, table);
       }
       return Asm.Mem.Word(table.Label);
+    }
+    // code addresses and a frame's BP offsets (InstructionSelector.Unwind)
+    if (name.StartsWith(MachineEmitter.FrameTablePrefix, StringComparison.Ordinal)) {
+      if (!this._frameTables.TryGetValue(name, out var label))
+        this._frameTables.Add(name, label = this._asm.DefineLabel($"ir_frame_{this._frameTables.Count}"));
+      return Asm.Mem.Word(label);
     }
     // a string constant the IR interned (".str0"): its bytes go through this codegen's own literal
     // pool, so the routed PRINT and a directly-emitted one share the identical pooled bytes

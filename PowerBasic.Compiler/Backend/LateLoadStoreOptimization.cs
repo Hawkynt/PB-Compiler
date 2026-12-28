@@ -46,7 +46,7 @@ public static class LateLoadStoreOptimization {
           return 0;
         if (slot.Index < firstSpillSlot || (isStore && i == 0))
           continue;
-        if (instruction.Opcode == MOpcode.Lea) {
+        if (instruction.Opcode is MOpcode.Lea or MOpcode.LeaFrameTable) {
           addressTaken.Add(slot.Index);
           continue;
         }

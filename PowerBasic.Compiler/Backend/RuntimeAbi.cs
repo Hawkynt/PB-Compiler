@@ -1194,8 +1194,7 @@ internal static class RuntimeAbi {
     //   "rt_arr_alloc:     DX:AX = byte count  -> AX = offset within rt_arrseg (zero-filled)"
     //   "rt_arr_alloc_nz:  DX:AX = byte count  -> AX = offset within rt_arrseg (not initialized)"
     //   "rt_arr_alloc_ptr: DX:AX = element count -> the same, for a block of target pointers"
-    //   "rt_unwind_push: AX = the frame's unwind record", "rt_unwind_pop", "rt_unwind_to: AX = the SP to unwind to"
-    ["rt_unwind_push"] = new("rt_unwind_push", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    //   "rt_unwind_push: BX = the frame's unwind record, AX = its table" (InstructionSelector.Unwind), "rt_unwind_pop", "rt_unwind_to: AX = the SP to unwind to"
     ["rt_unwind_pop"] = new("rt_unwind_pop", [], _callerSaved),
     ["rt_unwind_to"] = new("rt_unwind_to", [new(ArgKind.Word, Reg.AX)], _callerSaved),
     ["rt_arena_mark"] = new("rt_arena_mark", [], _callerSaved, Result: Reg.AX),

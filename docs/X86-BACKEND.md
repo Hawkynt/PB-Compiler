@@ -120,14 +120,19 @@ function result and an `EXIT FAR`). `IrLowering.Unwind.cs` and `DosRuntime.Unwin
 of records:
 
 - Each procedure that owns strings or dynamic arrays has a record on its frame: `+0` the previous
-  record, `+2` the near address of its releasing function `<name>.unwind`, then the addresses of the
-  cells that function reads. `rt_unwind_push` links it after the cells are initialised, and
-  `rt_unwind_pop` unlinks it at the head of the return path.
+  record, `+2` its static table, `+4` its `BP`. `rt_unwind_push` links it after the cells are initialised,
+  and `rt_unwind_pop` unlinks it at the head of the return path.
+- The table is in the data segment and lists what the frame owns: the near address of a function that
+  releases one thing, then the `BP` offsets of the cells that function reads, and so on up to a 0. Equal
+  tables are one. The array last made is listed first, because the array heap takes its blocks back in
+  that order. So a procedure costs a link, an unlink and data (#1009).
 - `rt_raise`, a bare `EXIT FAR` and a non-local event `RETURN` call `rt_unwind_to` with the stack
   pointer they are about to restore. The stack grows down, so every record below that address belongs to
   an abandoned frame. The handler's own procedure keeps what it owns, because its record is above.
-- The releasing function is ordinary IR and shares its code with the return path. It takes no argument
-  (`rt_unwind_record` names the record), because the runtime calls it.
+- A releasing function is ordinary IR and is lowered by the code of the return path. The procedures share
+  one for each kind: `unwind.strings.<count>`, and `unwind.array.<element>.<rank>`. It takes no argument
+  (`rt_unwind_frame` is the frame's `BP`, `rt_unwind_cells` its place in the table), because the runtime
+  calls it.
 - A dynamic array handed to a procedure is described by a block the call passes, which the caller reads
   back behind the call - and an error skips that. So a procedure an error can land in flags its calls that
   hand arrays over and reads their blocks back at the landing (`IrLowering.ArrayHandover.cs`, #1003), and a

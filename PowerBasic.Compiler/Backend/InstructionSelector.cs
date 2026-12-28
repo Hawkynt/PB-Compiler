@@ -4490,7 +4490,7 @@ public sealed partial class InstructionSelector {
     "rt_onerr_arm", "rt_onerr_disarm", "rt_onerr_resume_next",
     "rt_err_clear", "rt_resume_mark", "rt_resume_same", "rt_resume_next",
     "rt_efar_arm", "rt_efar_go",
-    "rt_event_unwind_arm", "rt_event_unwind_go",
+    "rt_event_unwind_arm", "rt_event_unwind_go", "rt_unwind_link",
   };
 
   /// <summary>A word store into a named runtime cell.</summary>
@@ -4551,6 +4551,9 @@ public sealed partial class InstructionSelector {
         this.StoreCell("rt_event_unwind_sp", new MOperand.Register(MReg.Physical_(Reg.SP)));
         this.StoreCell("rt_event_unwind_bp", new MOperand.Register(MReg.Physical_(Reg.BP)));
         return true;
+
+      case "rt_unwind_link":
+        return this.SelectUnwindLink(call);
 
       case "rt_event_unwind_go":
         if (call.Args.FirstOrDefault() is not IrBlockAddress eventTarget)

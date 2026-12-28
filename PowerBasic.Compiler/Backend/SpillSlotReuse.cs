@@ -62,7 +62,7 @@ internal static class SpillSlotReuse {
         foreach (var slot in slots) {
           if (slot.Index < 0 || slot.Index >= function.StackSlots.Count || slot.Disp < 0)
             return null;
-          if (slot.Index >= first && (instruction.Opcode == MOpcode.Lea
+          if (slot.Index >= first && (instruction.Opcode is MOpcode.Lea or MOpcode.LeaFrameTable
               || slot.Disp > function.StackSlots[slot.Index] - Bytes(slot.Size)))
             return null;
         }
