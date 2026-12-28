@@ -23,7 +23,8 @@ public static class X86ProductionEmitter {
       Action<MBlock, Label, Label>? observeBlock = null,
       Label? procedureEntry = null,
       Action<Action>? deferShutdown = null,
-      Action<MBlock>? afterBlock = null) {
+      Action<MBlock>? afterBlock = null,
+      FarCalls? far = null) {
     ArgumentNullException.ThrowIfNull(assembler);
     ArgumentNullException.ThrowIfNull(function);
     if (deferShutdown is not null && (function.Source.HasInlineAsm || function.Source.HasErrorHandler
@@ -48,6 +49,7 @@ public static class X86ProductionEmitter {
       procedureEntry,
       deferShutdown,
       afterBlock,
-      allowLeafRegisterSaveElision: !function.Source.HasErrorHandler && !function.Source.HasInlineAsm);
+      allowLeafRegisterSaveElision: !function.Source.HasErrorHandler && !function.Source.HasInlineAsm,
+      far: far);
   }
 }

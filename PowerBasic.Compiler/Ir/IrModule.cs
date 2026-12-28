@@ -122,6 +122,12 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   /// </summary>
   public bool FlatArrayDescriptors { get; init; }
 
+  /// <summary>
+  /// The program has more than one code segment ($SEGMENT, #891), so every procedure is a FAR one,
+  /// as in PBC 3.50: entered by a far call, left by RETF, its arguments a word further from BP.
+  /// </summary>
+  public bool FarProcedures { get; init; }
+
   public IReadOnlyList<IrFunction> Functions => this._functions;
   public IReadOnlyList<IrGlobalVariable> Globals => this._globals;
 

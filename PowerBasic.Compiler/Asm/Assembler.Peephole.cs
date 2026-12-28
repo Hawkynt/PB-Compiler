@@ -242,7 +242,8 @@ public sealed partial class Assembler {
     foreach (var fixup in this._fixups)
       labels.Add(fixup.Target);
     foreach (var label in labels)
-      if (label.IsBound && !label.IsConstant)
+      // the same rule as RemoveBytes: a label another segment's assembler bound stays put (#891)
+      if (this.Moves(label))
         label.Position = Slide(label.Position);
 
     this._fixups.RemoveAll(fixup => Inside(fixup.Position));
@@ -298,7 +299,7 @@ public sealed partial class Assembler {
     foreach (var label in labels)
       // a constant label's "position" is a value, not an image offset (the frame-size labels hold
       // a byte count) - sliding one would silently resize the frame the cut happens to precede
-      if (label.IsBound && !label.IsConstant && label.Position >= end)
+      if (this.Moves(label) && label.Position >= end)
         label.Position -= length;
 
     // drop what the cut swallowed BEFORE sliding: a fixup just past the cut slides onto a

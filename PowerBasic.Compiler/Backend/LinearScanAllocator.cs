@@ -242,9 +242,14 @@ public sealed partial class LinearScanAllocator {
   /// termination argument, and because it also caps the WORK a function may do before being declined
   /// for reasons that have nothing to do with looping.
   /// </para>
+  /// <para>
+  /// A rematerialization settles one USE per round, not one value: a constant the module body passes
+  /// to 150 calls is one virtual register and 150 rounds. So the allowance counts the uses still to
+  /// be settled as well (#891's 150-function program, whose body is exactly that).
+  /// </para>
   /// </summary>
   private static int BudgetFor(X86MachineFunction function)
-    => Math.Min(function.VirtualRegisterCount + 64, _MOVE_CEILING);
+    => Math.Min(function.VirtualRegisterCount + Spiller.Progress.Of(function).Unsettled + 64, _MOVE_CEILING);
 
   private static IReadOnlyDictionary<int, Reg>? AllocatePlain(X86MachineFunction function, SelectionTarget target,
       int? moveBudget, ref int rounds, out string? reason) {
