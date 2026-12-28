@@ -321,7 +321,8 @@ public sealed class CEmitter {
       foreach (var inst in block.Instructions) {
         if (inst is IrAlloca a)   // the frame storage an alloca hands out the address of
           decls.Append("  ").Append(Ty(a.Allocated)).Append(" alloca_").Append(this.Name(a))
-            .Append('[').Append(Math.Max(a.Count, 1)).Append("];\n");
+            .Append('[').Append(Math.Max(a.Count, 1))
+            .Append(StartsEmpty(a) ? "] = {0};\n" : "];\n");
         if (inst.Type.Kind != IrTypeKind.Void && !(inst is IrCmp ic && this._inlinedCmps.Contains(ic)))
           decls.Append("  ").Append(Ty(inst.Type)).Append(' ').Append(this.Name(inst)).Append(inst is IrPhi ? " = 0" : "").Append(";\n");
       }
@@ -341,6 +342,10 @@ public sealed class CEmitter {
     this._labels.TryGetValue(b, out var label) ? label
       : throw new Backend.BackendInvariantException("C back end", "CEmitter.Label",
           $"every branch target belongs to the function being emitted (block '{b.Name}' does not)");
+
+  /// <summary>A string array of the frame: assigning an element releases what it held, so every one starts as the empty handle (#974).</summary>
+  internal static bool StartsEmpty(IrAlloca alloca)
+    => alloca is { IsSourceVariable: true, Count: > 1 } && alloca.Allocated.Equals(IrType.Ptr);
 
   private void EmitInstruction(StringBuilder sb, IrInstruction inst, IrBasicBlock block) {
     var lhs = inst.Type.Kind == IrTypeKind.Void ? "" : this.Name(inst) + " = ";

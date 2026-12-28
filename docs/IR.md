@@ -224,6 +224,8 @@ Supported today:
   path frees every live one in reverse declaration order, as genuine PBC 3.50 does (#979). The heap is a
   bump allocator, so a block that a newer one buries stays until the heap can release below its top
   (#954), and an error that unwinds the procedure skips the return path (#984).
+  A string array's strings are released before its block, element by element, by `ERASE`, `REDIM` and
+  the return path alike (#974, #975); `ERASE` also zeroes the element count.
   Element access uses PowerBASIC's first-subscript-fastest flattening relative to the bounds;
   `LBOUND`/`UBOUND` fold to constants for static arrays and read the descriptor for dynamic;
 - **strings** via a runtime-handle ABI (`rt_str_*`): assignment, `&` concat, all

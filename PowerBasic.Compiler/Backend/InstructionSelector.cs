@@ -2855,7 +2855,9 @@ public sealed partial class InstructionSelector {
     // function even though the target can materialize the near pointer in one MOV and then apply
     // the same offset arithmetic as for an SSA register base.
     if (baseOp is not MOperand.Register baseReg) {
-      if (baseOp is not (MOperand.Memory or MOperand.StackSlot or MOperand.DataCell or MOperand.ParamCell))
+      // an immediate is the null base of an array that provably holds no block at this point: the
+      // address is formed on a path its element count keeps from running
+      if (baseOp is not (MOperand.Memory or MOperand.StackSlot or MOperand.DataCell or MOperand.ParamCell or MOperand.Immediate))
         return this.Decline("gep: non-register base");
       this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destOp, baseOp],
         MovEffect(destOp, baseOp)));
