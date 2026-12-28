@@ -242,7 +242,8 @@ public sealed partial class Assembler {
     foreach (var fixup in this._fixups)
       labels.Add(fixup.Target);
     foreach (var label in labels)
-      if (label.IsBound && !label.IsConstant)
+      // the same rule as RemoveBytes: a label another segment's assembler bound stays put (#891)
+      if (this.Moves(label))
         label.Position = Slide(label.Position);
 
     this._fixups.RemoveAll(fixup => Inside(fixup.Position));

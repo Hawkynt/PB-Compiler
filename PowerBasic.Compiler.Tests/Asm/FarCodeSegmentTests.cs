@@ -35,6 +35,40 @@ public sealed class FarCodeSegmentTests {
     Assert.That(cell.Position, Is.EqualTo(0x40));
   }
 
+  /// <summary>
+  /// Relaxing a far segment's jumps slides only that segment's labels. The named labels it shares
+  /// are the main segment's offsets, and a sweep that cuts several jumps at once (the batch path of
+  /// jump relaxation, #972) moved them too: the runtime and data cells the far code reaches through
+  /// them were then read at the wrong offsets, and a far return landed in main.
+  /// </summary>
+  [Test]
+  public void FarSegment_GivenSeveralJumpsToRelax_ThenTheMainSegmentsLabelsStayPut() {
+    var main = new Assembler();
+    main.Db(new byte[0x40]);
+    var cell = main.MarkLabel("rt_cell");
+    main.Dw(0);
+    main.ToArray();
+
+    var far = Assembler.ForFarSegment(main);
+    far.EnableJumpRelaxation = true;
+    var first = far.DefineLabel();
+    var second = far.DefineLabel();
+    far.Jmp(first);
+    far.Nop();
+    far.MarkLabel(first);
+    far.Jmp(second);
+    far.Nop();
+    far.MarkLabel(second);
+    far.Mov(Reg.AX, Mem.Word(far.Lbl("rt_cell")));
+    far.Retf();
+
+    var image = far.ToArray();
+    Assert.That(image[..2], Is.EqualTo(new byte[] { 0xEB, 0x01 }), "the first jump relaxed");
+    Assert.That(image[3..5], Is.EqualTo(new byte[] { 0xEB, 0x01 }), "the second jump relaxed in the same sweep");
+    Assert.That(cell.Position, Is.EqualTo(0x40), "a main-segment label does not slide with the far segment's cuts");
+    Assert.That(image[6..10], Is.EqualTo(new byte[] { 0x8B, 0x06, 0x40, 0x00 }));
+  }
+
   [Test]
   public void FarSegment_GivenADenseJumpTable_ThenItReadsTheTableThroughCs() {
     var far = Assembler.ForFarSegment(new Assembler());
