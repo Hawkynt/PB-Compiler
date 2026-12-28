@@ -292,7 +292,8 @@ The computation in a program is fully optimized; runtime-ABI calls (I/O, strings
 opaque but their inputs are optimized. Hello world, numeric/string compute-and-report,
 and sequential file-processing programs lower, optimize and compile to a native x86-64
 object via `pbc --emit-llvm | llc` (linked against a runtime providing the `rt_*`
-functions; the `llvm.*` math intrinsics need no runtime).
+functions; the `llvm.*` math intrinsics need no runtime). `runtime/pbc_rt.c` is one: it has a `main`
+of its own that calls `pb_main`, so the module's `main` is renamed to that first.
 
 `DIM a(…) AT segment` lowers. An `ABSOLUTE` array is a VIEW of memory the program does not
 own - the text screen at `&HB800`, a BIOS area - so its elements are not at a near address,

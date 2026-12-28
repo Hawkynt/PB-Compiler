@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using PowerBasic.Compiler.Cli;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
@@ -114,6 +115,47 @@ public sealed class CBackendTests {
         return run.Output;
       }
       Assert.That(Execute(optimized, "pipeline"), Is.EqualTo(Execute(baseline, "sequential")));
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  /// <summary>
+  /// #1018: optimized LLVM output calls the borrowing string routines, inline functions for C, and links
+  /// against pbc_rt.c all the same. The module's <c>main</c> is the <c>pb_main</c> that file calls.
+  /// </summary>
+  [Test]
+  public void OptimizedLlvm_GivenStringViews_WhenLinkedWithTheRuntime_ThenRuns() {
+    var clang = Locate("clang");
+    Assume.That(clang, Is.Not.Null, "no clang on PATH");
+    var work = Directory.CreateTempSubdirectory("pbc-llvm-").FullName;
+    try {
+      var source = Path.Combine(work, "V.BAS");
+      var module = Path.Combine(work, "v.ll");
+      var executable = Path.Combine(work, "v.exe");
+      File.WriteAllText(source, """
+        DIM a AS STRING, i AS INTEGER, n AS INTEGER
+        a = "abcdef"
+        FOR i = 1 TO 4
+          a = a + CHR$(64 + i)
+          n = n + LEN(a)
+          IF MID$(a, i, 2) = "bc" THEN PRINT "hit"; i
+          IF MID$(a, i, 2) < MID$(a, 3, 2) THEN PRINT "below"; i
+          PRINT MID$(a, i, 3)
+        NEXT
+        PRINT n; LEN(a)
+        """);
+      using var log = new StringWriter();
+      Assert.That(Driver.Run(["--dialect", "pb36", "--emit-llvm", source, "-O", module], log, log), Is.Zero, log.ToString());
+      var text = File.ReadAllText(module);
+      Assert.That(text, Does.Contain("@rt_str_len_borrow").And.Contain("@rt_print_strview"));
+      File.WriteAllText(module, text.Replace("@main(", "@pb_main("));
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(clang!, $"-w -I \"{runtime}\" -o \"{executable}\" \"{module}\" \"{Path.Combine(runtime, "pbc_rt.c")}\" -lm", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.Output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd()),
+        Is.EqualTo(new[] { "below 1", "abc", "hit 2", "below 2", "bcd", "cde", "def", " 34  10" }));
     } finally {
       Directory.Delete(work, recursive: true);
     }

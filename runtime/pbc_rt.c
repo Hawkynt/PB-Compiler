@@ -10,6 +10,7 @@
  * heap; reproducing that here would buy nothing, since the point of this file
  * is observable equivalence, not memory behaviour.
  * ========================================================================== */
+#define PBC_RT_INLINE
 #include "pbc_rt.h"
 
 #include <stdarg.h>
@@ -538,8 +539,9 @@ void *rt_str_mke(long double v) { return rt_make((const char *)&v, 10); }
 
 static void rt_cv(void *s, void *out, int32_t n) {
   pb_str *x = rt_of(s);
-  memset(out, 0, (size_t)n);
-  memcpy(out, x->data, (size_t)(x->len < n ? x->len : n));
+  if (x->len < n)
+    rt_error(5);
+  memcpy(out, x->data, (size_t)n);
 }
 
 int16_t rt_str_cvi(void *s) { int16_t v; rt_cv(s, &v, 2); return v; }
