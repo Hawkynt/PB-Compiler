@@ -54,7 +54,7 @@ public static class Inliner {
     layout ??= IrInlineLayout.Default;
     growthLedger ??= new();
     var inlined = 0;
-    foreach (var fn in module.Functions) {
+    foreach (var fn in module.Functions.ToList()) {   // clearing a variable can declare the fill routine
       // A function with an armed error handler is not duplicable, in either direction. Its blocks are
       // the target of a jump the CFG does not show, and IrBlockAddress is a CONSTANT - IrCloner maps
       // values, so a cloned handler address still points at the original function's block, which the
@@ -74,6 +74,9 @@ public static class Inliner {
       foreach (var (call, count) in calls) {
         if (call.Parent is null || call.Callee is not IrFunction callee)
           continue;
+        var repeats = Repeats(call.Parent);
+        if (repeats && !callee.ForceInline && !VariablesOf(callee).All(FrameVariables.ClearsCheaply))
+          continue;
         var budget = optimizeForSize
           ? count is null ? SizeMaxCalleeInstructions
             : Math.Min(SizeMaxCalleeInstructions, InlineBudgetFor(call, false, count))
@@ -84,7 +87,7 @@ public static class Inliner {
         // FORCEINLINE overrides the size and layout budget, never the legality checks above.
         if (!callee.ForceInline && !layout.Fits(fn, calleeInstructions, budget, growth, priorGrowth))
           continue;
-        InlineCall(call, callee, fn, inlined);
+        InlineCall(module, call, callee, fn, inlined, repeats);
         growthLedger.Record(callee, growth);
         ++inlined;
       }
@@ -148,7 +151,25 @@ public static class Inliner {
     return false;
   }
 
-  private static void InlineCall(IrCall call, IrFunction callee, IrFunction caller, int id) {
+  /// <summary>The variables a call of <paramref name="function"/> finds at zero.</summary>
+  private static IEnumerable<IrAlloca> VariablesOf(IrFunction function)
+    => function.AllInstructions.OfType<IrAlloca>().Where(slot => slot is { IsSourceVariable: true, HasUnobservableZeroStart: false });
+
+  /// <summary>Whether control can come back to <paramref name="block"/>.</summary>
+  private static bool Repeats(IrBasicBlock block) {
+    var seen = new HashSet<IrBasicBlock>(ReferenceEqualityComparer.Instance);
+    var pending = new Stack<IrBasicBlock>(block.Successors);
+    while (pending.TryPop(out var next)) {
+      if (ReferenceEquals(next, block))
+        return true;
+      if (seen.Add(next))
+        foreach (var successor in next.Successors)
+          pending.Push(successor);
+    }
+    return false;
+  }
+
+  private static void InlineCall(IrModule module, IrCall call, IrFunction callee, IrFunction caller, int id, bool repeats) {
     var host = call.Parent!;
     var prefix = $"inl{id}.";
 
@@ -168,7 +189,19 @@ public static class Inliner {
     var seed = new Dictionary<IrValue, IrValue>(ReferenceEqualityComparer.Instance);
     for (var i = 0; i < callee.Parameters.Count; ++i)
       seed[callee.Parameters[i]] = call.GetOperand(1 + i);
-    var blocks = IrCloner.Clone(caller, callee.Blocks, seed, prefix);
+    var variables = VariablesOf(callee).ToList();
+    var slots = callee.AllInstructions.OfType<IrAlloca>().ToList();
+    var blocks = IrCloner.Clone(caller, callee.Blocks, seed, prefix, out var values);
+
+    // The callee's frame becomes part of the caller's, which is made once: its slots stand in the caller's
+    // entry, and where the call can run again its variables start at zero there, not in the prologue (#1034).
+    for (var i = 0; i < slots.Count; ++i) {
+      var slot = (IrAlloca)values[slots[i]];
+      slot.Parent!.Remove(slot);
+      caller.Entry!.InsertAt(i, slot);
+    }
+    if (repeats)
+      FrameVariables.Clear(module, variables.Select(variable => (IrAlloca)values[variable]), blocks[callee.Entry!].Instructions[0]);
 
     // 3. turn each cloned return into a branch to the continuation, collecting its value
     var returns = new List<(IrValue Value, IrBasicBlock From)>();

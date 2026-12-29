@@ -107,6 +107,14 @@ public static class TailRecursion {
       phi.AddIncoming(function.Parameters[i], entry);
     }
 
+    // every level starts with its variables at zero, and the frame is made once
+    var variables = function.AllInstructions.OfType<IrAlloca>().Where(slot => slot.IsSourceVariable).ToList();
+    for (var i = 0; i < variables.Count; ++i) {
+      variables[i].Parent!.Remove(variables[i]);
+      entry.InsertAt(i, variables[i]);
+    }
+    FrameVariables.Clear(null, variables, header.Instructions.First(instruction => instruction is not IrPhi));
+
     for (var t = 0; t < tails.Count; ++t) {
       var (block, call) = tails[t];
       for (var i = 0; i < phis.Length; ++i)

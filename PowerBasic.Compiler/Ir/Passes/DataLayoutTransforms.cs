@@ -748,6 +748,7 @@ internal static class DataLayoutTransformCore {
       fieldArrays[field] = entry.InsertAt(insert++, new IrAlloca(field.Type) {
         Count = shape.Elements,
         Name = $"{shape.Root.Name ?? "record"}.{field.Offset}.soa",
+        IsSourceVariable = shape.Root.IsSourceVariable,
       });
 
     foreach (var field in shape.Fields)
@@ -1358,7 +1359,7 @@ internal static class DataLayoutTransformCore {
   private static IrAlloca InsertAllocaAfter(IrAlloca anchor, IrType type, int count, string name) {
     var block = anchor.Parent ?? throw new InvalidOperationException("alloca has no parent");
     var at = block.Instructions.ToList().IndexOf(anchor);
-    return block.InsertAt(at + 1, new IrAlloca(type) { Count = count, Name = name });
+    return block.InsertAt(at + 1, new IrAlloca(type) { Count = count, Name = name, IsSourceVariable = anchor.IsSourceVariable });
   }
 
   private static Linear? TryScaleCopy(Linear source, long factor) {
