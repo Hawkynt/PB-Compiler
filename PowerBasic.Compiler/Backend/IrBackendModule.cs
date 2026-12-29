@@ -101,8 +101,10 @@ public sealed class IrBackendModule {
       return null;
     }
     // a flat machine's code address does not fit the offset half of a PB code pointer
-    if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502)
+    if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502) {
       ComputedJumpOrdinals.Run(module);
+      ProcedureOrdinals.Run(module);
+    }
     // MBF cells convert through the portable runtime's routines, the DOS runtime's twins
     if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502
         && options.PortableRuntimeHeapBytes is not null
