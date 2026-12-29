@@ -239,8 +239,8 @@ nearest meaning it can keep:
 | `DEF SEG` / `PEEK` / `POKE` / `PEEK$` / `POKE$`, `DIM ... AT` | the real-mode byte `seg * 16 + off` | a megabyte of the process standing in for DOS's (`Ir/Passes/FarPointerFlattening`): every route to one segment and offset agrees, DOS's own areas read as zero | the machine's own memory, wrapped to 64 KB |
 | `DIM HUGE` / `VIRTUAL` / `EMS` / `XMS` | segment stepping, the EMS page window | an ordinary dynamic array | likewise, within the heap |
 | An array passed to a procedure | the DOS descriptor: segment, offset, element size, rank, word bounds | a flat descriptor: a pointer-width data address, then LONG bounds (`IrModule.FlatArrayDescriptors`) | likewise |
-| `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`) | likewise |
-| `CODEPTR32(procedure)`, delegates, closures, events | the far entry thunk's segment and offset | a procedure ordinal, the call a dispatcher per signature; a closure's other three words hold the address of its captured record (`Ir/Passes/ProcedureOrdinals`) | likewise |
+| `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`); `--emit-c` and `--emit-llvm` do the same | likewise |
+| `CODEPTR32(procedure)`, delegates, closures, events | the far entry thunk's segment and offset | a procedure ordinal, the call a dispatcher per signature; a closure's other three words hold the address of its captured record (`Ir/Passes/ProcedureOrdinals`); `--emit-c` and `--emit-llvm` do the same | likewise |
 | `type PTR` in a TYPE, `VARPTR32` | segment and offset in four bytes | the address in the same four bytes; an x64 program that keeps one runs on an 8 MB stack of its own inside the image, which sits below 4 GB, so its object file links only with `-no-pie`; `--emit-c` and `--emit-llvm` decline it | the address, zero-extended |
 | `CONSIN` / `CONSOUT` | DOS IOCTL | whether the descriptor is a terminal (`TIOCGWINSZ`) | always the console |
 | `$ERROR STACK ON` | headroom probe, error 201 | 201 once 4 MB of stack is used | 201 when the processor stack is nearly full; the soft stack raises 7 itself |
@@ -2463,10 +2463,10 @@ What declines, measured rather than assumed - the corpus figures are what
 | construct | C | LLVM | why |
 |---|---|---|---|
 | Microsoft Binary Format (`mbf32`/`mbf64`) | declines | declines | a DOS storage encoding with no C or LLVM type. Lowering now emits `MbfToFP`/`FPToMbf`, and x86-16 converts address-bound scalar cells; portable emitters still refuse the foreign storage rather than silently substitute IEEE |
-| the address of a basic block | declines | renders | `ON ERROR` arms a handler with one and `CODEPTR32` of a label is one; standard C has no such value (see above) |
+| the address of a basic block | declines | renders | `ON ERROR` arms a handler with one; standard C has no such value (see above). `CODEPTR32` of a label is an ordinal by then |
 | `IrFarPtr` | declines | declines | a segment:offset pointer (`DIM … AT`, a segmented access); flattening it to a near pointer silently substitutes the default segment. The native flat back ends get it flattened first, by `FarPointerFlattening`, to an address they can name |
 | `IrInlineAsm` | declines | declines | x86-16 machine code by definition |
-| `IrIndirectBr` | (unreachable) | renders | `GOTO DWORD`/`GOSUB DWORD`. LLVM has `indirectbr`; the C arm exists but nothing reaches it, because the address such a branch jumps to is a block address, which the row above declines first. Plain `GOSUB` is a `switch` and renders in both |
+| `IrIndirectBr` | (unreachable) | (unreachable) | `GOTO DWORD`/`GOSUB DWORD` are a `switch` over label ordinals before either emitter sees them, as plain `GOSUB` is one over its return points. Where the program takes no label's address - a jump to a procedure - both decline |
 | `rt_using_field`, `rt_fusing_field` | declines if the call remains | renders | `runtime/pbc_rt.c` has no entry; [O0303](optimizations/O0303-formatted-print-specialization.md) can replace literal-format fields with ordinary output before emission |
 | `rt_lprint_*`, `rt_capture_*`, `rt_reg_*`, `rt_interrupt*` | declines | renders | `runtime/pbc_rt.c` has no entry, and a stub would lie about what the program did |
 

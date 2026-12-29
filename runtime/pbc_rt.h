@@ -149,6 +149,7 @@ void rt_print_ext(long double v);
 int16_t rt_csrlin(void);
 int16_t rt_consin(void);
 int16_t rt_consout(void);
+int16_t rt_codeseg(void);   /* the segment half of a code pointer; its offset half is an ordinal */
 void rt_defseg_reset(void);
 void rt_print_comma(void);
 void rt_print_tab(int32_t column);

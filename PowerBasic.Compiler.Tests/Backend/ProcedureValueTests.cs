@@ -107,13 +107,54 @@ public sealed class ProcedureValueTests {
     Assert.That(Numbers(FlatTargets.Run(platform, source)), Is.EqualTo(parts[1]));
   }
 
+  /// <summary>#1023: through the emitted C and LLVM, whose code addresses do not fit a DWORD either.</summary>
+  [Test, Combinatorial]
+  public void Run_GivenProcedureValuesOnAHost_ThenTheAnswersAreTheSame(
+      [ValueSource(typeof(HostedTargets), nameof(HostedTargets.Emitters))] string emitter, [Values] bool optimize) {
+    Assert.That(Numbers(HostedTargets.Run(emitter, _closures, optimize)), Is.EqualTo("11 201 12 203 204 25 1 0 305 406 400 411 110"));
+    Assert.That(Numbers(HostedTargets.Run(emitter, _codePointers, optimize)), Is.EqualTo("6 60 61 -1 0 0 68"));
+  }
+
+  /// <summary>A label's address is an ordinal there as well, so <c>GOTO DWORD</c> and <c>GOSUB DWORD</c> reach it in C too.</summary>
+  [Test, Combinatorial]
+  public void Run_GivenLabelPointersOnAHost_ThenEachJumpReachesItsLabel(
+      [ValueSource(typeof(HostedTargets), nameof(HostedTargets.Emitters))] string emitter, [Values] bool optimize)
+    => Assert.That(Numbers(HostedTargets.Run(emitter, """
+      DIM p AS DWORD, i AS INTEGER
+      FOR i = 1 TO 3
+       IF i = 2 THEN p = CODEPTR32(B) ELSE p = CODEPTR32(A)
+       GOSUB DWORD p
+      NEXT
+      p = CODEPTR32(Fin)
+      GOTO DWORD p
+      PRINT "no"
+      A:
+      PRINT "A"; i
+      RETURN
+      B:
+      PRINT "B"; i
+      RETURN
+      Fin:
+      PRINT "end"
+      """, optimize)), Is.EqualTo("A 1 B 2 A 3 end"));
+
+  [Test, Combinatorial]
+  public void Run_GivenADocumentedProcedureValueOnAHost_ThenItPrintsWhatTheLanguageReferenceSays(
+      [Values("21-inline-lambda=81", "22-typed-proc-pointer=24", "23-named-delegate=5", "29-capturing-lambda=15",
+        "93-events=42 42 7", "94-first-class-functions=1 2 3 30 40", "105-partial-application=15 41")] string example,
+      [ValueSource(typeof(HostedTargets), nameof(HostedTargets.Emitters))] string emitter) {
+    var parts = example.Split('=');
+    var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "decompilation", "features", parts[0] + ".bas"));
+    Assert.That(Numbers(HostedTargets.Run(emitter, source, optimize: true)), Is.EqualTo(parts[1]));
+  }
+
   /// <summary>#1015: a LONG written by its DIM computes like one written by an assignment.</summary>
   [Test]
   public void Run_GivenALongWithAnInitializer_ThenItsArithmeticIsDouble([ValueSource(typeof(FlatTargets), nameof(FlatTargets.Platforms))] string platform)
     => Assert.That(Numbers(FlatTargets.Run(platform, "DIM N& = 9\nPRINT N& * 2 / 7\nDIM L&\nL& = 9\nPRINT L& * 2 / 7\nDIM M = N& * 2\nPRINT M / 7\n")),
       Is.EqualTo("2.57142857142857 2.57142857142857 2.57142857142857"));
 
-  private static string RunInProcess(string source, bool optimize) {
+  internal static string RunInProcess(string source, bool optimize) {
     var cpu = Cpu8086.Run(IssueProgram.Build(source, Dialect.Pb36, optimize), new Dictionary<string, byte[]>(), out var fault, maxSteps: 50_000_000);
     Assert.That(fault, Is.Null);
     return cpu.Output;
