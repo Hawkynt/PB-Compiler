@@ -167,7 +167,7 @@ public sealed partial class PowerBasic35Emitter {
     // UDTs) have no surface declaration; emit them from the resolved type table so DIMs and lifted
     // bodies that reference them compile. Their fields include compiler backing fields ($state, ...).
     foreach (var (name, udt) in this._model.Udts)
-      if (emittedTypes.Add(name))
+      if (!this._model.IsStringNullable(udt) && emittedTypes.Add(name))   // STRING? is two variables, not a TYPE
         this.WriteUdtType(udt);
 
     // Synthesized UDT-typed locals (a FOR EACH enumerator $foreach1 : Squares) are created implicitly
@@ -260,7 +260,8 @@ public sealed partial class PowerBasic35Emitter {
         continue;
       this._preDeclared.Add(sym);
       var keyword = sym.Storage == VariableStorage.Static ? "STATIC" : "DIM";
-      this.Line($"{keyword} {Id(name)} AS {StorageText(sym.Type)}");
+      var shared = sym.IsShared && SemanticModel.IsStringNullablePart(name) ? "SHARED " : "";
+      this.Line($"{keyword} {Id(name)} AS {shared}{StorageText(sym.Type)}");
     }
   }
 
@@ -679,7 +680,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Line($"IF {this.Expr(error)} <> 0 THEN");
         ++this._indent;
         this.WriteStatement(setError);
-        this.Line("EXIT SUB");
+        this.WriteOuterJump(new ExitStmt(propagation.Position, ExitKind.Sub));
         --this._indent;
         this.Line("END IF");
         this._exprSubst[node] = this.Expr(value);
@@ -895,7 +896,8 @@ public sealed partial class PowerBasic35Emitter {
   private void CollectHoistable(Expression e, ref List<Expression>? acc) {
     var pending = new Stack<Expression>([e]);   // not recursive: an expression may nest any depth
     while (pending.TryPop(out var next)) {
-      var r = this._model.Desugared.TryGetValue(next, out var d) ? d
+      var r = this._model.NullableUnwrapChecks.ContainsKey(next) ? next   // a STRING? value is checked and rewritten
+        : this._model.Desugared.TryGetValue(next, out var d) ? d
         : this._model.RewrittenIndex.TryGetValue(next, out var w) ? w : next;
       if (r is CallOrIndexExpr argumentsOf)
         this.RegisterWideArguments(argumentsOf, this.CallArguments(argumentsOf, argumentsOf.Arguments));
@@ -989,6 +991,8 @@ public sealed partial class PowerBasic35Emitter {
   };
 
   private void WriteStatementCore(Statement statement) {
+    if (this.WriteLeave(statement))
+      return;
     switch (statement) {
       case AssignStmt s: this.Line($"{this.RawExpr(s.Target)} = {this.ValueAs(s.Value, this.LoweredType(s.Target))}"); break;
       case IncrDecrStmt s: this.Line($"{(s.Increment ? "INCR" : "DECR")} {this.RawExpr(s.Target)}{(s.Amount is { } a ? ", " + this.Expr(a) : "")}"); break;
@@ -1173,6 +1177,11 @@ public sealed partial class PowerBasic35Emitter {
       if (kept.Count < s.Variables.Count)
         s = s with { Variables = kept };
     }
+    var written = s.Variables.Where(v => !this._model.IsStringNullable(this.ScopeSymbol(v.Name)?.Type)).ToList();
+    if (written.Count == 0)
+      return;   // a STRING? is its two parts, declared at the top of the scope
+    if (written.Count < s.Variables.Count)
+      s = s with { Variables = written };
     if (s.Class == ArrayClass.Arena) {   // an arena scratch array is an ordinary dynamic one in pb35
       this.Line($"REDIM {string.Join(", ", s.Variables.Select(this.FormatVarDecl))}");
       return;
@@ -1552,10 +1561,12 @@ public sealed partial class PowerBasic35Emitter {
       this.Block(s.Body);
       return;
     }
+    var leave = new LiftedLeave(id);
     this.Line($"{errVar} = 0");
+    var entry = this._sb.Length;
     this.Line($"ON ERROR GOTO {catchLabel}");
     this._currentOnError = catchLabel;
-    this.Block(s.Body);
+    this.BlockIn(new(new(s.Body), joinLabel, leave), s.Body);
     this.Line($"GOTO {joinLabel}");
     this.LineNoIndent($"{catchLabel}:");
     this.Line($"{errVar} = ERR");
@@ -1568,9 +1579,16 @@ public sealed partial class PowerBasic35Emitter {
       this.Line($"IF {errVar} <> 0 THEN");
       var savedAlias = this._errAlias;
       this._errAlias = errVar;
-      this.Block(c);
+      var finallyLabel = $"Stryfinally{id}";
+      var leftBody = leave.Jumps.Count;
+      if (s.Finally is null)
+        this.Block(c);   // the handler is back already, so a jump out has nothing left to do
+      else
+        this.BlockIn(new(new(c), finallyLabel, leave), c);
       this._errAlias = savedAlias;
       this.Line("END IF");
+      if (leave.Jumps.Count > leftBody)
+        this.LineNoIndent($"{finallyLabel}:");
       if (s.Finally is { } f1)
         this.WriteBlockUnindented(f1);
     } else {
@@ -1579,6 +1597,9 @@ public sealed partial class PowerBasic35Emitter {
       this.WriteBlockUnindented(s.Finally!);
       this.Line($"IF {errVar} <> 0 THEN ERROR {errVar}");
     }
+    if (leave.Jumps.Count > 0)
+      this._sb.Insert(entry, $"{new string(' ', this._indent * 2)}{leave.Variable} = 0\n");
+    this.WriteLeaving(leave);
   }
 
   private void WriteBlockUnindented(IReadOnlyList<Statement> body) {
