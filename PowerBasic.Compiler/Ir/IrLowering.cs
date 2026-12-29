@@ -568,6 +568,7 @@ public sealed partial class IrLowering {
     // lowered: RESUME NEXT can name a statement that ran long before the handler was armed
     this._resumeTracking = ContainsHirResume(body);
     this._errorHandling = ContainsHirErrorHandling(body);
+    this.FindLandings(body);
 
     // ...and the other half of CHAIN: whatever the PREVIOUS image left in PBCHAIN.$$$ is absorbed
     // into the COMMON cells before the first statement runs. The direct emitter writes this at the
@@ -594,6 +595,7 @@ public sealed partial class IrLowering {
 
     if (!this.Terminated)
       this.ReturnFromFunction();
+    this.FinishArmedLandings();
   }
 
   private void LowerHirStatements(IReadOnlyList<HirStatement> statements) {
@@ -1506,9 +1508,9 @@ public sealed partial class IrLowering {
     }
     var descriptor = new DynArr(data, lo, size);
     this._dynArrays[symbol] = descriptor;
-    // no elements until a DIM or REDIM says so: ERASE and REDIM release that many strings
-    if (symbol.Type is ArrayType { Element: StringType })
-      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I32, 0), size[0]));
+    // no elements until a DIM or REDIM says so: ERASE and REDIM release that many strings, and LBOUND and
+    // UBOUND of an array without elements raise error 5
+    this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrConstantInt(IrType.I32, 0), size[0]));
     if (this.ReleasedAtReturn(symbol)) {
       // Allocas are uninitialised, so whether the array holds a block is a flag of its own that starts
       // at 0: the data cell of an array that was never dimensioned holds whatever the frame contained.
@@ -1873,11 +1875,14 @@ public sealed partial class IrLowering {
     this._b.Call(IrType.Void, this.RuntimeFn("rt_resume_mark", IrType.Void, IrType.Ptr, IrType.Ptr),
       new IrBlockAddress(start), new IrBlockAddress(after));
 
+    var handovers = this._arrayHandovers.Count;
     lower();
 
     if (!this.Terminated)
       this._b.Br(after);
     this._b.Position(after);
+    if (this._landsBehindStatements)
+      this.RecoverArrays(handovers);
   }
 
   private void LowerHirStatement(HirStatement statement) {
@@ -4145,14 +4150,14 @@ public sealed partial class IrLowering {
     // must not erase the error before the CATCH can inspect it.
     var errorCell = this.RuntimeCell("rt_err", IrType.I16);
     var error = arm.PreserveError ? this._b.Load(IrType.I16, errorCell) : null;
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr),
+    var armed = this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr),
       new IrBlockAddress(handler));
     if (error is not null)
       this._b.Store(error, errorCell);
 
     // As with ordinary TRY, retain the otherwise implicit exceptional CFG edge.
     var next = this.NewBlock("gen.handler.next");
-    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._armedLandings.Add(new(armed, handler, this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next)));
     this._b.Position(next);
   }
 
@@ -4171,14 +4176,14 @@ public sealed partial class IrLowering {
     }
     if (!this._labels.TryGetValue(oe.Target, out var handler))
       throw new IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}");
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
+    var armed = this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
 
     // Like TRY, expose the non-local landing to the verifier without actually branching to it.
     // Otherwise a handler reached only by a fault has no dominator tree, and its own values cannot
     // flow into successor blocks (for example an EMS page remap). The actual fault edge remains
     // implicit, so HasErrorHandler must still keep CFG-based optimization disabled.
     var next = this.NewBlock("onerr.next");
-    this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next);
+    this._armedLandings.Add(new(armed, handler, this._b.CondBr(new IrConstantInt(IrType.I1, 0), handler, next)));
     this._b.Position(next);
   }
 
@@ -4254,6 +4259,7 @@ public sealed partial class IrLowering {
     // from CFG simplification, so this structural edge survives until instruction selection.
     this._b.CondBr(new IrConstantInt(IrType.I1, 0), dispatch, body);
     this._b.Position(body);
+    var handovers = this._arrayHandovers.Count;
 
     void CleanupOnOutcomeReturn() {
       if (stmt.Finally is { } finallyBody)
@@ -4274,6 +4280,7 @@ public sealed partial class IrLowering {
     // the caught edge: rt_raise arrives here with the frame restored and ERR set
     this._b.Position(dispatch);
     Restore();
+    this.RecoverArrays(handovers);
     if (stmt.Catch is { } caught) {
       this.LowerOutcomeProtectedBody(caught, CleanupOnOutcomeReturn);
       if (!this.Terminated)
@@ -4357,7 +4364,8 @@ public sealed partial class IrLowering {
     if (!this._labels.TryGetValue(label, out var target))
       throw new IrLoweringException($"EXIT FAR AT unknown label {label}");
     this._fn.HasErrorHandler = true;
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_efar_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(target));
+    this._armedLandings.Add(new(
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_efar_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(target)), target, null));
   }
 
   private void LowerErrorStatement(ErrorStmt err)
@@ -4735,6 +4743,11 @@ public sealed partial class IrLowering {
     var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "REDIM");
     var isString = arr.Element is StringType;
     var releases = isString && replaces && symbol.ArrayClass != ArrayClass.Arena;   // a DIM finds no strings
+    var bounds = this.LowerBounds(dims);
+    if (symbol.ArrayClass != ArrayClass.Arena)
+      this.RaiseWhenReversed(bounds, preserve ? null
+        : replaces ? () => this.EraseDescriptor(symbol, arr, descriptor)
+        : () => this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]));
     // REDIM PRESERVE carries the old contents over, so all OLD descriptor values that are needed
     // after the rewrite are captured before the first new bound is stored.
     var oldCount = preserve || releases ? this.DynElementCount(descriptor, arr.Rank) : null;
@@ -4754,26 +4767,16 @@ public sealed partial class IrLowering {
       this._b.Position(next);
     }
 
-    // Until the new block is in place the descriptor describes neither shape: an error in between must
-    // not have the array released by it.
-    if (replaces)
-      this.MarkLive(symbol, false);
-    IrValue? count = null;
-    for (var k = 0; k < dims.Count; ++k) {
-      var (lower, upper) = dims[k];
-      var lo = lower is null
-        ? new IrConstantInt(IrType.I32, 0)
-        : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
-
+    // Every check comes before the first new bound is stored: an error leaves the array as it was.
+    var sizes = new IrValue[bounds.Count];
+    for (var k = 0; k < bounds.Count; ++k) {
+      var (lo, hi) = bounds[k];
       if (preserve) {
         // PowerBASIC permits no lower-bound change under PRESERVE. RaisePreserveShapeWhen guards the
         // comparison with oldCount: a zero count means there is no old shape and this is a fresh REDIM.
         var oldLo = this._b.Load(IrType.I32, descriptor.Lo[k]);
         RaisePreserveShapeWhen(this._b.Cmp(IrCmpPred.Ne, lo, oldLo));
       }
-      this._b.Store(lo, descriptor.Lo[k]);
-
-      var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
       if (symbol.ArrayClass == ArrayClass.Arena) {
         var min = new IrConstantInt(IrType.I32, short.MinValue);
         var max = new IrConstantInt(IrType.I32, short.MaxValue);
@@ -4782,14 +4785,24 @@ public sealed partial class IrLowering {
           9, "arena.bounds");
       }
       var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
+      sizes[k] = size;
       if (preserve && k < dims.Count - 1) {
         // With the lower bound already proven identical, an identical extent is exactly an identical
         // upper bound. Only the final dimension is allowed to differ.
         var oldSize = this._b.Load(IrType.I32, descriptor.Size[k]);
         RaisePreserveShapeWhen(this._b.Cmp(IrCmpPred.Ne, size, oldSize));
       }
-      this._b.Store(size, descriptor.Size[k]);
-      count = count is null ? size : this._b.Mul(count, size);
+    }
+
+    // Until the new block is in place the descriptor describes neither shape: an error in between must
+    // not have the array released by it.
+    if (replaces)
+      this.MarkLive(symbol, false);
+    IrValue? count = null;
+    for (var k = 0; k < bounds.Count; ++k) {
+      this._b.Store(bounds[k].Lower, descriptor.Lo[k]);
+      this._b.Store(sizes[k], descriptor.Size[k]);
+      count = count is null ? sizes[k] : this._b.Mul(count, sizes[k]);
     }
 
     // The strings the new shape has no room for go before the block does: all of them for a plain REDIM,
@@ -4830,6 +4843,48 @@ public sealed partial class IrLowering {
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
   }
 
+  /// <summary>The bounds of a DIM or REDIM as LONGs, evaluated once and in source order; an omitted lower bound is 0.</summary>
+  private List<(IrValue Lower, IrValue Upper)> LowerBounds(IReadOnlyList<(Expression? Lower, Expression Upper)> dims) {
+    var bounds = new List<(IrValue, IrValue)>(dims.Count);
+    foreach (var (lower, upper) in dims)
+      bounds.Add((lower is null
+          ? new IrConstantInt(IrType.I32, 0)
+          : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long),
+        this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long)));
+    return bounds;
+  }
+
+  /// <summary>
+  /// Error 9 when a dimension's upper bound lies below its lower one, as in PBC 3.50 (#999). A plain
+  /// REDIM has given the old array up by then, which <paramref name="abandon"/> does; REDIM PRESERVE
+  /// keeps it, elements included.
+  /// </summary>
+  private void RaiseWhenReversed(IReadOnlyList<(IrValue Lower, IrValue Upper)> bounds, Action? abandon) {
+    IrValue? reversed = null;
+    foreach (var (lower, upper) in bounds) {
+      if (ConstantBound(lower) is { } from && ConstantBound(upper) is { } to && from <= to)
+        continue;
+      var below = this._b.Cmp(IrCmpPred.Slt, upper, lower);
+      reversed = reversed is null ? below : this._b.Or(reversed, below);
+    }
+    if (reversed is null)
+      return;
+    var bad = this.NewBlock("array.reversed");
+    var ok = this.NewBlock("array.ordered");
+    this._b.CondBr(reversed, bad, ok);
+    this._b.Position(bad);
+    abandon?.Invoke();
+    this.Raise(new IrConstantInt(IrType.I32, 9));
+    this._b.Position(ok);
+  }
+
+  /// <summary>The value of a bound written as a literal, which reaches here as a widening of an INTEGER constant.</summary>
+  private static long? ConstantBound(IrValue bound) => bound switch {
+    IrConstantInt literal => IrConstFold.Wrap(literal.Value, literal.Type),
+    IrCast { Op: IrCastOp.SExt, Value: IrConstantInt { Type.Signed: true } narrow } => IrConstFold.Wrap(narrow.Value, narrow.Type),
+    _ => null,
+  };
+
   /// <summary>
   /// Copies a widened parameter descriptor back into the caller's own block, in the direct emitter's
   /// layout (see <see cref="ParameterDynDescriptor"/>). Only a REDIM or an ERASE needs this: an
@@ -4864,11 +4919,13 @@ public sealed partial class IrLowering {
       if (!this._absoluteSegments.TryGetValue(symbol, out var segmentCell))
         throw new IrLoweringException($"ERASE of {symbol.Name} before its DIM ... AT was lowered");
       this._b.Store(new IrConstantInt(IrType.I16, 0), segmentCell);
+      this._b.Store(new IrConstantInt(IrType.I32, 0), this.DynDescriptor(symbol, arr.Rank).Size[0]);
       return;
     }
 
     if (this.IsPaged(operation.ArrayClass)) {
       this.LowerPagedErase(symbol, arr);
+      this._b.Store(new IrConstantInt(IrType.I32, 0), this.DynDescriptor(symbol, arr.Rank).Size[0]);
       return;
     }
 
@@ -4888,9 +4945,13 @@ public sealed partial class IrLowering {
       return;
     }
 
+    this.EraseDescriptor(symbol, arr, this.MutableDynDescriptor(symbol, arr.Rank, "ERASE"));
+  }
+
+  /// <summary>Gives a dynamic array's strings and block back and leaves it without storage.</summary>
+  private void EraseDescriptor(VariableSymbol symbol, ArrayType arr, DynArr descriptor) {
     // The byte count travels with the pointer: the DOS heap is a bump allocator that can only give
     // a block back when it is the topmost one, and "is this block on top" is `offset + bytes == top`.
-    var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "ERASE");
     this.FreeDynamicBlock(descriptor, arr);
     this._b.Store(new IrNullPtr(descriptor.Segment is null ? IrType.FarPtr : IrType.Ptr), descriptor.Data);
     this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]);
@@ -5394,12 +5455,10 @@ public sealed partial class IrLowering {
         throw new IrLoweringException("DIM AT over a dynamic-string element type");
 
       var descriptor = this.MutableDynDescriptor(symbol, arr.Rank, "DIM ... AT");
-      for (var k = 0; k < dims.Count; ++k) {
-        var (lower, upper) = dims[k];
-        var lo = lower is null
-          ? new IrConstantInt(IrType.I32, 0)
-          : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
-        var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+      var bounds = this.LowerBounds(dims);
+      this.RaiseWhenReversed(bounds, () => this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]));
+      for (var k = 0; k < bounds.Count; ++k) {
+        var (lo, hi) = bounds[k];
         this._b.Store(lo, descriptor.Lo[k]);
         this._b.Store(this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1)), descriptor.Size[k]);
       }
@@ -7298,7 +7357,12 @@ public sealed partial class IrLowering {
     => this._b.Store(this.Coerce(this.LowerExpr(segment), this._model.TypeOf(segment), PbType.Integer),
         this.RuntimeCell("rt_defseg", IrType.I16));
 
-  /// <summary>LBOUND/UBOUND of an array dimension: a compile-time constant for static arrays, a descriptor read for dynamic ones.</summary>
+  /// <summary>
+  /// LBOUND/UBOUND of an array dimension: a compile-time constant for static arrays, a descriptor read
+  /// for dynamic ones. A dynamic array that was erased or never dimensioned has no bounds, and asking
+  /// for one raises error 5, whichever dimension is asked about (#995). Its first extent says so: it is
+  /// zero until a DIM and after an ERASE, and an array that has storage has at least one element.
+  /// </summary>
   private IrValue LowerArrayBound(CallOrIndexExpr call, bool upper) {
     if (!this._model.VariableBindings.TryGetValue(call.Arguments[0], out var sym) || sym.Type is not ArrayType arr)
       throw new IrLoweringException("LBOUND/UBOUND of a non-array");
@@ -7316,6 +7380,8 @@ public sealed partial class IrLowering {
       result = new IrConstantInt(IrType.I32, upper ? bounds[dim].Upper : bounds[dim].Lower);
     } else {
       var descriptor = this.DynDescriptor(sym, arr.Rank);
+      this.RaiseWhen(this._b.Cmp(IrCmpPred.Sle, this._b.Load(IrType.I32, descriptor.Size[0]),
+        new IrConstantInt(IrType.I32, 0)), 5, "array.bound");
       var lo = this._b.Load(IrType.I32, descriptor.Lo[dim]);
       result = upper
         ? this._b.Sub(this._b.Add(lo, this._b.Load(IrType.I32, descriptor.Size[dim])), new IrConstantInt(IrType.I32, 1))
@@ -8119,7 +8185,8 @@ public sealed partial class IrLowering {
     }
     if (IsWideResultProcedure(directCall.Target))
       args.Add(wideResult ?? this.WideTemp((WideIntType)directCall.Target.ReturnType!));
-    var call = this._b.Call(callee.ReturnType, callee, IrConventionOf(directCall.CallConvention), args);
+    var call = this.HandArraysOver(
+      () => this._b.Call(callee.ReturnType, callee, IrConventionOf(directCall.CallConvention), args), arrayArguments);
     // The descriptor handed over is a block built for this call, so a REDIM or ERASE inside the
     // callee changed THAT and not the caller's own cells. Reading it back is what makes the caller
     // see the new bounds - which is what genuine PBC 3.50 does, and what tests/diff/DIFF124.BAS pins.
@@ -8165,6 +8232,13 @@ public sealed partial class IrLowering {
       throw new IrLoweringException("array argument that is not an array");
     if (this.IsPaged(symbol.ArrayClass) || symbol.ArrayClass is ArrayClass.Absolute or ArrayClass.Arena)
       throw new IrLoweringException($"an argument of the {symbol.ArrayClass} array {symbol.Name}");
+
+    // A parameter passed on hands over the very block it came in: what the callee does to the array then
+    // reaches the array's owner even when an error leaves this frame on the way (#1003).
+    if (symbol.Storage == VariableStorage.Parameter && this._addr.TryGetValue(symbol, out var incoming)) {
+      record?.Add((incoming, symbol, arr));
+      return incoming;
+    }
 
     if (this.FlatDescriptors)
       return this.FlatArrayDescriptorArgument(symbol, arr, record);

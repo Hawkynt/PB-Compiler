@@ -346,13 +346,11 @@ public static class ArrayZeroFillElision {
   }
 
   private static bool AreStableLoads(IrLoad first, IrLoad second, IrCall allocation) {
-    var block = allocation.Parent!;
     if (!ReferenceEquals(first.Pointer, second.Pointer) || first.Pointer is not IrAlloca { Count: 1 }
-        || !first.Type.Equals(second.Type) || !ReferenceEquals(first.Parent, block)
-        || !ReferenceEquals(second.Parent, block))
+        || !first.Type.Equals(second.Type))
       return false;
 
-    var instructions = block.Instructions.ToList();
+    var instructions = StraightLineInto(allocation.Parent!);
     var start = instructions.IndexOf(first);
     var end = instructions.IndexOf(second);
     if (start > end)
@@ -367,6 +365,21 @@ public static class ArrayZeroFillElision {
         return false;
     }
     return start >= 0;
+  }
+
+  /// <summary>
+  /// The instructions that run before the end of <paramref name="block"/> on every way into it: its own,
+  /// behind those of the blocks that are each the next one's only predecessor. DIM checks its bounds
+  /// between reading them and allocating (#999), so the two lie in different blocks.
+  /// </summary>
+  private static List<IrInstruction> StraightLineInto(IrBasicBlock block) {
+    var instructions = block.Instructions.ToList();
+    var seen = new HashSet<IrBasicBlock> { block };
+    while (block.Parent!.PredecessorsOf(block) is [var only] && seen.Add(only)) {
+      instructions.InsertRange(0, only.Instructions);
+      block = only;
+    }
+    return instructions;
   }
 
   private static bool TryConstant(IrValue value, out long constant) {

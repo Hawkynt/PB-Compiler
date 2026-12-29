@@ -1534,8 +1534,8 @@ four or eight bytes, so `ERASE s$` of `DIM s$(2)` cleared six bytes: x64 kept `s
 element through a pointer-typed GEP, which each back end scales by its own pointer size, unrolled up to
 eight elements and a counted loop past that. DOS output is unchanged. `EraseStaticStringArrayTests`
 runs a one- and a two-dimensional array on x86-32, x64, the 6502 and DOS, for pb35 and pb36, optimizer
-on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, needs the
-PB 3.5 manual or the vintage oracle and is not settled here.
+on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, was settled by
+genuine PBC 3.50: it raises error 5 (#995, `docs/QUIRKS.md`).
 
 ### `EXIT IF` parsed but never lowered - FIXED (#960)
 
