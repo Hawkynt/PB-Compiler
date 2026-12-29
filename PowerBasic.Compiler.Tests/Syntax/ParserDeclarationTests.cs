@@ -145,10 +145,17 @@ public sealed class ParserDeclarationTests {
   }
 
   [Test]
-  public void Parse_GivenDimAsSharedType_WhenParsed_ThenSharedFlagIsSet() {
+  public void Parse_GivenAStorageWordInATypeClause_WhenParsed_ThenItCountsForThatVariableOnly() {
+    var stmt = ParseSingle<DimStmt>("DIM a AS SHARED INTEGER, b AS INTEGER, c AS STATIC LONG, d AS LOCAL LONG");
+    Assert.That(stmt.Variables.Select(stmt.StorageOf),
+      Is.EqualTo(new[] { StorageClass.Shared, StorageClass.Dim, StorageClass.Static, StorageClass.Local }));
+  }
+
+  [Test]
+  public void Parse_GivenDimAsSharedType_WhenParsed_ThenItsTypeIsKept() {
     var stmt = ParseSingle<DimStmt>("DIM ctx AS SHARED CursorContextType");
     Assert.Multiple(() => {
-      Assert.That(stmt.SharedFlag, Is.True);
+      Assert.That(stmt.StorageOf(stmt.Variables[0]), Is.EqualTo(StorageClass.Shared));
       Assert.That(stmt.Variables[0].Type!.UserTypeName, Is.EqualTo("CursorContextType"));
     });
   }

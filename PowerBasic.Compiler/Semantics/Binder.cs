@@ -2215,7 +2215,7 @@ public sealed partial class Binder {
       var symbol = this.CreateVariable(v, VariableStorage.Global, dim.Position, dim.Class);
       if (symbol == null)
         continue;
-      symbol.IsShared = dim.SharedFlag || dim.Storage is StorageClass.Shared or StorageClass.Public or StorageClass.Common;
+      symbol.IsShared = dim.SharedFlag || dim.StorageOf(v) is StorageClass.Shared or StorageClass.Public or StorageClass.Common;
       var key = VariableKey(v.Name, v.Suffix, v.ArrayBounds != null);
       if (this._model.ModuleVariables.TryGetValue(key, out var existing)) {
         // PB tolerates re-DIM of dynamic arrays and bare array mentions
@@ -3601,8 +3601,8 @@ public sealed partial class Binder {
   }
 
   private void BindArenaDeclaration(ArenaStmt arena, DimStmt dim, Scope scope) {
-    if (dim.SharedFlag || dim.StaticFlag || scope.Proc?.IsStatic == true
-        || dim.Variables.Any(v => v.ArrayBounds is not { Count: 1 } || v.Initializer != null)) {
+    if (dim.SharedFlag || scope.Proc?.IsStatic == true
+        || dim.Variables.Any(v => v.Storage is StorageClass.Shared or StorageClass.Static || v.ArrayBounds is not { Count: 1 } || v.Initializer != null)) {
       this.Error(dim.Position, "DIM ARENA requires a non-shared rank-one numeric array with bounds");
       return;
     }
@@ -3719,10 +3719,7 @@ public sealed partial class Binder {
       }
 
       var key = VariableKey(v.Name, v.Suffix, v.ArrayBounds != null);
-      // DIM x AS SHARED/STATIC type inside a procedure overrides the storage class
-      var storageClass = dim.SharedFlag ? StorageClass.Shared
-        : dim.StaticFlag ? StorageClass.Static
-        : dim.Storage;
+      var storageClass = dim.StorageOf(v);
       switch (storageClass) {
         case StorageClass.Shared: {
           // SHARED inside a proc aliases the module-level variable
@@ -3748,7 +3745,8 @@ public sealed partial class Binder {
         }
 
         default: {
-          var storage = scope.Proc.IsStatic ? VariableStorage.Static : VariableStorage.Local;
+          // in a SUB ... STATIC a LOCAL variable still starts over with every call
+          var storage = scope.Proc.IsStatic && storageClass != StorageClass.Local ? VariableStorage.Static : VariableStorage.Local;
           var symbol = this.CreateVariable(v, storage, dim.Position, dim.Class);
           if (symbol == null)
             continue;
@@ -3986,7 +3984,7 @@ public sealed partial class Binder {
 
     var arrayType = new ArrayType(element!, [(lower, upper)], 1);
     var storage = scope.Proc == null ? VariableStorage.Global
-      : scope.Proc.IsStatic || dim.StaticFlag ? VariableStorage.Static
+      : dim.StorageOf(v) == StorageClass.Static || scope.Proc.IsStatic && dim.StorageOf(v) != StorageClass.Local ? VariableStorage.Static
       : VariableStorage.Local;
     var symbol = new VariableSymbol(v.Name, arrayType, storage);
     var key = VariableKey(v.Name, v.Suffix, isArray: true);
@@ -4044,7 +4042,7 @@ public sealed partial class Binder {
   private VariableSymbol DeclareInitializedVariable(DimStmt dim, VariableDecl v, PbType type, Scope scope) {
     var key = VariableKey(v.Name, v.Suffix);
     var storage = scope.Proc == null ? VariableStorage.Global
-      : scope.Proc.IsStatic || dim.StaticFlag ? VariableStorage.Static
+      : dim.StorageOf(v) == StorageClass.Static || scope.Proc.IsStatic && dim.StorageOf(v) != StorageClass.Local ? VariableStorage.Static
       : VariableStorage.Local;
     var symbol = new VariableSymbol(v.Name, type, storage);
     if (scope.Proc != null) {

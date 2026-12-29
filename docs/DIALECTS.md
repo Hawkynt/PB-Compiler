@@ -166,7 +166,7 @@ every dialect and comparing against the researched matrix:
 |---|---|---|
 | `INCR` / `DECR` | TB 1.0 | never |
 | `DELAY` | TB 1.0 | never (Microsoft has only `SLEEP`) |
-| `SHARED` / `STATIC` in a DIM type clause (`DIM x AS SHARED t`) | TB 1.0 | never - Microsoft spells it `DIM SHARED x` |
+| `SHARED` / `STATIC` / `LOCAL` in a DIM type clause (`DIM x AS SHARED t`), each for its own variable only | TB 1.0 | never - Microsoft spells it `DIM SHARED x` |
 | `DIM SHARED x` (the Microsoft spelling) | **never** - PBC 3.0 and 3.5 answer "Variable expected" at the `SHARED` | QB 1.0 |
 | `PUBLIC` / `EXT` storage | TB 1.0 | never |
 | the extended numeric DEFtypes (`DEFEXT`/`DEFFIX`/`DEFBCD`/`DEFFLX`) | TB 1.0 | never - EXT/FIX/BCD/FLEX are PowerBASIC's alone |

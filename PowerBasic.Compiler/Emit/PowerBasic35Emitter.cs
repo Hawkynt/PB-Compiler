@@ -456,22 +456,23 @@ public sealed partial class PowerBasic35Emitter {
     string? sretRemap = null;
     string kind, header;
     this._recordParameters = RecordParametersOf(proc);
+    var keeps = proc.IsStatic ? " STATIC" : "";   // before the AS clause; PBC takes it nowhere else
     if (proc.HasSretParam) {
       var sret = proc.Parameters[^1];
       sretRemap = Id(sret.Name);
       kind = "SUB";
-      header = $"SUB {name}({string.Join(", ", proc.Parameters.Select(this.FormatParamSymbol))})";
+      header = $"SUB {name}({string.Join(", ", proc.Parameters.Select(this.FormatParamSymbol))}){keeps}";
     } else if (proc.IsFunction && proc.ReturnType is WideIntType wideResult) {
       // pb35 has no FUNCTION returning a TYPE: a wide result is written through a trailing BYREF
       // parameter, which every call site passes (see ComputeWideOperation)
       sretRemap = _wideResult;
       kind = "SUB";
-      header = $"SUB {name}({this.WideResultParameters(decl, proc, wideResult)})";
+      header = $"SUB {name}({this.WideResultParameters(decl, proc, wideResult)}){keeps}";
     } else {
       kind = proc.IsFunction ? "FUNCTION" : "SUB";
       header = decl switch {
-        SubDecl s => $"SUB {name}({string.Join(", ", s.Parameters.Select(this.FormatParam))})",
-        FunctionDecl f => $"FUNCTION {name}{Suffix(f.Suffix)}({string.Join(", ", f.Parameters.Select(this.FormatParam))})" + (f.ReturnType is { } rt ? $" AS {this.TypeNameText(rt)}" : ""),
+        SubDecl s => $"SUB {name}({string.Join(", ", s.Parameters.Select(this.FormatParam))}){keeps}",
+        FunctionDecl f => $"FUNCTION {name}{Suffix(f.Suffix)}({string.Join(", ", f.Parameters.Select(this.FormatParam))}){keeps}" + (f.ReturnType is { } rt ? $" AS {this.TypeNameText(rt)}" : ""),
         _ => this.HeaderFromSymbol(proc),   // synthesized procs (lambdas, generics, lifted members) have no unit decl
       };
     }
@@ -522,7 +523,7 @@ public sealed partial class PowerBasic35Emitter {
     var visible = proc.VisibleParameterCount;
     var pars = string.Join(", ", proc.Parameters.Take(visible).Select(this.FormatParamSymbol));
     var ret = proc.IsFunction && proc.ReturnType is { } rt ? $" AS {StorageText(rt)}" : "";
-    return $"{(proc.IsFunction ? "FUNCTION" : "SUB")} {Id(proc.Name)}({pars}){ret}";   // lifted members / lambdas have $/. names
+    return $"{(proc.IsFunction ? "FUNCTION" : "SUB")} {Id(proc.Name)}({pars}){(proc.IsStatic ? " STATIC" : "")}{ret}";   // lifted members / lambdas have $/. names
   }
 
   // PB 3.5 has no BYREF: a parameter without BYVAL or SEG is one. Nor does it pass a TYPE by value, so
@@ -1203,8 +1204,14 @@ public sealed partial class PowerBasic35Emitter {
     var at = s.AtAddress is { } address
       ? $" AT {(this.ConstInt(address) is { } segment ? $"&H{(ushort)segment:X4}" : this.Expr(address))}"
       : "";
-    this.Line($"{keyword}{shared}{cls} {string.Join(", ", s.Variables.Select(this.FormatVarDecl))}{at}");
+    this.Line($"{keyword}{shared}{cls} {string.Join(", ", s.Variables.Select(v => this.WithStorage(this.FormatVarDecl(v), v.Storage)))}{at}");
   }
+
+  /// <summary>Puts a variable's own storage word back: <c>x AS STATIC INTEGER</c>.</summary>
+  private string WithStorage(string declaration, StorageClass? storage)
+    => storage is { } word && declaration.LastIndexOf(" AS ", StringComparison.Ordinal) is >= 0 and var at
+      ? $"{declaration[..at]} AS {word.ToString().ToUpperInvariant()}{declaration[(at + 3)..]}"
+      : declaration;
 
   private string FormatVarDecl(VariableDecl v) {
     // A pb36 DIM-with-initializer (DIM x = v / DIM x AS T = v / NEW object / { array } literal) lowers
