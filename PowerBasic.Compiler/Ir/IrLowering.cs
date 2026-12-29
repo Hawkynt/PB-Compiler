@@ -4104,6 +4104,7 @@ public sealed partial class IrLowering {
   private void LowerGoto(GotoStmt g) {
     if (!this._labels.TryGetValue(g.Target, out var target))
       throw new IrLoweringException($"GOTO to unknown label {g.Target}");
+    this.LeaveRegions(g);
     this._b.Br(target);
   }
 
@@ -4241,7 +4242,8 @@ public sealed partial class IrLowering {
       this._b.Store(this._b.Load(IrType.Ptr, savedSp), onerrSp);
     }
 
-    this._b.Store(this._b.Load(IrType.Ptr, onerr), savedHandler);
+    var entry = (IrInstruction)this._b.Load(IrType.Ptr, onerr);
+    this._b.Store((IrValue)entry, savedHandler);
     this._b.Store(this._b.Load(IrType.Ptr, onerrBp), savedBp);
     this._b.Store(this._b.Load(IrType.Ptr, onerrSp), savedSp);
 
@@ -4261,28 +4263,24 @@ public sealed partial class IrLowering {
     this._b.Position(body);
     var handovers = this._arrayHandovers.Count;
 
-    void CleanupOnOutcomeReturn() {
-      if (stmt.Finally is { } finallyBody)
-        this.LowerStatements(finallyBody);
-    }
-
-    this.LowerOutcomeProtectedBody(stmt.Body, () => {
-      Restore();
-      CleanupOnOutcomeReturn();
-    });
-    if (!this.Terminated) {
+    // every way out takes this edge, a jump that leaves the block too (IrLowering.ProtectedRegions)
+    var leave = new LeaveSwitch();
+    var region = new ProtectedRegion(new(stmt.Body), () => {
       Restore();
       if (pending is not null)
         this._b.Store(new IrConstantInt(IrType.I16, 0), pending);
       this._b.Br(cleanup);
-    }
+    }, leave);
+    this.LowerRegion(stmt.Body, region);
+    if (!this.Terminated)
+      region.EnterCleanup();
 
     // the caught edge: rt_raise arrives here with the frame restored and ERR set
     this._b.Position(dispatch);
     Restore();
     this.RecoverArrays(handovers);
     if (stmt.Catch is { } caught) {
-      this.LowerOutcomeProtectedBody(caught, CleanupOnOutcomeReturn);
+      this.LowerRegion(caught, new(new(caught), () => this._b.Br(cleanup), leave));
       if (!this.Terminated)
         this._b.Br(cleanup);
     } else {
@@ -4294,6 +4292,7 @@ public sealed partial class IrLowering {
     regionCleanup?.Invoke();
     if (stmt.Finally is { } cleanupBody)
       this.LowerStatements(cleanupBody);
+    this.DispatchLeaving(leave, entry);
     if (this.Terminated) {
       this._b.Position(end);
       return;
@@ -4469,9 +4468,11 @@ public sealed partial class IrLowering {
       this.CheckCrossProcedureEventReturn(sp, target);
       this.ReleaseEventTrap(sp);
       this._b.Store(this._b.Sub(sp, new IrConstantInt(IrType.I32, 1)), this._gosubSp);
+      this.LeaveRegions(r);
       this._b.Br(target);
       return;
     }
+    this.LeaveRegions(r);
     this._b.Br(this.EnsureGosubDispatch());            // plain RETURN: dispatch back to the caller's continuation
   }
 
@@ -4495,11 +4496,25 @@ public sealed partial class IrLowering {
     for (var k = 0; k < o.Targets.Count; ++k) {
       if (!this._labels.TryGetValue(o.Targets[k], out var target))
         throw new IrLoweringException($"ON {(o.IsGosub ? "GOSUB" : "GOTO")} to unknown label {o.Targets[k]}");
-      sw.AddCase(k + 1, o.IsGosub ? this.GosubArm(o.Targets[k], target, id) : target);  // selector is 1-based
+      sw.AddCase(k + 1, o.IsGosub ? this.GosubArm(o.Targets[k], target, id) : this.LeavingArm(o, k, target));  // selector is 1-based
     }
     if (o.IsGosub)
       this._gosubConts.Add((id, fallthrough));
     this._b.Position(fallthrough);
+  }
+
+  /// <summary>One arm of an <c>ON n GOTO</c>: the label itself, or a block that leaves the protected regions in front of it.</summary>
+  private IrBasicBlock LeavingArm(OnGotoStmt o, int index, IrBasicBlock target) {
+    bool Leaves(BlockExits exits) => exits.LeavesTo(o.Targets[index]);
+    if (!this._regions.TryPeek(out var region) || !Leaves(region.Exits))
+      return target;
+    var here = this._b.Block;
+    var arm = this.NewBlock("on.leave");
+    this._b.Position(arm);
+    this.LeaveRegions(Leaves);
+    this._b.Br(target);
+    this._b.Position(here!);
+    return arm;
   }
 
   /// <summary>
@@ -6213,6 +6228,7 @@ public sealed partial class IrLowering {
   private void LowerExit(ExitStmt e) {
     switch (e.Kind) {
       case ExitKind.Sub or ExitKind.Function or ExitKind.Def:
+        this.LeaveRegions(e);
         this.ReturnFromFunction();
         return;
       default:
@@ -6220,6 +6236,7 @@ public sealed partial class IrLowering {
           // a bare EXIT LOOP means the nearest real loop - a SELECT sits on the same stack but is
           // not one, so it is stepped over rather than jumped out of
           if (loop.Kind == e.Kind || (e.Kind is ExitKind.Loop && IsLoopContext(loop))) {
+            this.LeaveRegions(e);
             this._b.Br(loop.Exit);
             return;
           }
@@ -6230,6 +6247,7 @@ public sealed partial class IrLowering {
   private void LowerIterate(IterateStmt it) {
     foreach (var loop in this._loops)
       if (loop.Kind == it.Kind || (it.Kind is ExitKind.Loop && IsLoopContext(loop))) {
+        this.LeaveRegions(it);
         this._b.Br(loop.Continue);
         return;
       }
@@ -6470,34 +6488,10 @@ public sealed partial class IrLowering {
     this._b.CondBr(this.LowerCondition(error), failed, succeeded);
     this._b.Position(failed);
     this.LowerStatement(setError);
-    this.ReturnFromOutcome();
+    this.LeaveRegions(_ => true);
+    this.ReturnFromFunction();
     this._b.Position(succeeded);
     return value;
-  }
-
-  private readonly Stack<Action> _outcomeExitCleanups = new();
-
-  private void ReturnFromOutcome() {
-    if (!this._outcomeExitCleanups.TryPop(out var cleanup)) {
-      this.ReturnFromFunction();
-      return;
-    }
-    try {
-      cleanup();
-      if (!this.Terminated)
-        this.ReturnFromOutcome();
-    } finally {
-      this._outcomeExitCleanups.Push(cleanup);
-    }
-  }
-
-  private void LowerOutcomeProtectedBody(IReadOnlyList<Statement> body, Action cleanup) {
-    this._outcomeExitCleanups.Push(cleanup);
-    try {
-      this.LowerStatements(body);
-    } finally {
-      this._outcomeExitCleanups.Pop();
-    }
   }
 
   private IrValue LowerExpr(Expression expr) {

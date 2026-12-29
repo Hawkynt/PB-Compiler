@@ -88,8 +88,7 @@ public static class AstWalker {
         }
         var statement = current.Current;
         yield return statement;
-        if (NestedBlocks(statement) is { } nested)
-          pending.Push(nested.GetEnumerator());
+        pending.Push(ChildBlocks(statement).SelectMany(block => block).GetEnumerator());
       }
     } finally {
       while (pending.Count > 0)
@@ -97,14 +96,17 @@ public static class AstWalker {
     }
   }
 
-  private static IEnumerable<Statement>? NestedBlocks(Statement statement) => statement switch {
-    IfStmt conditional => conditional.Then
-      .Concat(conditional.ElseIfs.SelectMany(clause => clause.Body))
-      .Concat(conditional.Else ?? []),
-    ForStmt loop => loop.Body,
-    DoLoopStmt loop => loop.Body,
-    SelectStmt selection => selection.Arms.SelectMany(arm => arm.Body),
-    _ => null,
+  /// <summary>The blocks a statement holds directly, in source order.</summary>
+  public static IEnumerable<IReadOnlyList<Statement>> ChildBlocks(Statement statement) => statement switch {
+    IfStmt conditional => [conditional.Then, .. conditional.ElseIfs.Select(clause => clause.Body), conditional.Else ?? []],
+    ForStmt loop => [loop.Body],
+    ForEachStmt loop => [loop.Body],
+    DoLoopStmt loop => [loop.Body],
+    SelectStmt selection => selection.Arms.Select(arm => arm.Body),
+    TryStmt attempt => [attempt.Body, attempt.Catch ?? [], attempt.Finally ?? []],
+    ArenaStmt arena => [arena.Body],
+    GroupStmt group => [group.Body],
+    _ => [],
   };
 
   private const string AstNamespace = "PowerBasic.Compiler.Syntax.Ast";

@@ -167,6 +167,11 @@ public sealed partial class Binder {
     ForStmt f => f with { Body = map(f.Body) },
     DoLoopStmt d => d with { Body = map(d.Body) },
     ArenaStmt a => a with { Body = map(a.Body) },
+    TryStmt t => t with {
+      Body = map(t.Body),
+      Catch = t.Catch == null ? null : map(t.Catch),
+      Finally = t.Finally == null ? null : map(t.Finally),
+    },
     _ => s,
   };
 
@@ -2829,6 +2834,12 @@ public sealed partial class Binder {
         }
         if (this._deferredSequenceCounts.Contains(a.Value))
           this.ValidateSequenceCount(a.Value, scope);
+        if (this.StringNullablePart(a.Target, scope) is { } nullablePart) {
+          var store = a with { Target = nullablePart };
+          this.BindStatement(store, scope);
+          this._model.DesugaredStatements[a] = store;
+          break;
+        }
         // pb36 nullable assignment: x = value sets Value + HasValue=TRUE; x = NOTHING clears the flag;
         // x = otherNullable falls through to an ordinary UDT copy. Restricted to a plain NameExpr target
         // (binding it is side-effect-free, unlike a property/bit-field member) and a simple-lvalue value
@@ -2855,6 +2866,12 @@ public sealed partial class Binder {
               break;
             }
             // value is also a nullable -> a plain struct copy of both fields (handled by the normal path)
+            if (this._model.IsStringNullable(nullTargetType)) {
+              var copy = CopyStringNullable(a);
+              this.BindStatement(copy, scope);
+              this._model.DesugaredStatements[a] = copy;
+              break;
+            }
           } else if (ValueIsNullableLvalue()) {
             // pb36 auto-unwrap: assigning a nullable to a plain target reads its .Value (error 5 when empty)
             var unwrap = new AssignStmt(a.Position, a.Target, this.CheckedNullableValue(a.Value, scope));
@@ -4611,6 +4628,11 @@ public sealed partial class Binder {
       case MemberExpr m: {
         // QB-style dotted variable names: when the chain root is not a UDT-typed
         // variable, the whole dotted chain is one flat variable name (Max.X)
+        if (this.StringNullablePart(m, scope) is { } part) {
+          var partType = this.BindExpression(part, scope);
+          this._model.Desugared[m] = part;
+          return partType;
+        }
         if (m.PatternUnionName == null && this.TryBindDottedVariable(m, scope) is { } flatType)
           return flatType;
 
@@ -5614,6 +5636,9 @@ public sealed partial class Binder {
 
     if (this.TryBindReduce(call, scope) is { } reduction)
       return reduction;
+
+    if (this.TryBindStringNullableArguments(call, scope) is { } unwrapped)
+      return unwrapped;
 
     // 2. intrinsic
     var lookupName = call.Suffix == TypeSuffix.String ? call.Name + "$" : call.Name;

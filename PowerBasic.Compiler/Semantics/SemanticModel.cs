@@ -105,6 +105,16 @@ public sealed class SemanticModel {
   /// <summary>pb36 nullable types (<c>T?</c>): maps a synthesized nullable UDT's name to its underlying value type. A UDT in this set carries a <c>Value</c> field and a <c>HasValue</c> presence flag.</summary>
   public Dictionary<string, PbType> NullableUnderlying { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+  /// <summary>True for <c>STRING?</c>, whose value and flag are variables of their own (<see cref="StringNullablePartName"/>).</summary>
+  public bool IsStringNullable(PbType? type)
+    => type is UdtType u && this.NullableUnderlying.TryGetValue(u.Name, out var value) && value is StringType;
+
+  /// <summary>The name of the variable holding the value or the presence flag of a <c>STRING?</c>.</summary>
+  public static string StringNullablePartName(string nullable, bool flag) => (flag ? "$has." : "$val.") + nullable;
+
+  public static bool IsStringNullablePart(string name)
+    => name.StartsWith("$has.", StringComparison.Ordinal) || name.StartsWith("$val.", StringComparison.Ordinal);
+
   /// <summary>Payload types of the compiler-synthesized Outcome UDTs.</summary>
   public Dictionary<string, PbType> OutcomeUnderlying { get; } = new(StringComparer.OrdinalIgnoreCase);
 
