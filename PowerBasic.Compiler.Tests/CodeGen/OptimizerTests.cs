@@ -2756,10 +2756,12 @@ public sealed class OptimizerTests {
   public void Emit_GivenPowerOfTwoDivides_WhenPb36_ThenIdivDisappears() {
     // \ and MOD by a power of two are a sign-corrected shift and mask - no IDIV at all. Every other
     // CONSTANT divisor is strength-reduced to a reciprocal multiply now as well, so the baseline that
-    // still needs the divide is a divisor known only at run time.
-    const string head = "INPUT a%\n";
-    var powerOfTwo = Compile(head + "PRINT a% \\ 8\nPRINT a% MOD 8\nPRINT a% \\ 2\nPRINT a% MOD 2\nEND", Dialect.Pb36);
-    var runtime = Compile(head + "INPUT b%\nPRINT a% \\ b%\nPRINT a% MOD b%\nEND", Dialect.Pb36);
+    // still needs the divide is a divisor known only at run time. Only the procedure is searched, and
+    // it calls nothing: a jump displacement in the runtime can hold the same two bytes.
+    const string head = "DECLARE SUB L(BYVAL a%, BYVAL b%)\nINPUT x%, y%\nL x%, y%\nL y%, x%\nPRINT p%; q%; r%; s%\nEND\n"
+      + "SUB L(BYVAL a%, BYVAL b%) NOINLINE\n  SHARED p%, q%, r%, s%\n";
+    var powerOfTwo = ProcedureBytes(head + "  p% = a% \\ 8\n  q% = a% MOD 8\n  r% = b% \\ 2\n  s% = b% MOD 2\nEND SUB", "L").ToArray();
+    var runtime = ProcedureBytes(head + "  p% = a% \\ b%\n  q% = a% MOD b%\nEND SUB", "L").ToArray();
     Assert.Multiple(() => {
       Assert.That(CountIdivAny(powerOfTwo), Is.Zero, "power-of-two \\ and MOD need no IDIV");
       Assert.That(CountIdivAny(runtime), Is.Positive, "a runtime divisor does - otherwise the absence proves nothing");
