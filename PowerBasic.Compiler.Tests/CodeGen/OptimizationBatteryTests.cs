@@ -464,7 +464,11 @@ public sealed class OptimizationBatteryTests {
     var extents = new Dictionary<string, (int Start, int End)>(StringComparer.OrdinalIgnoreCase);
     foreach (var procedure in listing.Procedures.Where(p => p is { CodeOffset: >= 0, IsExternal: false })) {
       var end = boundaries.FirstOrDefault(o => o > procedure.CodeOffset, code.Length);
-      extents[procedure.Name] = (procedure.CodeOffset, Math.Min(end, code.Length));
+      end = Math.Min(end, code.Length);
+      // the word alignment of what follows can leave one zero byte after the RET, which is no instruction
+      if (end % 2 == 0 && end - procedure.CodeOffset >= 2 && code[end - 1] == 0 && code[end - 2] == 0xC3)
+        --end;
+      extents[procedure.Name] = (procedure.CodeOffset, end);
     }
     return new() { Code = code, Listing = listing, Extents = extents };
   }
