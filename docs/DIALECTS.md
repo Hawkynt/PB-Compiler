@@ -59,6 +59,9 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
 
 - Data pointers: `DIM p AS INTEGER PTR`, dereference `@p`, pointer targets of
   any type incl. TYPE structures; `BYVAL p` override passes the target
+- A TYPE field can point at the TYPE being declared or an earlier one (`nx AS Node PTR` inside
+  `TYPE Node`); one declared later is Error 524. `rec.@field` dereferences a pointer field and takes
+  no index. Pointers compare as their 32-bit values, with each other, a DWORD or 0, the null pointer
 - Code pointers: `CALL DWORD`, `GOTO DWORD`, `GOSUB DWORD`
 - STRPTR32 / VARPTR32 / CODEPTR32 (32-bit seg:offset results)
 - LEN() of user-defined TYPE variables
@@ -85,7 +88,7 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
   dynamic/flex strings inside; `FRE(-11)` = free EMS bytes
 - HUGE/VIRTUAL arrays take LONG indexes
 - ERRCLEAR statement/function (synonym of old ERRTEST)
-- CVI/CVL/CVS/CVD/CVE… optional start offset: `CVL(x$, 3)`
+- CVI/CVL/CVS/CVD/CVE… optional start offset: `CVL(x$, 3)`; fewer bytes than the type needs from there on are error 5
 - SIZEOF(var) (storage size; 2 for dynamic strings = the handle)
 - STDIN n, s$ / STDIN LINE, s$ / STDOUT s$ [;] (redirectable standard I/O)
 - CONSIN / CONSOUT (redirection status, −1/0)
@@ -163,7 +166,7 @@ every dialect and comparing against the researched matrix:
 |---|---|---|
 | `INCR` / `DECR` | TB 1.0 | never |
 | `DELAY` | TB 1.0 | never (Microsoft has only `SLEEP`) |
-| `SHARED` / `STATIC` in a DIM type clause (`DIM x AS SHARED t`) | TB 1.0 | never - Microsoft spells it `DIM SHARED x` |
+| `SHARED` / `STATIC` / `LOCAL` in a DIM type clause (`DIM x AS SHARED t`), each for its own variable only | TB 1.0 | never - Microsoft spells it `DIM SHARED x` |
 | `DIM SHARED x` (the Microsoft spelling) | **never** - PBC 3.0 and 3.5 answer "Variable expected" at the `SHARED` | QB 1.0 |
 | `PUBLIC` / `EXT` storage | TB 1.0 | never |
 | the extended numeric DEFtypes (`DEFEXT`/`DEFFIX`/`DEFBCD`/`DEFFLX`) | TB 1.0 | never - EXT/FIX/BCD/FLEX are PowerBASIC's alone |

@@ -268,7 +268,7 @@ public sealed class IrBasicWriter {
       // A textual unary minus is arithmetic in the source language and may canonicalize zero.
       // CVE is the existing IEEE binary-record codec even under MBF compatibility; CVD is not.
       if (BitConverter.DoubleToInt64Bits(exact) == long.MinValue)
-        return "CVE(STRING$(7, 0) + CHR$(128))";
+        return "CVE(STRING$(9, 0) + CHR$(128))";
       var text = exact.ToString("R", CultureInfo.InvariantCulture);
       if (!text.Contains('.') && !text.Contains('E'))
         text += ".0";
@@ -917,7 +917,7 @@ public sealed class IrBasicWriter {
     ["rt_str_instr"] = "INSTR", ["rt_str_instr_start"] = "INSTR",
     ["rt_str_mkbyt"] = "MKBYT$", ["rt_str_mki"] = "MKI$", ["rt_str_mkl"] = "MKL$",
     ["rt_str_mks"] = "MKS$",
-    ["rt_str_mkd"] = "MKD$", ["rt_str_mkdwd"] = "MKDWD$",
+    ["rt_str_mkd"] = "MKD$", ["rt_str_mke"] = "MKE$", ["rt_str_mkdwd"] = "MKDWD$",
     ["rt_str_cvi"] = "CVI", ["rt_str_cvbyt"] = "CVBYT", ["rt_str_cvwrd"] = "CVWRD",
     ["rt_str_cvl"] = "CVL", ["rt_str_cvdwd"] = "CVDWD", ["rt_str_cvs"] = "CVS",
     ["rt_str_cvd"] = "CVD", ["rt_str_cve"] = "CVE",

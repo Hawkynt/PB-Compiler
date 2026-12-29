@@ -243,7 +243,7 @@ Supported today:
   via `rt_print_*` / `rt_input_*` / `rt_file_*` declarations; **random/binary record I/O**
   (`OPEN … FOR RANDOM/BINARY … LEN=`, `GET`/`PUT #n, rec, var`) of a fixed-size scalar
   variable via `rt_file_get`/`rt_file_put`; the **FIELD-buffer form** as well - `FIELD #n, w AS a$`
-  registers a window on the record buffer (`rt_field_add`), `LSET`/`RSET` justify inside that
+  registers a window at its offset in the record buffer (`rt_field_add`), `LSET`/`RSET` justify inside that
   window without replacing the handle (`rt_str_justify`), and a bare `GET`/`PUT #n [, rec]`
   positions (`rt_file_setpos`) and then scatters/gathers the whole record through the
   registered names (`rt_field_get`/`rt_field_put`). A FIELD variable is forced into module
@@ -292,7 +292,8 @@ The computation in a program is fully optimized; runtime-ABI calls (I/O, strings
 opaque but their inputs are optimized. Hello world, numeric/string compute-and-report,
 and sequential file-processing programs lower, optimize and compile to a native x86-64
 object via `pbc --emit-llvm | llc` (linked against a runtime providing the `rt_*`
-functions; the `llvm.*` math intrinsics need no runtime).
+functions; the `llvm.*` math intrinsics need no runtime). `runtime/pbc_rt.c` is one: it has a `main`
+of its own that calls `pb_main`, so the module's `main` is renamed to that first.
 
 `DIM a(…) AT segment` lowers. An `ABSOLUTE` array is a VIEW of memory the program does not
 own - the text screen at `&HB800`, a BIOS area - so its elements are not at a near address,

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using PowerBasic.Compiler.Cli;
 using PowerBasic.Compiler.Backend;
 using PowerBasic.Compiler.Ir;
 using PowerBasic.Compiler.Ir.Passes;
@@ -114,6 +115,48 @@ public sealed class CBackendTests {
         return run.Output;
       }
       Assert.That(Execute(optimized, "pipeline"), Is.EqualTo(Execute(baseline, "sequential")));
+    } finally {
+      Directory.Delete(work, recursive: true);
+    }
+  }
+
+  /// <summary>
+  /// #1018: optimized LLVM output calls the borrowing string routines, inline functions for C, and links
+  /// against pbc_rt.c all the same. The module's <c>main</c> is the <c>pb_main</c> that file calls.
+  /// </summary>
+  [Test]
+  public void OptimizedLlvm_GivenStringViews_WhenLinkedWithTheRuntime_ThenRuns() {
+    var clang = Locate("clang");
+    Assume.That(clang, Is.Not.Null, "no clang on PATH");
+    Assume.That(!OperatingSystem.IsWindows(), "pbc_rt.c needs unistd.h, which clang for Windows does not have");
+    var work = Directory.CreateTempSubdirectory("pbc-llvm-").FullName;
+    try {
+      var source = Path.Combine(work, "V.BAS");
+      var module = Path.Combine(work, "v.ll");
+      var executable = Path.Combine(work, "v.exe");
+      File.WriteAllText(source, """
+        DIM a AS STRING, i AS INTEGER, n AS INTEGER
+        a = "abcdef"
+        FOR i = 1 TO 4
+          a = a + CHR$(64 + i)
+          n = n + LEN(a)
+          IF MID$(a, i, 2) = "bc" THEN PRINT "hit"; i
+          IF MID$(a, i, 2) < MID$(a, 3, 2) THEN PRINT "below"; i
+          PRINT MID$(a, i, 3)
+        NEXT
+        PRINT n; LEN(a)
+        """);
+      using var log = new StringWriter();
+      Assert.That(Driver.Run(["--dialect", "pb36", "--emit-llvm", source, "-O", module], log, log), Is.Zero, log.ToString());
+      var text = File.ReadAllText(module);
+      Assert.That(text, Does.Contain("@rt_str_len_borrow").And.Contain("@rt_print_strview"));
+      File.WriteAllText(module, text.Replace("@main(", "@pb_main("));
+      var runtime = Path.Combine(_repoRoot, "runtime");
+      var build = Run(clang!, $"-w -I \"{runtime}\" -o \"{executable}\" \"{module}\" \"{Path.Combine(runtime, "pbc_rt.c")}\" -lm", work, null);
+      Assert.That(build.ExitCode, Is.Zero, build.Output);
+      var run = Run(executable, "", work, null);
+      Assert.That(run.Output.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd()),
+        Is.EqualTo(new[] { "below 1", "abc", "hit 2", "below 2", "bcd", "cde", "def", " 34  10" }));
     } finally {
       Directory.Delete(work, recursive: true);
     }
@@ -705,6 +748,57 @@ public sealed class CBackendTests {
 
       var run = Run(exe, "", work, null);
       Assert.That(Normalize(run.Output), Is.EqualTo("-1"));
+    } finally {
+      try { Directory.Delete(work, recursive: true); } catch (IOException) { /* best effort */ }
+    }
+  }
+
+  /// <summary>Positions, records, LOC, SEEK and EOF by the file's mode; the expected lines were read off PBC 3.50 (#1005).</summary>
+  [Test]
+  public void Emit_GivenFilesOfEveryMode_WhenBuiltThroughCBackend_ThenTheyMatchPbc() {
+    Assume.That(_cc, Is.Not.Null, "no C compiler on PATH - C back-end test skipped");
+    const string source = """
+      DEFINT A-Z
+      OPEN "B.DAT" FOR BINARY AS #1
+      PUT$ #1, "0123456789" : PRINT LOC(1); SEEK(1); LOF(1); EOF(1)
+      GET #1, 0, i : PRINT i; LOC(1)
+      GET #1, 9, i : PRINT i; LOC(1); EOF(1)
+      SEEK #1, 3 : PRINT SEEK(1); EOF(1)
+      CLOSE #1
+      OPEN "R.DAT" FOR RANDOM AS #1 LEN = 12
+      k& = 7
+      PUT #1, , k& : PRINT LOC(1); SEEK(1)
+      PUT #1, 5, k& : PRINT LOC(1); SEEK(1)
+      GET #1, 1, k& : PRINT k&; LOC(1); EOF(1)
+      GET #1, 6, k& : PRINT k&; LOC(1); EOF(1)
+      CLOSE #1
+      OPEN "S.TXT" FOR OUTPUT AS #1
+      PRINT #1, STRING$(130, "a"); : PRINT LOC(1); SEEK(1)
+      CLOSE #1
+      OPEN "S.TXT" FOR INPUT AS #1
+      a$ = INPUT$(129, #1) : PRINT LEN(a$); LOC(1); EOF(1)
+      a$ = INPUT$(1, #1) : PRINT a$; EOF(1)
+      CLOSE #1
+      """;
+    var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "FILES.BAS", Dialect.Pb36), "FILES.BAS", Dialect.Pb36), Dialect.Pb36);
+    Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    var module = IrLowering.TryLowerModule(model);
+    Assert.That(module, Is.Not.Null);
+    IrMiddleEndPipeline.Standard().RunOnModule(module!);
+
+    var runtime = Path.Combine(_repoRoot, "runtime");
+    var work = Path.Combine(Path.GetTempPath(), "pbc-c-files-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(work);
+    try {
+      var csource = Path.Combine(work, "prog.c");
+      File.WriteAllText(csource, CEmitter.Emit(module!));
+      var exe = Path.Combine(work, "prog");
+      var build = Run(_cc!, $"-std=c99 -O2 -I \"{runtime}\" -o \"{exe}\" \"{csource}\" \"{Path.Combine(runtime, "pbc_rt.c")}\" -lm", work, null);
+      Assert.That(build.ExitCode, Is.Zero, $"C compilation failed:\n{build.Output}");
+      var lines = Run(exe, "", work, null).Output.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').Select(line => line.TrimEnd());
+      Assert.That(lines, Is.EqualTo(new[] {
+        " 10  10  10  0", " 12592  2", " 57  10 -1", " 3  0", " 1  2", " 5  6", " 7  1  0", " 0  6 -1", " 1  130", " 129  1  0", "a-1",
+      }));
     } finally {
       try { Directory.Delete(work, recursive: true); } catch (IOException) { /* best effort */ }
     }

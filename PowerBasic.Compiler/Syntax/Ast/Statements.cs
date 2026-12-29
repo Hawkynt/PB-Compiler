@@ -186,8 +186,10 @@ public sealed record GroupStmt(SourcePosition Position, IReadOnlyList<Statement>
 /// <paramref name="Initializer"/> is the fused declare-and-initialize value (PB 3.6:
 /// <c>DIM x = value</c> / <c>DIM x AS type = value</c>); the binder infers the type from it
 /// when no explicit type is given and lowers the init to a real assignment after the declaration.
+/// <paramref name="Storage"/> is the word of <c>DIM x AS SHARED|STATIC|LOCAL type</c>, which counts for
+/// this variable only, not for the rest of the list.
 /// </summary>
-public sealed record VariableDecl(SourcePosition Position, string Name, TypeSuffix Suffix, IReadOnlyList<(Expression? Lower, Expression Upper)>? ArrayBounds, TypeName? Type, Expression? Initializer = null);
+public sealed record VariableDecl(SourcePosition Position, string Name, TypeSuffix Suffix, IReadOnlyList<(Expression? Lower, Expression Upper)>? ArrayBounds, TypeName? Type, Expression? Initializer = null, StorageClass? Storage = null);
 
 public enum StorageClass { Dim, Local, Static, Shared, Public, Ext, Common }
 
@@ -197,11 +199,17 @@ public enum ArrayClass { Default, Static, Dynamic, Huge, Virtual, Absolute, Ems,
   Stack, Arena }
 
 /// <summary>
-/// DIM/LOCAL/STATIC/SHARED/PUBLIC/EXT/COMMON declaration; DIM may carry an extra SHARED flag
-/// (<c>DIM x AS SHARED WORD</c>); <c>COMMON /blockname/</c> carries the block name;
+/// DIM/LOCAL/STATIC/SHARED/PUBLIC/EXT/COMMON declaration; <c>DIM SHARED</c> and <c>COMMON SHARED</c>
+/// set <paramref name="SharedFlag"/> for the whole list (one variable's own word is
+/// <see cref="VariableDecl.Storage"/>); <c>COMMON /blockname/</c> carries the block name;
 /// <c>DIM HUGE/VIRTUAL/DYNAMIC/STATIC</c> select the array class, <c>AT segment</c> maps ABSOLUTE.
 /// </summary>
-public sealed record DimStmt(SourcePosition Position, StorageClass Storage, bool SharedFlag, IReadOnlyList<VariableDecl> Variables, string? CommonBlock = null, ArrayClass Class = ArrayClass.Default, Expression? AtAddress = null, bool StaticFlag = false) : Statement(Position);
+public sealed record DimStmt(SourcePosition Position, StorageClass Storage, bool SharedFlag, IReadOnlyList<VariableDecl> Variables, string? CommonBlock = null, ArrayClass Class = ArrayClass.Default, Expression? AtAddress = null) : Statement(Position) {
+
+  /// <summary>Where <paramref name="variable"/> of this statement lives: its own word before the statement's.</summary>
+  public StorageClass StorageOf(VariableDecl variable)
+    => variable.Storage ?? (this.SharedFlag ? StorageClass.Shared : this.Storage);
+}
 
 /// <summary>REDIM (re-dimension a $DYNAMIC array); PRESERVE (3.5) keeps existing contents.</summary>
 public sealed record RedimStmt(SourcePosition Position, IReadOnlyList<VariableDecl> Variables, bool Preserve = false) : Statement(Position);

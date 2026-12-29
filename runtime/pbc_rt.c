@@ -10,6 +10,7 @@
  * heap; reproducing that here would buy nothing, since the point of this file
  * is observable equivalence, not memory behaviour.
  * ========================================================================== */
+#define PBC_RT_INLINE
 #include "pbc_rt.h"
 
 #include <stdarg.h>
@@ -534,11 +535,13 @@ void *rt_str_mkl(int32_t v) { return rt_make((const char *)&v, 4); }
 void *rt_str_mkdwd(int32_t v) { return rt_make((const char *)&v, 4); }
 void *rt_str_mks(float v) { return rt_make((const char *)&v, 4); }
 void *rt_str_mkd(double v) { return rt_make((const char *)&v, 8); }
+void *rt_str_mke(long double v) { return rt_make((const char *)&v, 10); }
 
 static void rt_cv(void *s, void *out, int32_t n) {
   pb_str *x = rt_of(s);
-  memset(out, 0, (size_t)n);
-  memcpy(out, x->data, (size_t)(x->len < n ? x->len : n));
+  if (x->len < n)
+    rt_error(5);
+  memcpy(out, x->data, (size_t)n);
 }
 
 int16_t rt_str_cvi(void *s) { int16_t v; rt_cv(s, &v, 2); return v; }
@@ -548,7 +551,7 @@ int32_t rt_str_cvl(void *s) { int32_t v; rt_cv(s, &v, 4); return v; }
 int32_t rt_str_cvdwd(void *s) { int32_t v; rt_cv(s, &v, 4); return v; }
 float rt_str_cvs(void *s) { float v; rt_cv(s, &v, 4); return v; }
 double rt_str_cvd(void *s) { double v; rt_cv(s, &v, 8); return v; }
-long double rt_str_cve(void *s) { double v; rt_cv(s, &v, 8); return (long double)v; }
+long double rt_str_cve(void *s) { long double v = 0; rt_cv(s, &v, 10); return v; }
 
 /* --- console ------------------------------------------------------------ */
 
@@ -621,7 +624,7 @@ static int16_t rt_defseg;
 void rt_defseg_reset(void) { rt_defseg = 0; }
 
 void rt_print_tab(int32_t column) {
-  if (column < 1) column = 1;
+  if (column < 1 || column > 256) column = 1;   /* as PBC 3.50 */
   while (rt_column > column - 1) rt_print_nl();
   while (rt_column < column - 1) rt_out(" ", 1);
 }
@@ -760,6 +763,12 @@ void *rt_input_line(void) {
 
 static FILE *rt_file[RT_FILES];
 static int32_t rt_file_col[RT_FILES];
+static int32_t rt_file_mode[RT_FILES];
+static int32_t rt_file_reclen[RT_FILES];
+static int rt_file_short[RT_FILES];       /* a GET found less than it wanted */
+
+/* FileMode as OPEN is given it. */
+enum { RT_INPUT, RT_OUTPUT, RT_APPEND, RT_RANDOM, RT_BINARY };
 
 static FILE *rt_file_of(int32_t n) {
   if (n < 1 || n >= RT_FILES || !rt_file[n])
@@ -767,11 +776,18 @@ static FILE *rt_file_of(int32_t n) {
   return rt_file[n];
 }
 
+/* The open file, or error 54 when its mode is not in the set of bits: PBC 3.50's rules (#1005). */
+static FILE *rt_file_in(int32_t n, int modes) {
+  FILE *f = rt_file_of(n);
+  if (!(modes >> rt_file_mode[n] & 1))
+    rt_error(54);
+  return f;
+}
+
 void rt_file_open(int32_t n, void *name, int32_t mode, int32_t reclen) {
   pb_str *x = rt_of(name);
   char path[260];
   int32_t len = x->len < (int32_t)sizeof path - 1 ? x->len : (int32_t)sizeof path - 1;
-  (void)reclen;
   if (n < 1 || n >= RT_FILES)
     rt_error(52);
   if (rt_file[n])
@@ -793,7 +809,12 @@ void rt_file_open(int32_t n, void *name, int32_t mode, int32_t reclen) {
   }
   if (!rt_file[n])
     rt_error(mode == 0 ? 53 : 64);      /* file not found / bad file name */
+  if (mode == RT_APPEND)
+    fseek(rt_file[n], 0, SEEK_END);
   rt_file_col[n] = 0;
+  rt_file_mode[n] = mode;
+  rt_file_reclen[n] = mode != RT_RANDOM ? 1 : reclen > 0 ? reclen : 128;
+  rt_file_short[n] = 0;
 }
 
 void rt_file_close(int32_t n) {
@@ -820,14 +841,18 @@ int16_t rt_freefile(void) {
 }
 
 /* PB's EOF is TRUE only once the last byte has been read, so it peeks rather than trusting feof,
-   which stays false until a read has already failed. */
+   which stays false until a read has already failed. A RANDOM or BINARY file is at its end once a GET
+   came up short. */
 int16_t rt_eof(int16_t n) {
-  FILE *f = rt_file_of(n);
-  int ch = fgetc(f);
+  FILE *f = rt_file_in(n, 1 << RT_INPUT | 1 << RT_RANDOM | 1 << RT_BINARY);
+  int ch;
+  if (rt_file_mode[n] != RT_INPUT)
+    return rt_file_short[n] ? -1 : 0;
+  ch = fgetc(f);
   if (ch == EOF)
     return -1;
   ungetc(ch, f);
-  return 0;
+  return ch == 26 ? -1 : 0;             /* byte 26 ends a text file */
 }
 
 void rt_kill(void *name) {
@@ -843,7 +868,7 @@ void rt_kill(void *name) {
 }
 
 static void rt_fout(int32_t n, const char *bytes, int32_t len) {
-  FILE *f = rt_file_of(n);
+  FILE *f = rt_file_in(n, 1 << RT_OUTPUT | 1 << RT_APPEND | 1 << RT_RANDOM);
   int32_t i;
   for (i = 0; i < len; ++i) {
     fputc(bytes[i], f);
@@ -880,27 +905,50 @@ void rt_fprint_i64x(int32_t n, int64_t v) { rt_fout_int(n, (long long)v); }
 void rt_fprint_single(int32_t n, long double v) { char b[64]; rt_fmt_float(b, sizeof b, v, 7); rt_fout(n, b, (int32_t)strlen(b)); rt_fout(n, " ", 1); }
 void rt_fprint_double(int32_t n, long double v) { char b[64]; rt_fmt_float(b, sizeof b, v, 15); rt_fout(n, b, (int32_t)strlen(b)); rt_fout(n, " ", 1); }
 
-/* GET #n, rec, var / PUT #n, rec, var - one fixed-size value at a record position. The record
-   number is 1-BASED (record 1 is the first) and 0 means "wherever the file already is", which is
-   what the lowering passes when the statement names no record. */
-static void rt_file_seek_record(int32_t n, int32_t record, int32_t size) {
+/* To a position: a RANDOM file's record from 1, any other file's byte from 0, error 63 in front of it. */
+void rt_file_seek(int32_t n, int32_t position) {
   FILE *f = rt_file_of(n);
-  if (record > 0)
-    fseek(f, (long)(record - 1) * (long)size, SEEK_SET);
+  int32_t first = rt_file_mode[n] == RT_RANDOM;
+  if (position < first)
+    rt_error(63);
+  fseek(f, (long)(position - first) * (long)rt_file_reclen[n], SEEK_SET);
+  rt_file_short[n] = 0;
+}
+
+/* GET #n, rec, var / PUT #n, rec, var - one fixed-size value at a position, or where the file is for
+   the lowest LONG, which is what the lowering passes when the statement names none. A RANDOM file then
+   stands at the front of the next record. */
+static FILE *rt_file_record(int32_t n, int32_t record, int32_t size) {
+  FILE *f = rt_file_in(n, 1 << RT_RANDOM | 1 << RT_BINARY);
+  if (record != INT32_MIN)
+    rt_file_seek(n, record);
+  if (rt_file_mode[n] == RT_RANDOM && size > rt_file_reclen[n])
+    rt_error(59);                       /* bad record length */
+  fseek(f, 0, SEEK_CUR);                /* C wants one between a read and a write */
+  return f;
+}
+
+static void rt_file_next(int32_t n, FILE *f, size_t moved) {
+  if (rt_file_mode[n] == RT_RANDOM)
+    fseek(f, (long)rt_file_reclen[n] - (long)moved, SEEK_CUR);
 }
 
 void rt_file_put(int32_t n, int32_t record, void *value, int32_t size) {
-  rt_file_seek_record(n, record, size);
-  fwrite(value, 1, (size_t)(size < 0 ? 0 : size), rt_file_of(n));
+  FILE *f = rt_file_record(n, record, size);
+  size_t want = (size_t)(size < 0 ? 0 : size);
+  fwrite(value, 1, want, f);
+  rt_file_short[n] = 0;
+  rt_file_next(n, f, want);
 }
 
 void rt_file_get(int32_t n, int32_t record, void *value, int32_t size) {
+  FILE *f = rt_file_record(n, record, size);
   size_t want = (size_t)(size < 0 ? 0 : size);
-  size_t got;
-  rt_file_seek_record(n, record, size);
-  got = fread(value, 1, want, rt_file_of(n));
+  size_t got = fread(value, 1, want, f);
   if (got < want)
     memset((char *)value + got, 0, want - got);      /* a short read leaves zeros, not stale bytes */
+  rt_file_short[n] = got < want;
+  rt_file_next(n, f, got);
 }
 
 int32_t rt_file_length(int32_t n) {
@@ -912,33 +960,70 @@ int32_t rt_file_length(int32_t n) {
   return (int32_t)end;
 }
 
-int32_t rt_file_pos(int32_t n) { return (int32_t)ftell(rt_file_of(n)); }
+/* SEEK(n) is where the next GET or PUT goes, LOC(n) the last record - of a RANDOM file, or the 128-byte
+   block of a sequential one. */
+int32_t rt_file_pos(int32_t n) {
+  long here = ftell(rt_file_of(n));
+  return (int32_t)(rt_file_mode[n] == RT_RANDOM ? here / rt_file_reclen[n] + 1 : here);
+}
 
-/* SEEK #n, p. Only the sequential modes are open here, so this is the BINARY reading: a 0-based
-   byte offset. RANDOM's 1-based record numbering has no meaning without a record length, and
-   opening one already raises. */
-void rt_file_seek(int32_t n, int32_t position) {
-  FILE *f = rt_file_of(n);
-  fseek(f, position < 0 ? 0 : position, SEEK_SET);
+int32_t rt_file_loc(int32_t n) {
+  long here = ftell(rt_file_of(n));
+  return (int32_t)(rt_file_mode[n] == RT_RANDOM ? here / rt_file_reclen[n]
+                 : rt_file_mode[n] == RT_BINARY ? here : here / 128);
 }
 
 /* PUT$ / GET$ - raw bytes, no terminator and no record structure. A GET$ that reaches end of file
    early yields what there was, which is what the DOS routine does with a short read. */
 void rt_fput_str(int32_t n, void *s) {
   pb_str *x = rt_of(s);
-  rt_fout(n, x->data, x->len);
+  FILE *f = rt_file_in(n, 1 << RT_BINARY);
+  fseek(f, 0, SEEK_CUR);
+  fwrite(x->data, 1, (size_t)x->len, f);
+  rt_file_short[n] = 0;
 }
 
 void *rt_fget_str(int32_t n, int32_t count) {
+  FILE *f;
+  char *buf;
+  size_t got;
+  void *result;
+  if (count < 0)
+    rt_error(15);                       /* string too long */
+  f = rt_file_in(n, 1 << RT_BINARY);
+  fseek(f, 0, SEEK_CUR);
+  buf = rt_xalloc((size_t)count + 1);
+  got = fread(buf, 1, (size_t)count, f);
+  rt_file_short[n] = got < (size_t)count;
+  result = rt_make(buf, (int32_t)got);
+  free(buf);
+  return result;
+}
+
+/* INPUT$(count, #n): all of them or error 62, with the file where it was. */
+void *rt_finput_chars(int16_t n, int16_t count) {
   FILE *f = rt_file_of(n);
-  char buf[1024];
-  int32_t want = count < 0 ? 0 : (count > (int32_t)sizeof buf ? (int32_t)sizeof buf : count);
-  size_t got = want ? fread(buf, 1, (size_t)want, f) : 0;
-  return rt_make(buf, (int32_t)got);
+  char *buf;
+  long here = ftell(f);
+  size_t got;
+  void *result;
+  if (count < 0)
+    rt_error(5);
+  rt_file_in(n, 1 << RT_INPUT | 1 << RT_RANDOM);
+  buf = rt_xalloc((size_t)count + 1);
+  got = fread(buf, 1, (size_t)count, f);
+  if (got < (size_t)count || (rt_file_mode[n] == RT_INPUT && memchr(buf, 26, got))) {
+    free(buf);
+    fseek(f, here, SEEK_SET);
+    rt_error(62);
+  }
+  result = rt_make(buf, (int32_t)got);
+  free(buf);
+  return result;
 }
 
 /* LINE INPUT #n: the rest of the line, without its terminator. */
-void *rt_finput_line(int32_t n) { return rt_getfield(rt_file_of(n), RT_LINE); }
+void *rt_finput_line(int32_t n) { return rt_getfield(rt_file_in(n, 1 << RT_INPUT | 1 << RT_RANDOM), RT_LINE); }
 
 /* --- memory / arrays ---------------------------------------------------- */
 

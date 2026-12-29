@@ -132,9 +132,9 @@ public static class OptPureFold {
       case DimStmt d:
         // plain local scalar declarations only - no SHARED/STATIC/PUBLIC/COMMON, no arrays,
         // no ABSOLUTE, no initializer (a separate assignment is interpreted normally)
-        if (d.Storage is not (StorageClass.Dim or StorageClass.Local) || d.StaticFlag || d.SharedFlag || d.AtAddress != null || d.CommonBlock != null)
+        if (d.Storage is not (StorageClass.Dim or StorageClass.Local) || d.SharedFlag || d.AtAddress != null || d.CommonBlock != null)
           return false;
-        return d.Variables.All(v => v.ArrayBounds == null && v.Initializer == null);
+        return d.Variables.All(v => v.ArrayBounds == null && v.Initializer == null && v.Storage is null or StorageClass.Local);
 
       case AssignStmt a:
         return IsLocalScalarTarget(a.Target, model) && ExprIsPure(a.Value, model, callees);

@@ -684,8 +684,10 @@ public sealed partial class Binder {
     }
 
     var resolved = new List<UdtField>();
-    // Publish the concrete generic identity before resolving fields so a self pointer can target it.
-    var forward = this._instanceArgs.ContainsKey(name) ? new UdtType(name, resolved, isUnion) : null;
+    // Publish the identity before resolving fields so a pointer to the TYPE itself can target it. A
+    // plain TYPE without such a field stays unknown until it is complete, as PBC.EXE has it (Error 524).
+    var forward = this._instanceArgs.ContainsKey(name) || fields.Any(field => PointsAtSelf(field.Type, name))
+      ? new UdtType(name, resolved, isUnion) : null;
     if (forward != null)
       this._model.Udts[name] = forward;
     var offset = 0;       // running pack offset (TYPE only)
@@ -755,9 +757,16 @@ public sealed partial class Binder {
       this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
   }
 
+  private static bool PointsAtSelf(TypeName type, string name)
+    => type is { IsPointer: true, PointerTarget: { } target } && (NamesSelf(target, name) || PointsAtSelf(target, name));
+
+  private static bool NamesSelf(TypeName type, string name)
+    => type is { IsUserDefined: true, IsGenericUse: false, IsPointer: false }
+      && type.UserTypeName!.Equals(name, StringComparison.OrdinalIgnoreCase);
+
   private static bool IsByValueSelf(TypeName type, string name)
     => !type.IsPointer && !type.IsProcPtr
-      && (type.IsGenericUse && Monomorphizer.Mangle(type).Equals(name, StringComparison.OrdinalIgnoreCase)
+      && (NamesSelf(type, name) || type.IsGenericUse && Monomorphizer.Mangle(type).Equals(name, StringComparison.OrdinalIgnoreCase)
         || type.IsTuple && type.TupleElements!.Any(element => IsByValueSelf(element, name)));
 
   /// <summary>Natural alignment of a field type: a scalar aligns to its byte size, an array to its element's, an aggregate to its widest member; everything else to 1.</summary>
@@ -1856,7 +1865,7 @@ public sealed partial class Binder {
     }
     foreach (var s in body) {
       switch (s) {
-        case AssignStmt { Target: NameExpr a }: names.TryAdd(a.Name, a.Suffix); break;
+        case AssignStmt { Target: NameExpr a } when !IsErrorCode(a): names.TryAdd(a.Name, a.Suffix); break;
         case IncrDecrStmt { Target: NameExpr d }: names.TryAdd(d.Name, d.Suffix); break;
         case ForStmt { Variable: NameExpr c }: names.TryAdd(c.Name, c.Suffix); break;
         case ForEachStmt { Variable: NameExpr v }: names.TryAdd(v.Name, v.Suffix); break;
@@ -2206,7 +2215,7 @@ public sealed partial class Binder {
       var symbol = this.CreateVariable(v, VariableStorage.Global, dim.Position, dim.Class);
       if (symbol == null)
         continue;
-      symbol.IsShared = dim.SharedFlag || dim.Storage is StorageClass.Shared or StorageClass.Public or StorageClass.Common;
+      symbol.IsShared = dim.SharedFlag || dim.StorageOf(v) is StorageClass.Shared or StorageClass.Public or StorageClass.Common;
       var key = VariableKey(v.Name, v.Suffix, v.ArrayBounds != null);
       if (this._model.ModuleVariables.TryGetValue(key, out var existing)) {
         // PB tolerates re-DIM of dynamic arrays and bare array mentions
@@ -2824,6 +2833,14 @@ public sealed partial class Binder {
 
       case AssignStmt a when a.Target is NameExpr et && this._events.TryGetValue(et.Name, out var evInfo):
         this.BindEventAddRemove(a, et.Name, evInfo, scope);
+        break;
+
+      // ERR = n sets the error code itself; it never makes a variable of that name
+      case AssignStmt { Target: NameExpr errorCode } setError when IsErrorCode(errorCode)
+          && this.LookupVariable(VariableKey(errorCode.Name, errorCode.Suffix), scope) is null:
+        this._model.ExpressionTypes[errorCode] = PbType.Integer;
+        if (this.BindExpression(setError.Value, scope) is not (ScalarType or WideIntType))
+          this.Error(setError.Position, "ERR takes a number");
         break;
 
       case AssignStmt a: {
@@ -3584,8 +3601,8 @@ public sealed partial class Binder {
   }
 
   private void BindArenaDeclaration(ArenaStmt arena, DimStmt dim, Scope scope) {
-    if (dim.SharedFlag || dim.StaticFlag || scope.Proc?.IsStatic == true
-        || dim.Variables.Any(v => v.ArrayBounds is not { Count: 1 } || v.Initializer != null)) {
+    if (dim.SharedFlag || scope.Proc?.IsStatic == true
+        || dim.Variables.Any(v => v.Storage is StorageClass.Shared or StorageClass.Static || v.ArrayBounds is not { Count: 1 } || v.Initializer != null)) {
       this.Error(dim.Position, "DIM ARENA requires a non-shared rank-one numeric array with bounds");
       return;
     }
@@ -3702,10 +3719,7 @@ public sealed partial class Binder {
       }
 
       var key = VariableKey(v.Name, v.Suffix, v.ArrayBounds != null);
-      // DIM x AS SHARED/STATIC type inside a procedure overrides the storage class
-      var storageClass = dim.SharedFlag ? StorageClass.Shared
-        : dim.StaticFlag ? StorageClass.Static
-        : dim.Storage;
+      var storageClass = dim.StorageOf(v);
       switch (storageClass) {
         case StorageClass.Shared: {
           // SHARED inside a proc aliases the module-level variable
@@ -3731,7 +3745,8 @@ public sealed partial class Binder {
         }
 
         default: {
-          var storage = scope.Proc.IsStatic ? VariableStorage.Static : VariableStorage.Local;
+          // in a SUB ... STATIC a LOCAL variable still starts over with every call
+          var storage = scope.Proc.IsStatic && storageClass != StorageClass.Local ? VariableStorage.Static : VariableStorage.Local;
           var symbol = this.CreateVariable(v, storage, dim.Position, dim.Class);
           if (symbol == null)
             continue;
@@ -3969,7 +3984,7 @@ public sealed partial class Binder {
 
     var arrayType = new ArrayType(element!, [(lower, upper)], 1);
     var storage = scope.Proc == null ? VariableStorage.Global
-      : scope.Proc.IsStatic || dim.StaticFlag ? VariableStorage.Static
+      : dim.StorageOf(v) == StorageClass.Static || scope.Proc.IsStatic && dim.StorageOf(v) != StorageClass.Local ? VariableStorage.Static
       : VariableStorage.Local;
     var symbol = new VariableSymbol(v.Name, arrayType, storage);
     var key = VariableKey(v.Name, v.Suffix, isArray: true);
@@ -4027,7 +4042,7 @@ public sealed partial class Binder {
   private VariableSymbol DeclareInitializedVariable(DimStmt dim, VariableDecl v, PbType type, Scope scope) {
     var key = VariableKey(v.Name, v.Suffix);
     var storage = scope.Proc == null ? VariableStorage.Global
-      : scope.Proc.IsStatic || dim.StaticFlag ? VariableStorage.Static
+      : dim.StorageOf(v) == StorageClass.Static || scope.Proc.IsStatic && dim.StorageOf(v) != StorageClass.Local ? VariableStorage.Static
       : VariableStorage.Local;
     var symbol = new VariableSymbol(v.Name, type, storage);
     if (scope.Proc != null) {
@@ -4428,6 +4443,10 @@ public sealed partial class Binder {
     }
   }
 
+  /// <summary>Whether <paramref name="name"/> spells <c>ERR</c>, the error code a program may also set.</summary>
+  private static bool IsErrorCode(NameExpr name)
+    => name.Suffix == TypeSuffix.None && name.Name.Equals("ERR", StringComparison.OrdinalIgnoreCase);
+
   private PbType BindAssignTarget(Expression target, Scope scope) {
     // plain name targets always bind as variables - never as parameterless
     // function calls (Foo& = 0 inside FUNCTION Foo??? creates a LONG variable)
@@ -4728,6 +4747,8 @@ public sealed partial class Binder {
         // a wide integer negates and inverts at its own width
         if (operand is WideIntType wideOperand)
           return wideOperand;
+        if (operand is PointerType)
+          operand = PbType.Dword;   // as in a binary expression: the raw 32-bit value
         if (operand is not ScalarType)
           this.Error(u.Position, "unary operator needs a numeric operand");
         if (u.Op == UnaryOp.Not)
@@ -5667,6 +5688,8 @@ public sealed partial class Binder {
 
       if (Intrinsics.IsBitIntrinsic(intrinsic.Name))
         return this.BindBitIntrinsic(call, intrinsic, scope);
+      if (Intrinsics.IsWideRecordConversion(intrinsic.Name))
+        return this.BindWideRecordConversion(call, intrinsic, scope);
 
       // forms whose arity arrived only in 3.5
       if (intrinsic.Name == "RND" && call.Arguments.Count == 2)

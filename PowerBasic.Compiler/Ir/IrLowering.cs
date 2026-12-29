@@ -2563,6 +2563,13 @@ public sealed partial class IrLowering {
   }
 
   private void LowerAssign(AssignStmt a) {
+    // ERR = n: the low byte becomes the error code, as in PBC 3.50 (ERR = 300 reads back 44)
+    if (a.Target is NameExpr { Name: var target } && target.Equals("ERR", StringComparison.OrdinalIgnoreCase)
+        && !this._model.VariableBindings.ContainsKey(a.Target)) {
+      this._b.Store(this._b.And(this.Coerce(this.LowerExpr(a.Value), this._model.TypeOf(a.Value), PbType.Integer),
+        new IrConstantInt(IrType.I16, 255)), this.RuntimeCell("rt_err", IrType.I16));
+      return;
+    }
     if (this.TryLowerMbfStorageCopy(a))
       return;
     if (this.IsWideAssignment(a, out var wideTarget)) {
@@ -2585,6 +2592,12 @@ public sealed partial class IrLowering {
     // lowered as an ADDRESS rather than coerced, because there is no conversion between the two.
     if (a.Target is NameExpr && this._model.VariableBindings.TryGetValue(a.Target, out var ptrSym) && ptrSym.Type is PointerType) {
       this._b.Store(this.PointerValue(a.Value), this.SlotFor(ptrSym));
+      return;
+    }
+    // r.p = VARPTR32(x) / r.p = q: the field is PB's own four bytes, whatever width an address has here
+    if (a.Target is MemberExpr pointerField && this._model.TypeOf(pointerField) is PointerType) {
+      var fieldValue = this.PointerDword(a.Value);
+      this._b.Store(fieldValue, this.MemberLValue(pointerField).Address);
       return;
     }
     // @p = v / @p[i] = v: a store through the pointer, in the target's own type
@@ -2987,6 +3000,8 @@ public sealed partial class IrLowering {
       return (this.SlotFor(flat), flat.Type);
     }
     var (address, field) = this.MemberFieldAddress(m);
+    if (field is { Type: PointerType, ElementCount: 1 })
+      return (address, PbType.Dword);
     if (field.Type is not (ScalarType or MbfType) || field.ElementCount != 1)
       throw new IrLoweringException("non-scalar UDT field");
     return (address, field.Type);
@@ -3161,8 +3176,10 @@ public sealed partial class IrLowering {
   private IrValue PointerValue(Expression e) {
     if (e is OutcomePropagationExpr propagation) {
       var (address, _) = this.MemberLValue((MemberExpr)this.LowerOutcomePropagation(propagation));
-      return this._b.Load(IrType.Ptr, address);
+      return this.PointerFromDword(this._b.Load(IrType.U32, address));
     }
+    if (e is MemberExpr field && this._model.TypeOf(field) is PointerType)
+      return this.PointerFromDword(this._b.Load(IrType.U32, this.MemberLValue(field).Address));
     if (e is ByValArgExpr byVal)
       return this.PointerValue(byVal.Value);
     if (e is CallOrIndexExpr call && this._model.IntrinsicBindings.TryGetValue(call, out var intrinsic)
@@ -3180,6 +3197,9 @@ public sealed partial class IrLowering {
       return this._b.Gep(this.PointerValue(raw.Left),
         raw.Op == BinaryOp.Add ? bytes : this._b.Binary(IrBinaryOp.Sub, new IrConstantInt(IrType.I16, 0), bytes));
     }
+    // p = 0: the null pointer. Any other number would need a segment nobody has said.
+    if (this._model.TypeOf(e) is ScalarType { IsFloat: false } && this.LowerExpr(e) is IrConstantInt { IsZero: true })
+      return new IrNullPtr();
     if (this._model.TypeOf(e) is not PointerType)
       throw new IrLoweringException("unsupported pointer value");
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var symbol) && symbol.Type is PointerType)
@@ -3200,6 +3220,30 @@ public sealed partial class IrLowering {
     }
     throw new IrLoweringException($"unsupported pointer value ({e.GetType().Name})");
   }
+
+  private bool IsFlat => this._module?.FlatArrayDescriptors == true;
+
+  /// <summary>
+  /// A pointer as the DWORD a program sees and a field holds: segment and offset on DOS, the address
+  /// itself on a flat target. The null pointer is 0 on both.
+  /// </summary>
+  private IrValue PointerDword(Expression e) {
+    var address = this.PointerValue(e);
+    if (address is IrNullPtr)
+      return new IrConstantInt(IrType.U32, 0);
+    if (this.IsFlat)
+      return this._b.Cast(IrCastOp.PtrToInt, address, IrType.U32);
+    var offset = this._b.Cast(IrCastOp.PtrToInt, address, IrType.U16);
+    var far = this.FarValue(offset, this._b.Call(IrType.I16, this.RuntimeFn("rt_varseg", IrType.I16)));
+    // a variable never sits at DS:0, so only a pointer that was read can be null
+    return e is CallOrIndexExpr
+      ? far
+      : this._b.Select(this._b.Cmp(IrCmpPred.Eq, offset, new IrConstantInt(IrType.U16, 0)), new IrConstantInt(IrType.U32, 0), far);
+  }
+
+  /// <summary>The address a pointer field's DWORD names; on DOS its offset, as every pointer is near.</summary>
+  private IrValue PointerFromDword(IrValue dword)
+    => this._b.Cast(IrCastOp.IntToPtr, this.IsFlat ? dword : this._b.Trunc(dword, IrType.U16), IrType.Ptr);
 
   /// <summary>Lower the sprite's contiguous address and available byte capacity together.</summary>
   private void LowerGraphicsBuffer(Expression expression) {
@@ -3907,7 +3951,7 @@ public sealed partial class IrLowering {
     var fileNo = this.FileNum(s.FileNumber);
     var recNo = s.RecordNumber is { } rn
       ? this.Coerce(this.LowerExpr(rn), this._model.TypeOf(rn), PbType.Long)
-      : new IrConstantInt(IrType.I32, 0);             // 0 = the current/next record
+      : new IrConstantInt(IrType.I32, int.MinValue);  // the next record; 0 is a position of its own in a BINARY file
     this._b.Call(IrType.Void, this.RuntimeFn(s.IsGet ? "rt_file_get" : "rt_file_put", IrType.Void, IrType.I32, IrType.I32, IrType.Ptr, IrType.I32),
       fileNo, recNo, address, new IrConstantInt(IrType.I32, recordSize));
   }
@@ -5210,14 +5254,16 @@ public sealed partial class IrLowering {
   /// </para>
   /// </summary>
   private void LowerField(FieldStmt field) {
+    // every FIELD statement starts at the front of the record again: a second one describes the same bytes
+    IrValue offset = new IrConstantInt(IrType.I32, 0);
     foreach (var (width, target) in field.Fields) {
       if (this._model.TypeOf(target) is not StringType)
         throw new IrLoweringException("FIELD target that is not a dynamic string");
+      var bytes = this.Coerce(this.LowerExpr(width), this._model.TypeOf(width), PbType.Long);
       this._b.Call(IrType.Void,
-        this.RuntimeFn("rt_field_add", IrType.Void, IrType.I32, IrType.I32, IrType.Ptr),
-        this.FileNum(field.FileNumber),
-        this.Coerce(this.LowerExpr(width), this._model.TypeOf(width), PbType.Long),
-        this.StringTargetAddress(target));
+        this.RuntimeFn("rt_field_add", IrType.Void, IrType.I32, IrType.I32, IrType.I32, IrType.Ptr),
+        this.FileNum(field.FileNumber), bytes, offset, this.StringTargetAddress(target));
+      offset = this._b.Add(offset, bytes);
     }
   }
 
@@ -6571,6 +6617,8 @@ public sealed partial class IrLowering {
       }
       case NamedConstantExpr nc:
         return this.LowerNamedConstant(nc);
+      case NameExpr or MemberExpr or PtrDerefExpr when this._model.TypeOf(expr) is PointerType:
+        return this.PointerDword(expr);
       case NameExpr name:
         return this.LowerNameRead(name);
       case UnaryExpr u:
@@ -6813,6 +6861,8 @@ public sealed partial class IrLowering {
   private IrValue LowerIntrinsic(CallOrIndexExpr call, string name) {
     if (Intrinsics.IsBitIntrinsic(name))
       return this.LowerBitIntrinsic(call, name);
+    if (Intrinsics.IsWideRecordConversion(name))
+      return this.LowerWideRecordConversion(call, name.ToUpperInvariant());
     if (name.Equals("INSTR", StringComparison.OrdinalIgnoreCase))
       return this.LowerInstr(call);
     // VERIFY(s$, set$) / VERIFY(start%, s$, set$): the first character NOT in the set. The set is the
@@ -6857,7 +6907,7 @@ public sealed partial class IrLowering {
         "CVDWD" => this.LowerCv(call, "rt_str_cvdwd", IrType.U32, 4),
         "CVS" => this.LowerCv(call, "rt_str_cvs", IrType.F32, 4),
         "CVD" => this.LowerCv(call, "rt_str_cvd", IrType.F64, 8),
-        _ => this.LowerCv(call, "rt_str_cve", IrType.F80, 8),
+        _ => this.LowerCv(call, "rt_str_cve", IrType.F80, 10),
       };
     // PEEK takes one argument or two - PEEK(offset) and the pb36 PEEK(seg:offset) - so it is answered
     // ahead of the one-argument guard rather than inside it
@@ -7077,7 +7127,7 @@ public sealed partial class IrLowering {
       "CVDWD" => this.LowerCv(call, "rt_str_cvdwd", IrType.U32, 4),
       "CVS" => this.LowerCv(call, "rt_str_cvs", IrType.F32, 4),
       "CVD" => this.LowerCv(call, "rt_str_cvd", IrType.F64, 8),
-      "CVE" => this.LowerCv(call, "rt_str_cve", IrType.F80, 8),
+      "CVE" => this.LowerCv(call, "rt_str_cve", IrType.F80, 10),
       "POS" => this.LowerPos(call),
       "LPOS" => this.LowerLPos(call),
       // RND and RND(n): the next value in [0, 1). A reseed argument is EVALUATED and then dropped,
@@ -7097,14 +7147,14 @@ public sealed partial class IrLowering {
       "CONSIN" => this._b.Call(IrType.I16, this.RuntimeFn("rt_consin", IrType.I16)),
       "INSTAT" => this._b.Call(IrType.I16, this.RuntimeFn("rt_instat", IrType.I16)),
       "CONSOUT" => this._b.Call(IrType.I16, this.RuntimeFn("rt_consout", IrType.I16)),
-      // LOF(n) is the file's length and SEEK(n)/LOC(n) the current position - all LONG, all reached
-      // by the file number alone. SEEK and LOC share a routine: PB reports the same number for a
-      // sequential file, and the direct emitter calls rt_fpos for both.
+      // LOF(n) is the file's length, SEEK(n) where the next GET or PUT goes and LOC(n) the last record of
+      // a RANDOM file, the 128-byte block of a sequential one (#1005) - all LONG, all reached by the
+      // file number alone.
       "LOF" => this.Coerce(
         this._b.Call(IrType.I32, this.RuntimeFn("rt_file_length", IrType.I32, IrType.I32),
           this.FileNum(call.Arguments[0])), PbType.Long, this._model.TypeOf(call)),
       "SEEK" or "LOC" => this.Coerce(
-        this._b.Call(IrType.I32, this.RuntimeFn("rt_file_pos", IrType.I32, IrType.I32),
+        this._b.Call(IrType.I32, this.RuntimeFn(name.Equals("LOC", StringComparison.OrdinalIgnoreCase) ? "rt_file_loc" : "rt_file_pos", IrType.I32, IrType.I32),
           this.FileNum(call.Arguments[0])), PbType.Long, this._model.TypeOf(call)),
       // EOF(n): the file number in, PB's -1/0 truth out - the runtime answers in the same shape the
       // direct emitter's callers expect, so there is nothing to normalise here
@@ -7139,6 +7189,9 @@ public sealed partial class IrLowering {
       // VARPTR32 / STRPTR32 pair an offset with its segment in one DWORD, which is what CODEPTR32
       // does for code. The halves already exist: VARPTR's address and VARSEG's segment for the
       // first, and STRPTR's heap offset with rt_strseg for the second.
+      "VARPTR32" when this.IsFlat => this.Coerce(
+        this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U32),
+        PbType.Dword, this._model.TypeOf(call)),
       "VARPTR32" => this.Coerce(
         this.FarValue(this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U16),
           this.SegmentOfStorage(call.Arguments[0])),
@@ -7395,16 +7448,11 @@ public sealed partial class IrLowering {
   /// The CV family reads a number from a binary-record string's raw bytes. The two-argument form
   /// starts at an offset, which the direct emitter spells as
   /// <c>MID$(s$, offset, size)</c> before the conversion, so that is what is written here: the size
-  /// is the width the conversion reads, and the composition reuses an entry already mapped.
+  /// is the width the conversion reads, and the composition reuses an entry already mapped. Bytes that
+  /// do not reach that width are error 5, raised by the conversion.
   /// </summary>
   private IrValue LowerCv(CallOrIndexExpr call, string fn, IrType resultType, int size) {
-    var source = this.LowerStringExpr(call.Arguments[0]);
-    if (call.Arguments.Count > 1)
-      source = this._b.Call(IrType.Ptr,
-        this.RuntimeFn("rt_str_mid", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32),
-        source,
-        this.Coerce(this.LowerExpr(call.Arguments[1]), this._model.TypeOf(call.Arguments[1]), PbType.Long),
-        new IrConstantInt(IrType.I32, size));
+    var source = this.RecordBytes(call, size);
     if (this._model.EffectiveDialect.HasMbfStorage() && fn is "rt_str_cvs" or "rt_str_cvd")
       return this.DecodeMbfString(source, fn == "rt_str_cvd");
     return this._b.Call(resultType, this.RuntimeFn(fn, resultType, IrType.Ptr), source);
@@ -7625,7 +7673,9 @@ public sealed partial class IrLowering {
 
   /// <summary>Lowers a string-returning intrinsic (LEFT$/RIGHT$/MID$/CHR$) to a runtime call.</summary>
   private IrValue LowerStringIntrinsic(CallOrIndexExpr ci, string name) {
-    if (name.ToUpperInvariant() is "MKQ$" or "MKQWD$" or "MKBITS$")
+    if (Intrinsics.IsWideRecordConversion(name))
+      return this.LowerWideRecordConversion(ci, name.ToUpperInvariant());
+    if (name.ToUpperInvariant() is "MKQWD$" or "MKBITS$")
       return this.LowerBitString(ci, name.ToUpperInvariant());
     IrValue Str(int i) => this.LowerStringExpr(ci.Arguments[i]);
     // A VALUE keeps all 32 bits: HEX$(&HFFFF63C0) prints eight digits, and narrowing it printed four.
@@ -7674,7 +7724,7 @@ public sealed partial class IrLowering {
       "MKD$" when this._model.EffectiveDialect.HasMbfStorage() => this.EncodeMbfString(ci, isDouble: true),
       "MKS$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mks", IrType.Ptr, IrType.F32), Val(0, PbType.Single)),
       "MKD$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mkd", IrType.Ptr, IrType.F64), Val(0, PbType.Double)),
-      "MKE$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mkd", IrType.Ptr, IrType.F64), Val(0, PbType.Double)),
+      "MKE$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mke", IrType.Ptr, IrType.F80), Val(0, PbType.Ext)),
       "LEFT$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_left", IrType.Ptr, IrType.Ptr, IrType.I32), Str(0), Count(1)),
       "RIGHT$" => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_right", IrType.Ptr, IrType.Ptr, IrType.I32), Str(0), Count(1)),
       "MID$" when ci.Arguments.Count >= 3 => this._b.Call(IrType.Ptr, this.RuntimeFn("rt_str_mid", IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I32), Str(0), Count(1), Count(2)),
@@ -7746,7 +7796,7 @@ public sealed partial class IrLowering {
       "INPUT$" when ci.Arguments.Count == 1 =>
         this._b.Call(IrType.Ptr, this.RuntimeFn("rt_key_input", IrType.Ptr, IrType.I16), this.WordArg(ci.Arguments[0])),
       "INPUT$" when ci.Arguments.Count == 2 =>
-        this._b.Call(IrType.Ptr, this.RuntimeFn("rt_fget_str", IrType.Ptr, IrType.I16, IrType.I16),
+        this._b.Call(IrType.Ptr, this.RuntimeFn("rt_finput_chars", IrType.Ptr, IrType.I16, IrType.I16),
           this.WordArg(ci.Arguments[1] is FileNumberExpr f ? f.Number : ci.Arguments[1]),
           this.WordArg(ci.Arguments[0])),
       // PEEK$(offset, count): the bytes at DEF SEG:offset, as a string. That is exactly the routine a
@@ -8906,6 +8956,7 @@ public sealed partial class IrLowering {
   private static PbType Valued(PbType type) => type switch {
     BcdType => PbType.Ext,
     MbfType mbf => IeeeFormOf(mbf),
+    PointerType => PbType.Dword,
     _ => type,
   };
 
@@ -8952,6 +9003,8 @@ public sealed partial class IrLowering {
         ? this._b.Cast(IrCastOp.FPToSI, this.FixScale("rt_fix_up", extended), IrType.I64)
         : extended;
     }
+    if (from is PointerType)
+      from = PbType.Dword;   // LowerExpr reads a pointer as its DWORD
     if (from is not ScalarType sf || to is not ScalarType st)
       throw new IrLoweringException("coercion between non-scalar types");
     var toTy = MapType(to);

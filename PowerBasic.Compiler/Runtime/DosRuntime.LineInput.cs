@@ -137,6 +137,7 @@ public sealed partial class DosRuntime {
       asm.Push(Reg.SI);
       asm.Push(Reg.DI);
       asm.Push(Reg.DX);
+      this.RequireMode(asm, FileModes.Input | FileModes.Random);
       asm.Call(this.FHandle);
       asm.Xor(Reg.DI, Reg.DI);
       asm.Mov(Text(), (Imm)0);

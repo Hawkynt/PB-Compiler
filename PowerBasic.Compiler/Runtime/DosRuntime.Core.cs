@@ -352,6 +352,7 @@ public sealed partial class DosRuntime {
     ("video_resident", this.EmitPackedVideoResidentProcedures),
     ("strviews", this.EmitStringViewProcedures),
     ("binary_strings", this.EmitBinaryStringProcedures),
+    ("mke", this.EmitMke),
     ("strings2", this.EmitString2Procedures),
     ("trig", this.EmitTrig),
     ("strcmpeq", this.EmitStrCmpEq),
@@ -409,6 +410,7 @@ public sealed partial class DosRuntime {
       ["qword"] = ["rt_qmul", "rt_qudiv", "rt_qumod"],
       ["print_u64"] = ["rt_print_u64", "rt_str_u64"],
       ["fre"] = ["rt_fre"],
+      ["mke"] = ["rt_mke"],
       ["unwind"] = ["rt_unwind_to", "rt_unwind_push", "rt_unwind_pop"],
       ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize"],
     };

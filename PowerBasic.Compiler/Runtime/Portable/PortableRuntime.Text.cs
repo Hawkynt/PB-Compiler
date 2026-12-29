@@ -22,12 +22,13 @@ public static partial class PortableRuntime {
       },
       "rt_asciiz_store" => this.AsciizStore,
       "rt_str_mkbyt" => w => this.NumberBytes(w, w.B.Trunc(w.Function.Parameters[0], IrType.I8)),
-      "rt_str_mki" or "rt_str_mkl" or "rt_str_mkdwd" or "rt_str_mks" or "rt_str_mkd" => w => this.NumberBytes(w, w.Function.Parameters[0]),
+      "rt_str_mki" or "rt_str_mkl" or "rt_str_mkdwd" or "rt_str_mks" or "rt_str_mkd" or "rt_str_mke" => w => this.NumberBytes(w, w.Function.Parameters[0]),
       "rt_str_cvbyt" => w => this.BytesNumber(w, IrType.I8),
       "rt_str_cvi" or "rt_str_cvwrd" => w => this.BytesNumber(w, IrType.I16),
       "rt_str_cvl" or "rt_str_cvdwd" => w => this.BytesNumber(w, IrType.I32),
       "rt_str_cvs" => w => this.BytesNumber(w, IrType.F32),
-      "rt_str_cvd" or "rt_str_cve" => w => this.BytesNumber(w, IrType.F64),
+      "rt_str_cvd" => w => this.BytesNumber(w, IrType.F64),
+      "rt_str_cve" => w => this.BytesNumber(w, IrType.F80),
       "rt_str_min" or "rt_str_max" => w => {
         var (a, b) = (w.Function.Parameters[0], w.Function.Parameters[1]);
         var order = w.B.Call(w.Index, this.CompareOrder, a, b);
@@ -124,13 +125,15 @@ public static partial class PortableRuntime {
     private void BytesNumber(IrWriter w, IrType type) {
       var handle = w.Function.Parameters[0];
       var size = type.Bits / 8;
-      var buffer = w.Buffer(8);
-      for (var i = 0; i < 8; ++i)
-        w.SetByte(buffer, w.Ix(i), w.I8(0));
+      var buffer = w.Buffer(size);
       var (bytes, length) = this.View(w, handle, w.Ix(1), w.Ix(size));
+      w.If(w.Cmp(IrCmpPred.Slt, length, w.Ix(size)), () => {
+        this.Consume(w, handle);
+        w.B.Call(IrType.Void, this.ErrorFunction, w.I32(5));
+      });
       w.B.Call(IrType.Void, this.CopyBytes, buffer, bytes, length);
-      IrValue value = w.B.Load(type, buffer);
       var result = w.Function.ReturnType;
+      IrValue value = w.B.Load(result.IsFloat == type.IsFloat && result.Bits == type.Bits ? result : type, buffer);
       if (!Equals(value.Type, result))
         value = result.IsFloat
           ? w.B.Cast(result.Bits > type.Bits ? IrCastOp.FPExt : IrCastOp.FPTrunc, value, result)

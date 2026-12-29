@@ -1164,7 +1164,6 @@ END UNION
 DIM a AS pbW128
 DIM b AS pbW128
 DIM c AS pbW128
-DIM lo&
 CALL pbWF128(a, 0)
 a.w(0) = 100
 CALL pbWF128(b, 0)
@@ -1241,7 +1240,6 @@ TYPE S_tup_Long_Long
   Item2 AS LONG
 END TYPE
 DIM S_destr1 AS S_tup_Long_Long
-DIM q&, r&
 DivMod 17, 5, S_destr1
 q& = S_destr1.Item1
 r& = S_destr1.Item2
@@ -1276,7 +1274,6 @@ PRINT a&; b&
 ```basic
 DIM S_destr1 AS LONG
 DIM S_destr2 AS LONG
-DIM a&, b&
 a& = 1
 b& = 2
 PRINT a&; b&
@@ -1403,7 +1400,6 @@ PRINT "done"
 **Decompiled (lowered to PB 3.5):**
 
 ```basic
-DIM i%, j%
 FOR i% = 1 TO 3
   FOR j% = 1 TO 3
     IF j% = 2 THEN
@@ -2122,7 +2118,6 @@ PRINT r&
 **Decompiled (lowered to PB 3.5):**
 
 ```basic
-DIM r&
 r& = Max_Long(3&, 9&)
 PRINT r&
 
@@ -2137,7 +2132,6 @@ END FUNCTION
 **With the optimizer (`--optimize`, e.g. dead-code / `DEF SEG` cleanup):**
 
 ```basic
-DIM r&
 r& = 9
 PRINT r&
 

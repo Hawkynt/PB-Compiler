@@ -33,8 +33,11 @@ public static partial class PortableRuntime {
     private IrFunction CurrentDirectoryCall => this._getcwd ??= this.Declare("sys_getcwd", IrType.I32, IrType.Ptr, IrType.I32);
 
     /// <summary>Whether this module positions records by number, so OPEN has to keep each file's mode and record length.</summary>
-    private bool TracksRecords => module.FindFunction("rt_file_put") is not null || module.FindFunction("rt_file_get") is not null
-      || module.FindFunction("rt_file_setpos") is not null || module.FindFunction("rt_field_add") is not null;
+    private bool TracksRecords => _recordRoutines.Any(name => module.FindFunction(name) is not null);
+
+    private static readonly string[] _recordRoutines = [
+      "rt_file_put", "rt_file_get", "rt_file_put_raw", "rt_file_get_into", "rt_file_setpos", "rt_file_seek", "rt_file_pos", "rt_file_loc", "rt_field_add",
+    ];
 
     private Action<IrWriter>? FieldRoutine(string name) => name switch {
       "rt_field_add" => this.FieldAdd,
@@ -43,7 +46,7 @@ public static partial class PortableRuntime {
       "rt_file_setpos" => w => {
         var slot = w.ToIndex(w.Function.Parameters[0]);
         var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        this.Position(w, slot, fd, w.ToIndex(w.Function.Parameters[1]), w.Ix(1));
+        this.Position(w, slot, fd, w.Function.Parameters[1], this.PowerBasicFiles ? 0 : 1);
         w.B.Ret();
       },
       // PUT of a string writes its bytes; GET of one fills it in place, as long as it already is
@@ -51,14 +54,16 @@ public static partial class PortableRuntime {
         var (slot, handle) = (w.ToIndex(w.Function.Parameters[0]), w.Function.Parameters[1]);
         var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
         var (bytes, length) = this.View(w, handle, w.Ix(1), this.Length(w, handle));
-        w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(0)), () => this.System(w, this.WriteCall, fd, bytes, length));
+        this.CheckRecord(w, slot, length);
+        this.WriteRecord(w, slot, fd, bytes, length);
         w.B.Ret();
       },
       "rt_file_get_into" => w => {
         var (slot, handle) = (w.ToIndex(w.Function.Parameters[0]), w.Function.Parameters[1]);
         var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
         var (bytes, length) = this.View(w, handle, w.Ix(1), this.Length(w, handle));
-        this.ReadInto(w, slot, fd, bytes, length);
+        this.CheckRecord(w, slot, length);
+        this.ReadRecord(w, slot, fd, bytes, length);
         w.B.Ret();
       },
       // SETEOF: the file ends where the program is in it
@@ -110,54 +115,21 @@ public static partial class PortableRuntime {
     }
 
     /// <summary>
-    /// Moves file <paramref name="slot"/> to record <paramref name="record"/>: a BINARY file to that
-    /// byte, a RANDOM one to that record of its length, anything else by <paramref name="size"/>.
-    /// </summary>
-    private void Position(IrWriter w, IrValue slot, IrValue fd, IrValue record, IrValue size) {
-      IrValue offset = w.B.Mul(w.B.Sub(record, w.Ix(1)), size);
-      if (this.TracksRecords) {
-        var mode = w.B.Load(w.Index, this.Cell(w, this.Modes, slot));
-        var length = w.B.Load(w.Index, this.Cell(w, this.RecordLengths, slot));
-        offset = w.B.Select(w.Cmp(IrCmpPred.Eq, mode, w.Ix(4)), w.B.Sub(record, w.Ix(1)),
-          w.B.Select(w.Cmp(IrCmpPred.Eq, mode, w.Ix(3)), w.B.Mul(w.B.Sub(record, w.Ix(1)), length), offset));
-      }
-      this.System(w, this.SeekCall, fd, offset, w.Ix(0));
-      w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, slot));
-    }
-
-    /// <summary>Reads <paramref name="length"/> bytes into <paramref name="bytes"/>, zeros past the end of the file.</summary>
-    private void ReadInto(IrWriter w, IrValue slot, IrValue fd, IrValue bytes, IrValue length) {
-      var i = w.Variable(w.Index, w.Ix(0));
-      var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
-      w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
-        w.If(reading.Get(), () => {
-          var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-          w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => reading.Set(IrBuilder.ConstBool(false)),
-            () => w.SetByte(bytes, i.Get(), w.B.Trunc(next, IrType.I8)));
-        });
-        w.If(w.B.Xor(reading.Get(), IrBuilder.ConstBool(true)), () => w.SetByte(bytes, i.Get(), w.I8(0)));
-        i.Set(w.B.Add(i.Get(), w.Ix(1)));
-      });
-    }
-
-    /// <summary>
     /// <c>FIELD #n, width AS name$</c>: the window registered - file, width, its offset in the record
     /// and the variable's handle cell - and the variable given a blank string of the width, which is
-    /// what LSET and RSET then justify within. A window follows the previous one of the same file.
+    /// what LSET and RSET then justify within. Error 50 when it reaches past the record.
     /// </summary>
     private void FieldAdd(IrWriter w) {
-      var (slot, width, cell) = (w.ToIndex(w.Function.Parameters[0]), w.ToIndex(w.Function.Parameters[1]), w.Function.Parameters[2]);
+      var (slot, width, offset, cell) = (w.ToIndex(w.Function.Parameters[0]), w.ToIndex(w.Function.Parameters[1]),
+        w.ToIndex(w.Function.Parameters[2]), w.Function.Parameters[3]);
+      w.B.Call(w.Index, this.FileDescriptor, slot);
+      w.If(w.Cmp(IrCmpPred.Sgt, w.B.Add(offset, width), w.B.Load(w.Index, this.Cell(w, this.RecordLengths, slot))),
+        () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(50)));
       var count = w.B.Load(w.Index, this.FieldCount);
       w.If(w.Cmp(IrCmpPred.Sge, count, w.Ix(FieldSlots)), () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(7)));
-      var offset = w.Variable(w.Index, w.Ix(0));
-      w.If(w.Cmp(IrCmpPred.Sgt, count, w.Ix(0)), () => {
-        var last = w.B.Sub(count, w.Ix(1));
-        w.If(w.Cmp(IrCmpPred.Eq, w.B.Load(w.Index, this.Cell(w, this.FieldFiles, last)), slot),
-          () => offset.Set(w.B.Add(w.B.Load(w.Index, this.Cell(w, this.FieldOffsets, last)), w.B.Load(w.Index, this.Cell(w, this.FieldWidths, last)))));
-      });
       w.B.Store(slot, this.Cell(w, this.FieldFiles, count));
       w.B.Store(width, this.Cell(w, this.FieldWidths, count));
-      w.B.Store(offset.Get(), this.Cell(w, this.FieldOffsets, count));
+      w.B.Store(offset, this.Cell(w, this.FieldOffsets, count));
       w.B.Store(cell, w.B.Gep(this.FieldCells, count, IrType.Ptr));
       w.B.Store(w.B.Add(count, w.Ix(1)), this.FieldCount);
       w.B.Call(IrType.Void, this.Release, w.B.Load(IrType.Ptr, cell));
@@ -167,18 +139,21 @@ public static partial class PortableRuntime {
 
     /// <summary>
     /// A bare GET or PUT: one record of the file's length between the file and its FIELD windows -
-    /// read and scattered into the variables, or gathered out of them (blank-padded) and written.
+    /// read and scattered into the variables, or gathered out of them (blank-padded) and written. The
+    /// last window goes first: where FIELD statements overlap, a PUT writes the bytes of the first.
     /// </summary>
     private void FieldTransfer(IrWriter w, bool write) {
       var slot = w.ToIndex(w.Function.Parameters[0]);
       var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
       var length = w.B.Load(w.Index, this.Cell(w, this.RecordLengths, slot));
+      this.CheckRecord(w, slot, length);
       var record = w.B.Call(IrType.Ptr, this.NewString, length);
       var bytes = Bytes(w, record);
       var count = w.B.Load(w.Index, this.FieldCount);
       void ForEachField(Action<IrValue, IrValue, IrValue> body) {
-        var i = w.Variable(w.Index, w.Ix(0));
-        w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), count), () => {
+        var i = w.Variable(w.Index, count);
+        w.While(() => w.Cmp(IrCmpPred.Sgt, i.Get(), w.Ix(0)), () => {
+          i.Set(w.B.Sub(i.Get(), w.Ix(1)));
           w.If(w.Cmp(IrCmpPred.Eq, w.B.Load(w.Index, this.Cell(w, this.FieldFiles, i.Get())), slot), () => {
             var offset = w.B.Load(w.Index, this.Cell(w, this.FieldOffsets, i.Get()));
             var width = w.B.Load(w.Index, this.Cell(w, this.FieldWidths, i.Get()));
@@ -188,7 +163,6 @@ public static partial class PortableRuntime {
             w.If(w.Cmp(IrCmpPred.Sgt, fits, w.Ix(0)),
               () => body(w.B.Load(IrType.Ptr, w.B.Gep(this.FieldCells, i.Get(), IrType.Ptr)), offset, fits));
           });
-          i.Set(w.B.Add(i.Get(), w.Ix(1)));
         });
       }
       if (write) {
@@ -203,9 +177,9 @@ public static partial class PortableRuntime {
           var copy = w.B.Select(w.Cmp(IrCmpPred.Slt, sourceLength, width), sourceLength, width);
           w.B.Call(IrType.Void, this.CopyBytes, w.B.Gep(bytes, offset), source, copy);
         });
-        w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(0)), () => this.System(w, this.WriteCall, fd, bytes, length));
+        this.WriteRecord(w, slot, fd, bytes, length);
       } else {
-        this.ReadInto(w, slot, fd, bytes, length);
+        this.ReadRecord(w, slot, fd, bytes, length);
         ForEachField((cell, offset, width) => {
           w.B.Call(IrType.Void, this.Release, w.B.Load(IrType.Ptr, cell));
           w.B.Store(this.Make(w, w.B.Gep(bytes, offset), width), cell);

@@ -577,7 +577,7 @@ public sealed class BackendRuntimeCallTests {
 
     Assert.That(callees, Does.Contain("rt_mkbyt"));
     Assert.That(callees, Does.Contain("rt_mki"));
-    Assert.That(callees, Does.Contain("rt_mkd"));
+    Assert.That(callees, Does.Contain("rt_mke"));
     Assert.That(callees.Count(name => name == "rt_cv"), Is.EqualTo(6));
   }
 
@@ -635,6 +635,7 @@ public sealed class BackendRuntimeCallTests {
       OPEN "O.TXT" FOR OUTPUT AS #1
       PRINT LOF(1)
       PRINT LOC(1)
+      PRINT SEEK(1)
       CLOSE #1
       """, "main");
     var callees = m.AllInstructions
@@ -642,6 +643,7 @@ public sealed class BackendRuntimeCallTests {
       .Select(instruction => ((MOperand.LabelRef)instruction.Operands[0]).Name);
 
     Assert.That(callees, Does.Contain("rt_lof"));
+    Assert.That(callees, Does.Contain("rt_floc"));
     Assert.That(callees, Does.Contain("rt_fpos"));
   }
 

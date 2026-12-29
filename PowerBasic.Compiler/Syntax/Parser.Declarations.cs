@@ -909,16 +909,10 @@ public sealed partial class Parser {
 
     var arrayClass = this.ParseArrayClass(storage);
 
-    var statik = false;
-    var local = false;
     var variables = new List<VariableDecl>();
     do
-      variables.Add(this.ParseVariableDecl(ref shared, ref statik, ref local));
+      variables.Add(this.ParseVariableDecl());
     while (this.Match(TokenKind.Comma));
-    if (local && (shared || statik))   // the statement keeps one storage for all its variables
-      throw this.Error("AS LOCAL and another storage in one DIM; write a DIM for each");
-    if (local)
-      storage = StorageClass.Local;
 
     // DIM x(...) [AS type] AT segment - ABSOLUTE array mapped at a fixed address
     Expression? atAddress = null;
@@ -928,7 +922,7 @@ public sealed partial class Parser {
       atAddress = this.ParseExpression();
       arrayClass = ArrayClass.Absolute;
     }
-    return new DimStmt(pos, storage, shared, variables, commonBlock, arrayClass, atAddress, statik);
+    return new DimStmt(pos, storage, shared, variables, commonBlock, arrayClass, atAddress);
   }
 
   /// <summary>Optional DIM array-class keyword: STATIC/DYNAMIC/HUGE/VIRTUAL/ABSOLUTE.</summary>
@@ -983,10 +977,9 @@ public sealed partial class Parser {
       this.Advance();
       preserve = true;
     }
-    var shared = false;
     var variables = new List<VariableDecl>();
     do
-      variables.Add(this.ParseVariableDecl(ref shared));
+      variables.Add(this.ParseVariableDecl());
     while (this.Match(TokenKind.Comma));
     return new RedimStmt(pos, variables, preserve);
   }
@@ -1005,13 +998,7 @@ public sealed partial class Parser {
     return new EraseStmt(pos, arrays);
   }
 
-  private VariableDecl ParseVariableDecl(ref bool shared) {
-    var statik = false;
-    var local = false;
-    return this.ParseVariableDecl(ref shared, ref statik, ref local);
-  }
-
-  private VariableDecl ParseVariableDecl(ref bool shared, ref bool statik, ref bool local) {
+  private VariableDecl ParseVariableDecl() {
     var name = this.Expect(TokenKind.Identifier, "variable name");
     var (fullName, suffix) = this.ParseDottedNameRest(name);
     List<(Expression? Lower, Expression Upper)>? bounds = null;
@@ -1026,27 +1013,16 @@ public sealed partial class Parser {
     }
 
     TypeName? type = null;
+    StorageClass? storage = null;
     if (this.TryMatchKeyword("AS")) {
-      for (;;) { // AS [SHARED|STATIC|LOCAL] type
-        if (this.TryMatchKeyword("SHARED")) {
-          this.Require(LanguageFeature.SharedTypeClause);   // Microsoft spells this DIM SHARED x
-          shared = true;
-          continue;
-        }
-        if (this.TryMatchKeyword("STATIC")) {
-          this.Require(LanguageFeature.SharedTypeClause);
-          statik = true;
-          continue;
-        }
-        if (this.IsKeyword(0, "LOCAL") && this.Peek().Kind == TokenKind.Identifier) {
-          this.Require(LanguageFeature.SharedTypeClause);
-          this.Require(LanguageFeature.LocalStorage);
-          this.Advance();
-          local = true;
-          continue;
-        }
-        break;
-      }
+      // AS [SHARED|STATIC|LOCAL] type, for this variable only
+      storage = this.TryMatchKeyword("SHARED") ? StorageClass.Shared
+        : this.TryMatchKeyword("STATIC") ? StorageClass.Static
+        : this.IsKeyword(0, "LOCAL") && this.Peek().Kind == TokenKind.Identifier && this.TryMatchKeyword("LOCAL") ? StorageClass.Local : null;
+      if (storage != null)
+        this.Require(LanguageFeature.SharedTypeClause);   // Microsoft spells this DIM SHARED x
+      if (storage == StorageClass.Local)
+        this.Require(LanguageFeature.LocalStorage);
       type = this.ParseTypeName();
     }
 
@@ -1059,7 +1035,7 @@ public sealed partial class Parser {
         : bounds != null ? LanguageFeature.ArrayInitializer
         : LanguageFeature.DimInitializer);
     }
-    return new(name.Position, fullName, suffix, bounds, type, initializer);
+    return new(name.Position, fullName, suffix, bounds, type, initializer, storage);
   }
 
   /// <summary>
