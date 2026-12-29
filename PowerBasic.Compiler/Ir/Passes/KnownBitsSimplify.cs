@@ -76,6 +76,8 @@ public static class KnownBitsSimplify {
         || !cast.Type.IsInteger || !trunc.Type.IsInteger || !cast.Type.SameStorage(trunc.Value.Type)
         || trunc.Type.Bits <= 0 || trunc.Type.Bits >= cast.Type.Bits || cast.Type.Bits > 64)
       return null;
+    if (IsWordArgument(cast, trunc))
+      return null;
 
     var bits = facts.KnownBitsAt(trunc.Value, block);
     var high = Mask(cast.Type.Bits) & ~Mask(trunc.Type.Bits);
@@ -86,6 +88,18 @@ public static class KnownBitsSimplify {
     var signAndHigh = high | (1UL << (trunc.Type.Bits - 1));
     return bits.AreZero(signAndHigh) || bits.AreOne(signAndHigh) ? trunc.Value : null;
   }
+
+  /// <summary>
+  /// A word widened only to be handed to run-time routines: the shape IrLowering gives a string count
+  /// or position (<c>MID$</c>'s start, <c>STRING$</c>'s count, <c>INSTR</c>'s start), which the x86-16
+  /// back end passes in one register. Dropping the pair there gains nothing - the back end reads the
+  /// truncation as the low register - and the facts that proved it lossless need not survive the passes
+  /// after this one: a loop bound narrowed to a signed word compare leaves the counter's range unbounded,
+  /// and the bare 32-bit value can no longer be proved to fit (#1000).
+  /// </summary>
+  private static bool IsWordArgument(IrCast cast, IrCast trunc)
+    => trunc.Type.Bits == 16 && cast.Type.Bits == 32
+      && cast.Users.All(user => user is IrCall { Callee: IrFunction { IsDeclaration: true } });
 
   /// <summary><c>x = C</c> is false, and <c>x &lt;&gt; C</c> true, when some bit of <c>x</c> is known to differ from <c>C</c>'s.</summary>
   private static IrValue? DecideCompare(IrCmp compare, IrValueFacts facts, IrBasicBlock block) {
