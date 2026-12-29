@@ -634,7 +634,7 @@ public sealed partial class PowerBasic35Emitter {
     var parameters = decl is FunctionDecl f
       ? f.Parameters.Select(this.FormatParam).ToList()
       : proc.Parameters.Take(proc.VisibleParameterCount).Select(this.FormatParamSymbol).ToList();
-    parameters.Add($"BYREF {_wideResult} AS {WideTypeName(Bits(result))}");
+    parameters.Add($"{_wideResult} AS {WideTypeName(Bits(result))}");
     return string.Join(", ", parameters);
   }
 

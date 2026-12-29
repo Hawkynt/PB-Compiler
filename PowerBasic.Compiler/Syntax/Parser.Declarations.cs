@@ -910,10 +910,15 @@ public sealed partial class Parser {
     var arrayClass = this.ParseArrayClass(storage);
 
     var statik = false;
+    var local = false;
     var variables = new List<VariableDecl>();
     do
-      variables.Add(this.ParseVariableDecl(ref shared, ref statik));
+      variables.Add(this.ParseVariableDecl(ref shared, ref statik, ref local));
     while (this.Match(TokenKind.Comma));
+    if (local && (shared || statik))   // the statement keeps one storage for all its variables
+      throw this.Error("AS LOCAL and another storage in one DIM; write a DIM for each");
+    if (local)
+      storage = StorageClass.Local;
 
     // DIM x(...) [AS type] AT segment - ABSOLUTE array mapped at a fixed address
     Expression? atAddress = null;
@@ -1002,10 +1007,11 @@ public sealed partial class Parser {
 
   private VariableDecl ParseVariableDecl(ref bool shared) {
     var statik = false;
-    return this.ParseVariableDecl(ref shared, ref statik);
+    var local = false;
+    return this.ParseVariableDecl(ref shared, ref statik, ref local);
   }
 
-  private VariableDecl ParseVariableDecl(ref bool shared, ref bool statik) {
+  private VariableDecl ParseVariableDecl(ref bool shared, ref bool statik, ref bool local) {
     var name = this.Expect(TokenKind.Identifier, "variable name");
     var (fullName, suffix) = this.ParseDottedNameRest(name);
     List<(Expression? Lower, Expression Upper)>? bounds = null;
@@ -1021,7 +1027,7 @@ public sealed partial class Parser {
 
     TypeName? type = null;
     if (this.TryMatchKeyword("AS")) {
-      for (;;) { // AS [SHARED|STATIC] type
+      for (;;) { // AS [SHARED|STATIC|LOCAL] type
         if (this.TryMatchKeyword("SHARED")) {
           this.Require(LanguageFeature.SharedTypeClause);   // Microsoft spells this DIM SHARED x
           shared = true;
@@ -1030,6 +1036,13 @@ public sealed partial class Parser {
         if (this.TryMatchKeyword("STATIC")) {
           this.Require(LanguageFeature.SharedTypeClause);
           statik = true;
+          continue;
+        }
+        if (this.IsKeyword(0, "LOCAL") && this.Peek().Kind == TokenKind.Identifier) {
+          this.Require(LanguageFeature.SharedTypeClause);
+          this.Require(LanguageFeature.LocalStorage);
+          this.Advance();
+          local = true;
           continue;
         }
         break;

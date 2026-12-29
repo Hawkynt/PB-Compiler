@@ -77,7 +77,7 @@ public sealed partial class PowerBasic35Emitter {
   public static string Render(SemanticModel model, CompilationUnit unit, IReadOnlyDictionary<CallOrIndexExpr, ConstantValue>? folds = null) {
     var writer = new PowerBasic35Emitter(model, folds);
     writer.EmitProgram(unit);
-    return writer._sb.ToString();
+    return writer.InGenuineForm(writer._sb.ToString());
   }
 
   // Capturing lambdas. pb35's delegate is a bare code pointer, so the environment cannot travel with
@@ -413,8 +413,9 @@ public sealed partial class PowerBasic35Emitter {
   }
 
   private void WriteDeclare(DeclareStmt d) {
+    this._recordParameters = RecordParametersOf(this._model.Procedures.GetValueOrDefault(d.Name));
     if (d.IsFunction && IsWideBuiltin(d.ReturnType)) {   // a wide result travels in a trailing BYREF parameter
-      var wide = (d.Parameters ?? []).Select(this.FormatParam).Append($"BYREF {_wideResult} AS {this.TypeNameText(d.ReturnType!)}");
+      var wide = (d.Parameters ?? []).Select(this.FormatParam).Append($"{_wideResult} AS {this.TypeNameText(d.ReturnType!)}");
       this.Line($"DECLARE SUB {d.Name}({string.Join(", ", wide)})");
       return;
     }
@@ -426,6 +427,7 @@ public sealed partial class PowerBasic35Emitter {
   }
 
   private void WriteDefFn(DefFnDecl df) {
+    this._recordParameters = [];
     var pars = df.Parameters is { Count: > 0 } ? "(" + string.Join(", ", df.Parameters.Select(this.FormatParam)) + ")" : "";
     var name = df.Name.StartsWith("FN", StringComparison.OrdinalIgnoreCase) ? df.Name : "FN" + df.Name;   // the FN prefix is part of the name
     name += Suffix(df.Suffix);                                                                               // and so is the type suffix
@@ -452,6 +454,7 @@ public sealed partial class PowerBasic35Emitter {
     // buffer. The body assigns the result through the function name, so remap that to the buffer.
     string? sretRemap = null;
     string kind, header;
+    this._recordParameters = RecordParametersOf(proc);
     if (proc.HasSretParam) {
       var sret = proc.Parameters[^1];
       sretRemap = Id(sret.Name);
@@ -480,6 +483,8 @@ public sealed partial class PowerBasic35Emitter {
     this._currentProc = proc;
     if (this._sharedCells.TryGetValue(proc, out var cellsUsed))
       this.Line($"SHARED {string.Join(", ", cellsUsed)}");
+    this.CopyRecordParameters(proc);
+    var bodyStart = this._sb.Length;
     foreach (var parameter in proc.Parameters)   // a captured BYVAL parameter lives in its cell from entry on
       if (this._stackCells.TryGetValue(parameter, out var parameterCell))
         this.Line($"{parameterCell} = {Id(parameter.Name)}");
@@ -502,6 +507,8 @@ public sealed partial class PowerBasic35Emitter {
     foreach (var statement in proc.Body!)
       this.WriteStatement(statement);
     this._inWideFunction = savedWide;
+    if (kind == "FUNCTION")
+      this.ReadResultFromLocal(bodyStart, name, proc);
     this._currentOnError = savedOnError;
     this._nameRemap = savedRemap;
     this._scopeVars = savedScope;
@@ -517,22 +524,43 @@ public sealed partial class PowerBasic35Emitter {
     return $"{(proc.IsFunction ? "FUNCTION" : "SUB")} {Id(proc.Name)}({pars}){ret}";   // lifted members / lambdas have $/. names
   }
 
-  // Passing mode is always written explicitly (BYVAL / BYREF / SEG) so the emitted code is
-  // self-documenting - the reader never has to remember that the default is by-reference.
+  // PB 3.5 has no BYREF: a parameter without BYVAL or SEG is one. Nor does it pass a TYPE by value, so
+  // such a parameter arrives under another name and the procedure copies it (CopyRecordParameters).
   private string FormatParam(Parameter p) {
-    var prefix = p.ByVal && !IsWideBuiltin(p.Type) ? "BYVAL " : p.Seg ? "SEG " : "BYREF ";
+    var record = p.ByVal && this._recordParameters.Contains(p.Name);
+    var prefix = p.ByVal && !IsWideBuiltin(p.Type) && !record ? "BYVAL " : p.Seg ? "SEG " : "";
     var arr = p.IsArray ? "()" : "";
+    var name = record ? p.Name + _recordArgument : p.Name;
     return p.Type is { } t
-      ? $"{prefix}{p.Name}{arr} AS {this.TypeNameText(t)}"
-      : $"{prefix}{p.Name}{Suffix(p.Suffix)}{arr}";
+      ? $"{prefix}{name}{arr} AS {this.TypeNameText(t)}"
+      : $"{prefix}{name}{Suffix(p.Suffix)}{arr}";
+  }
+
+  private const string _recordArgument = "_arg";
+
+  /// <summary>The parameters of the declaration being written that take a record by value.</summary>
+  private HashSet<string> _recordParameters = [];
+
+  private static HashSet<string> RecordParametersOf(ProcedureSymbol? proc)
+    => proc is null ? [] : proc.Parameters.Where(IsRecordByValue).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+  private static bool IsRecordByValue(VariableSymbol p) => p is { ByVal: true, Type: UdtType };
+
+  /// <summary>Declares each record a procedure takes by value as a local, and copies the argument into it.</summary>
+  private void CopyRecordParameters(ProcedureSymbol proc) {
+    foreach (var parameter in proc.Parameters.Where(IsRecordByValue)) {
+      this.Line($"DIM {Id(parameter.Name)} AS LOCAL {StorageText(parameter.Type)}");
+      this.Line($"{Id(parameter.Name)} = {Id(parameter.Name)}{_recordArgument}");
+    }
   }
 
   private string FormatParamSymbol(VariableSymbol p) {
     // a wide value cannot cross BYVAL in pb35: the caller hands a BYVAL wide parameter its own copy
-    var prefix = p.ByVal && p.Type is not WideIntType ? "BYVAL " : p.Seg ? "SEG " : "BYREF ";
+    var record = IsRecordByValue(p);
+    var prefix = p.ByVal && p.Type is not WideIntType && !record ? "BYVAL " : p.Seg ? "SEG " : "";
     return p.Type is ArrayType a
       ? $"{prefix}{Id(p.Name)}() AS {StorageText(a.Element)}"
-      : $"{prefix}{Id(p.Name)} AS {StorageText(p.Type)}";
+      : $"{prefix}{Id(p.Name)}{(record ? _recordArgument : "")} AS {StorageText(p.Type)}";
   }
 
   // ---- statements -------------------------------------------------------------------------------
@@ -731,7 +759,7 @@ public sealed partial class PowerBasic35Emitter {
         }
         this.Line($"DIM {temp} AS {TypeText(sig.ReturnType ?? PbType.Long)}");
         argTemps.Add(temp);
-        this.Line($"CALL DWORD ({Id(call.Name)})({string.Join(", ", argTemps)})");   // result written into the trailing BYREF temp
+        this.Line($"CALL DWORD {Id(call.Name)}{PointerArguments(string.Join(", ", argTemps))}");   // result written into the trailing BYREF temp
       }
       this._exprSubst[node] = temp;
     }
@@ -970,7 +998,7 @@ public sealed partial class PowerBasic35Emitter {
       case EquateStmt: break;   // emitted from the unit's declaration pass (folded equates aren't in MainBody)
       case CallStmt s: this.WriteCall(s); break;
       case MemberCallStmt s: this.Line($"{this.Expr(s.Receiver)}.{s.Member}({this.JoinArgs(s.Arguments)})"); break;
-      case CallPtrStmt s: this.Line($"CALL DWORD ({this.Expr(s.Pointer)}){(s.Convention is { } c ? " " + c : "")}({this.JoinArgs(s.Arguments)})"); break;   // parenthesize the pointer so (ptr)(args) parses
+      case CallPtrStmt s: this.Line($"CALL DWORD {this.Expr(s.Pointer)}{PointerArguments(this.JoinArgs(s.Arguments), s.Convention)}"); break;
       case PrintStmt s: this.WritePrint(s); break;
       case WriteStmt s: this.Line($"WRITE {FilesPrefix(s.FileNumber, this)}{string.Join(", ", s.Items.Select(this.CoerceFloat))}"); break;
       case InputStmt s: this.WriteInput(s); break;
@@ -1011,7 +1039,7 @@ public sealed partial class PowerBasic35Emitter {
       case ReadStmt s: this.Line($"READ {string.Join(", ", s.Targets.Select(t => this.RawExpr(t)))}"); break;
       case RestoreStmt s: this.Line(s.Target is { } t ? $"RESTORE {t}" : "RESTORE"); break;
       case OnErrorStmt s:
-        this.Line(s.ResumeNext ? "ON ERROR RESUME NEXT" : $"ON ERROR GOTO {s.Target ?? "0"}");   // null target = disable (GOTO 0)
+        this.Line(s.ResumeNext ? $"ON {(s.Local ? "LOCAL " : "")}ERROR RESUME NEXT" : $"ON {(s.Local ? "LOCAL " : "")}ERROR GOTO {s.Target ?? "0"}");   // null target = disable (GOTO 0)
         if (!s.ResumeNext)
           this._currentOnError = s.Target ?? "0";
         break;
@@ -1059,6 +1087,13 @@ public sealed partial class PowerBasic35Emitter {
     }
   }
 
+  /// <summary>
+  /// The arguments of a CALL DWORD with the convention in front, which PBC 3.50 needs: it reads
+  /// <c>p (a, b)</c> as an element of an array <c>p</c>, and takes no parentheses around the pointer.
+  /// </summary>
+  private static string PointerArguments(string arguments, string? convention = null)
+    => arguments.Length == 0 && convention is null ? "" : $" {convention ?? "BDECL"} ({arguments})";
+
   private void WriteCall(CallStmt s) {
     // a first-class delegate invocation in statement position lowers like the expression form:
     // BYVAL arg temps + CALL DWORD through the pointer (plus a discarded result temp for a FUNCTION
@@ -1077,7 +1112,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Line($"DIM {rt} AS {TypeText(ret)}");
         argTemps.Add(rt);
       }
-      this.Line($"CALL DWORD ({Id(s.Name)})({string.Join(", ", argTemps)})");
+      this.Line($"CALL DWORD {Id(s.Name)}{PointerArguments(string.Join(", ", argTemps))}");
       return;
     }
 

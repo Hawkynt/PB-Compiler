@@ -537,6 +537,48 @@ if [ ${#pb36_tests[@]} -gt 0 ]; then
   run_battery "$PB35" "pb36" "${pb36_tests[@]}"
 fi
 
+# --- showcase lane: what the back-emitter makes of tests/showcase/, built by genuine PBC -------
+# The round-trip lane above rebuilds a lift with our own pb35, which takes more than PBC 3.50 does.
+# Here the genuine compiler builds the lift of every showcase program, and the program has to print its
+# .expected file. PRINT reaches only the screen, so it goes to a file; PBC pads numbers with a blank that
+# the .expected files do not keep, so trailing blanks do not count.
+run_showcase_lifts() { # $1 = genuine compiler directory
+  local t name dir=build/diff/showcase attempt
+  for t in tests/showcase/*.BAS; do
+    name=$(basename "${t%.*}")
+    rm -rf "$dir"; mkdir -p "$dir"; cp -r "$1/." "$dir/"
+    if ! $PBC_OURS --dialect pb36 --emit-basic "$t" -O "$dir/LIFT.TXT" > "$dir/emit.txt" 2>&1; then
+      echo "FAIL  showcase/$name (emit-basic)"; sed 's/^/      /' "$dir/emit.txt"; fail=1; continue
+    fi
+    { echo 'OPEN "RESULT.TXT" FOR OUTPUT AS #9'; sed -E 's/\bPRINT\b/PRINT #9,/g' "$dir/LIFT.TXT"; } | sed 's/\r*$/\r/' > "$dir/T.BAS"
+    {
+      echo "[sdl]"; echo "windowposition=-10000,-10000"; echo "window_position = -10000,-10000"
+      echo "[cpu]"; echo "core=auto"; echo "cycles=max"
+      echo "[autoexec]"
+      echo "mount c \"$(winpath "$dir")\""
+      echo "c:"
+      echo "PBC.EXE -CE T.BAS > PBCOUT.TXT"
+      echo "T.EXE"
+      echo "echo ok > DONE.TXT"
+      echo "exit"
+    } > "$dir.conf"
+    for ((attempt = 1; attempt <= ${ORACLE_ATTEMPTS:-3}; ++attempt)); do
+      run_dosbox "$dir.conf" "$dir" && [ -f "$dir/DONE.TXT" ] && break
+    done
+    if [ ! -f "$dir/DONE.TXT" ]; then
+      echo "INFRA showcase/$name (DOSBox did not finish)"; infra=$((infra + 1))
+    elif [ ! -f "$dir/T.EXE" ]; then
+      echo "FAIL  showcase/$name (genuine PBC rejects the lift)"; tail -5 "$dir/PBCOUT.TXT" | sed 's/^/      /'; fail=1
+    elif diff <(tr -d '\r' < "$dir/RESULT.TXT" | sed 's/ *$//') <(tr -d '\r' < "tests/showcase/$name.expected" | sed 's/ *$//') > "$dir/diff.txt"; then
+      echo "PASS  showcase/$name (lift built by genuine PBC prints the expected output)"
+    else
+      echo "FAIL  showcase/$name (lift built by genuine PBC prints something else)"; head -20 "$dir/diff.txt" | sed 's/^/      /'; fail=1
+    fi
+  done
+  rm -rf "$dir"
+}
+case "${DIFF_SHARD:-1/1}" in 1/*) run_showcase_lifts "$PB35" ;; esac   # eight programs: one shard takes them
+
 # --- dialect batteries: tests/diff/<dialect>/ + tools/<dialect>/ oracle ------
 # PB dialects ship PBC.EXE; every other family (QB/PDS/TB/...) ships an
 # oracle.conf command template next to its battery (see run_battery above).

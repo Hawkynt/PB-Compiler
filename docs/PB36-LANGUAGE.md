@@ -633,7 +633,7 @@ when used: `pbWAdd`, `pbWSub`, `pbWMul`, `pbWDM` (`\` and `MOD`, error 11 on a z
 `pbWC` (a comparison is `pbWC128(a, b, signed) < 0`), `pbWSh`, `pbWBit`, `pbWNeg`, `pbWNot`, `pbWX`
 (between widths), and `pbWS` for `PRINT` / `STR$`. An expression is computed into `pbtmp` temporaries, the last operation
 straight into the assigned variable. A FUNCTION returning a wide value becomes a SUB with a trailing
-`BYREF pbres` parameter, and a BYVAL wide parameter becomes BYREF to a copy the caller makes.
+`pbres` parameter passed by reference, and a BYVAL wide parameter becomes BYREF to a copy the caller makes.
 `SizedIntegerLiftTests` recompiles the lifted programs as pb35 and checks them against `BigInteger` on
 the 8086.
 

@@ -101,7 +101,7 @@ public sealed partial class PowerBasic35Emitter {
       case "U64C":
         this.Need("C", 64);
         return """
-          FUNCTION pbU64C(BYREF a AS QUAD, BYREF b AS QUAD) AS INTEGER
+          FUNCTION pbU64C(a AS QUAD, b AS QUAD) AS INTEGER
             LOCAL x AS pbW64, y AS pbW64
             x.q = a
             y.q = b
@@ -113,7 +113,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Need("DM", 64);
         var part = h.Kind == "U64Q" ? "q" : "r";
         return $$"""
-          FUNCTION {{name}}(BYREF a AS QUAD, BYREF b AS QUAD) AS QUAD
+          FUNCTION {{name}}(a AS QUAD, b AS QUAD) AS QUAD
             LOCAL x AS pbW64, y AS pbW64, q AS pbW64, r AS pbW64
             x.q = a
             y.q = b
@@ -126,7 +126,7 @@ public sealed partial class PowerBasic35Emitter {
       case "U64M":
         this.Need("Mul", 64);
         return """
-          FUNCTION pbU64M(BYREF a AS QUAD, BYREF b AS QUAD) AS QUAD
+          FUNCTION pbU64M(a AS QUAD, b AS QUAD) AS QUAD
             LOCAL x AS pbW64, y AS pbW64, r AS pbW64
             x.q = a
             y.q = b
@@ -138,7 +138,7 @@ public sealed partial class PowerBasic35Emitter {
       case "U64S":
         this.Need("S", 64);
         return """
-          FUNCTION pbU64S(BYREF a AS QUAD) AS STRING
+          FUNCTION pbU64S(a AS QUAD) AS STRING
             LOCAL x AS pbW64
             x.q = a
             pbU64S = pbWS64(x, 0)
@@ -148,7 +148,7 @@ public sealed partial class PowerBasic35Emitter {
       case "I64S":                     // pb36 prints a QUAD with every digit; PB 3.5's PRINT would not
         this.Need("S", 64);
         return """
-          FUNCTION pbI64S(BYREF a AS QUAD) AS STRING
+          FUNCTION pbI64S(a AS QUAD) AS STRING
             LOCAL x AS pbW64
             x.q = a
             pbI64S = pbWS64(x, 1)
@@ -159,7 +159,7 @@ public sealed partial class PowerBasic35Emitter {
         var word = h.Kind == "U64Sh" ? "Sh" : "Rot";
         this.Need(word, 64);
         return $$"""
-          FUNCTION {{name}}(BYREF a AS QUAD, BYVAL n AS INTEGER, BYVAL kind AS INTEGER) AS QUAD
+          FUNCTION {{name}}(a AS QUAD, BYVAL n AS INTEGER, BYVAL kind AS INTEGER) AS QUAD
             LOCAL x AS pbW64, r AS pbW64
             x.q = a
             CALL pbW{{word}}64(r, x, n, kind)
@@ -173,7 +173,7 @@ public sealed partial class PowerBasic35Emitter {
           'B' => ("b", "BYTE"), 'W' => ("w(0)", "WORD"), 'I' => ("i", "INTEGER"), 'L' => ("l", "LONG"), _ => ("d", "DWORD"),
         };
         return $$"""
-          FUNCTION {{name}}(BYREF a AS QUAD) AS {{type}}
+          FUNCTION {{name}}(a AS QUAD) AS {{type}}
             LOCAL x AS pbW64
             x.q = a
             {{name}} = x.{{view}}
@@ -183,7 +183,7 @@ public sealed partial class PowerBasic35Emitter {
       }
       case "U64F":
         return """
-          FUNCTION pbU64F(BYREF a AS QUAD) AS EXT
+          FUNCTION pbU64F(a AS QUAD) AS EXT
             LOCAL x AS pbW64, e AS EXT
             x.q = a
             e = x.w(3)
@@ -195,7 +195,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Q":   // r = a native value (as a QUAD), sign- or zero-extended
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF v AS QUAD, BYVAL zx AS INTEGER)
+          SUB {{name}}(r AS {{t}}, v AS QUAD, BYVAL zx AS INTEGER)
             LOCAL k AS INTEGER, f AS WORD
             r.q = v
             f = 0
@@ -208,7 +208,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "F":   // every word set to one value
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYVAL f AS WORD)
+          SUB {{name}}(r AS {{t}}, BYVAL f AS WORD)
             LOCAL k AS INTEGER
             FOR k = 0 TO {{top}}
               r.w(k) = f
@@ -230,7 +230,7 @@ public sealed partial class PowerBasic35Emitter {
             """
           : "";
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{WideTypeName(h.Bits2)}}, BYVAL sx AS INTEGER)
+          SUB {{name}}(r AS {{t}}, a AS {{WideTypeName(h.Bits2)}}, BYVAL sx AS INTEGER)
             LOCAL k AS INTEGER, f AS WORD
             FOR k = 0 TO {{common - 1}}
               r.w(k) = a.w(k)
@@ -241,7 +241,7 @@ public sealed partial class PowerBasic35Emitter {
       }
       case "Add":
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}}, BYREF b AS {{t}})
+          SUB {{name}}(r AS {{t}}, a AS {{t}}, b AS {{t}})
             LOCAL x AS {{t}}, k AS INTEGER, s AS LONG
             s = 0
             FOR k = 0 TO {{top}}
@@ -255,7 +255,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Sub":
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}}, BYREF b AS {{t}})
+          SUB {{name}}(r AS {{t}}, a AS {{t}}, b AS {{t}})
             LOCAL x AS {{t}}, k AS INTEGER, s AS LONG, c AS LONG
             c = 0
             FOR k = 0 TO {{top}}
@@ -275,7 +275,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Neg":
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}})
+          SUB {{name}}(r AS {{t}}, a AS {{t}})
             LOCAL x AS {{t}}, k AS INTEGER, s AS LONG, c AS LONG
             c = 0
             FOR k = 0 TO {{top}}
@@ -295,7 +295,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Not":
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}})
+          SUB {{name}}(r AS {{t}}, a AS {{t}})
             LOCAL x AS {{t}}, k AS INTEGER
             FOR k = 0 TO {{top}}
               x.w(k) = 65535 - a.w(k)
@@ -306,7 +306,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Bit":   // op 0 AND, 1 OR, 2 XOR, 3 EQV, 4 IMP
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}}, BYREF b AS {{t}}, BYVAL op AS INTEGER)
+          SUB {{name}}(r AS {{t}}, a AS {{t}}, b AS {{t}}, BYVAL op AS INTEGER)
             LOCAL z AS {{t}}, k AS INTEGER, x AS LONG, y AS LONG
             FOR k = 0 TO {{top}}
               x = a.w(k)
@@ -330,7 +330,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Mul":
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}}, BYREF b AS {{t}})
+          SUB {{name}}(r AS {{t}}, a AS {{t}}, b AS {{t}})
             LOCAL z AS {{t}}, i AS INTEGER, j AS INTEGER, x AS DOUBLE, s AS DOUBLE, c AS DOUBLE
             FOR i = 0 TO {{top}}
               z.w(i) = 0
@@ -352,7 +352,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "C":   // -1, 0, 1 as a is below, equal to, above b
         return $$"""
-          FUNCTION {{name}}(BYREF a AS {{t}}, BYREF b AS {{t}}, BYVAL sg AS INTEGER) AS INTEGER
+          FUNCTION {{name}}(a AS {{t}}, b AS {{t}}, BYVAL sg AS INTEGER) AS INTEGER
             LOCAL k AS INTEGER, x AS LONG, y AS LONG
             x = a.w({{top}})
             y = b.w({{top}})
@@ -384,7 +384,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "Sh":   // kind 0 left, 1 right keeping the sign, 2 right with zeros; a count past the width leaves the fill
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}}, BYVAL n AS INTEGER, BYVAL kind AS INTEGER)
+          SUB {{name}}(r AS {{t}}, a AS {{t}}, BYVAL n AS INTEGER, BYVAL kind AS INTEGER)
             LOCAL z AS {{t}}, k AS INTEGER, j AS INTEGER, ws AS INTEGER, bs AS INTEGER
             LOCAL m AS LONG, f AS LONG, hi AS LONG, lo AS LONG, x AS LONG, y AS LONG
             f = 0
@@ -433,7 +433,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Need("Sh", h.Bits);
         this.Need("Bit", h.Bits);
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF a AS {{t}}, BYVAL n AS INTEGER, BYVAL rd AS INTEGER)
+          SUB {{name}}(r AS {{t}}, a AS {{t}}, BYVAL n AS INTEGER, BYVAL rd AS INTEGER)
             LOCAL x AS {{t}}, y AS {{t}}
             n = n AND {{h.Bits - 1}}
             IF rd <> 0 THEN n = ({{h.Bits}} - n) AND {{h.Bits - 1}}
@@ -452,7 +452,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Need("Sub", h.Bits);
         this.Need("C", h.Bits);
         return $$"""
-          SUB {{name}}(BYREF q AS {{t}}, BYREF r AS {{t}}, BYREF a AS {{t}}, BYREF b AS {{t}}, BYVAL sg AS INTEGER)
+          SUB {{name}}(q AS {{t}}, r AS {{t}}, a AS {{t}}, b AS {{t}}, BYVAL sg AS INTEGER)
             LOCAL nm AS {{t}}, dv AS {{t}}, qt AS {{t}}, rm AS {{t}}
             LOCAL k AS INTEGER, nn AS INTEGER, nd AS INTEGER, hi AS INTEGER, wi AS INTEGER, bb AS INTEGER
             LOCAL x AS LONG, c AS LONG, mk AS LONG, cur AS DOUBLE, rest AS DOUBLE, qq AS DOUBLE, d1 AS DOUBLE
@@ -529,7 +529,7 @@ public sealed partial class PowerBasic35Emitter {
       case "S": {   // " digits" or "-digits", as STR$ writes a number
         this.Need("Neg", h.Bits);
         return $$"""
-          FUNCTION {{name}}(BYREF a AS {{t}}, BYVAL sg AS INTEGER) AS STRING
+          FUNCTION {{name}}(a AS {{t}}, BYVAL sg AS INTEGER) AS STRING
             LOCAL x AS {{t}}, k AS INTEGER, ng AS INTEGER, nz AS LONG
             LOCAL cur AS DOUBLE, rest AS DOUBLE, qq AS DOUBLE, s AS STRING, g AS STRING
             x = a

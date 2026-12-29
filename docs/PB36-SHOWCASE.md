@@ -11,10 +11,11 @@ print the output shown below the pair. Lifted names starting with `S_`, `S` or `
 compiler's own (`$`-prefixed names in the binder). The language itself is described in
 [PB36-LANGUAGE.md](PB36-LANGUAGE.md).
 
-The lifted programs are checked with this compiler's pb35 dialect, not with genuine PBC 3.5.
+`scripts/run-diff-tests.sh` also builds every lifted program with genuine PBC 3.5 and requires the
+same output from it.
+
 Where a lift is not exact:
 
-- `INT128` … `UINT512` lift to `QUAD`, which is exact only while every value fits in 64 bits.
 - A closure's captured local becomes one `SHARED` cell per defining procedure, so a recursive or
   re-entrant call of that procedure shares it.
 - `PROPAGATE(Fetch())` inside a `TRY` returns with `EXIT SUB` and skips that `TRY`'s `FINALLY` and `DEFER`s.
@@ -77,7 +78,7 @@ PRINT Red; Green; shade
 <td valign="top">
 
 <pre>
-TYPE Point
+TYPE Point_
   x AS INTEGER
   y AS INTEGER
 END TYPE
@@ -106,12 +107,12 @@ mixed%(4) = primes%(0)
 mixed%(5) = primes%(1)
 mixed%(6) = primes%(2)
 mixed%(7) = primes%(3)
-DIM window%(3)
-window%(0) = 99
-window%(1) = 100
-window%(2) = 101
-window%(3) = 102
-DIM p AS Point
+DIM window_%(3)
+window_%(0) = 99
+window_%(1) = 100
+window_%(2) = 101
+window_%(3) = 102
+DIM p AS Point_
 p.x = 3
 p.y = 4
 DIM shade AS INTEGER
@@ -122,7 +123,7 @@ FOR i = 0 TO UBOUND(mixed%)
   PRINT mixed%(i);
 NEXT
 PRINT
-PRINT window%(0); window%(3); UBOUND(window%)
+PRINT window_%(0); window_%(3); UBOUND(window_%)
 PRINT p.x; p.y
 PRINT 0; 5; shade
 </pre>
@@ -415,7 +416,7 @@ END FUNCTION
 <td valign="top">
 
 <pre>
-TYPE Point
+TYPE Point_
   x AS INTEGER
   y AS INTEGER
 END TYPE
@@ -425,8 +426,8 @@ TYPE S_tup_Long_Long
   Item2 AS LONG
 END TYPE
 DIM S_destr1 AS S_tup_Long_Long
-DIM Scap_Demo_offset AS LONG
-DIM p AS Point, q AS LONG, r AS LONG
+DIM Scap_Demo_offset AS SHARED LONG
+DIM p AS Point_, q AS LONG, r AS LONG
 PRINT 144
 MakePoint 3, 4, p
 PRINT p.x; p.y
@@ -445,7 +446,7 @@ cube = CODEPTR32(Sthunk1)
 DIM pbtmp2 AS LONG
 pbtmp2 = 3
 DIM pbtmp1 AS LONG
-CALL DWORD (cube)(pbtmp2, pbtmp1)
+CALL DWORD cube BDECL (pbtmp2, pbtmp1)
 PRINT pbtmp1
 DIM add AS DWORD
 add = CODEPTR32(Sthunk2)
@@ -457,12 +458,12 @@ FUNCTION Square(BYVAL v AS LONG) AS LONG
   FUNCTION = v * v
 END FUNCTION
 
-SUB MakePoint(BYVAL x AS INTEGER, BYVAL y AS INTEGER, BYREF S_sret AS Point)
+SUB MakePoint(BYVAL x AS INTEGER, BYVAL y AS INTEGER, S_sret AS Point_)
   S_sret.x = x
   S_sret.y = y
 END SUB
 
-SUB DivMod(BYVAL a AS LONG, BYVAL b AS LONG, BYREF S_sret AS S_tup_Long_Long)
+SUB DivMod(BYVAL a AS LONG, BYVAL b AS LONG, S_sret AS S_tup_Long_Long)
   DIM S_tup2 AS LONG
   DIM S_tup3 AS LONG
   S_tup2 = a \ b
@@ -471,7 +472,9 @@ SUB DivMod(BYVAL a AS LONG, BYVAL b AS LONG, BYREF S_sret AS S_tup_Long_Long)
   S_sret.Item2 = S_tup3
 END SUB
 
-SUB Nudge(BYVAL p AS Point)
+SUB Nudge(p_arg AS Point_)
+  DIM p AS LOCAL Point_
+  p = p_arg
   p.x = p.x + 100
   PRINT "inside:"; p.x;
 END SUB
@@ -503,7 +506,7 @@ FUNCTION Apply(BYVAL f AS DWORD, BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
   DIM pbtmp5 AS LONG
   pbtmp5 = b
   DIM pbtmp3 AS LONG
-  CALL DWORD (f)(pbtmp4, pbtmp5, pbtmp3)
+  CALL DWORD f BDECL (pbtmp4, pbtmp5, pbtmp3)
   Apply = pbtmp3
 END FUNCTION
 
@@ -524,13 +527,13 @@ SUB Demo()
   DIM pbtmp7 AS LONG
   pbtmp7 = 5
   DIM pbtmp6 AS LONG
-  CALL DWORD (addOffset)(pbtmp7, pbtmp6)
+  CALL DWORD addOffset BDECL (pbtmp7, pbtmp6)
   PRINT pbtmp6;
   Scap_Demo_offset = 2000
   DIM pbtmp9 AS LONG
   pbtmp9 = 5
   DIM pbtmp8 AS LONG
-  CALL DWORD (addOffset)(pbtmp9, pbtmp8)
+  CALL DWORD addOffset BDECL (pbtmp9, pbtmp8)
   PRINT pbtmp8
 END SUB
 
@@ -538,7 +541,7 @@ FUNCTION Square2(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG
   Square2 = a * b
 END FUNCTION
 
-SUB SumTo_AddOne(BYVAL k AS INTEGER, BYREF total AS INTEGER)
+SUB SumTo_AddOne(BYVAL k AS INTEGER, total AS INTEGER)
   total = total + k
 END SUB
 
@@ -695,62 +698,62 @@ DIM d AS Vec2
 Vec2_Vec2 d, 1, 2
 PRINT c.x; c.y; Vec2_op_Eq(c, a); Vec2_op_Eq(a, d)
 
-SUB Rect_Rect(BYREF THIS AS Rect, BYVAL rw AS INTEGER, BYVAL rh AS INTEGER)
+SUB Rect_Rect(THIS AS Rect, BYVAL rw AS INTEGER, BYVAL rh AS INTEGER)
   THIS.w = rw
   THIS.h = rh
 END SUB
 
-FUNCTION Rect_Perimeter(BYREF THIS AS Rect) AS INTEGER
+FUNCTION Rect_Perimeter(THIS AS Rect) AS INTEGER
   FUNCTION = 2 * (THIS.w + THIS.h)
 END FUNCTION
 
-SUB Rect_Grow(BYREF THIS AS Rect, BYVAL by AS INTEGER)
+SUB Rect_Grow(THIS AS Rect, BYVAL by AS INTEGER)
   THIS.w = THIS.w + by
   THIS.h = THIS.h + by
 END SUB
 
-FUNCTION Rect_get_Area(BYREF THIS AS Rect) AS LONG
+FUNCTION Rect_get_Area(THIS AS Rect) AS LONG
   Rect_get_Area = CLNG(THIS.w) * THIS.h
 END FUNCTION
 
-FUNCTION Rect_get_Label(BYREF THIS AS Rect) AS STRING
+FUNCTION Rect_get_Label(THIS AS Rect) AS STRING
   Rect_get_Label = "rect" + LTRIM$(STR$(THIS.w)) + "x" + LTRIM$(STR$(THIS.h))
 END FUNCTION
 
-FUNCTION Rect_get_Count(BYREF THIS AS Rect) AS LONG
+FUNCTION Rect_get_Count(THIS AS Rect) AS LONG
   Rect_get_Count = THIS.S_Count
 END FUNCTION
 
-SUB Rect_set_Count(BYREF THIS AS Rect, BYVAL VALUE AS LONG)
+SUB Rect_set_Count(THIS AS Rect, BYVAL VALUE AS LONG)
   THIS.S_Count = VALUE
 END SUB
 
-FUNCTION Rect_get_Tag(BYREF THIS AS Rect) AS LONG
+FUNCTION Rect_get_Tag(THIS AS Rect) AS LONG
   Rect_get_Tag = THIS.S_Tag
 END FUNCTION
 
-SUB Rect_set_Tag(BYREF THIS AS Rect, BYVAL VALUE AS LONG)
+SUB Rect_set_Tag(THIS AS Rect, BYVAL VALUE AS LONG)
   THIS.S_Tag = VALUE
 END SUB
 
-FUNCTION Rect_get_Scale(BYREF THIS AS Rect) AS INTEGER
+FUNCTION Rect_get_Scale(THIS AS Rect) AS INTEGER
   Rect_get_Scale = THIS.S_Scale
 END FUNCTION
 
-SUB Rect_set_Scale(BYREF THIS AS Rect, BYVAL VALUE AS INTEGER)
+SUB Rect_set_Scale(THIS AS Rect, BYVAL VALUE AS INTEGER)
   THIS.S_Scale = 2 * VALUE
 END SUB
 
-SUB Vec2_Vec2(BYREF THIS AS Vec2, BYVAL ax AS LONG, BYVAL ay AS LONG)
+SUB Vec2_Vec2(THIS AS Vec2, BYVAL ax AS LONG, BYVAL ay AS LONG)
   THIS.x = ax
   THIS.y = ay
 END SUB
 
-SUB Vec2_op_Add(BYREF THIS AS Vec2, BYREF o AS Vec2, BYREF S_sret AS Vec2)
+SUB Vec2_op_Add(THIS AS Vec2, o AS Vec2, S_sret AS Vec2)
   Vec2_Vec2 S_sret, THIS.x + o.x, THIS.y + o.y
 END SUB
 
-FUNCTION Vec2_op_Eq(BYREF THIS AS Vec2, BYREF o AS Vec2) AS INTEGER
+FUNCTION Vec2_op_Eq(THIS AS Vec2, o AS Vec2) AS INTEGER
   FUNCTION = THIS.x = o.x AND THIS.y = o.y
 END FUNCTION
 </pre>
@@ -987,17 +990,17 @@ CALL pbWSub128(big, big, pbtmp3)
 small = big.l
 PRINT small
 
-SUB Stack_Long_Push(BYREF THIS AS Stack_Long, BYVAL v AS LONG)
+SUB Stack_Long_Push(THIS AS Stack_Long, BYVAL v AS LONG)
   THIS.top = THIS.top + 1
   THIS.items(THIS.top) = v
 END SUB
 
-FUNCTION Stack_Long_Pop(BYREF THIS AS Stack_Long) AS LONG
+FUNCTION Stack_Long_Pop(THIS AS Stack_Long) AS LONG
   Stack_Long_Pop = THIS.items(THIS.top)
   THIS.top = THIS.top - 1
 END FUNCTION
 
-SUB Parse(BYVAL s AS STRING, BYREF S_sret AS S_outcome_Long)
+SUB Parse(BYVAL s AS STRING, S_sret AS S_outcome_Long)
   IF LEN(s) = 0 THEN
     S_sret.ErrorCode = 5
   ELSE
@@ -1005,7 +1008,7 @@ SUB Parse(BYVAL s AS STRING, BYREF S_sret AS S_outcome_Long)
   END IF
 END SUB
 
-SUB DoubleIt(BYVAL s AS STRING, BYREF S_sret AS S_outcome_Long)
+SUB DoubleIt(BYVAL s AS STRING, S_sret AS S_outcome_Long)
   DIM S_outcome1 AS S_outcome_Long
   Parse s, S_outcome1
   IF S_outcome1.ErrorCode &lt;&gt; 0 THEN
@@ -1029,15 +1032,15 @@ FUNCTION Larger_Single(BYVAL a AS SINGLE, BYVAL b AS SINGLE) AS SINGLE
   END IF
 END FUNCTION
 
-SUB pbWF128(BYREF r AS pbW128, BYVAL f AS WORD)
-  LOCAL k AS INTEGER
+SUB pbWF128(r AS pbW128, BYVAL f AS WORD)
+  DIM k AS LOCAL INTEGER
   FOR k = 0 TO 7
     r.w(k) = f
   NEXT
 END SUB
 
-SUB pbWAdd128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
-  LOCAL x AS pbW128, k AS INTEGER, s AS LONG
+SUB pbWAdd128(r AS pbW128, a AS pbW128, b AS pbW128)
+  DIM x AS LOCAL pbW128, k AS LOCAL INTEGER, s AS LOCAL LONG
   s = 0
   FOR k = 0 TO 7
     s = s + a.w(k) + b.w(k)
@@ -1047,8 +1050,8 @@ SUB pbWAdd128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
   r = x
 END SUB
 
-SUB pbWSub128(BYREF r AS pbW128, BYREF a AS pbW128, BYREF b AS pbW128)
-  LOCAL x AS pbW128, k AS INTEGER, s AS LONG, c AS LONG
+SUB pbWSub128(r AS pbW128, a AS pbW128, b AS pbW128)
+  DIM x AS LOCAL pbW128, k AS LOCAL INTEGER, s AS LOCAL LONG, c AS LOCAL LONG
   c = 0
   FOR k = 0 TO 7
     s = a.w(k)
@@ -1273,11 +1276,11 @@ LOOP
 PRINT
 PRINT S_reduce4(4, 0)
 
-FUNCTION Squares_get_Current(BYREF THIS AS Squares) AS LONG
+FUNCTION Squares_get_Current(THIS AS Squares) AS LONG
   Squares_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Squares_MoveNext(BYREF THIS AS Squares) AS INTEGER
+FUNCTION Squares_MoveNext(THIS AS Squares) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
       GOTO S_start
@@ -1306,29 +1309,29 @@ S_done:
   Squares_MoveNext = 0
 END FUNCTION
 
-SUB Squares_Reset(BYREF THIS AS Squares)
+SUB Squares_Reset(THIS AS Squares)
   THIS.S_state = 0
 END SUB
 
-FUNCTION Evens_get_Current(BYREF THIS AS Evens) AS LONG
+FUNCTION Evens_get_Current(THIS AS Evens) AS LONG
   Evens_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Evens_MoveNext(BYREF THIS AS Evens) AS INTEGER
+FUNCTION Evens_MoveNext(THIS AS Evens) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
-      GOTO S_start
+      GOTO S_start_Evens_MoveNext
     CASE 1
       GOTO S_L3
     CASE ELSE
-      GOTO S_done
+      GOTO S_done_Evens_MoveNext
   END SELECT
-S_start:
+S_start_Evens_MoveNext:
   DIM k AS INTEGER, m AS INTEGER
   THIS.S_k = 0
-S_L1:
+S_L1_Evens_MoveNext:
   IF NOT THIS.S_k &lt;= THIS.S_limit THEN
-    GOTO S_L2
+    GOTO S_L2_Evens_MoveNext
   END IF
   THIS.S_m = THIS.S_k MOD 2
   IF THIS.S_m = 0 THEN
@@ -1340,119 +1343,119 @@ S_L4:
   THIS.S_state = 1
   Evens_MoveNext = -1
   EXIT FUNCTION
-S_r1:
+S_r1_Evens_MoveNext:
   GOTO S_L3
 S_L3:
   THIS.S_k = THIS.S_k + 1
-  GOTO S_L1
-S_L2:
-S_done:
+  GOTO S_L1_Evens_MoveNext
+S_L2_Evens_MoveNext:
+S_done_Evens_MoveNext:
   THIS.S_state = -1
   Evens_MoveNext = 0
 END FUNCTION
 
-SUB Evens_Reset(BYREF THIS AS Evens)
+SUB Evens_Reset(THIS AS Evens)
   THIS.S_state = 0
 END SUB
 
-FUNCTION Pairs_get_Current(BYREF THIS AS Pairs) AS LONG
+FUNCTION Pairs_get_Current(THIS AS Pairs) AS LONG
   Pairs_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Pairs_MoveNext(BYREF THIS AS Pairs) AS INTEGER
+FUNCTION Pairs_MoveNext(THIS AS Pairs) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
-      GOTO S_start
+      GOTO S_start_Pairs_MoveNext
     CASE 1
-      GOTO S_r1
+      GOTO S_r1_Pairs_MoveNext
     CASE 2
-      GOTO S_L1
+      GOTO S_L1_Pairs_MoveNext
     CASE ELSE
-      GOTO S_done
+      GOTO S_done_Pairs_MoveNext
   END SELECT
-S_start:
+S_start_Pairs_MoveNext:
   DIM v AS LONG
   THIS.S_fe1.S_state = 0
   THIS.S_fe1.S_n = 3
-S_L1:
+S_L1_Pairs_MoveNext:
   IF NOT Squares_MoveNext(THIS.S_fe1) THEN
-    GOTO S_L2
+    GOTO S_L2_Pairs_MoveNext
   END IF
   THIS.S_v = Squares_get_Current(THIS.S_fe1)
   THIS.S_Current = THIS.S_v
   THIS.S_state = 1
   Pairs_MoveNext = -1
   EXIT FUNCTION
-S_r1:
+S_r1_Pairs_MoveNext:
   THIS.S_Current = -THIS.S_v
   THIS.S_state = 2
   Pairs_MoveNext = -1
   EXIT FUNCTION
 S_r2:
-  GOTO S_L1
-S_L2:
-S_done:
+  GOTO S_L1_Pairs_MoveNext
+S_L2_Pairs_MoveNext:
+S_done_Pairs_MoveNext:
   THIS.S_state = -1
   Pairs_MoveNext = 0
 END FUNCTION
 
-SUB Pairs_Reset(BYREF THIS AS Pairs)
+SUB Pairs_Reset(THIS AS Pairs)
   THIS.S_state = 0
 END SUB
 
-FUNCTION Guarded_get_Current(BYREF THIS AS Guarded) AS LONG
+FUNCTION Guarded_get_Current(THIS AS Guarded) AS LONG
   Guarded_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION Guarded_MoveNext(BYREF THIS AS Guarded) AS INTEGER
+FUNCTION Guarded_MoveNext(THIS AS Guarded) AS INTEGER
   SELECT CASE THIS.S_state
     CASE 0
-      GOTO S_start
+      GOTO S_start_Guarded_MoveNext
     CASE 1
-      GOTO S_r1
+      GOTO S_r1_Guarded_MoveNext
     CASE 2
-      GOTO S_r2
+      GOTO S_r2_Guarded_MoveNext
     CASE ELSE
-      GOTO S_done
+      GOTO S_done_Guarded_MoveNext
   END SELECT
-S_start:
+S_start_Guarded_MoveNext:
   DIM i AS INTEGER
   THIS.S_i = 1
-S_L1:
+S_L1_Guarded_MoveNext:
   IF THIS.S_i &gt; THIS.S_n THEN
-    GOTO S_L2
+    GOTO S_L2_Guarded_MoveNext
   END IF
-  ON ERROR GOTO S_L3
+  ON LOCAL ERROR GOTO S_L3_Guarded_MoveNext
   THIS.S_Current = 100 \ (2 - THIS.S_i)
   THIS.S_state = 1
-  ON ERROR GOTO 0
+  ON LOCAL ERROR GOTO 0
   Guarded_MoveNext = -1
   EXIT FUNCTION
-S_r1:
-  ON ERROR GOTO S_L3
-  ON ERROR GOTO 0
-  GOTO S_L4
-S_L3:
-  STATIC S_L3err AS INTEGER
+S_r1_Guarded_MoveNext:
+  ON LOCAL ERROR GOTO S_L3_Guarded_MoveNext
+  ON LOCAL ERROR GOTO 0
+  GOTO S_L4_Guarded_MoveNext
+S_L3_Guarded_MoveNext:
+  DIM S_L3err AS STATIC INTEGER
   S_L3err = ERR
   RESUME S_L3r
 S_L3r:
-  ON ERROR GOTO 0
+  ON LOCAL ERROR GOTO 0
   THIS.S_Current = -S_L3err
   THIS.S_state = 2
   Guarded_MoveNext = -1
   EXIT FUNCTION
-S_r2:
-S_L4:
+S_r2_Guarded_MoveNext:
+S_L4_Guarded_MoveNext:
   THIS.S_i = THIS.S_i + 1
-  GOTO S_L1
-S_L2:
-S_done:
+  GOTO S_L1_Guarded_MoveNext
+S_L2_Guarded_MoveNext:
+S_done_Guarded_MoveNext:
   THIS.S_state = -1
   Guarded_MoveNext = 0
 END FUNCTION
 
-SUB Guarded_Reset(BYREF THIS AS Guarded)
+SUB Guarded_Reset(THIS AS Guarded)
   THIS.S_state = 0
 END SUB
 
@@ -1468,11 +1471,11 @@ FUNCTION Sum(BYVAL acc AS LONG, BYVAL v AS LONG) AS LONG
   Sum = acc + v
 END FUNCTION
 
-FUNCTION S_seq1_get_Current(BYREF THIS AS S_seq1) AS LONG
+FUNCTION S_seq1_get_Current(THIS AS S_seq1) AS LONG
   S_seq1_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION S_seq1_MoveNext(BYREF THIS AS S_seq1) AS INTEGER
+FUNCTION S_seq1_MoveNext(THIS AS S_seq1) AS INTEGER
   S_seq1_MoveNext = 0
   IF THIS.S_state &lt; 0 THEN
     EXIT FUNCTION
@@ -1485,16 +1488,16 @@ FUNCTION S_seq1_MoveNext(BYREF THIS AS S_seq1) AS INTEGER
   THIS.S_state = -1
 END FUNCTION
 
-SUB S_seq1_Reset(BYREF THIS AS S_seq1)
+SUB S_seq1_Reset(THIS AS S_seq1)
   Squares_Reset THIS.S_source
   THIS.S_state = 0
 END SUB
 
-FUNCTION S_seq2_get_Current(BYREF THIS AS S_seq2) AS LONG
+FUNCTION S_seq2_get_Current(THIS AS S_seq2) AS LONG
   S_seq2_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION S_seq2_MoveNext(BYREF THIS AS S_seq2) AS INTEGER
+FUNCTION S_seq2_MoveNext(THIS AS S_seq2) AS INTEGER
   S_seq2_MoveNext = 0
   IF THIS.S_state &lt; 0 THEN
     EXIT FUNCTION
@@ -1509,16 +1512,16 @@ FUNCTION S_seq2_MoveNext(BYREF THIS AS S_seq2) AS INTEGER
   THIS.S_state = -1
 END FUNCTION
 
-SUB S_seq2_Reset(BYREF THIS AS S_seq2)
+SUB S_seq2_Reset(THIS AS S_seq2)
   S_seq1_Reset THIS.S_source
   THIS.S_state = 0
 END SUB
 
-FUNCTION S_seq3_get_Current(BYREF THIS AS S_seq3) AS LONG
+FUNCTION S_seq3_get_Current(THIS AS S_seq3) AS LONG
   S_seq3_get_Current = THIS.S_Current
 END FUNCTION
 
-FUNCTION S_seq3_MoveNext(BYREF THIS AS S_seq3) AS INTEGER
+FUNCTION S_seq3_MoveNext(THIS AS S_seq3) AS INTEGER
   S_seq3_MoveNext = 0
   IF THIS.S_state &lt; 0 THEN
     EXIT FUNCTION
@@ -1539,19 +1542,21 @@ FUNCTION S_seq3_MoveNext(BYREF THIS AS S_seq3) AS INTEGER
   THIS.S_state = -1
 END FUNCTION
 
-SUB S_seq3_Reset(BYREF THIS AS S_seq3)
+SUB S_seq3_Reset(THIS AS S_seq3)
   S_seq2_Reset THIS.S_source
   THIS.S_state = 0
 END SUB
 
 FUNCTION S_reduce4(BYVAL S_arg0 AS INTEGER, BYVAL S_arg1 AS LONG) AS LONG
+  DIM S_reduce4_result AS LOCAL LONG
   DIM S_iterator AS Squares
   S_iterator.S_state = 0
   S_iterator.S_n = S_arg0
-  S_reduce4 = S_arg1
+  S_reduce4_result = S_arg1
   DO WHILE Squares_MoveNext(S_iterator)
-    S_reduce4 = Sum(S_reduce4, Squares_get_Current(S_iterator))
+    S_reduce4_result = Sum(S_reduce4_result, Squares_get_Current(S_iterator))
   LOOP
+  S_reduce4 = S_reduce4_result
 END FUNCTION
 </pre>
 
@@ -1695,18 +1700,18 @@ END SUB
 
 SUB Classify(BYVAL code AS INTEGER)
   Stryerr3% = 0
-  ON ERROR GOTO Strycatch3
+  ON LOCAL ERROR GOTO Strycatch3
     Stryerr4% = 0
-    ON ERROR GOTO Strycatch4
+    ON LOCAL ERROR GOTO Strycatch4
       Stryerr5% = 0
-      ON ERROR GOTO Strycatch5
+      ON LOCAL ERROR GOTO Strycatch5
         Risky code
       GOTO Stryjoin5
 Strycatch5:
       Stryerr5% = ERR
       RESUME Stryjoin5
 Stryjoin5:
-      ON ERROR GOTO Strycatch4
+      ON LOCAL ERROR GOTO Strycatch4
       PRINT "  (runs first: DEFERs unwind last-in-first-out)"
       IF Stryerr5% &lt;&gt; 0 THEN ERROR Stryerr5%
     GOTO Stryjoin4
@@ -1714,7 +1719,7 @@ Strycatch4:
     Stryerr4% = ERR
     RESUME Stryjoin4
 Stryjoin4:
-    ON ERROR GOTO Strycatch3
+    ON LOCAL ERROR GOTO Strycatch3
     PRINT "  deferred cleanup for"; code
     IF Stryerr4% &lt;&gt; 0 THEN ERROR Stryerr4%
   GOTO Stryjoin3
@@ -1722,7 +1727,7 @@ Strycatch3:
   Stryerr3% = ERR
   RESUME Stryjoin3
 Stryjoin3:
-  ON ERROR GOTO 0
+  ON LOCAL ERROR GOTO 0
   IF Stryerr3% &lt;&gt; 0 THEN
     IF Stryerr3% = 11 THEN
       PRINT "  division fault"
@@ -1750,7 +1755,7 @@ FUNCTION SumSquares(BYVAL n AS INTEGER) AS LONG
   DIM i AS INTEGER
   ' ARENA: scratch arrays, released on every exit
   Stryerr7% = 0
-  ON ERROR GOTO Strycatch7
+  ON LOCAL ERROR GOTO Strycatch7
     REDIM sq(1 TO n) AS LONG
     FOR i = 1 TO n
       sq(i) = CLNG(i) * i
@@ -1763,7 +1768,7 @@ Strycatch7:
   Stryerr7% = ERR
   RESUME Stryjoin7
 Stryjoin7:
-  ON ERROR GOTO 0
+  ON LOCAL ERROR GOTO 0
   ERASE sq
   IF Stryerr7% &lt;&gt; 0 THEN ERROR Stryerr7%
   SumSquares = total
@@ -1874,12 +1879,12 @@ PRINT big(1000); paged(500); big(1)
 <td valign="top">
 
 <pre>
-TYPE Point
+TYPE Point_
   x AS INTEGER
   y AS INTEGER
 END TYPE
 DIM S_foreach1 AS LONG
-DIM p AS Point
+DIM p AS Point_
 p.x = 3
 p.y = p.x * 2
 PRINT p.x; p.y
