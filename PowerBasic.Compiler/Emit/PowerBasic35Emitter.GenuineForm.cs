@@ -10,6 +10,8 @@ namespace PowerBasic.Compiler.Emit;
 /// <list type="bullet">
 ///   <item><c>LOCAL x AS type</c>, <c>STATIC x AS type</c> and <c>SHARED x AS type</c> are errors 527: these
 ///   statements take names and suffixes only. <c>DIM x AS LOCAL type</c> is the form with a type.</item>
+///   <item><c>DIM k%</c> is error 525 for anything but an array: a procedure says <c>LOCAL k%</c>, and the main
+///   program just uses the name.</item>
 ///   <item><c>SHARED x</c> in a procedure does not reach a module variable declared <c>DIM x AS LONG</c>; the
 ///   declaration has to be <c>DIM x AS SHARED LONG</c>.</item>
 ///   <item>A label belongs to the program, not to its procedure: error 466 for the second one.</item>
@@ -55,12 +57,38 @@ public sealed partial class PowerBasic35Emitter {
           lines[i] = SharedDim(lines[i], shared);
       for (var i = start; i < end; ++i) {
         inRecord &= !RecordEnd().IsMatch(lines[i]);
-        lines[i] = TypedDim(RenameKeywords(lines[i], keywords, inRecord), procedure.Success);
+        var storage = !procedure.Success ? null : lines[start].Contains(") STATIC", StringComparison.Ordinal) ? "STATIC" : "LOCAL";
+        lines[i] = TypedDim(SuffixedDim(RenameKeywords(lines[i], keywords, inRecord), storage), procedure.Success);
         inRecord |= RecordStart().IsMatch(lines[i]);
       }
       start = end;
     }
-    return string.Join('\n', lines);
+    return string.Join('\n', lines.Where(line => line != _dropped));
+  }
+
+  /// <summary>Stands for a line that has nothing left to say.</summary>
+  private const string _dropped = "\0";
+
+  [GeneratedRegex(@"^(\s*)DIM\s+(.*)$", RegexOptions.IgnoreCase)]
+  private static partial Regex PlainDim();
+
+  [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]*(?:\?{1,3}|&{1,2}|%|!|#{1,2}|@{1,2}|\${1,2})$")]
+  private static partial Regex SuffixedName();
+
+  /// <summary>Takes the plain variables with a suffix out of a DIM and declares them with <paramref name="storage"/>, if any.</summary>
+  private static string SuffixedDim(string line, string? storage) {
+    if (PlainDim().Match(line) is not { Success: true } match)
+      return line;
+    var items = SplitTopLevel(match.Groups[2].Value).ToList();
+    var suffixed = items.Where(item => SuffixedName().IsMatch(item)).ToList();
+    if (suffixed.Count == 0)
+      return line;
+    var written = new List<string>();
+    if (suffixed.Count < items.Count)
+      written.Add($"{match.Groups[1].Value}DIM {string.Join(", ", items.Except(suffixed))}");
+    if (storage != null)
+      written.Add($"{match.Groups[1].Value}{storage} {string.Join(", ", suffixed)}");
+    return written.Count == 0 ? _dropped : string.Join('\n', written);
   }
 
   [GeneratedRegex(@"\bON ERROR (GOTO|RESUME)\b")]

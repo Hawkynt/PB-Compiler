@@ -118,6 +118,15 @@ public sealed class VariableStorageTests {
     Assert.That(lifted, Does.Contain("DIM g AS SHARED INTEGER, h AS INTEGER").And.Contain("DIM c AS STATIC LONG, d AS LONG"));
   }
 
+  [Test]
+  public void Render_GivenADimOfASuffixedName_ThenItIsWrittenAsPbc350TakesIt() {
+    var lifted = Lift("DIM m%, a%(3), x AS LONG\nm% = 1\nP\nQ\nSUB P\nDIM s$, y AS LONG\ns$ = STR$(y)\nPRINT s$\nEND SUB\n"
+      + "SUB Q STATIC\nDIM c%\nc% = c% + 1\nEND SUB\n");
+
+    Assert.That(lifted, Does.Not.Contain("m%,").And.Not.Match(@"DIM [a-z]\S*[%$]\s*(,|$)")
+      .And.Contain("LOCAL s$").And.Contain("STATIC c%"));
+  }
+
   private static string Lift(string source) {
     var unit = Parser.Parse(Lexer.Tokenize(source, "T.BAS", Dialect.Pb36), "T.BAS", Dialect.Pb36);
     return PowerBasic35Emitter.Render(Binder.Bind(unit, Dialect.Pb36), unit);
