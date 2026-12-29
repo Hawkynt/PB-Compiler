@@ -343,9 +343,8 @@ public sealed class CEmitter {
       : throw new Backend.BackendInvariantException("C back end", "CEmitter.Label",
           $"every branch target belongs to the function being emitted (block '{b.Name}' does not)");
 
-  /// <summary>A string array of the frame: assigning an element releases what it held, so every one starts as the empty handle (#974).</summary>
-  internal static bool StartsEmpty(IrAlloca alloca)
-    => alloca is { IsSourceVariable: true, Count: > 1 } && alloca.Allocated.Equals(IrType.Ptr);
+  /// <summary>A variable the program declared starts at zero on each entry, as in PowerBASIC's frame; a string as the empty handle (#974, #1033).</summary>
+  internal static bool StartsEmpty(IrAlloca alloca) => alloca.IsSourceVariable;
 
   private void EmitInstruction(StringBuilder sb, IrInstruction inst, IrBasicBlock block) {
     var lhs = inst.Type.Kind == IrTypeKind.Void ? "" : this.Name(inst) + " = ";
@@ -590,6 +589,8 @@ public sealed class CEmitter {
     var v = this.Ref(c.Value);
     var from = c.Value.Type;
     return c.Op switch {
+      // a comparison is 0 or 1 in C, and one bit sign-extended is all of them: PowerBASIC's -1
+      IrCastOp.SExt when from.Equals(IrType.I1) => $"({Ty(c.Type)})-{v}",
       // truncation and sign extension are plain casts once the source is read at its own width
       IrCastOp.Trunc or IrCastOp.SExt => $"({Ty(c.Type)}){v}",
       IrCastOp.ZExt => $"({Ty(c.Type)})({UTy(from)}){v}",

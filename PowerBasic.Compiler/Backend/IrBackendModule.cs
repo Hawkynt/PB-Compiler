@@ -100,8 +100,14 @@ public sealed class IrBackendModule {
       declinedBecause = notLifted;
       return null;
     }
-    // a flat machine's code address does not fit the offset half of a PB code pointer
-    if (options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64 or IrBackendTarget.Mos6502) {
+    // a flat machine's code address does not fit the offset half of a PB code pointer, nor a hosted one's its 32 bits
+    if (options.Target is not (IrBackendTarget.X86_16 or IrBackendTarget.PowerBasic35)) {
+      // a jump to a procedure's address: the native runtimes stop with error 51, a hosted one has no such stop
+      if (options.Target is IrBackendTarget.C or IrBackendTarget.Llvm
+          && module.Functions.Any(function => function.AllInstructions.Any(i => i is IrIndirectBr { Targets.Count: 0 }))) {
+        declinedBecause = "GOTO DWORD or GOSUB DWORD where no label's address is taken";
+        return null;
+      }
       ComputedJumpOrdinals.Run(module);
       ProcedureOrdinals.Run(module);
     }

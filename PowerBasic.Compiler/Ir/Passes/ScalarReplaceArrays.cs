@@ -109,7 +109,7 @@ public static class ScalarReplaceArrays {
     var elements = new IrAlloca[alloca.Count];
     for (var i = 0; i < elements.Length; ++i)
       elements[i] = entry.InsertAt(at + i + 1,
-        new IrAlloca(alloca.Allocated) { Name = (alloca.Name ?? "a") + "." + i });
+        new IrAlloca(alloca.Allocated) { Name = (alloca.Name ?? "a") + "." + i, IsSourceVariable = alloca.IsSourceVariable });
 
     // every GEP becomes the element it always named; the array pointer itself is element zero
     foreach (var user in alloca.Users.ToList())

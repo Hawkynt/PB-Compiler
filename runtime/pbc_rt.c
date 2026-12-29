@@ -617,6 +617,7 @@ void rt_print_comma(void) {
 int16_t rt_csrlin(void) { return (int16_t)(rt_row + 1); }
 int16_t rt_consin(void) { return isatty(0) ? -1 : 0; }
 int16_t rt_consout(void) { return isatty(1) ? -1 : 0; }
+int16_t rt_codeseg(void) { return 0; }
 
 /* DEF SEG has no meaning off a segmented target; the cell is kept so a PEEK/POKE lowering that
    reads it still finds something, and resetting it is a no-op rather than a lie about DS. */

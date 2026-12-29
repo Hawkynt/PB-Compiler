@@ -18,7 +18,10 @@ replaced by the callee's body:
 3. the call site's block is **split**, so the code after the call becomes a
    continuation block;
 4. each cloned `ret` branches to that continuation;
-5. the call's result is the single returned value, or a phi over the returns.
+5. the call's result is the single returned value, or a phi over the returns;
+6. the callee's stack slots move to the caller's entry. Where the call can run
+   again, its variables are cleared at the cloned entry, since the caller's
+   prologue clears them only once (`Ir/Passes/FrameVariables.cs`).
 
 Beyond removing the call overhead, this exposes the callee body to the caller's
 optimizer — which is usually the larger win, because the argument values are now
