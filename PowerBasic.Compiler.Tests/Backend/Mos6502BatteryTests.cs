@@ -19,6 +19,9 @@ public sealed class Mos6502BatteryTests {
   /// <summary>How many battery programs the 6502 compiled when this floor was last raised.</summary>
   private const int CompiledFloor = 18;
 
+  /// <summary>Programs that compile but write to the PC's memory: on a C64 A000:0064 is its own page zero.</summary>
+  private static readonly string[] _pcMemory = ["LOWLEVEL.BAS"];
+
   public static IEnumerable<string> Programs() {
     var dir = Path.Combine(_repoRoot, "tests");
     if (!Directory.Exists(dir))
@@ -45,6 +48,7 @@ public sealed class Mos6502BatteryTests {
 
   [TestCaseSource(nameof(Programs))]
   public void Run_GivenABatteryProgram_WhenCompiledForThe6502_ThenItPrintsTheGoldenOutput(string program) {
+    Assume.That(_pcMemory, Does.Not.Contain(program), $"{program} writes to the PC's video memory");
     var prg = Compile(program, out var declined);
     Assume.That(prg, Is.Not.Null, $"{program}: {declined}");
 

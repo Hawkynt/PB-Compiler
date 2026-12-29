@@ -237,6 +237,7 @@ nearest meaning it can keep:
 | Idiom | On DOS | On x86-32 / x64 | On the 6502 |
 |---|---|---|---|
 | `DEF SEG` / `PEEK` / `POKE` / `PEEK$` / `POKE$`, `DIM ... AT` | the real-mode byte `seg * 16 + off` | a megabyte of the process standing in for DOS's (`Ir/Passes/FarPointerFlattening`): every route to one segment and offset agrees, DOS's own areas read as zero | the machine's own memory, wrapped to 64 KB |
+| `VARSEG`, `PEEK` / `POKE` at a `VARPTR` | DS, where the variables and the stack are | a program that uses them has a DS too, segment 2000h and the default `DEF SEG`: the top 64 KB of an 8 MB stack of its own hold its shared and static variables (up to 32 KB, smallest first) and the outermost 32 KB or more of frames; dynamic array elements and string bytes are on the heap, outside it | `VARPTR` is the address |
 | `DIM HUGE` / `VIRTUAL` / `EMS` / `XMS` | segment stepping, the EMS page window | an ordinary dynamic array | likewise, within the heap |
 | An array passed to a procedure | the DOS descriptor: segment, offset, element size, rank, word bounds | a flat descriptor: a pointer-width data address, then LONG bounds (`IrModule.FlatArrayDescriptors`) | likewise |
 | `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`); `--emit-c` and `--emit-llvm` do the same | likewise |
@@ -348,9 +349,7 @@ applying fails until it is removed:
 | `SCREENRE` (pb35, gw, qb45), `qb45/DIFF03`, `qb45/DIFF04` | all three | declined: graphics (`PSET`, `POINT`, `LINE`); text is the only mode there is, and a graphics `SCREEN` is error 5 |
 | `qb10`/`qb20`/`qb30` `DIFF01`; `pb21`/`qb40`/`qb45`/`pds70`/`pds71` `DIFF02` | 6502 | declined: past the C64's 46 KB |
 | `DIFF08` | x86-32, x64 | `CONSIN`/`CONSOUT` are 0: the battery runs the program in a pipe |
-| `DIFF19` | x86-32 | 4 MB of stack outlasts the INTEGER recursion depth: 6 before 201 |
 | `DIFF17`, `DIFF20` | 6502 | a 400 KB `DIM HUGE` (7) and an 8174-byte string (14) do not fit a C64 |
-| `gw/MBF32MIN`, `gw/MBFABS` | x86-32, x64 | **open gap**: hosted `PEEK` reads the stand-in megabyte, which `VARPTR`'s offset does not address, so `PEEK(VARPTR(x))` is 0 |
 
 ## The 6502 back end (`--platform 6502`)
 

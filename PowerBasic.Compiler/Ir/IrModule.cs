@@ -94,6 +94,13 @@ public sealed class IrModule(string name, Dialect dialect = Dialect.Pb35, Dialec
   public bool OwnsFrameStorageLayout { get; set; }
 
   /// <summary>
+  /// The program reaches its own data by segment and offset - <c>VARPTR</c> with <c>PEEK</c> or
+  /// <c>POKE</c> - so a hosted target needs a DS: a 64 KB window its variables and stack live in
+  /// (<see cref="Passes.FarPointerFlattening.DataSegment"/>).
+  /// </summary>
+  public bool AddressesDataBySegment { get; set; }
+
+  /// <summary>
   /// A source-level heap query or an open compilation boundary prevents allocation sinking.
   /// The fact survives lowering and scalar folding, which can erase the query from the IR.
   /// </summary>
