@@ -91,11 +91,20 @@ public sealed class DialectBatteryTests {
     return text.ToString();
   }
 
-  private static void WriteIfChanged(string path, string expected) {
-    var normalized = expected.Replace("\r\n", "\n");
-    if (!File.Exists(path) || File.ReadAllText(path).Replace("\r\n", "\n") != normalized)
+  /// <summary>
+  /// Refreshes the page and answers what was on disk before, which is what the test has to compare:
+  /// the refreshed page always agrees with the measurement it was written from.
+  /// </summary>
+  private static string Refresh(string path, string expected) {
+    var before = File.Exists(path) ? Normalized(File.ReadAllText(path)) : string.Empty;
+    if (before != Normalized(expected))
       File.WriteAllText(path, expected);
+    return before;
   }
+
+  private static string Normalized(string text) => text.Replace("\r\n", "\n");
+
+  private const string Stale = "the committed page was out of date; it has been regenerated, commit it";
 
   [TestCaseSource(nameof(Dialects))]
   public void Battery_GivenADialect_ThenItsReadmeMatchesWhatTheProbesMeasure(Dialect dialect) {
@@ -105,12 +114,12 @@ public sealed class DialectBatteryTests {
     var path = Path.Combine(directory, "README.md");
 
     var expected = Readme(dialect, results);
-    WriteIfChanged(path, expected);
+    var before = Refresh(path, expected);
 
     TestContext.Out.Write(expected);
     var productionRoute = results.Single(result => result.Dimension.Id == "lowering").Measurement;
     Assert.Multiple(() => {
-      Assert.That(File.ReadAllText(path).Replace("\r\n", "\n"), Is.EqualTo(expected.Replace("\r\n", "\n")));
+      Assert.That(before, Is.EqualTo(Normalized(expected)), Stale);
       Assert.That(productionRoute.State, Is.EqualTo(DialectBattery.State.Held), productionRoute.Note);
     });
   }
@@ -152,9 +161,9 @@ public sealed class DialectBatteryTests {
     Directory.CreateDirectory(directory);
     var path = Path.Combine(directory, "README.md");
     var expected = text.ToString();
-    WriteIfChanged(path, expected);
+    var before = Refresh(path, expected);
 
     TestContext.Out.Write(expected);
-    Assert.That(File.ReadAllText(path).Replace("\r\n", "\n"), Is.EqualTo(expected.Replace("\r\n", "\n")));
+    Assert.That(before, Is.EqualTo(Normalized(expected)), Stale);
   }
 }
