@@ -1146,16 +1146,28 @@ public static partial class Mos6502Compiler {
         var stubs = new List<(M6502Label, IrBasicBlock)>();
         var size = SizeOf(@switch.Condition.Type);
         var condition = this.Of(@switch.Condition);
-        foreach (var (value, target) in @switch.Cases) {
+        foreach (var (first, last, target) in @switch.CaseRuns()) {
           var label = this.EdgeLabel(block, target, stubs);
           var differs = this.Local("case");
-          for (var k = 0; k < size; ++k) {
-            this.WithByte(Lda, condition, k, size);
-            this._asm.Immediate(Cmp, (int)((value >> (8 * k)) & 0xFF));
-            if (k < size - 1)
-              this._asm.Branch(Bne, differs);
-            else
-              this._asm.Branch(Beq, label);
+          if (first == last)
+            for (var k = 0; k < size; ++k) {
+              this.WithByte(Lda, condition, k, size);
+              this._asm.Immediate(Cmp, (int)((first >> (8 * k)) & 0xFF));
+              if (k < size - 1)
+                this._asm.Branch(Bne, differs);
+              else
+                this._asm.Branch(Beq, label);
+            }
+          else {
+            // unsigned: not below the first, and below the one after the last, which -1 has none of
+            this.Subtract(condition, new ConstantOperand(first), size);
+            if (last == -1)
+              this._asm.Branch(Bcs, label);
+            else {
+              this._asm.Branch(Bcc, differs);
+              this.Subtract(condition, new ConstantOperand(last + 1), size);
+              this._asm.Branch(Bcc, label);
+            }
           }
           this._asm.Bind(differs);
         }

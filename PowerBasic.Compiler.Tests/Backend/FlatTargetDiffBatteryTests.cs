@@ -144,8 +144,7 @@ public sealed class FlatTargetDiffBatteryTests {
     .. ((string[])["SCREENRE.BAS", "gw/SCREENRE.BAS", "qb45/SCREENRE.BAS", "qb45/DIFF03.BAS", "qb45/DIFF04.BAS"])
       .Select(program => new Pin(program, Every, Graphics, "a graphics statement")),
     // the C64's 46 KB: code and data past $C000, where the KERNAL and I/O live
-    .. ((string[])["qb10/DIFF01.BAS", "qb20/DIFF01.BAS", "qb30/DIFF01.BAS", "pb21/DIFF02.BAS", "qb40/DIFF02.BAS",
-      "qb45/DIFF02.BAS", "pds70/DIFF02.BAS", "pds71/DIFF02.BAS"])
+    .. ((string[])["qb10/DIFF01.BAS", "qb20/DIFF01.BAS", "qb30/DIFF01.BAS"])
       .Select(program => new Pin(program, C64, @"past the \$C000 available", "too large for a C64")),
   ];
 

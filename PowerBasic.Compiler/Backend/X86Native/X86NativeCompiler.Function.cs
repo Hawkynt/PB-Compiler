@@ -1776,10 +1776,12 @@ public static partial class X86NativeCompiler {
         if (size > this.WordBytes)
           throw Decline("a 64-bit SELECT has no i386 lowering yet");
         var width = WidthOf(size);
-        foreach (var (value, target) in @switch.Cases) {
+        foreach (var (first, last, target) in @switch.CaseRuns()) {
           this.Load(X86Reg.Ax, condition, width);
-          this.AluWith(X86Alu.Cmp, width, X86Reg.Ax, new ConstantOperand(value));
-          this._asm.Jump(X86Cond.Equal, this.EdgeLabel(block, target, stubs));
+          if (first != last)
+            this.AluWith(X86Alu.Sub, width, X86Reg.Ax, new ConstantOperand(first));
+          this.AluWith(X86Alu.Cmp, width, X86Reg.Ax, new ConstantOperand(first == last ? first : last - first));
+          this._asm.Jump(first == last ? X86Cond.Equal : X86Cond.BelowOrEqual, this.EdgeLabel(block, target, stubs));
         }
         this.Edge(block, @switch.DefaultTarget);
         this._asm.Jump(this._blocks[@switch.DefaultTarget]);

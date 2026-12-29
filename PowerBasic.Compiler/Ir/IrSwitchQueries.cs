@@ -67,4 +67,24 @@ public static class IrSwitchQueries {
 
     return sw.DefaultTarget;
   }
+
+  /// <summary>
+  /// The cases as runs of neighbouring values with one target, in ascending signed order: what a back
+  /// end without a table compares by, since a run is one range test however many values it has. A value
+  /// named twice goes to its first case, and no run crosses from -1 to 0, so the values of each also
+  /// ascend when read as unsigned.
+  /// </summary>
+  public static List<(long First, long Last, IrBasicBlock Target)> CaseRuns(this IrSwitch sw) {
+    var unused = 64 - Math.Clamp(sw.Condition.Type.Bits, 1, 64);
+    var targets = new SortedDictionary<long, IrBasicBlock>();
+    foreach (var (value, target) in sw.Cases)
+      targets.TryAdd(value << unused >> unused, target);
+    var runs = new List<(long First, long Last, IrBasicBlock Target)>();
+    foreach (var (value, target) in targets)
+      if (value != 0 && runs.Count > 0 && runs[^1].Last == value - 1 && runs[^1].Target == target)
+        runs[^1] = runs[^1] with { Last = value };
+      else
+        runs.Add((value, value, target));
+    return runs;
+  }
 }

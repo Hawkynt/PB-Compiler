@@ -347,7 +347,7 @@ applying fails until it is removed:
 |---|---|---|
 | `CONSET` (all 15 dialects), `qb45/CONSETG` | all three | declined: `COLOR` has no flat-target console meaning yet |
 | `SCREENRE` (pb35, gw, qb45), `qb45/DIFF03`, `qb45/DIFF04` | all three | declined: graphics (`PSET`, `POINT`, `LINE`); text is the only mode there is, and a graphics `SCREEN` is error 5 |
-| `qb10`/`qb20`/`qb30` `DIFF01`; `pb21`/`qb40`/`qb45`/`pds70`/`pds71` `DIFF02` | 6502 | declined: past the C64's 46 KB |
+| `qb10`/`qb20`/`qb30` `DIFF01` | 6502 | declined: past the C64's 46 KB |
 | `DIFF08` | x86-32, x64 | `CONSIN`/`CONSOUT` are 0: the battery runs the program in a pipe |
 | `DIFF17`, `DIFF20` | 6502 | a 400 KB `DIM HUGE` (7) and an 8174-byte string (14) do not fit a C64 |
 
