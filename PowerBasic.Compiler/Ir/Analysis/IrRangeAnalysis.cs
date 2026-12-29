@@ -779,6 +779,8 @@ public sealed class IrRangeAnalysis {
   internal bool? DecideRelation(IrCmp cmp, IrBasicBlock block) {
     if (!NativeRelation(cmp.Lhs, cmp.Rhs, cmp.Pred))
       return null;
+    if ((this.Offset(cmp.Lhs, cmp.Rhs) ?? -this.Offset(cmp.Rhs, cmp.Lhs)) is { } difference)
+      return FromDifference(cmp.Pred, difference);
     var upper = this.RelationDistance(cmp.Lhs, cmp.Rhs, block, upper: true);
     var lower = this.RelationDistance(cmp.Lhs, cmp.Rhs, block, upper: false);
     switch (cmp.Pred) {
@@ -804,6 +806,39 @@ public sealed class IrRangeAnalysis {
         return null;
     }
   }
+
+  /// <summary>
+  /// <paramref name="sum"/> - <paramref name="of"/> when <paramref name="sum"/> is <paramref name="of"/>
+  /// plus or minus a constant that cannot wrap for any value <paramref name="of"/>'s range allows: the
+  /// edge-safe FOR guard <c>limit + step &lt; limit</c> over a limit such as <c>LEN</c>, whose range keeps
+  /// it a step away from the counter's edge, which no interval can decide because the two sides overlap
+  /// (Hawkynt/PB-Compiler#1008). Null when the shape differs or the sum may wrap.
+  /// </summary>
+  private long? Offset(IrValue sum, IrValue of) {
+    long? constant = sum switch {
+      IrBinary { Op: IrBinaryOp.Add, Rhs: IrConstantInt c } add when ReferenceEquals(add.Lhs, of) => c.Value,
+      IrBinary { Op: IrBinaryOp.Add, Lhs: IrConstantInt c } add when ReferenceEquals(add.Rhs, of) => c.Value,
+      IrBinary { Op: IrBinaryOp.Sub, Rhs: IrConstantInt { Value: > long.MinValue } c } sub when ReferenceEquals(sub.Lhs, of) => -c.Value,
+      _ => null,
+    };
+    if (constant is not { } k)
+      return null;
+    var range = this.Global(of);
+    var type = ValueRange.OfType(of.Type);
+    return !range.IsEmpty && range.Lo >= type.Lo && range.Hi <= type.Hi
+      && (Int128)range.Lo + k >= type.Lo && (Int128)range.Hi + k <= type.Hi ? k : null;
+  }
+
+  /// <summary>Decides <c>lhs pred rhs</c> from <c>lhs - rhs</c>, exactly, as no value wraps.</summary>
+  private static bool? FromDifference(IrCmpPred pred, long difference) => pred switch {
+    IrCmpPred.Eq => difference == 0,
+    IrCmpPred.Ne => difference != 0,
+    IrCmpPred.Slt or IrCmpPred.Ult => difference < 0,
+    IrCmpPred.Sle or IrCmpPred.Ule => difference <= 0,
+    IrCmpPred.Sgt or IrCmpPred.Ugt => difference > 0,
+    IrCmpPred.Sge or IrCmpPred.Uge => difference >= 0,
+    _ => null,
+  };
 
   /// <summary>
   /// Collects every branch fact once. A conditional edge yields one only when the successor it leads
