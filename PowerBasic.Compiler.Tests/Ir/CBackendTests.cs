@@ -128,6 +128,7 @@ public sealed class CBackendTests {
   public void OptimizedLlvm_GivenStringViews_WhenLinkedWithTheRuntime_ThenRuns() {
     var clang = Locate("clang");
     Assume.That(clang, Is.Not.Null, "no clang on PATH");
+    Assume.That(!OperatingSystem.IsWindows(), "pbc_rt.c needs unistd.h, which clang for Windows does not have");
     var work = Directory.CreateTempSubdirectory("pbc-llvm-").FullName;
     try {
       var source = Path.Combine(work, "V.BAS");

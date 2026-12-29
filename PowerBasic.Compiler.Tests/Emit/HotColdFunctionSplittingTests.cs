@@ -215,10 +215,22 @@ public sealed class HotColdFunctionSplittingTests {
       """;
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     Assert.That(model.Errors, Is.Empty, "bind: " + string.Join("; ", model.Errors));
+    // The linker keeps the original order where moving the cold arm would put it on one more page, and
+    // where the unit lands depends on the runtime's size: with another unit in front it is not at a
+    // page's end both times.
+    var moved = false;
+    foreach (var units in new PbuFile[][] { [FrameUnit(false, 200)], [Filler(1024), FrameUnit(false, 200)] })
+      moved |= this.SplitImageDiffers(model, optimize, units);
+    Assert.That(moved, "the profiled unit must actually move");
+  }
+
+  private static PbuFile Filler(int size) => new() { Name = "FILLER", Code = [.. Enumerable.Repeat((byte)0x90, size)] };
+
+  private bool SplitImageDiffers(SemanticModel model, bool optimize, PbuFile[] units) {
     var baseline = new CodeGenerator(model) { Optimize = optimize };
     var split = new CodeGenerator(model) { Optimize = optimize, PostLinkProfile = ColdProfile() };
-    var baselineImage = baseline.EmitExecutable([FrameUnit(false, 200)], []);
-    var splitImage = split.EmitExecutable([FrameUnit(false, 200)], []);
+    var baselineImage = baseline.EmitExecutable(units, []);
+    var splitImage = split.EmitExecutable(units, []);
     Assert.That(baseline.Errors, Is.Empty, "baseline: " + string.Join("; ", baseline.Errors));
     Assert.That(split.Errors, Is.Empty, "split: " + string.Join("; ", split.Errors));
 
@@ -229,8 +241,8 @@ public sealed class HotColdFunctionSplittingTests {
       Assert.That(splitRun.ExitCode, Is.EqualTo(baselineRun.ExitCode));
       Assert.That(baselineRun.Output.Trim(), Is.EqualTo("42"));
       Assert.That(splitRun.Output, Is.EqualTo(baselineRun.Output));
-      Assert.That(splitImage, Is.Not.EqualTo(baselineImage), "the profiled unit must actually move");
     });
+    return !splitImage.AsSpan().SequenceEqual(baselineImage);
   }
 
   private static PostLinkProfile ColdProfile() {

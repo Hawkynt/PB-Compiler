@@ -1,5 +1,6 @@
 using PowerBasic.Compiler.Semantics;
 using PowerBasic.Compiler.Syntax;
+using PowerBasic.Compiler.Tests.CodeGen;
 
 namespace PowerBasic.Compiler.Tests.Backend;
 
@@ -91,8 +92,10 @@ public sealed class BinaryRecordTests {
 
   /// <summary>All 18 digits: more than the 53 bits of the in-process emulator's x87.</summary>
   [Test]
-  public void Encode_GivenEighteenDigits_ThenTheLastOneIsRounded([ValueSource(nameof(_platforms))] string platform)
-    => Assert.That(Lines(FlatTargets.Run(platform, """
+  public void Encode_GivenEighteenDigits_ThenTheLastOneIsRounded([ValueSource(nameof(_platforms))] string platform) {
+    if (platform == "dos")
+      FpuAssume.RequireExtendedPrecision();
+    Assert.That(Lines(FlatTargets.Run(platform, """
       b@@ = 123456789012345678&& : GOSUB image
       b@@ = 2##/3 : GOSUB image
       END
@@ -104,6 +107,7 @@ public sealed class BinaryRecordTests {
       """)), Is.EqualTo(new[] {
       "4E F3 30 A6 4B 9B B6 1 11 0  1.23456789012346E+17",
       "AB AA 42 1A CD 79 40 9 FF FF  .666666666666667" }));
+  }
 
   /// <summary>The DOS target on the emulator in this process, where the "dos" cases above need DOSBox.</summary>
   [TestCase(Dialect.Pb35, false)]
