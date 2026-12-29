@@ -141,6 +141,15 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   constant bounds raise it for every array class and dimension. A plain `REDIM` has given the old array up
   by then, so `UBOUND` raises error 5 afterwards; `REDIM PRESERVE` keeps the array and its elements.
   PB-Compiler matches (#999).
+- **`LINE INPUT #` and `INPUT #` read to a CR, not to an LF.** A CR ends a line, and an LF right behind it
+  goes with it. An LF on its own stays in a line and is dropped from a field. Byte 26 ends the file. A
+  line or field may be as long as a string; one of 40000 bytes is error 15 after 32640 of them, and the
+  next read gets the rest. A field skips the blanks and tabs in front of it. A string keeps the blanks
+  behind it (`z , y` is `z ` and `y`), a number ends at a blank (`1 2 3` are three numbers), and an
+  empty line is an empty field. A quoted string runs to its closing quote, across lines, and what
+  follows the quote is the next field; a number does not know quotes, so `"5"` reads as 0. PB-Compiler
+  matches this (#996). Its flat targets also take an LF on its own for the end of a line, because that
+  is what they write.
 - **`ERASE` leaves nothing to ask about.** `LBOUND` and `UBOUND` of an erased dynamic array raise error 5,
   whichever dimension is asked about, and so do those of an array that was never dimensioned and of an
   erased `HUGE` or `ABSOLUTE` one. A second `ERASE` does nothing, and `REDIM PRESERVE` starts afresh.

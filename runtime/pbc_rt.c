@@ -637,36 +637,89 @@ void rt_print_zone(void) {
 
 /* --- console input ------------------------------------------------------ */
 
-/* PB reads one comma-separated field per INPUT variable; a LINE INPUT takes the
-   whole line verbatim. An INPUT field is trimmed of the spaces around it (PB
-   reads "5, abc" as 5 and "abc"), which LINE INPUT must not do. Both stop at end
-   of file, which reads as an empty field. */
-static int rt_getfield(char *buf, size_t cap, int wholeLine) {
-  size_t n = 0;
-  int c;
-  while ((c = fgetc(stdin)) != EOF) {
-    if (c == '\r')
-      continue;
-    if (c == '\n' || (!wholeLine && c == ','))
+/* What a read takes: a whole line, or one INPUT field for a string or for a number. */
+enum { RT_LINE, RT_TEXT, RT_NUMBER };
+
+/* The byte after a CR: an LF goes with it, any other stays. */
+static void rt_eat_lf(FILE *f, int c) {
+  if (c != '\r')
+    return;
+  c = fgetc(f);
+  if (c != '\n' && c != EOF)
+    ungetc(c, f);
+}
+
+/* A line or a field, as long as it is, read as the DOS runtime reads it (DosRuntime.LineInput.cs): a
+   field skips the blanks in front of it, text keeps those behind it, a number ends at one; a quoted
+   text runs to its closing quote; byte 26 ends the file. An LF ends a line here with or without a CR in
+   front of it, because an LF alone is what this runtime writes. */
+static void *rt_getfield(FILE *f, int kind) {
+  enum { LEAD, CONTENT, QUOTED, TRAIL } state = kind == RT_LINE ? CONTENT : LEAD;
+  size_t n = 0, cap = 256;
+  char *buf = rt_xalloc(cap);
+  void *result;
+  int c, any = 0;
+  while ((c = fgetc(f)) != EOF) {
+    int blank = c == ' ' || c == '\t';
+    if (c == 26) {
+      ungetc(c, f);
       break;
-    if (n + 1 < cap)
-      buf[n++] = (char)c;
+    }
+    any = 1;
+    if (state == LEAD) {
+      if (blank)
+        continue;
+      state = CONTENT;
+      if (c == '"' && kind == RT_TEXT) {
+        state = QUOTED;
+        continue;
+      }
+    }
+    if (state == QUOTED) {
+      if (c == '"') {
+        state = TRAIL;
+        continue;
+      }
+    } else {
+      if (c == '\r' || c == '\n' || (kind != RT_LINE && c == ',')) {
+        rt_eat_lf(f, c);
+        break;
+      }
+      if (state == TRAIL) {
+        if (blank)
+          continue;
+        ungetc(c, f);
+        break;
+      }
+      if (kind == RT_NUMBER && c == ' ') {
+        state = TRAIL;
+        continue;
+      }
+      if (kind != RT_LINE && c == '\t')
+        continue;
+    }
+    if (n + 1 == cap) {
+      char *grown = realloc(buf, cap *= 2);
+      if (!grown)
+        rt_error(7);
+      buf = grown;
+    }
+    buf[n++] = (char)c;
   }
-  buf[n] = '\0';
-  if (!wholeLine) {
-    size_t start = 0;
-    while (buf[start] == ' ' || buf[start] == '\t') ++start;
-    while (n > start && (buf[n - 1] == ' ' || buf[n - 1] == '\t')) --n;
-    buf[n] = '\0';
-    if (start)
-      memmove(buf, buf + start, n - start + 1);
-  }
-  return c != EOF || n > 0;
+  if (!any && f != stdin)
+    rt_error(62);                       /* input past end */
+  result = rt_make(buf, (int32_t)n);
+  free(buf);
+  return result;
 }
 
 static double rt_input_num(void) {
   char buf[128];
-  rt_getfield(buf, sizeof buf, 0);
+  pb_str *field = rt_getfield(stdin, RT_NUMBER);
+  size_t n = field->len < (int32_t)sizeof buf - 1 ? (size_t)field->len : sizeof buf - 1;
+  memcpy(buf, field->data, n);
+  buf[n] = '\0';
+  rt_str_free(field);
   return strtod(buf, NULL);
 }
 
@@ -684,15 +737,11 @@ double rt_input_double(void) { return rt_input_num(); }
 long double rt_input_ext(void) { return (long double)rt_input_num(); }
 
 void *rt_input_str(void) {
-  char buf[1024];
-  rt_getfield(buf, sizeof buf, 0);
-  return rt_make(buf, (int32_t)strlen(buf));
+  return rt_getfield(stdin, RT_TEXT);
 }
 
 void *rt_input_line(void) {
-  char buf[1024];
-  rt_getfield(buf, sizeof buf, 1);
-  return rt_make(buf, (int32_t)strlen(buf));
+  return rt_getfield(stdin, RT_LINE);
 }
 
 /* --- sequential file I/O -------------------------------------------------
@@ -889,16 +938,7 @@ void *rt_fget_str(int32_t n, int32_t count) {
 }
 
 /* LINE INPUT #n: the rest of the line, without its terminator. */
-void *rt_finput_line(int32_t n) {
-  FILE *f = rt_file_of(n);
-  char buf[1024];
-  int32_t len = 0;
-  int ch;
-  while ((ch = fgetc(f)) != EOF && ch != '\n')
-    if (ch != '\r' && len < (int32_t)sizeof buf)
-      buf[len++] = (char)ch;
-  return rt_make(buf, len);
-}
+void *rt_finput_line(int32_t n) { return rt_getfield(rt_file_of(n), RT_LINE); }
 
 /* --- memory / arrays ---------------------------------------------------- */
 

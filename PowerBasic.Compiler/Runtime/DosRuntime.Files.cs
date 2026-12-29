@@ -16,7 +16,7 @@ namespace PowerBasic.Compiler.Runtime;
 ///   FreeFile:  -> AX=first unused PB file number
 ///   Eof:       AX=PB file number -> AX=-1/0
 ///   Kill:      AX=filename handle (consumed)
-///   LInput:    AX=PB file number -> AX=string handle (one line, CR/LF stripped)
+///   LInput:    AX=PB file number -> AX=string handle (one line, DosRuntime.LineInput.cs)
 ///   FHandle:   AX=PB file number -> BX=DOS handle (error when closed)
 ///   Lof:       AX=PB file number -> DX:AX=file length in bytes
 ///   FSetPos:   AX=PB file number, DX:CX=1-based position (record number when
@@ -26,8 +26,8 @@ namespace PowerBasic.Compiler.Runtime;
 ///   FWrite:    BX=DOS handle, CX=count, SI:DX=buffer
 ///   FGetStr:   AX=PB file number, CX=count -> AX=string handle (truncated at EOF)
 ///   FPutStr:   AX=PB file number, DX=string handle (consumed)
-///   FToken:    AX=PB file number -> AX=string handle (next INPUT item: skips
-///              leading whitespace/CR/LF, stops at comma or end of line)
+///   FToken:    AX=PB file number -> AX=string handle (next INPUT item for a string,
+///              DosRuntime.LineInput.cs; rt_fnumber reads the one for a number)
 /// Failures raise ERR 57 through the ON ERROR machinery.
 /// </summary>
 public sealed partial class DosRuntime {
@@ -554,7 +554,7 @@ public sealed partial class DosRuntime {
     // token, VAL it, round it into the target. Composing it HERE rather than teaching the ABI table
     // to compose gives both back ends one shape and keeps that table a plain list of claims.
     //
-    // AX = the PB file number on entry (0 is the console), which is exactly what rt_ftoken wants.
+    // AX = the PB file number on entry (0 is the console), which is exactly what rt_fnumber wants.
     // FISTP rounds with whatever control word is current, which is the same rounding an assignment
     // of a DOUBLE to an INTEGER gets - nearest, ties to even.
     //
@@ -567,7 +567,7 @@ public sealed partial class DosRuntime {
     // wider and keeping the low half IS the wrap, by construction.
     this.InputI16 = asm.MarkLabel("rt_inp_i16");
     {
-      asm.Call(asm.Lbl("rt_ftoken"));
+      asm.Call(asm.Lbl("rt_fnumber"));
       asm.Call(asm.Lbl("rt_val"));          // AX = handle -> ST0, handle consumed
       asm.Fistp(Mem.Dword(asm.Lbl("rt_scratch")));
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_scratch")));
@@ -580,7 +580,7 @@ public sealed partial class DosRuntime {
     // the indefinite - is the same three instructions.
     this.InputI32 = asm.MarkLabel("rt_inp_i32");
     {
-      asm.Call(asm.Lbl("rt_ftoken"));
+      asm.Call(asm.Lbl("rt_fnumber"));
       asm.Call(asm.Lbl("rt_val"));
       asm.Fistp(Mem.Qword(asm.Lbl("rt_scratch")));
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_scratch")));
@@ -599,7 +599,7 @@ public sealed partial class DosRuntime {
     // ValueKind.Int16 there), and the caller keeps AL or AX from it.
     this.InputI64 = asm.MarkLabel("rt_inp_i64");
     {
-      asm.Call(asm.Lbl("rt_ftoken"));
+      asm.Call(asm.Lbl("rt_fnumber"));
       asm.Call(asm.Lbl("rt_val"));
       asm.Fistp(Mem.Qword(asm.Lbl("rt_scratch")));
       asm.Fild(Mem.Qword(asm.Lbl("rt_scratch")));
@@ -632,138 +632,17 @@ public sealed partial class DosRuntime {
     // where the IR's float call result is read from
     this.InputFlt = asm.MarkLabel("rt_inp_flt");
     {
-      asm.Call(asm.Lbl("rt_ftoken"));
+      asm.Call(asm.Lbl("rt_fnumber"));
       asm.Call(asm.Lbl("rt_val"));
       asm.Ret();
     }
 
+    // the next INPUT item, as text for a string variable or as the text of a number
     this.FToken = asm.MarkLabel("rt_ftoken");
-    {
-      var skipLead = asm.DefineLabel();
-      var accumulate = asm.DefineLabel();
-      var character = asm.DefineLabel();
-      var finish = asm.DefineLabel();
-      var stripCr = asm.DefineLabel();
-      var quoted = asm.DefineLabel();
-      var quotedRead = asm.DefineLabel();
-      var quotedClose = asm.DefineLabel();
-      var skipRest = asm.DefineLabel();
-      asm.Push(Reg.BX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.DX);
-      asm.Push(Reg.SI);
-      asm.Push(Reg.DI);
-      asm.Call(this.FHandle);
-      asm.Xor(Reg.DI, Reg.DI);
-      // skip leading spaces / CR / LF
-      asm.MarkLabel(skipLead);
-      asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Mov(Reg.CX, 1);
-      asm.Mov(Reg.AH, 0x3F);
-      asm.Int(0x21);
-      asm.Jc(finish);
-      asm.Test(Reg.AX, Reg.AX);
-      // the end of the file before a field even began is 62, input past end
-      asm.Jnz(asm.Lbl("rt_ftoken_lead"));
-      asm.Mov(Reg.AX, 62);
-      asm.Jmp(asm.Lbl("rt_raise"));
-      asm.MarkLabel("rt_ftoken_lead");
-      asm.Mov(Reg.AL, Mem.Byte(asm.Lbl("rt_linebuf")));
-      asm.Cmp(Reg.AL, (Imm)' ');
-      asm.Je(skipLead);
-      asm.Cmp(Reg.AL, (Imm)13);
-      asm.Je(skipLead);
-      asm.Cmp(Reg.AL, (Imm)10);
-      asm.Je(skipLead);
-      // a quoted field: strip the surrounding quotes (INPUT# of a WRITE# string)
-      asm.Cmp(Reg.AL, (Imm)'"');
-      asm.Je(quoted);
-      asm.Jmp(character);
-      // accumulate until comma / CR / LF / EOF
-      asm.MarkLabel(accumulate);
-      asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Add(Reg.DX, Reg.DI);
-      asm.Mov(Reg.CX, 1);
-      asm.Mov(Reg.AH, 0x3F);
-      asm.Int(0x21);
-      asm.Jc(finish);
-      asm.Test(Reg.AX, Reg.AX);
-      asm.Jz(finish);
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Mov(Reg.AL, Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")));
-      asm.MarkLabel(character);
-      asm.Cmp(Reg.AL, (Imm)',');
-      asm.Je(finish);
-      asm.Cmp(Reg.AL, (Imm)10);
-      asm.Je(stripCr);
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Mov(Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")), Reg.AL);
-      asm.Inc(Reg.DI);
-      asm.Cmp(Reg.DI, 255);
-      asm.Jb(accumulate);
-      asm.Jmp(finish);
-      asm.MarkLabel(stripCr);
-      asm.Test(Reg.DI, Reg.DI);
-      asm.Jz(finish);
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Dec(Reg.SI);
-      asm.Cmp(Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")), (byte)13);
-      asm.Jne(finish);
-      asm.Dec(Reg.DI);
-      asm.Jmp(finish);
-
-      // quoted field: the opening quote was already consumed; accumulate the body
-      // into the buffer until the closing quote (which is dropped), then swallow
-      // the rest of the field up to the comma / LF so the next item starts clean
-      asm.MarkLabel(quoted);
-      asm.MarkLabel(quotedRead);
-      asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Add(Reg.DX, Reg.DI);
-      asm.Mov(Reg.CX, 1);
-      asm.Mov(Reg.AH, 0x3F);
-      asm.Int(0x21);
-      asm.Jc(finish);
-      asm.Test(Reg.AX, Reg.AX);
-      asm.Jz(finish);
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Mov(Reg.AL, Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")));
-      asm.Cmp(Reg.AL, (Imm)'"');
-      asm.Je(quotedClose);
-      asm.Inc(Reg.DI);
-      asm.Cmp(Reg.DI, 255);
-      asm.Jb(quotedRead);
-      asm.Jmp(finish);
-      // closing quote seen: discard remaining field bytes up to comma / LF / EOF
-      asm.MarkLabel(quotedClose);
-      asm.MarkLabel(skipRest);
-      asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Add(Reg.DX, Reg.DI);                   // scratch slot past the string body
-      asm.Mov(Reg.CX, 1);
-      asm.Mov(Reg.AH, 0x3F);
-      asm.Int(0x21);
-      asm.Jc(finish);
-      asm.Test(Reg.AX, Reg.AX);
-      asm.Jz(finish);
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Mov(Reg.AL, Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")));
-      asm.Cmp(Reg.AL, (Imm)',');
-      asm.Je(finish);
-      asm.Cmp(Reg.AL, (Imm)10);
-      asm.Je(finish);
-      asm.Jmp(skipRest);
-
-      asm.MarkLabel(finish);
-      asm.Mov(Reg.CX, Reg.DI);
-      asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Mov(Reg.DX, Reg.DS);
-      asm.Call(this.StrMem);
-      asm.Pop(Reg.DI);
-      asm.Pop(Reg.SI);
-      asm.Pop(Reg.DX);
-      asm.Pop(Reg.CX);
-      asm.Pop(Reg.BX);
-      asm.Ret();
-    }
+    this.EmitFieldReader(asm, number: false);
+    asm.MarkLabel("rt_fnumber");
+    this.EmitFieldReader(asm, number: true);
+    this.EmitLineBytes(asm);
 
     this.FClose = asm.MarkLabel("rt_fclose");
     {
@@ -873,6 +752,8 @@ public sealed partial class DosRuntime {
     {
       var atEnd = asm.DefineLabel();
       var output = asm.DefineLabel();
+      var more = asm.DefineLabel();
+      var ended = asm.DefineLabel();
       asm.Push(Reg.BX);
       asm.Push(Reg.CX);
       asm.Push(Reg.DX);
@@ -880,6 +761,7 @@ public sealed partial class DosRuntime {
       asm.Push(Reg.DI);
       asm.Mov(Reg.BX, Reg.AX);
       asm.Shl(Reg.BX, 1);
+      asm.Push(Mem.Word(Reg.BX, asm.Lbl("rt_fmode")));
       asm.Mov(Reg.BX, Mem.Word(Reg.BX, files));
       asm.Test(Reg.BX, Reg.BX);
       asm.Jz(badFile);
@@ -909,9 +791,18 @@ public sealed partial class DosRuntime {
       asm.Cmp(Reg.AX, Reg.SI);
       asm.Jbe(atEnd);
       asm.MarkLabel(output);
+      asm.Pop(Reg.CX);
+      asm.Test(Reg.CX, Reg.CX);
+      asm.Jnz(more);                            // only a file open FOR INPUT is text
+      asm.Call(asm.Lbl("rt_line_get"));         // CF at byte 26, which is left unread
+      asm.Jc(ended);
+      asm.Call(asm.Lbl("rt_line_unget"));
+      asm.MarkLabel(more);
       asm.Xor(Reg.AX, Reg.AX);
       asm.Jmp(asm.Lbl("rt_eof_done"));
       asm.MarkLabel(atEnd);
+      asm.Pop(Reg.CX);
+      asm.MarkLabel(ended);
       asm.Mov(Reg.AX, -1);
       asm.MarkLabel("rt_eof_done");
       asm.Pop(Reg.DI);
@@ -958,62 +849,7 @@ public sealed partial class DosRuntime {
     }
 
     this.LInput = asm.MarkLabel("rt_linput");
-    {
-      var read = asm.DefineLabel();
-      var finish = asm.DefineLabel();
-      var lineFeed = asm.DefineLabel();
-      asm.Push(Reg.BX);
-      asm.Push(Reg.CX);
-      asm.Push(Reg.DX);
-      asm.Push(Reg.SI);
-      asm.Push(Reg.DI);
-      asm.Call(this.FHandle);
-      asm.Xor(Reg.DI, Reg.DI);
-      asm.MarkLabel(read);
-      asm.Cmp(Reg.DI, 255);
-      asm.Jae(finish);
-      asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Add(Reg.DX, Reg.DI);
-      asm.Mov(Reg.CX, 1);
-      asm.Mov(Reg.AH, 0x3F);
-      asm.Int(0x21);
-      asm.Jc(finish);
-      asm.Test(Reg.AX, Reg.AX);
-      asm.Jnz(asm.Lbl("rt_linput_byte"));
-      // the end of the file: a last line without its newline is still a line, but nothing at all
-      // is 62, input past end, as genuine PBC 3.50 raises it
-      asm.Test(Reg.DI, Reg.DI);
-      asm.Jnz(finish);
-      asm.Mov(Reg.AX, 62);
-      asm.Jmp(asm.Lbl("rt_raise"));
-      asm.MarkLabel("rt_linput_byte");
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Mov(Reg.AL, Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")));
-      asm.Cmp(Reg.AL, (Imm)10);
-      asm.Je(lineFeed);
-      asm.Inc(Reg.DI);
-      asm.Jmp(read);
-      asm.MarkLabel(lineFeed);
-      // strip a CR before the LF
-      asm.Test(Reg.DI, Reg.DI);
-      asm.Jz(finish);
-      asm.Mov(Reg.SI, Reg.DI);
-      asm.Dec(Reg.SI);
-      asm.Cmp(Mem.Byte(Reg.SI, asm.Lbl("rt_linebuf")), (byte)13);
-      asm.Jne(finish);
-      asm.Dec(Reg.DI);
-      asm.MarkLabel(finish);
-      asm.Mov(Reg.CX, Reg.DI);
-      asm.Mov(Reg.SI, Imm.OffsetOf(asm.Lbl("rt_linebuf")));
-      asm.Mov(Reg.DX, Reg.DS);
-      asm.Call(this.StrMem);
-      asm.Pop(Reg.DI);
-      asm.Pop(Reg.SI);
-      asm.Pop(Reg.DX);
-      asm.Pop(Reg.CX);
-      asm.Pop(Reg.BX);
-      asm.Ret();
-    }
+    this.EmitLineReader(asm);
   }
 
   /// <summary>BSAVE: the DEF SEG block written with QuickBASIC's seven-byte header.</summary>
@@ -1148,5 +984,6 @@ public sealed partial class DosRuntime {
     asm.Db(new byte[32]);
     this.ZeroBlob(asm, "rt_namebuf", 128);
     this.ZeroBlob(asm, "rt_linebuf", 256);
+    this.ZeroBlob(asm, "rt_line_text", 2);
   }
 }
