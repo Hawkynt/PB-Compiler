@@ -507,6 +507,16 @@ public sealed partial class Parser {
         continue;
       }
 
+      // rec.@field: what a pointer field points at; PBC takes no [i] here (Error 415)
+      if (this.Current.Kind == TokenKind.Period && this.Peek().Kind == TokenKind.At) {
+        this.Require(LanguageFeature.Pointers);
+        this.Advance();
+        var at = this.Advance().Position;
+        var member = this.Expect(TokenKind.Identifier, "pointer field");
+        expr = new PtrDerefExpr(at, new MemberExpr(member.Position, expr, member.Text, member.Suffix), null);
+        continue;
+      }
+
       // array UDT fields: ctx.NamedTimers(i)
       if (this.Current.Kind == TokenKind.LParen && expr is MemberExpr) {
         expr = new IndexExpr(this.Current.Position, expr, this.ParseArgumentList());
@@ -678,6 +688,10 @@ public sealed partial class Parser {
       }
       if (kind == TokenKind.Period && this.TokenAt(i + 1).Kind == TokenKind.Identifier) {
         i += 2;
+        continue;
+      }
+      if (kind == TokenKind.Period && this.TokenAt(i + 1).Kind == TokenKind.At && this.TokenAt(i + 2).Kind == TokenKind.Identifier) {
+        i += 3;                                      // rec.@field
         continue;
       }
       // plain '=' assignment, or a compound 'OP=' (PB 3.6: += -= *= /= \= ^= &=)

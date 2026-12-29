@@ -59,6 +59,9 @@ unsigned types, no QUAD, no pointers, no UNION, no 80386 codegen.
 
 - Data pointers: `DIM p AS INTEGER PTR`, dereference `@p`, pointer targets of
   any type incl. TYPE structures; `BYVAL p` override passes the target
+- A TYPE field can point at the TYPE being declared or an earlier one (`nx AS Node PTR` inside
+  `TYPE Node`); one declared later is Error 524. `rec.@field` dereferences a pointer field and takes
+  no index. Pointers compare as their 32-bit values, with each other, a DWORD or 0, the null pointer
 - Code pointers: `CALL DWORD`, `GOTO DWORD`, `GOSUB DWORD`
 - STRPTR32 / VARPTR32 / CODEPTR32 (32-bit seg:offset results)
 - LEN() of user-defined TYPE variables

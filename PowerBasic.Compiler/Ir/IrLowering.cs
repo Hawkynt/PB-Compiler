@@ -2594,6 +2594,12 @@ public sealed partial class IrLowering {
       this._b.Store(this.PointerValue(a.Value), this.SlotFor(ptrSym));
       return;
     }
+    // r.p = VARPTR32(x) / r.p = q: the field is PB's own four bytes, whatever width an address has here
+    if (a.Target is MemberExpr pointerField && this._model.TypeOf(pointerField) is PointerType) {
+      var fieldValue = this.PointerDword(a.Value);
+      this._b.Store(fieldValue, this.MemberLValue(pointerField).Address);
+      return;
+    }
     // @p = v / @p[i] = v: a store through the pointer, in the target's own type
     if (a.Target is PtrDerefExpr targetDeref) {
       if (this._model.TypeOf(targetDeref) is UdtType derefRecord) {
@@ -2994,6 +3000,8 @@ public sealed partial class IrLowering {
       return (this.SlotFor(flat), flat.Type);
     }
     var (address, field) = this.MemberFieldAddress(m);
+    if (field is { Type: PointerType, ElementCount: 1 })
+      return (address, PbType.Dword);
     if (field.Type is not (ScalarType or MbfType) || field.ElementCount != 1)
       throw new IrLoweringException("non-scalar UDT field");
     return (address, field.Type);
@@ -3168,8 +3176,10 @@ public sealed partial class IrLowering {
   private IrValue PointerValue(Expression e) {
     if (e is OutcomePropagationExpr propagation) {
       var (address, _) = this.MemberLValue((MemberExpr)this.LowerOutcomePropagation(propagation));
-      return this._b.Load(IrType.Ptr, address);
+      return this.PointerFromDword(this._b.Load(IrType.U32, address));
     }
+    if (e is MemberExpr field && this._model.TypeOf(field) is PointerType)
+      return this.PointerFromDword(this._b.Load(IrType.U32, this.MemberLValue(field).Address));
     if (e is ByValArgExpr byVal)
       return this.PointerValue(byVal.Value);
     if (e is CallOrIndexExpr call && this._model.IntrinsicBindings.TryGetValue(call, out var intrinsic)
@@ -3187,6 +3197,9 @@ public sealed partial class IrLowering {
       return this._b.Gep(this.PointerValue(raw.Left),
         raw.Op == BinaryOp.Add ? bytes : this._b.Binary(IrBinaryOp.Sub, new IrConstantInt(IrType.I16, 0), bytes));
     }
+    // p = 0: the null pointer. Any other number would need a segment nobody has said.
+    if (this._model.TypeOf(e) is ScalarType { IsFloat: false } && this.LowerExpr(e) is IrConstantInt { IsZero: true })
+      return new IrNullPtr();
     if (this._model.TypeOf(e) is not PointerType)
       throw new IrLoweringException("unsupported pointer value");
     if (e is NameExpr && this._model.VariableBindings.TryGetValue(e, out var symbol) && symbol.Type is PointerType)
@@ -3207,6 +3220,30 @@ public sealed partial class IrLowering {
     }
     throw new IrLoweringException($"unsupported pointer value ({e.GetType().Name})");
   }
+
+  private bool IsFlat => this._module?.FlatArrayDescriptors == true;
+
+  /// <summary>
+  /// A pointer as the DWORD a program sees and a field holds: segment and offset on DOS, the address
+  /// itself on a flat target. The null pointer is 0 on both.
+  /// </summary>
+  private IrValue PointerDword(Expression e) {
+    var address = this.PointerValue(e);
+    if (address is IrNullPtr)
+      return new IrConstantInt(IrType.U32, 0);
+    if (this.IsFlat)
+      return this._b.Cast(IrCastOp.PtrToInt, address, IrType.U32);
+    var offset = this._b.Cast(IrCastOp.PtrToInt, address, IrType.U16);
+    var far = this.FarValue(offset, this._b.Call(IrType.I16, this.RuntimeFn("rt_varseg", IrType.I16)));
+    // a variable never sits at DS:0, so only a pointer that was read can be null
+    return e is CallOrIndexExpr
+      ? far
+      : this._b.Select(this._b.Cmp(IrCmpPred.Eq, offset, new IrConstantInt(IrType.U16, 0)), new IrConstantInt(IrType.U32, 0), far);
+  }
+
+  /// <summary>The address a pointer field's DWORD names; on DOS its offset, as every pointer is near.</summary>
+  private IrValue PointerFromDword(IrValue dword)
+    => this._b.Cast(IrCastOp.IntToPtr, this.IsFlat ? dword : this._b.Trunc(dword, IrType.U16), IrType.Ptr);
 
   /// <summary>Lower the sprite's contiguous address and available byte capacity together.</summary>
   private void LowerGraphicsBuffer(Expression expression) {
@@ -6580,6 +6617,8 @@ public sealed partial class IrLowering {
       }
       case NamedConstantExpr nc:
         return this.LowerNamedConstant(nc);
+      case NameExpr or MemberExpr or PtrDerefExpr when this._model.TypeOf(expr) is PointerType:
+        return this.PointerDword(expr);
       case NameExpr name:
         return this.LowerNameRead(name);
       case UnaryExpr u:
@@ -7150,6 +7189,9 @@ public sealed partial class IrLowering {
       // VARPTR32 / STRPTR32 pair an offset with its segment in one DWORD, which is what CODEPTR32
       // does for code. The halves already exist: VARPTR's address and VARSEG's segment for the
       // first, and STRPTR's heap offset with rt_strseg for the second.
+      "VARPTR32" when this.IsFlat => this.Coerce(
+        this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U32),
+        PbType.Dword, this._model.TypeOf(call)),
       "VARPTR32" => this.Coerce(
         this.FarValue(this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U16),
           this.SegmentOfStorage(call.Arguments[0])),
@@ -8914,6 +8956,7 @@ public sealed partial class IrLowering {
   private static PbType Valued(PbType type) => type switch {
     BcdType => PbType.Ext,
     MbfType mbf => IeeeFormOf(mbf),
+    PointerType => PbType.Dword,
     _ => type,
   };
 
@@ -8960,6 +9003,8 @@ public sealed partial class IrLowering {
         ? this._b.Cast(IrCastOp.FPToSI, this.FixScale("rt_fix_up", extended), IrType.I64)
         : extended;
     }
+    if (from is PointerType)
+      from = PbType.Dword;   // LowerExpr reads a pointer as its DWORD
     if (from is not ScalarType sf || to is not ScalarType st)
       throw new IrLoweringException("coercion between non-scalar types");
     var toTy = MapType(to);

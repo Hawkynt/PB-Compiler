@@ -81,14 +81,20 @@ public sealed partial class IrLowering {
   }
 
   private static bool ContainsRecord(PbType? type, string name) => type switch {
-    UdtType u => u.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
-      || u.Fields.Any(f => ContainsRecord(f.Type, name)),
+    UdtType u => PointsInto(u, name, []),
     ArrayType a => ContainsRecord(a.Element, name),
+    PointerType { Target: UdtType target } => PointsInto(target, name, []),
     PointerType p => ContainsRecord(p.Target, name),
     ProcPtrType p => ContainsRecord(p.ReturnType, name)
       || p.ParameterTypes.Any(t => ContainsRecord(t, name)),
     _ => false,
   };
+
+  /// <summary>As <see cref="ContainsRecord"/> through a pointer, whose TYPE may point back at itself.</summary>
+  private static bool PointsInto(UdtType target, string name, HashSet<string> seen)
+    => target.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+      || seen.Add(target.Name.ToUpperInvariant()) && target.Fields.Any(f
+        => f.Type is PointerType { Target: UdtType next } ? PointsInto(next, name, seen) : ContainsRecord(f.Type, name));
 
   private void RegisterRecordStorage(VariableSymbol symbol, IrValue storage) {
     if (this._module is null)

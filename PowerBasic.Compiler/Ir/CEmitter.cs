@@ -604,6 +604,8 @@ public sealed class CEmitter {
       IrCastOp.UIToFP => $"({Ty(c.Type)})({UTy(from)}){v}",
       IrCastOp.FPToUI => $"({Ty(c.Type)})({UTy(c.Type)}){v}",
       IrCastOp.IntToPtr => $"(void *)(intptr_t){v}",
+      IrCastOp.PtrToInt when c.Type.Equals(IrType.U32) => throw new EmitDeclinedException(
+        "C emission: a data pointer kept in PowerBASIC's four bytes does not hold a 64-bit host's address"),
       IrCastOp.PtrToInt => $"({Ty(c.Type)})(intptr_t){v}",
       _ => throw EmitDeclinedException.For("C emission", c),
     };

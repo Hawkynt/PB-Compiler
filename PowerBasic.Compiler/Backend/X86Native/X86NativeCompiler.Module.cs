@@ -80,10 +80,13 @@ public static partial class X86NativeCompiler {
       // _start: the program, then exit(0) - the stack pointer as the kernel left it
       var start = this._asm.NewLabel("_start");
       this._asm.Bind(start);
-      this._asm.Mov(this.Word, X86Mem.At(this._stackTop), X86Reg.Sp);
       // where the kernel left argc, the argument vector and the environment - only _start has them
       this._asm.Mov(this.Word, X86Mem.At(this._processStack),
         operatingSystem == X86OperatingSystem.FreeBsd && machine == X86Machine.Amd64 ? X86Reg.Di : X86Reg.Sp);
+      X86Label? lowStack = this.NeedsLowStack(defined) ? this._asm.NewLabel("pb.lowStack") : null;
+      if (lowStack != null)
+        this.EnterLowStack(lowStack.Value);
+      this._asm.Mov(this.Word, X86Mem.At(this._stackTop), X86Reg.Sp);
       this._asm.Call(this._entries[main]);
       this.EmitExit(null);
 
@@ -92,8 +95,18 @@ public static partial class X86NativeCompiler {
       this._asm.Bind(export);
       foreach (var register in (X86Reg[])[X86Reg.Bx, X86Reg.Si, X86Reg.Di, X86Reg.Bp])
         this._asm.Push(register);
+      if (lowStack != null) {
+        this._asm.Mov(this.Word, X86Reg.Bx, X86Reg.Sp);
+        this.EnterLowStack(lowStack.Value);
+        this._asm.Push(X86Reg.Bx);
+        this._asm.Push(X86Reg.Bx);
+      }
       this._asm.Mov(this.Word, X86Mem.At(this._stackTop), X86Reg.Sp);
       this._asm.Call(this._entries[main]);
+      if (lowStack != null) {
+        this._asm.Pop(X86Reg.Cx);
+        this._asm.Mov(this.Word, X86Reg.Sp, X86Reg.Cx);
+      }
       foreach (var register in (X86Reg[])[X86Reg.Bp, X86Reg.Di, X86Reg.Si, X86Reg.Bx])
         this._asm.Pop(register);
       this._asm.Ret();
@@ -128,6 +141,8 @@ public static partial class X86NativeCompiler {
           global.Bytes!.CopyTo(bytes, 0);
         this._asm.DataBytes(label, bytes, 16);
       }
+      if (lowStack != null)
+        this._asm.Reserve(lowStack.Value, LowStackBytes, 16);
       this._asm.Reserve(this._returnArea, 16, 16);
       this._asm.Reserve(this._staging, this._stagingBytes, 16);
       this._asm.Reserve(this._controlWord, 4, 4);
@@ -177,6 +192,30 @@ public static partial class X86NativeCompiler {
       this._asm.Bind(success);
       if (machine == X86Machine.I386)
         this._asm.AluImmediate(X86Alu.Add, X86Width.Dword, X86Reg.Sp, (argumentCount + 1) * 4);
+    }
+
+    private const int LowStackBytes = 8 << 20, GuardBytes = 4096;
+
+    /// <summary>
+    /// Whether the program keeps addresses in PB's four-byte pointers. The image and its heap sit
+    /// below 4 GB; the stack x64 systems hand a process does not, so such a program runs on its own.
+    /// </summary>
+    private bool NeedsLowStack(List<IrFunction> defined)
+      => machine == X86Machine.Amd64 && defined.Any(function => function.Blocks.Any(block => block.Instructions.Any(
+        instruction => instruction is IrCast { Op: IrCastOp.PtrToInt } cast && cast.Type.Equals(IrType.U32))));
+
+    /// <summary>
+    /// Moves to the program's own stack of the usual 8 MB, its lowest whole page closed to access so that
+    /// running out faults as it does on the system's.
+    /// </summary>
+    private void EnterLowStack(X86Label stack) {
+      this._asm.MovAddress32(X86Reg.Di, stack, GuardBytes - 1);   // the first whole page inside
+      this._asm.AluImmediate(X86Alu.And, this.Word, X86Reg.Di, -GuardBytes);
+      this._asm.Lea(this.Word, X86Reg.Sp, X86Mem.At(stack, LowStackBytes));
+      this._asm.MovImmediate(X86Width.Dword, X86Reg.Si, GuardBytes);
+      this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Dx, X86Reg.Dx);
+      this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.IsBsd ? 74 : 10);   // mprotect(stack, page, PROT_NONE)
+      this._asm.SystemCall();
     }
 
     /// <summary>The bytes a value of <paramref name="type"/> occupies in memory.</summary>

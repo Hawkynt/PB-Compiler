@@ -684,8 +684,10 @@ public sealed partial class Binder {
     }
 
     var resolved = new List<UdtField>();
-    // Publish the concrete generic identity before resolving fields so a self pointer can target it.
-    var forward = this._instanceArgs.ContainsKey(name) ? new UdtType(name, resolved, isUnion) : null;
+    // Publish the identity before resolving fields so a pointer to the TYPE itself can target it. A
+    // plain TYPE without such a field stays unknown until it is complete, as PBC.EXE has it (Error 524).
+    var forward = this._instanceArgs.ContainsKey(name) || fields.Any(field => PointsAtSelf(field.Type, name))
+      ? new UdtType(name, resolved, isUnion) : null;
     if (forward != null)
       this._model.Udts[name] = forward;
     var offset = 0;       // running pack offset (TYPE only)
@@ -755,9 +757,16 @@ public sealed partial class Binder {
       this._model.Udts[name] = new(name, resolved, isUnion, totalSize);
   }
 
+  private static bool PointsAtSelf(TypeName type, string name)
+    => type is { IsPointer: true, PointerTarget: { } target } && (NamesSelf(target, name) || PointsAtSelf(target, name));
+
+  private static bool NamesSelf(TypeName type, string name)
+    => type is { IsUserDefined: true, IsGenericUse: false, IsPointer: false }
+      && type.UserTypeName!.Equals(name, StringComparison.OrdinalIgnoreCase);
+
   private static bool IsByValueSelf(TypeName type, string name)
     => !type.IsPointer && !type.IsProcPtr
-      && (type.IsGenericUse && Monomorphizer.Mangle(type).Equals(name, StringComparison.OrdinalIgnoreCase)
+      && (NamesSelf(type, name) || type.IsGenericUse && Monomorphizer.Mangle(type).Equals(name, StringComparison.OrdinalIgnoreCase)
         || type.IsTuple && type.TupleElements!.Any(element => IsByValueSelf(element, name)));
 
   /// <summary>Natural alignment of a field type: a scalar aligns to its byte size, an array to its element's, an aggregate to its widest member; everything else to 1.</summary>
@@ -4740,6 +4749,8 @@ public sealed partial class Binder {
         // a wide integer negates and inverts at its own width
         if (operand is WideIntType wideOperand)
           return wideOperand;
+        if (operand is PointerType)
+          operand = PbType.Dword;   // as in a binary expression: the raw 32-bit value
         if (operand is not ScalarType)
           this.Error(u.Position, "unary operator needs a numeric operand");
         if (u.Op == UnaryOp.Not)

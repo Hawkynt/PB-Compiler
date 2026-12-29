@@ -1671,6 +1671,8 @@ public sealed partial class PowerBasic35Emitter {
       MemberExpr x when this.LoweredType(x.Target) is UdtType mu && this._memberPaths.TryGetValue((mu.Name, x.Member), out var path) => $"{this.Expr(x.Target, 99)}.{path}{Suffix(x.Suffix)}",
       MemberExpr x => $"{this.Expr(x.Target, 99)}.{Id(x.Member)}{Suffix(x.Suffix)}",   // synthesized backing fields ($Current/$state) -> pb35-valid
       IndexExpr x => $"{this.Expr(x.Target, 99)}({this.JoinArgs(x.Arguments)})",
+      PtrDerefExpr { Pointer: MemberExpr field, Index: null } when !this._exprSubst.ContainsKey(field)
+        => $"{this.Expr(field.Target, 99)}.@{field.Member}",
       PtrDerefExpr x => $"@{this.Expr(x.Pointer, 99)}{(x.Index is { } i ? $"[{this.Expr(i)}]" : "")}",
       ByValArgExpr x => $"BYVAL {this.Expr(x.Value)}",
       AnyMatchExpr x => $"ANY {this.Expr(x.Value)}",

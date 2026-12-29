@@ -252,6 +252,17 @@ public sealed partial class X86Assembler(X86Machine machine) {
     this.End();
   }
 
+  /// <summary>
+  /// A label's address in 32 absolute bits, zero-extended. A linker refuses it in an image it could
+  /// place above 4 GB, which is the point where it is used.
+  /// </summary>
+  public void MovAddress32(X86Reg destination, X86Label target, int addend = 0) {
+    this.Byte(0xB8 + (int)destination);
+    this._fixups.Add(new(X86Section.Text, this._text.Count, X86FixupKind.Absolute32, target, addend));
+    this._text.AddRange(new byte[4]);
+    this.End();
+  }
+
   /// <summary><c>mov reg, imm</c>: a full 64-bit immediate when a quadword needs one.</summary>
   public void MovImmediate(X86Width width, X86Reg destination, long immediate) {
     if (width == X86Width.Qword && immediate is < int.MinValue or > int.MaxValue) {

@@ -4000,6 +4000,8 @@ public sealed partial class InstructionSelector {
       case IrCastOp.IntToPtr when from.IsInteger && from.Bits == 16: {
         if (!this.TryOperand(cast.Value, out var word))
           return false;
+        if (word is MOperand.Immediate)
+          word = this.InRegister(word);   // a pointer field a constant was forwarded out of
         if (word is not MOperand.Register number)
           return this.Decline("inttoptr: the value is not in a register");
         this._vregs[cast] = number.Reg with { Size = MRegSize.Word };
