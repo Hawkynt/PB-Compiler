@@ -36,6 +36,12 @@ internal static class DialectNumericClaims {
 
   private static bool Everywhere(Dialect d) => true;
 
+  /// <summary>
+  /// LONG came with QuickBASIC 4.0 and Turbo Basic 1.0; GW-BASIC, BASICA and QuickBASIC 1 to 3 have
+  /// INTEGER as their only integral type and refuse both spellings.
+  /// </summary>
+  private static bool WithLong(Dialect d) => d.Family() == DialectFamily.Borland || d >= Dialect.Qb40;
+
   private static bool BorlandOnly(Dialect d) => d.Family() == DialectFamily.Borland;
 
   /// <summary>
@@ -51,9 +57,9 @@ internal static class DialectNumericClaims {
     new("default.bare", "", "bareName",
       t => Scalar(t, ScalarKind.Single) || t is MbfType, "SINGLE (MBF where the dialect stores it that way)", Everywhere),
 
-    // The four classic suffixes, shared by both lineages since the beginning.
+    // The classic suffixes. All but the LONG one are shared by both lineages since the beginning.
     new("suffix.integer", "", "n%", t => Scalar(t, ScalarKind.Integer), "INTEGER (2 bytes, signed)", Everywhere),
-    new("suffix.long", "", "n&", t => Scalar(t, ScalarKind.Long), "LONG (4 bytes, signed)", Everywhere),
+    new("suffix.long", "", "n&", t => Scalar(t, ScalarKind.Long), "LONG (4 bytes, signed)", WithLong),
     new("suffix.single", "", "n!",
       t => Scalar(t, ScalarKind.Single) || t is MbfType, "SINGLE", Everywhere),
     new("suffix.double", "", "n#", t => Scalar(t, ScalarKind.Double) || t is MbfType, "DOUBLE", Everywhere),
@@ -68,7 +74,7 @@ internal static class DialectNumericClaims {
 
     // AS-declared names, which must agree with the suffix spelling of the same type.
     new("as.integer", "DIM v AS INTEGER", "v", t => Scalar(t, ScalarKind.Integer), "INTEGER", Everywhere),
-    new("as.long", "DIM v AS LONG", "v", t => Scalar(t, ScalarKind.Long), "LONG", Everywhere),
+    new("as.long", "DIM v AS LONG", "v", t => Scalar(t, ScalarKind.Long), "LONG", WithLong),
     new("as.single", "DIM v AS SINGLE", "v",
       t => Scalar(t, ScalarKind.Single) || t is MbfType, "SINGLE", Everywhere),
     new("as.double", "DIM v AS DOUBLE", "v", t => Scalar(t, ScalarKind.Double) || t is MbfType, "DOUBLE", Everywhere),
