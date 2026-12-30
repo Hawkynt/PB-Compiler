@@ -359,13 +359,17 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_eresume")), Reg.AX);
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_resumenext")));
       asm.Mov(Mem.Word(asm.Lbl("rt_eresumenext")), Reg.AX);
-      if (this.RaiseUnwinds) {
-        asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_onerr_sp")));
-        asm.Call(asm.Lbl("rt_unwind_to"));
+      if (this.ResumesInProcedures)
+        this.EmitEnterResumingHandler(asm);
+      else {
+        if (this.RaiseUnwinds) {
+          asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_onerr_sp")));
+          asm.Call(asm.Lbl("rt_unwind_to"));
+        }
+        asm.Mov(Reg.SP, Mem.Word(asm.Lbl("rt_onerr_sp")));
+        asm.Mov(Reg.BP, Mem.Word(asm.Lbl("rt_onerr_bp")));
+        asm.Jmp(Mem.Word(asm.Lbl("rt_onerr")));
       }
-      asm.Mov(Reg.SP, Mem.Word(asm.Lbl("rt_onerr_sp")));
-      asm.Mov(Reg.BP, Mem.Word(asm.Lbl("rt_onerr_bp")));
-      asm.Jmp(Mem.Word(asm.Lbl("rt_onerr")));
 
       asm.MarkLabel(fatal);
       asm.Mov(Reg.DX, Imm.OffsetOf(asm.Lbl("rt_err_run_msg")));
@@ -382,6 +386,8 @@ public sealed partial class DosRuntime {
     // statement (which clears ERR), inline mode leaves ERR set until the next
     // fault or ERRCLEAR - so we just jump to the latched successor offset.
     this.ResumeNextHandler = asm.MarkLabel("rt_resumenext_handler");
+    if (this.ResumesInProcedures)
+      this.EmitRestoreLatchedStatement(asm);
     asm.Jmp(Mem.Word(asm.Lbl("rt_eresumenext")));
 
     this.EmitPrinterProcedures(asm);
@@ -446,6 +452,11 @@ public sealed partial class DosRuntime {
     asm.Dw(0);
     asm.MarkLabel("rt_eresumenext");
     asm.Dw(0);
+    if (this.ResumesInProcedures)
+      foreach (var cell in _frameCells) {
+        asm.MarkLabel(cell);
+        asm.Dw(0);
+      }
     // Current default graphics foreground. Unlike rt_gcolor below this survives individual
     // primitives; SCREEN resets it and COLOR updates it where the active mode has a foreground.
     asm.MarkLabel("rt_fgcolor");

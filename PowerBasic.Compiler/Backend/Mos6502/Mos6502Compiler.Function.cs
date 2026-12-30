@@ -156,6 +156,15 @@ public static partial class Mos6502Compiler {
             return new AddressOperand(module._errorSoftStack);
           case IrGlobalVariable { Name: "rt_onerr_sp" }:
             return new AddressOperand(module._errorStack);
+          // ...and so is the statement a procedure keeps for its caller (#965)
+          case IrGlobalVariable { Name: "rt_resume" }:
+            return new AddressOperand(module._statementStart);
+          case IrGlobalVariable { Name: "rt_resumenext" }:
+            return new AddressOperand(module._statementNext);
+          case IrGlobalVariable { Name: "rt_resume_bp" }:
+            return new AddressOperand(module._statementSoftStack);
+          case IrGlobalVariable { Name: "rt_resume_sp" }:
+            return new AddressOperand(module._statementStack);
           case IrGlobalVariable global:
             return new AddressOperand(module._globals[global]);
           case IrAlloca alloca:
@@ -818,8 +827,16 @@ public static partial class Mos6502Compiler {
             this.Copy(this.Of(call.Args.ElementAt(0)), 2, module._statementStart, 2);
             this.Copy(this.Of(call.Args.ElementAt(1)), 2, module._statementNext, 2);
             return;
+          case "rt_resume_frame":
+            this.PublishFrame();
+            return;
+          case "rt_resume_release":
+            this.TakeStacks(module._statementStack, module._statementSoftStack);
+            return;
           case "rt_resume_same" or "rt_resume_next":
             this.ClearError();
+            if (module._resumesInProcedures)
+              module.RestoreFaultedStatement();
             JumpThrough(this._asm, callee.Name == "rt_resume_same" ? module._faultStart : module._faultNext);
             return;
           case "rt_err_clear":
@@ -837,6 +854,8 @@ public static partial class Mos6502Compiler {
             this._asm.Memory(Ldx, module._exitFarStack);
             this._asm.Emit(Txs);
             this.Copy(new MemoryOperand(module._exitFarSoftStack), 2, Zp.SoftStack, 2);
+            if (module._resumesInProcedures)
+              this.PublishFrame();
             JumpThrough(this._asm, module._exitFarTarget);
             return;
           case "sys_read": {
@@ -1010,9 +1029,20 @@ public static partial class Mos6502Compiler {
         this._asm.Memory(Ora, module._errorHandler.Plus(1));
         this._asm.Branch(Beq, none);
         this.LatchFault();
-        this._asm.Memory(Ldx, module._errorStack);
-        this._asm.Emit(Txs);
-        this.Copy(new MemoryOperand(module._errorSoftStack), 2, Zp.SoftStack, 2);
+        if (module._resumesInProcedures) {
+          // armed with no stack pointer: the handler runs below the frame that failed
+          var armed = this.Local("armedStack");
+          var entered = this.Local("handlerStack");
+          this._asm.Memory(Lda, module._errorStack);
+          this._asm.Branch(Bne, armed);
+          this.TakeStacks(module._faultStack, module._faultSoftStack);
+          this._asm.Jump(entered);
+          this._asm.Bind(armed);
+          this.TakeStacks(module._errorStack, module._errorSoftStack);
+          this._asm.Bind(entered);
+          this.PublishFrame();
+        } else
+          this.TakeStacks(module._errorStack, module._errorSoftStack);
         JumpThrough(this._asm, module._errorHandler);
         this._asm.Bind(none);
       }
@@ -1037,8 +1067,21 @@ public static partial class Mos6502Compiler {
 
       /// <summary>The statement that faulted becomes the one RESUME returns to.</summary>
       private void LatchFault() {
-        this.Copy(new MemoryOperand(module._statementStart), 2, module._faultStart, 2);
-        this.Copy(new MemoryOperand(module._statementNext), 2, module._faultNext, 2);
+        foreach (var (live, latched) in module.StatementCells)
+          this.Copy(new MemoryOperand(live), 2, latched, 2);
+      }
+
+      private void TakeStacks(M6502Label stack, M6502Label softStack) {
+        this._asm.Memory(Ldx, stack);
+        this._asm.Emit(Txs);
+        this.Copy(new MemoryOperand(softStack), 2, Zp.SoftStack, 2);
+      }
+
+      /// <summary>The stacks the statements that follow run on, for a RESUME to put back (#965).</summary>
+      private void PublishFrame() {
+        this._asm.Emit(Tsx);
+        this._asm.Memory(Stx, module._statementStack);
+        this.Copy(new MemoryOperand(Zp.SoftStack), 2, module._statementSoftStack, 2);
       }
 
       private void RaiseError(int code) {

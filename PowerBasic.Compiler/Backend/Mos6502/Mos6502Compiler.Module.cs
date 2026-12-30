@@ -30,15 +30,28 @@ public static partial class Mos6502Compiler {
     /// the pair a fault latched from them.
     /// </summary>
     private M6502Label _errorHandler, _errorSoftStack, _errorStack, _statementStart, _statementNext, _faultStart, _faultNext,
-      _resumeNextStub;
+      _statementSoftStack, _statementStack, _faultSoftStack, _faultStack, _resumeNextStub;
 
     /// <summary>EXIT FAR's unwind point: where to land, and the soft stack and stack pointer to have back.</summary>
     private M6502Label _exitFarTarget, _exitFarSoftStack, _exitFarStack;
 
     private bool _trapsErrors, _exitsFar;
 
+    /// <summary>
+    /// Whether the statements publish the stacks they run on too, so that RESUME can go back into a procedure
+    /// the handler's body called (#965, <c>IrLowering.ResumableFrames</c>).
+    /// </summary>
+    private bool _resumesInProcedures;
+
+    /// <summary>What describes the current statement, each with the cell a fault latches it in.</summary>
+    private (M6502Label Live, M6502Label Latched)[] StatementCells => [
+      (this._statementStart, this._faultStart), (this._statementNext, this._faultNext),
+      .. this._resumesInProcedures
+        ? [(this._statementSoftStack, this._faultSoftStack), (this._statementStack, this._faultStack)]
+        : Array.Empty<(M6502Label, M6502Label)>()];
+
     private (M6502Label Cell, int Bytes)[] ErrorCells => [(this._errorHandler, 2), (this._errorSoftStack, 2),
-      (this._errorStack, 2), (this._statementStart, 2), (this._statementNext, 2), (this._faultStart, 2), (this._faultNext, 2)];
+      (this._errorStack, 2), .. this.StatementCells.SelectMany(cells => ((M6502Label, int)[])[(cells.Live, 2), (cells.Latched, 2)])];
 
     private (M6502Label Cell, int Bytes)[] ExitFarCells => [(this._exitFarTarget, 2), (this._exitFarSoftStack, 2), (this._exitFarStack, 1)];
 
@@ -54,6 +67,21 @@ public static partial class Mos6502Compiler {
       asm.Emit(Pha);
       asm.Emit(Php);
       asm.Emit(Rti);
+    }
+
+    /// <summary>Makes the statement that failed the current one again, on the stacks it ran on.</summary>
+    private void RestoreFaultedStatement() {
+      void CopyWord(M6502Address from, M6502Address to) {
+        for (var i = 0; i < 2; ++i) {
+          this._asm.Memory(Lda, from.Plus(i));
+          this._asm.Memory(Sta, to.Plus(i));
+        }
+      }
+      foreach (var (live, latched) in this.StatementCells)
+        CopyWord(latched, live);
+      this._asm.Memory(Ldx, this._faultStack);
+      this._asm.Emit(Txs);
+      CopyWord(this._faultSoftStack, Zp.SoftStack);
     }
 
     /// <summary>The RAM behind the frame overlay: as deep as the deepest chain of calls.</summary>
@@ -78,9 +106,15 @@ public static partial class Mos6502Compiler {
     /// Placing callees first - Tarjan's order - puts the innermost functions, the ones in the tightest
     /// loops, at the bottom: in the page-zero window. The members of one recursive cycle are laid side
     /// by side; each saves its own frame before a call back into the cycle, so a re-entry finds it.
+    /// <para>
+    /// A procedure that publishes its statements (#965) stays active while a handler of its caller runs, and
+    /// with it whatever that handler calls. Its frame is placed above every frame placed before it, so it
+    /// shares with nobody. The one thing left is a handler that calls the procedure it interrupted.
+    /// </para>
     /// </summary>
     private void PlaceFrames() {
       this._overlay = this._asm.NewLabel("frames");
+      var top = 0;
       foreach (var cycle in this._cyclesCalleesFirst) {
         var members = cycle.Where(this._frames.ContainsKey).ToList();
         var floor = members
@@ -89,10 +123,13 @@ public static partial class Mos6502Compiler {
           .Where(callee => this._frames.ContainsKey(callee) && !cycle.Contains(callee))
           .Select(callee => this._frames[callee].Base + this._frames[callee].Size)
           .DefaultIfEmpty(0).Max();
+        if (members.Any(member => member.PublishesStatements))
+          floor = Math.Max(floor, top);
         foreach (var member in members) {
           this._frames[member].Base = floor;
           floor += this._frames[member].Size;
         }
+        top = Math.Max(top, floor);
       }
     }
     private Mos6502Runtime _runtime = null!;
@@ -163,6 +200,11 @@ public static partial class Mos6502Compiler {
         this._globals.Add(global, this._asm.NewLabel(global.Name));
       this._staging = this._asm.NewLabel("staging");
       this._trapsErrors = defined.Any(function => function.HasErrorHandler);
+      this._resumesInProcedures = module.FindFunction("rt_resume_frame") is not null;
+      this._statementSoftStack = this._asm.NewLabel("statementSoftStack");
+      this._statementStack = this._asm.NewLabel("statementStack");
+      this._faultSoftStack = this._asm.NewLabel("faultSoftStack");
+      this._faultStack = this._asm.NewLabel("faultStack");
       this._exitsFar = module.FindFunction("rt_efar_arm") is not null;
       this._resumeNextStub = this._asm.NewLabel("resumeNext");
       this._exitFarTarget = this._asm.NewLabel("exitFarTarget");
@@ -188,6 +230,8 @@ public static partial class Mos6502Compiler {
       if (this._trapsErrors) {
         // ON ERROR RESUME NEXT arms this as its handler: a fault goes straight on with the next statement
         this._asm.Bind(this._resumeNextStub);
+        if (this._resumesInProcedures)
+          this.RestoreFaultedStatement();
         JumpThrough(this._asm, this._faultNext);
       }
       this.EmitProfileWriter();
@@ -279,7 +323,7 @@ public static partial class Mos6502Compiler {
           values.Add(instruction);
       }
       // a procedure that arms a handler keeps its caller's here, to put back when it returns
-      if (function.HasErrorHandler && function.Name != "main")
+      if (function.KeepsCallersHandler)
         frame.Add(frame.SavedHandler, 6);
       // a function with a handler can resume anywhere, which no live range accounts for
       if (function.HasErrorHandler) {

@@ -358,6 +358,8 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     this._rt.EnableArena = AstWalker.DescendantNodes(model.MainBody).OfType<ArenaStmt>().Any()
       || model.ProcedureList.Any(p => p.Body != null && AstWalker.DescendantNodes(p.Body).OfType<ArenaStmt>().Any());
     this._rt.RaiseUnwinds = this.UnwindRecords(model);   // #984
+    this._rt.ResumesInProcedures = IrLowering.ResumesInProcedures(model)   // #965
+      || units.Concat(libraries.SelectMany(library => library.Units)).Any(unit => unit.Imports.Any(import => import.Name == "rt_resume_sp"));
     this._rt.EnableFastVideo = model.FastVideo;   // R1: $OPTION VIDEO direct-video console PRINT
     this._rt.ResizeComBlock = emitCom;
     this._rt.Target = this.RuntimeTargetForRuntime();

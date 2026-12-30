@@ -4498,6 +4498,7 @@ public sealed partial class InstructionSelector {
   private static readonly HashSet<string> NonLocalJumpIntrinsics = new(StringComparer.Ordinal) {
     "rt_onerr_arm", "rt_onerr_disarm", "rt_onerr_resume_next",
     "rt_err_clear", "rt_resume_mark", "rt_resume_same", "rt_resume_next",
+    "rt_resume_frame", "rt_resume_release",
     "rt_efar_arm", "rt_efar_go",
     "rt_event_unwind_arm", "rt_event_unwind_go",
   };
@@ -4548,6 +4549,7 @@ public sealed partial class InstructionSelector {
       case "rt_efar_go":
         this.LoadCell(Reg.SP, "rt_efar_sp");
         this.LoadCell(Reg.BP, "rt_efar_bp");
+        this.PublishFrameAfterJump(call);
         this._current.Instructions.Add(new MInstr(MOpcode.JmpIndirect,
           [new MOperand.DataCell("rt_efar_tgt", 0, MRegSize.Word)],
           new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
@@ -4567,6 +4569,7 @@ public sealed partial class InstructionSelector {
         this.StoreCell("rt_event_unwind_tgt", new MOperand.BlockOffset(eventTarget.Block.Label));
         this.LoadCell(Reg.SP, "rt_event_unwind_sp");
         this.LoadCell(Reg.BP, "rt_event_unwind_bp");
+        this.PublishFrameAfterJump(call);
         this._current.Instructions.Add(new MInstr(MOpcode.JmpIndirect,
           [new MOperand.DataCell("rt_event_unwind_tgt", 0, MRegSize.Word)],
           new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
@@ -4609,15 +4612,47 @@ public sealed partial class InstructionSelector {
       case "rt_resume_same":
       case "rt_resume_next":
         this.StoreCell("rt_err", new MOperand.Immediate(0));
+        if (ResumesInFrames(call)) {
+          // the statement is current again before its frame is: nothing in between touches the stack
+          foreach (var (latched, live) in Runtime.DosRuntime.LatchedStatement) {
+            this.LoadCell(Reg.AX, latched);
+            this.StoreCell(live, new MOperand.Register(MReg.Physical_(Reg.AX)));
+          }
+          this.LoadCell(Reg.SP, "rt_eresume_sp");
+          this.LoadCell(Reg.BP, "rt_eresume_bp");
+        }
         this._current.Instructions.Add(new MInstr(MOpcode.JmpIndirect,
           [new MOperand.DataCell(callee.Name == "rt_resume_same" ? "rt_eresume" : "rt_eresumenext", 0, MRegSize.Word)],
           new MInstrEffect(WrittenRegs: [], ReadRegs: [], ReadsFlags: false, WritesFlags: false,
             ReadsMemory: true, WritesMemory: false)));
         return true;
 
+      // the frame a procedure's statements run in, for the handler of a caller to come back to (#965)
+      case "rt_resume_frame":
+        this.PublishFrame();
+        return true;
+
+      case "rt_resume_release":
+        this.LoadCell(Reg.SP, "rt_resume_sp");
+        return true;
+
       default:
         return this.Decline($"call: {callee.Name} (unhandled non-local-jump intrinsic)");
     }
+  }
+
+  /// <summary>Whether the module publishes the frames its statements run in, so a jump into one has to as well.</summary>
+  private static bool ResumesInFrames(IrCall call)
+    => call.Parent?.Parent?.Module?.FindFunction("rt_resume_frame") is not null;
+
+  private void PublishFrame() {
+    this.StoreCell("rt_resume_bp", new MOperand.Register(MReg.Physical_(Reg.BP)));
+    this.StoreCell("rt_resume_sp", new MOperand.Register(MReg.Physical_(Reg.SP)));
+  }
+
+  private void PublishFrameAfterJump(IrCall call) {
+    if (ResumesInFrames(call))
+      this.PublishFrame();
   }
 
   /// <summary>
@@ -5315,6 +5350,16 @@ public sealed partial class InstructionSelector {
     return true;
   }
 
+  /// <summary>Whether a 32-bit value is handed over as one word without a proof from the function around it.</summary>
+  internal static bool IsWordSized(IrValue value)
+    => value is IrCast { Op: IrCastOp.SExt or IrCastOp.ZExt, Value.Type: { IsInteger: true, Bits: 16 } }
+      || value is IrCall { Callee: IrFunction { IsDeclaration: true } widened }
+        && RuntimeAbi.For(widened.Name) is { Answer: RuntimeAbi.ResultKind.WidenedWord }
+      || FitsWordByRange(value);
+
+  private static bool FitsWordByRange(IrValue value)
+    => WordSizedRange(value, _NARROWING_DEPTH) is { Lo: >= short.MinValue, Hi: <= ushort.MaxValue };
+
   /// <summary>
   /// A value as a WORD operand, narrowing a 32-bit one where that is sound.
   ///
@@ -5381,9 +5426,7 @@ public sealed partial class InstructionSelector {
       // low half is therefore the whole value. The wide form is still selected - this takes the low
       // register of the pair it produced, which is exactly the 16-bit result, because the low half of
       // an add/sub/and/or/xor depends only on the low halves of its operands.
-      if ((WordSizedRange(value, _NARROWING_DEPTH) is not { } range
-          || range.Lo < short.MinValue || range.Hi > ushort.MaxValue)
-          && !this.IsWordProvenByFacts(value))
+      if (!FitsWordByRange(value) && !this.IsWordProvenByFacts(value))
         return this.Decline($"call: {what} (the IR types it 32-bit)");
       return this.TryOperandPair(value, out operand, out _);
     }

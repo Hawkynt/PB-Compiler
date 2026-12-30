@@ -29,7 +29,30 @@ public static partial class X86NativeCompiler {
     /// EXIT FAR's unwind point is a triple of its own.
     /// </summary>
     private X86Label _errorHandler, _errorFrame, _errorStack, _statementStart, _statementNext, _faultStart, _faultNext,
-      _resumeNextStub, _exitFarTarget, _exitFarFrame, _exitFarStack, _stackTop, _processStack;
+      _statementFrame, _statementStack, _faultFrame, _faultStack, _resumeNextStub, _exitFarTarget, _exitFarFrame, _exitFarStack, _stackTop, _processStack;
+
+    /// <summary>
+    /// Whether the statements publish the frame and stack they run on too, so that RESUME can go back into a
+    /// procedure the handler's body called (#965, <c>IrLowering.ResumableFrames</c>).
+    /// </summary>
+    private bool _resumesInProcedures;
+
+    /// <summary>What describes the current statement, each with the cell a fault latches it in.</summary>
+    private (X86Label Live, X86Label Latched)[] StatementCells => [
+      (this._statementStart, this._faultStart), (this._statementNext, this._faultNext),
+      .. this._resumesInProcedures
+        ? [(this._statementFrame, this._faultFrame), (this._statementStack, this._faultStack)]
+        : Array.Empty<(X86Label, X86Label)>()];
+
+    /// <summary>Makes the statement that failed the current one again, on the frame and stack it ran on.</summary>
+    private void RestoreFaultedStatement() {
+      foreach (var (live, latched) in this.StatementCells) {
+        this._asm.Mov(this.Word, X86Reg.Ax, X86Mem.At(latched));
+        this._asm.Mov(this.Word, X86Mem.At(live), X86Reg.Ax);
+      }
+      this._asm.Mov(this.Word, X86Reg.Bp, X86Mem.At(this._faultFrame));
+      this._asm.Mov(this.Word, X86Reg.Sp, X86Mem.At(this._faultStack));
+    }
 
     /// <summary>The program's ERR cell, when it reads ERR at all.</summary>
     private X86Label? ErrorCode
@@ -75,6 +98,11 @@ public static partial class X86NativeCompiler {
       this._statementNext = this._asm.NewLabel("pb.statementNext");
       this._faultStart = this._asm.NewLabel("pb.faultStart");
       this._faultNext = this._asm.NewLabel("pb.faultNext");
+      this._statementFrame = this._asm.NewLabel("pb.statementFrame");
+      this._statementStack = this._asm.NewLabel("pb.statementStack");
+      this._faultFrame = this._asm.NewLabel("pb.faultFrame");
+      this._faultStack = this._asm.NewLabel("pb.faultStack");
+      this._resumesInProcedures = module.FindFunction("rt_resume_frame") is not null;
       this._stackTop = this._asm.NewLabel("pb.stackTop");
       this._processStack = this._asm.NewLabel("pb.processStack");
 
@@ -121,6 +149,8 @@ public static partial class X86NativeCompiler {
 
       // ON ERROR RESUME NEXT arms this as its handler: a fault goes straight on with the next statement
       this._asm.Bind(this._resumeNextStub);
+      if (this._resumesInProcedures)
+        this.RestoreFaultedStatement();
       this._asm.JumpIndirect(X86Mem.At(this._faultNext));
 
       if (lowStack != null)
@@ -152,7 +182,9 @@ public static partial class X86NativeCompiler {
       this._asm.Reserve(this._controlWord, 4, 4);
       foreach (var cell in (X86Label[])[this._errorHandler, this._errorFrame, this._errorStack,
           this._statementStart, this._statementNext, this._faultStart, this._faultNext,
-          this._exitFarTarget, this._exitFarFrame, this._exitFarStack, this._stackTop, this._processStack])
+          this._exitFarTarget, this._exitFarFrame, this._exitFarStack, this._stackTop, this._processStack,
+          .. this._resumesInProcedures ? [this._statementFrame, this._statementStack, this._faultFrame, this._faultStack]
+            : Array.Empty<X86Label>()])
         this._asm.Reserve(cell, this.WordBytes, this.WordBytes);
       return new(this._asm, start, export) { OperatingSystem = operatingSystem };
     }
@@ -364,7 +396,7 @@ public static partial class X86NativeCompiler {
       // scratch for conversions through memory
       Add(frame.Scratch, 16);
       // a procedure that arms a handler keeps its caller's here, to put back when it returns
-      if (function.HasErrorHandler && function.Name != "main")
+      if (function.KeepsCallersHandler)
         Add(frame.SavedHandler, 3 * this.WordBytes);
       // a function with a handler can resume anywhere, which no live range accounts for: one cell per value
       if (function.HasErrorHandler) {

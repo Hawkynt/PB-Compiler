@@ -330,11 +330,12 @@ public sealed class BackendQwordTests {
       ON ERROR GOTO T
       PRINT U&(5, 3)
       PRINT U&(2147483646, 1073741824)
+      Again:
       PRINT U&(-2147483647, 1)
       END
       T:
       PRINT "trap"; ERR
-      RESUME NEXT
+      RESUME Again
       """;
     Assert.That(Run(source, Dialect.Pb36, optimize), Is.EqualTo("5 |trap 6 |-2147483647"));
   }

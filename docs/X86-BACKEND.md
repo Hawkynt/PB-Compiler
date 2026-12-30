@@ -104,7 +104,8 @@ emitter writes inline. Three pieces of machinery make that possible:
   `blockaddress`. No other operand names a point in this function's own code, because every other
   transfer of control *is* an instruction.
 - `MOpcode.JmpIndirect` - `RESUME` and `RESUME NEXT` go back to a statement the *fault* chose, so the
-  destination is a value the runtime latched rather than a label anything here can name.
+  destination is a value the runtime latched rather than a label anything here can name. `BP` and `SP`
+  are reloaded from the cells latched with it first, since the statement can be in another procedure.
 - `IrUnreachable` as a terminator, accepted only when the block already ends in one - which it does
   after the indirect jump that never returns.
 - **Wiring** (`pbc/Driver.cs` `--emit-llvm`): `TryLowerModule` → `IrPassManager.Standard()`
@@ -113,8 +114,8 @@ emitter writes inline. Three pieces of machinery make that possible:
 
 #### Unwinding
 
-A handler in a caller is reached by restoring that caller's `BP` and `SP`, so the procedures in between
-never return and their release code never runs. PBC 3.50 still gives their strings and arrays back
+A handler in a caller is reached by restoring that caller's `BP` and `SP` (at `RESUME <label>` where the
+handler could still have resumed inside a procedure, #965), so the procedures in between never return and their release code never runs. PBC 3.50 still gives their strings and arrays back
 (#984: 0 bytes used after 1000 rounds each of a local string, a string array, a `BYVAL` string, a
 function result and an `EXIT FAR`). `IrLowering.Unwind.cs` and `DosRuntime.Unwind.cs` do it with a chain
 of records:

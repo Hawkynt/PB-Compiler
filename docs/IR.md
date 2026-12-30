@@ -547,6 +547,26 @@ to a statement the *fault* chose, so each statement publishes its own start and 
 cannot be IR branches: the destination is a value in a runtime cell, so the runtime performs the jump
 and the call never returns.
 
+The statement can be in another procedure than the handler (#965), and then its addresses are of no use
+without the frame it ran in. In a program with a `RESUME`, `RESUME NEXT` or `ON ERROR RESUME NEXT`
+(`IrModule.ResumesInProcedures`) every procedure of the main segment therefore publishes its statements,
+and `rt_resume_frame` publishes its `BP` and `SP` with them; it keeps its caller's four cells and puts
+them back on return (`IrLowering.ResumableFrames.cs`). `rt_raise` latches statement and frame together,
+and `RESUME` goes back to both. Three things follow:
+
+- **The handler runs below the frame that failed.** Restoring the armed `SP` would let the handler
+  overwrite the procedure it is about to resume, so a handler armed in a body that says `RESUME` or
+  `RESUME NEXT` stores 0 in `rt_onerr_sp`, which means "keep the stack as the fault left it". `TRY` and
+  a body that only ever resumes at a label keep their armed `SP`.
+- **`RESUME <label>` and a return from the handler's body give the frames up**: only then do the
+  procedures in between release what they own (`rt_unwind_to`), and the stack goes back.
+- **Every publishing function leaves the optimizer** (`IrFunction.PublishesStatements`), since each of
+  its statements is a way in. A LONG that the optimizer would have proved to fit a word argument is
+  narrowed by `WordArgumentSaturation` instead: a value outside the word becomes the nearest word.
+
+A procedure in a far `$SEGMENT`, or in a unit compiled without a `RESUME`, publishes nothing, and its
+caller's call is then the statement that failed.
+
 `EXIT FAR` is the same design under another name, and reuses it rather than inventing a second one.
 It is **not** a far return: `EXIT FAR AT label` records an unwind point (`rt_efar_arm`, taking the
 landing block's `IrBlockAddress`) and a bare `EXIT FAR` anywhere afterwards, at any call depth, puts

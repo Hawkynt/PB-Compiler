@@ -11,6 +11,7 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// running their return path, and their strings and arrays stayed allocated. PBC 3.50 releases them.
 /// Genuine PBC 3.50 reports 0 bytes of string space used after 1000 rounds each of a local string, a
 /// dynamic string array, a BYVAL string, a function result and an EXIT FAR.
+/// <c>RESUME label</c> is what gives the frames up; <c>RESUME NEXT</c> goes back into the procedure (#965).
 /// Every case runs more rounds than the 64 KiB heaps could hold if one round leaked, and checks a
 /// string and an array of the module that a release of the wrong cell would damage.
 /// </summary>
@@ -19,7 +20,7 @@ public sealed class UnwindReleaseTests {
 
   private const int _ROUNDS = 600;
 
-  private static string Program(string call, string procedures) => $"""
+  private static string Program(string call, string procedures, string resume = "RESUME Again") => $"""
     DECLARE SUB Work(BYVAL n AS LONG)
     DIM k AS LONG, hits AS LONG, keep AS STRING
     DIM DYNAMIC held(0 TO 9) AS STRING
@@ -28,12 +29,13 @@ public sealed class UnwindReleaseTests {
     ON ERROR GOTO Trap
     FOR k = 1 TO {_ROUNDS}
       {call}
+      Again:
     NEXT k
     PRINT "done"; hits; keep; held(9)
     END
     Trap:
     hits = hits + 1
-    RESUME NEXT
+    {resume}
 
     {procedures}
     """;
@@ -41,8 +43,8 @@ public sealed class UnwindReleaseTests {
   private const string _CALL = "CALL Work(k)";
 
   private static IEnumerable<TestCaseData> Cases() {
-    TestCaseData Case(string name, string procedures, string call = _CALL, int hits = _ROUNDS)
-      => new TestCaseData(Program(call, procedures), hits).SetArgDisplayNames(name);
+    TestCaseData Case(string name, string procedures, string call = _CALL, int hits = _ROUNDS, string resume = "RESUME Again")
+      => new TestCaseData(Program(call, procedures, resume), hits).SetArgDisplayNames(name);
 
     yield return Case("numeric array", """
       SUB Work(BYVAL n AS LONG)
@@ -215,6 +217,23 @@ public sealed class UnwindReleaseTests {
         RESUME NEXT
       END SUB
       """, hits: 0);
+    yield return Case("resumed inside the procedures", """
+      DECLARE SUB Inner(BYVAL t AS STRING, BYVAL n AS LONG)
+      SUB Work(BYVAL n AS LONG)
+        DIM DYNAMIC a(0 TO 99) AS LONG
+        DIM t AS STRING
+        t = STRING$(200, "i") + STR$(n)
+        a(7) = n
+        CALL Inner(t + "x", n)
+        IF t <> STRING$(200, "i") + STR$(n) OR a(7) <> n THEN PRINT "lost"; n
+      END SUB
+      SUB Inner(BYVAL t AS STRING, BYVAL n AS LONG)
+        DIM DYNAMIC b(0 TO 9) AS STRING
+        b(3) = t + "y"
+        ERROR 5
+        IF b(3) <> STRING$(200, "i") + STR$(n) + "xy" THEN PRINT "gone"; n
+      END SUB
+      """, resume: "RESUME NEXT");
     yield return Case("handler that resumes at a label", """
       SUB Work(BYVAL n AS LONG)
         DIM t AS STRING
