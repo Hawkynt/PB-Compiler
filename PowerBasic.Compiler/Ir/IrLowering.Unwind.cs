@@ -64,6 +64,7 @@ public sealed partial class IrLowering {
     var movable = new HashSet<IrValue>(strings.Select(owned => owned.Slot), ReferenceEqualityComparer.Instance);
     foreach (var (symbol, live) in this._releasedArrays) {
       movable.Add(live);
+      movable.Add(this._handedArrays[symbol]);
       if (this._dynArrays.TryGetValue(symbol, out var descriptor))
         movable.UnionWith([descriptor.Data, .. descriptor.Size]);
     }
@@ -124,6 +125,9 @@ public sealed partial class IrLowering {
     for (var index = 0; index < this._releasedArrays.Count; ++index)
       if (ReferenceEquals(this._releasedArrays[index].Live, moved))
         this._releasedArrays[index] = (this._releasedArrays[index].Symbol, word);
+    foreach (var (symbol, handed) in this._handedArrays.ToList())
+      if (ReferenceEquals(handed, moved))
+        this._handedArrays[symbol] = word;
 
     void Replace(IrValue[] cells) {
       for (var index = 0; index < cells.Length; ++index)

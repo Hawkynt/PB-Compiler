@@ -14,8 +14,10 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// function's address, the push and, on return, the pop - not a store of each cell's address: 21 bytes on
 /// the x86-16 target. The rest is RESIDENCY: with a record, every string and array cell the procedure owns
 /// holds its current value in memory wherever an error may strike, where without one it may live in a
-/// register or be folded away. Each case's bound is what this design measures; main before #1009 paid
-/// 62 / 93 / 131 / 231 for a string, an array, both, and three strings and two arrays. Each
+/// register or be folded away. An array's share includes what the optimizer drops without a record: the zero
+/// start of its descriptor and of the cell naming the block a call holds it in (#1003), and the release of
+/// the old block a REDIM starts with. Each case's bound is what this design measures; listing every cell by
+/// its address costs 62 / 153 / 185 / 324 for a string, an array, both, and three strings and two arrays. Each
 /// procedure calls itself on a path that never runs, so it is not inlined with or without a handler.
 /// </summary>
 [TestFixture]
@@ -101,9 +103,9 @@ public sealed class UnwindRecordSizeTests {
     foreach (var dialect in new[] { Dialect.Pb35, Dialect.Pb36 }) {
       yield return new TestCaseData(dialect, _READ_ONLY, _READ_ONLY_BODY, 75).SetArgDisplayNames(dialect.ToString(), "a string it only reads");
       yield return new TestCaseData(dialect, _STRING, _STRING_BODY, 38).SetArgDisplayNames(dialect.ToString(), "a string");
-      yield return new TestCaseData(dialect, _ARRAY, _ARRAY_BODY, 51).SetArgDisplayNames(dialect.ToString(), "an array");
-      yield return new TestCaseData(dialect, _BOTH, _BOTH_BODY, 80).SetArgDisplayNames(dialect.ToString(), "a string and an array");
-      yield return new TestCaseData(dialect, _MANY, _MANY_BODY, 163).SetArgDisplayNames(dialect.ToString(), "three strings and two arrays");
+      yield return new TestCaseData(dialect, _ARRAY, _ARRAY_BODY, 102).SetArgDisplayNames(dialect.ToString(), "an array");
+      yield return new TestCaseData(dialect, _BOTH, _BOTH_BODY, 125).SetArgDisplayNames(dialect.ToString(), "a string and an array");
+      yield return new TestCaseData(dialect, _MANY, _MANY_BODY, 244).SetArgDisplayNames(dialect.ToString(), "three strings and two arrays");
     }
   }
 
@@ -134,9 +136,11 @@ public sealed class UnwindRecordSizeTests {
       Assert.That(p1.AllInstructions.OfType<IrStore>().Where(store => store.Value is IrAlloca or IrGep), Is.Empty,
         "no cell's address is written anywhere");
       Assert.That(p1.AllInstructions.OfType<IrAlloca>().Where(alloca => alloca.Name is { } name
-        && (name is "s" or "t" or "u" || name.EndsWith(".data", StringComparison.Ordinal) || name.EndsWith(".live", StringComparison.Ordinal))),
+        && (name is "s" or "t" or "u" || name.EndsWith(".data", StringComparison.Ordinal) || name.EndsWith(".live", StringComparison.Ordinal)
+          || name.EndsWith(".handed", StringComparison.Ordinal))),
         Is.Empty, "the strings and the arrays' cells moved into the record");
-      Assert.That(record.Count, Is.EqualTo(2 + 3 + 2 * 4), "two words, three strings, and per array its data, size (two words) and live flag");
+      Assert.That(record.Count, Is.EqualTo(2 + 3 + 2 * 5),
+        "two words, three strings, and per array its data, size (two words), live flag and handed-over block");
     });
   }
 
