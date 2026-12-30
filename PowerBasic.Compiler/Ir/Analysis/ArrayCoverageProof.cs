@@ -71,6 +71,8 @@ internal static class ArrayCoverageProof {
           && local.Allocated.SameStorage(load.Type):
         state.LoadCell(load, local);
         break;
+      case IrCall { Callee: IrFunction { Name: "rt_arr_free" or "rt_arr_free_ptr" } }:
+        break;                                    // gives back the old block; no local changes
       case IrCall or IrStore:
         state.Cells.Clear();
         break;

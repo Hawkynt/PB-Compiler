@@ -7,10 +7,6 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// Issue #980: an array allocation the far array heap cannot satisfy is run-time error 7 (out of
 /// memory) under ON ERROR, and one past 64 KiB is error 9, as in genuine PBC 3.50. The runtime ended
 /// the program with OUT OF ARRAY SPACE even when a handler was armed; without one it still does.
-/// <para>
-/// The oracle program of the issue reaches nine 60 KB arrays under PBC 3.50 because its arrays are
-/// not confined to one segment (#954); here the second one fails, and the handler sees the same ERR.
-/// </para>
 /// </summary>
 [TestFixture]
 public sealed class ArrayOutOfMemoryTrapTests {
@@ -29,25 +25,25 @@ public sealed class ArrayOutOfMemoryTrapTests {
     END
     """;
 
-  /// <summary>PBC 3.50 under DOSBox-X: "1 2 3 4 5 6 7 8 9 T 7 10" for ten arrays of 15001 DWORDs.</summary>
+  /// <summary>Ten arrays of 15001 DWORDs, more than conventional memory holds, each followed by its number.</summary>
+  private static string TenArrays(string after)
+    => string.Concat(Enumerable.Range(1, 10).Select(i => $"c = {i}\nDIM DYNAMIC a{i}(0 TO 15000) AS DWORD\n{after}\n"));
+
+  /// <summary>
+  /// PBC 3.50 under DOSBox-X: "1 2 3 4 5 6 7 8 9 T 7 10" for ten arrays of 15001 DWORDs. How many fit is
+  /// a matter of what the program itself takes; far more than the one a single segment held must (#954).
+  /// </summary>
   [TestCase(Dialect.Pb35, false)]
   [TestCase(Dialect.Pb35, true)]
   [TestCase(Dialect.Pb36, false)]
   [TestCase(Dialect.Pb36, true)]
-  public void Dim_GivenAnArrayTheHeapCannotHold_ThenTheHandlerSeesError7(Dialect dialect, bool optimize) {
-    var source = """
-      DIM c AS LONG
-      ON ERROR GOTO Handler
-      c = 1
-      DIM DYNAMIC a1(0 TO 15000) AS DWORD
-      PRINT c;
-      c = 2
-      DIM DYNAMIC a2(0 TO 15000) AS DWORD
-      PRINT c;
-      PRINT "all"
-
-      """ + _HANDLER;
-    Assert.That(Run(source, dialect, optimize), Is.EqualTo(" 1 T 7  2 \n"));
+  public void Dim_GivenMoreArraysThanMemoryHolds_ThenTheHandlerSeesError7(Dialect dialect, bool optimize) {
+    var output = Run("DIM c AS LONG\nON ERROR GOTO Handler\n" + TenArrays("PRINT c;") + _HANDLER, dialect, optimize);
+    var fitted = output.Split('T')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+    Assert.Multiple(() => {
+      Assert.That(fitted, Is.InRange(7, 9));
+      Assert.That(output, Is.EqualTo(string.Concat(Enumerable.Range(1, fitted).Select(i => $" {i} ")) + $"T 7  {fitted + 1} \n"));
+    });
   }
 
   /// <summary>
@@ -91,14 +87,14 @@ public sealed class ArrayOutOfMemoryTrapTests {
     Assert.That(Run(source, dialect, optimize), Is.EqualTo("T 9  3 \n"));
   }
 
-  /// <summary>The heap's last byte: a block that ends exactly at the limit fits, one byte more does not.</summary>
+  /// <summary>The largest array: 65535 bytes fit one segment, one byte more is error 9 (PBC 3.50, probe of #954).</summary>
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
-  public void Redim_GivenTheHeapsExactCapacity_ThenItFitsAndOneByteMoreIsError7(Dialect dialect) {
+  public void Redim_GivenASegmentsExactCapacity_ThenItFitsAndOneByteMoreIsError9(Dialect dialect) {
     var source = """
       DIM c AS LONG, n AS LONG
       ON ERROR GOTO Handler
-      n = 65520
+      n = 65535
       c = 1
       REDIM a(1 TO n) AS BYTE
       a(n) = 5
@@ -109,24 +105,17 @@ public sealed class ArrayOutOfMemoryTrapTests {
       PRINT "over"
 
       """ + _HANDLER;
-    Assert.That(Run(source, dialect, true), Is.EqualTo(" 5 T 7  2 \n"));
+    Assert.That(Run(source, dialect, true), Is.EqualTo(" 5 T 9  2 \n"));
   }
 
-  /// <summary>A string array is an array of handles on the same heap, and runs out the same way.</summary>
+  /// <summary>A string array is an array of handles in the same memory, and runs out the same way.</summary>
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
-  public void Redim_GivenAStringArrayTheHeapCannotHold_ThenTheHandlerSeesError7(Dialect dialect) {
-    var source = """
-      DIM c AS LONG
-      ON ERROR GOTO Handler
-      c = 1
-      DIM DYNAMIC big(1 TO 15000) AS LONG
-      c = 2
-      REDIM s$(1 TO 10000)
-      PRINT "fits"
-
-      """ + _HANDLER;
-    Assert.That(Run(source, dialect, true), Is.EqualTo("T 7  2 \n"));
+  public void Redim_GivenStringArraysMemoryCannotHold_ThenTheHandlerSeesError7(Dialect dialect) {
+    var source = "DIM c AS LONG\nON ERROR GOTO Handler\n"
+      + string.Concat(Enumerable.Range(1, 12).Select(i => $"c = {i}\nREDIM s{i}$(1 TO 30000)\n"))
+      + "PRINT \"fits\"\n" + _HANDLER;
+    Assert.That(Run(source, dialect, true), Does.Match("^T 7  ([789]) \n$"));
   }
 
   /// <summary>A virtual array the expanded memory cannot hold (the emulator's EMM has 4 MiB) is error 7 as well.</summary>
@@ -148,23 +137,18 @@ public sealed class ArrayOutOfMemoryTrapTests {
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
   public void ResumeNext_GivenError7_ThenTheProgramGoesOn(Dialect dialect) {
-    var source = """
-      DIM c AS LONG
-      ON ERROR GOTO Handler
-      DIM DYNAMIC big(1 TO 15000) AS DWORD
-      c = 1
-      DIM DYNAMIC more(1 TO 15000) AS DWORD
-      PRINT "after";
-      c = 2
+    var source = "DIM c AS LONG, traps AS LONG\nON ERROR GOTO Handler\n" + TenArrays("") + """
+      PRINT "after"; SGN(traps);
       DIM DYNAMIC small(1 TO 10) AS DWORD
       small(10) = 4
       PRINT small(10)
       END
       Handler:
-      PRINT "T"; ERR; c;
+      IF ERR <> 7 THEN PRINT "T"; ERR; c
+      traps = traps + 1
       RESUME NEXT
       """;
-    Assert.That(Run(source, dialect, true), Is.EqualTo("T 7  1 after 4 \n"));
+    Assert.That(Run(source, dialect, true), Is.EqualTo("after 1  4 \n"));
   }
 
   /// <summary>
@@ -174,11 +158,7 @@ public sealed class ArrayOutOfMemoryTrapTests {
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
   public void Dim_GivenNoHandler_ThenTheProgramEnds(Dialect dialect) {
-    var source = """
-      DIM DYNAMIC a1(0 TO 15000) AS DWORD
-      DIM DYNAMIC a2(0 TO 15000) AS DWORD
-      PRINT "all"
-      """;
+    var source = "DIM c AS LONG\n" + TenArrays("") + "PRINT \"all\"";
     var output = Run(source, dialect, true);
     Assert.That(output, Does.Contain("OUT OF ARRAY SPACE"));
     Assert.That(output, Does.Not.Contain("all"));

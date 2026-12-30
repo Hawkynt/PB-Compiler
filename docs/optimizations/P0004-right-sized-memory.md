@@ -49,6 +49,10 @@ worst case.
 
 ## Why it is safe
 
+Dynamic arrays are DOS blocks of their own (#954), allocated when they are dimensioned. The
+array heap segment is reserved only for the arrays of an `ARENA`, for `CHAIN`, for EMS arrays and
+for an image linked with external objects.
+
 A heap segment is omitted only when nothing in the trimmed image can allocate
 from it, which is the same reachability fact [P0001](P0001-runtime-trimming.md)
 already establishes: no string runtime linked ⇒ no string heap needed. `MinAlloc`

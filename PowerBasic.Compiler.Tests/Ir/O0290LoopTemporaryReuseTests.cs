@@ -77,8 +77,9 @@ public sealed class O0290LoopTemporaryReuseTests {
     Mem2Reg.Run(function);
     var allocation = function.AllInstructions.OfType<IrCall>()
       .Single(call => call.Callee is IrFunction { Name: "rt_arr_alloc" });
+    // REDIM releases what the array held before as well; the ERASE releases this allocation
     var free = function.AllInstructions.OfType<IrCall>()
-      .Single(call => call.Callee is IrFunction { Name: "rt_arr_free" });
+      .Single(call => call.Callee is IrFunction { Name: "rt_arr_free" } && ReferenceEquals(call.GetOperand(1), allocation));
 
     var changed = LoopTemporaryReuse.Run(function);
 

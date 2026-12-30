@@ -258,6 +258,8 @@ public sealed class BackendCoverageTests {
           if (!f.IsDeclaration)
             IntegerRecovery.Run(f);
         IrMiddleEndPipeline.Standard().RunOnModule(module);
+        if (!FarPointerSplitting.TryRun(module, out _))
+          continue;
       } catch (Exception) {
         continue;
       }

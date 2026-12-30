@@ -92,8 +92,8 @@ matching release before returning to the header. At a live join, intersect
 current-trip definite-write coverage. At a dead join, discard coverage.
 A path skipping allocation may merge only with a path that has already
 released the temporary. This proves allocation dominance and release
-post-dominance within the iteration without enumerating paths. Use a separate initialized flag because the
-DOS array heap can return offset zero for a live allocation. Initialize the
+post-dominance within the iteration without enumerating paths. Use a separate initialized flag because no
+address value is reserved for "not allocated". Initialize the
 flag once on loop entry, allocate only on the first visited producer path,
 and conditionally free on the sole exit. The current-trip definite-write
 proof still applies. No other allocation or call may intervene, and the

@@ -3,7 +3,7 @@ using PowerBasic.Compiler.Asm;
 namespace PowerBasic.Compiler.Runtime;
 
 /// <summary>
-/// FRE and the DOS-block allocator (#954 stage 1, #973).
+/// FRE and the DOS-block allocator (#954, #973).
 ///
 /// <para>
 /// FRE reports pbc's own memory, never PBC 3.50's figures: a program asks FRE whether an allocation
@@ -11,14 +11,13 @@ namespace PowerBasic.Compiler.Runtime;
 /// the FRE argument in AX and answers a LONG in DX:AX:
 /// </para>
 /// <list type="bullet">
-///   <item>-1: the bytes left in the array heap, its limit (0xFFF0, or the arena's floor) minus <c>rt_arrtop</c>;</item>
+///   <item>-1: the bytes of the largest block DOS can still give an array (INT 21h 48h), without its header paragraph;</item>
 ///   <item>-2: the stack left, SP at the call minus <c>rt_stackmin</c> (0 when SP is already below it);</item>
 ///   <item>anything else: the free string space, 0xFFF0 minus <c>rt_strtop</c> after a compaction.</item>
 /// </list>
 ///
 /// <para>
-/// The DOS-block allocator is the one stage 3 moves the dynamic arrays onto. Until then nothing in
-/// code generation calls it. Every block carries one header paragraph, as PBC 3.50 charges one, that
+/// The DOS-block allocator serves the dynamic arrays (DosRuntime.ArrayBlocks.cs). Every block carries one header paragraph, as PBC 3.50 charges one, that
 /// holds the byte count; the caller sees the segment of the data behind it. Failures come back as
 /// CF=1 with the BASIC error in AX (7 out of memory, 9 a block over 65535 bytes), so the caller
 /// chooses whether to raise.
@@ -52,12 +51,18 @@ public sealed partial class DosRuntime {
     asm.Jmp(answer);
 
     asm.MarkLabel(arrays);
-    if (this.EnableArena)
-      asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_arenatop")));
-    else
-      asm.Mov(Reg.AX, 0xFFF0);
-    asm.Sub(Reg.AX, Mem.Word(asm.Lbl("rt_arrtop")));
-    asm.Jmp(answer);
+    asm.Push(Reg.BX);
+    asm.Mov(Reg.BX, (Imm)0xFFFF);       // more than DOS has: BX comes back as its largest free block
+    asm.Mov(Reg.AH, 0x48);
+    asm.Int(0x21);
+    asm.Mov(Reg.AX, Reg.BX);
+    asm.Pop(Reg.BX);
+    asm.Test(Reg.AX, Reg.AX);
+    asm.Jz(answer);
+    asm.Dec(Reg.AX);                    // the header paragraph of the array that would take it
+    asm.Mov(Reg.CX, 16);
+    asm.Mul(Reg.CX);
+    asm.Ret();
 
     // the caller's SP is this routine's plus its return address
     asm.MarkLabel(stack);
@@ -77,8 +82,7 @@ public sealed partial class DosRuntime {
     var noMemory = asm.DefineLabel();
 
     // DX:AX = bytes -> BX = paragraphs with the header, or CF=1, AX=9 past 65535 bytes
-    var paragraphs = asm.DefineLabel("rt_dosblk_paras");
-    asm.MarkLabel(paragraphs);
+    var paragraphs = asm.MarkLabel("rt_dosblk_paras");
     asm.Test(Reg.DX, Reg.DX);
     asm.Jnz(tooBig);
     asm.Mov(Reg.BX, Reg.AX);
@@ -102,10 +106,17 @@ public sealed partial class DosRuntime {
     asm.Mov(Reg.DI, Reg.AX);
     asm.Sub(Reg.CX, Reg.AX);
     asm.Jbe(cleared);
-    asm.Xor(Reg.AL, Reg.AL);
     asm.Cld();
-    asm.Rep();
-    asm.Stosb();
+    if (this.Use32BitFastPath)
+      asm.Push(Reg.EAX);
+    if (this.EnableTargetOptimizations && this.Target.HasSse && this.NonTemporalStoreThresholdBytes is not null) {
+      // O0142: stream the aligned bulk of a large fill; the widened kernel finishes the tail
+      asm.Xor(Reg.AL, Reg.AL);
+      this.EmitStreamingArrayZeroPrefix(asm);
+    }
+    this.EmitRepStosbZeroWidened(asm);
+    if (this.Use32BitFastPath)
+      asm.Pop(Reg.EAX);
     asm.MarkLabel(cleared);
     asm.Pop(Reg.DI);
     asm.Ret();

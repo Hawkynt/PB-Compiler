@@ -34,7 +34,7 @@ public static class AddressOffsetNarrowing {
     return made;
   }
 
-  private static IrValue Narrowed(IrValue value, IrInstruction before, IrType narrow, Dictionary<IrValue, IrValue> built) {
+  internal static IrValue Narrowed(IrValue value, IrInstruction before, IrType narrow, Dictionary<IrValue, IrValue> built) {
     if (built.TryGetValue(value, out var done))
       return done;
     var block = before.Parent!;

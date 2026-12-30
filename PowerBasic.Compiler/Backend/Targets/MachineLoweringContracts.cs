@@ -39,6 +39,7 @@ public sealed class X86MachineScheduler(SelectionTarget target) : IMachineSchedu
 public sealed class X86MachinePostAllocation
     : IMachinePostAllocation<X86MachineFunction, IReadOnlyDictionary<int, Reg>> {
   public void Run(X86MachineFunction function, IReadOnlyDictionary<int, Reg> allocation) {
+    SegmentReloadFolding.Run(function);
     PostRegisterAllocationPeepholes.Run(function, allocation);
     LateLoadStoreOptimization.Run(function, allocation);
   }

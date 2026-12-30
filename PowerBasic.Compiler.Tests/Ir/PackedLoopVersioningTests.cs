@@ -96,7 +96,10 @@ public sealed class PackedLoopVersioningTests {
 
   [TestCase(15, 0x2000, 0x2000, 0x2000, 0x1000, true)]
   [TestCase(15, 0x3000, 0x3000, 0x3000, 0x1000, true)]
+  [TestCase(15, 0x9FFF, 0x9FFF, 0x9FFF, 0x1000, true)]
+  [TestCase(15, 0xA000, 0xA000, 0xA000, 0x1000, false)]
   [TestCase(15, 0xB800, 0xB800, 0xB800, 0x1000, false)]
+  [TestCase(15, 0x0040, 0x0040, 0x0040, 0x1000, false)]
   [TestCase(15, 0x2000, 0x2000, 0x2000, 0x1022, false)]
   [TestCase(15, 0x2000, 0x2001, 0x2000, 0x1000, false)]
   [TestCase(15, 0x2000, 0x2000, 0x2001, 0x1000, false)]
@@ -130,7 +133,6 @@ public sealed class PackedLoopVersioningTests {
     return value switch {
       IrArgument argument => arguments[argument.Index],
       IrCall { Callee: IrFunction { Name: "rt_varseg" } } => 0x2000,
-      IrLoad { Pointer: IrGlobalVariable { Name: "rt_arrseg" } } => 0x3000,
       IrConstantInt constant => constant.Value,
       IrCast { Op: IrCastOp.PtrToInt or IrCastOp.ZExt or IrCastOp.Trunc } cast => Of(cast.Value) & 0xFFFF,
       IrCast { Op: IrCastOp.SExt } cast => Signed(cast.Value),
@@ -144,6 +146,7 @@ public sealed class PackedLoopVersioningTests {
       IrBinary { Op: IrBinaryOp.And } binary => Of(binary.Lhs) & Of(binary.Rhs),
       IrBinary { Op: IrBinaryOp.Or } binary => Of(binary.Lhs) | Of(binary.Rhs),
       IrCmp { Pred: IrCmpPred.Ule } comparison => Unsigned(comparison.Lhs) <= Unsigned(comparison.Rhs) ? 1 : 0,
+      IrCmp { Pred: IrCmpPred.Uge } comparison => Unsigned(comparison.Lhs) >= Unsigned(comparison.Rhs) ? 1 : 0,
       IrCmp { Pred: IrCmpPred.Ult } comparison => Unsigned(comparison.Lhs) < Unsigned(comparison.Rhs) ? 1 : 0,
       IrCmp { Pred: IrCmpPred.Sle } comparison => Signed(comparison.Lhs) <= Signed(comparison.Rhs) ? 1 : 0,
       IrCmp { Pred: IrCmpPred.Sge } comparison => Signed(comparison.Lhs) >= Signed(comparison.Rhs) ? 1 : 0,

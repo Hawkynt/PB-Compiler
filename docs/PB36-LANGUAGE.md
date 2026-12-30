@@ -1649,7 +1649,7 @@ the region:
 
 - Bounds are evaluated on entry and must fit signed 16-bit indices. Each rank-one array is
   zero-filled, aligned to 8 bytes and at most 32752 bytes, the same ceiling as for all arena storage
-  live at once. The ordinary heap grows up and the arena grows down; a collision is error 7.
+  live at once. Going past it is error 7. Dynamic arrays do not count towards it.
 - Subscripts are always checked (error 9), even with bounds checking off, so an unchecked write cannot
   corrupt another region.
 - An arena array has a unique name in its procedure, is usable only inside its region, and cannot be

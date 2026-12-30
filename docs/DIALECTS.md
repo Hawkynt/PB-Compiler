@@ -343,12 +343,14 @@ The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
 - The MZ header caps MAXALLOC at the actually used paragraphs, so DOS 48h
   allocations (HUGE), EMS handles and SHELL/EXECUTE/CHAIN child processes
   have the rest of conventional memory available.
-- FRE reports PB-Compiler's own memory, not PBC 3.50's: `FRE(-1)` the array
-  heap, `FRE(-2)` the stack above the `$STACK` threshold, `FRE(0)`/`FRE(s$)`
+- FRE reports PB-Compiler's own memory, not PBC 3.50's: `FRE(-1)` the largest
+  DOS block a dynamic array can still get, `FRE(-2)` the stack above the `$STACK` threshold, `FRE(0)`/`FRE(s$)`
   the compacted string segment, `FRE(-11)` free EMS. Output that prints FRE
-  differs from PBC by design (QUIRKS.md, #973). The runtime also carries
-  DOS-block routines (`rt_dosblk_alloc`/`_free`/`_resize` over INT 21h
-  48h/49h/4Ah, zero-filled, error 7 or 9), emitted only when referenced.
+  differs from PBC by design (QUIRKS.md, #973).
+- Every dynamic array is a DOS block of its own (`rt_blk_alloc`/`_free`/`_resize`
+  over INT 21h 48h/49h/4Ah, zero-filled): up to 65535 bytes each, as many as
+  conventional memory holds. Past one segment is error 9, out of memory error 7.
+  Arrays of an ARENA stay in the arena's heap (#954).
 - FIELD #n binds dynamic-string windows onto RANDOM records: bare GET/PUT
   move the record through them (512-byte record cap, 32 entries); LSET/RSET
   justify into both dynamic and fixed strings (DIFF20/DIFF14).

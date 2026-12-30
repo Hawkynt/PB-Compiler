@@ -24,6 +24,8 @@ public sealed class MachineEmitter {
   private readonly bool _retainSegment;
   private string? _residentSegmentCell;
   private Reg? _residentSegmentRegister;
+  private MOperand? _residentSegmentSource;                 // the frame or data cell ES was loaded from
+  private readonly int _firstSpillSlot = int.MaxValue;
 
   /// <summary>The bytes of stack slots the function still references - the frame the prologue allocates.</summary>
   private readonly int _frameBytes;
@@ -39,6 +41,8 @@ public sealed class MachineEmitter {
       HotPathBlockChaining.Run(function, HotPathBlockChaining.ResolveProfile(source));
     this._asm = asm;
     this._retainSegment = MachineOptimizationState.IsMarked(function);
+    if (MachineOptimizationState.TryGetFirstSpillSlot(function, out var firstSpillSlot))
+      this._firstSpillSlot = firstSpillSlot;
     this._allocation = allocation;
     this._resolveCallee = resolveCallee;
     this._resolveData = resolveData;
@@ -720,6 +724,7 @@ public sealed class MachineEmitter {
         this._asm.Mov(Asm.Reg.ES, Asm.Mem.Word(this.ResolveData(segment).Label!));
       this._residentSegmentCell = this._retainSegment && IsHeapSegment(segment) ? segment : null;
       this._residentSegmentRegister = null;
+      this._residentSegmentSource = null;
       return;
     }
     // and the other origin of a segment: one the PROGRAM computed, which is already in a register
@@ -727,12 +732,24 @@ public sealed class MachineEmitter {
     foreach (var operand in instr.Operands)
       if (operand is MOperand.Memory { Segment: { } held }) {
         var register = this.Resolve(held);
+        if (register == Asm.Reg.ES)
+          return;                                  // SegmentReloadFolding's load stands right in front
         if (this._residentSegmentRegister != register)
           this._asm.Mov(Asm.Reg.ES, register);
         this._residentSegmentRegister = this._retainSegment ? register : null;
         this._residentSegmentCell = null;
+        this._residentSegmentSource = null;
         return;
       }
+  }
+
+  /// <summary><c>MOV ES, cell</c> - left out while ES still holds that very cell.</summary>
+  private void EmitSegmentReload(MOperand source) {
+    if (source.Equals(this._residentSegmentSource))
+      return;
+    this._asm.Mov(Asm.Reg.ES, this.Mem(source));
+    this.ForgetSegment();
+    this._residentSegmentSource = this._retainSegment ? source : null;
   }
 
   private static bool IsHeapSegment(string cell) => cell is "rt_arrseg" or "rt_strseg";
@@ -740,6 +757,7 @@ public sealed class MachineEmitter {
   private void ForgetSegment() {
     this._residentSegmentCell = null;
     this._residentSegmentRegister = null;
+    this._residentSegmentSource = null;
   }
 
   // Only ordinary integer instructions are transparent. Calls (including DEF SEG, PEEK/POKE,
@@ -762,6 +780,9 @@ public sealed class MachineEmitter {
           this._residentSegmentRegister = null;
           break;
         }
+
+    if (this._residentSegmentSource is { } cell && SegmentReloadFolding.MayChange(instr, cell, this._firstSpillSlot))
+      this._residentSegmentSource = null;
 
     if (this._residentSegmentCell is not null && instr.Effect.WritesMemory) {
       // The runtime owns two separate 64 KiB heaps. Their contents and compiler frame cells
@@ -851,6 +872,11 @@ public sealed class MachineEmitter {
   private void EmitInstruction(MInstr instr, bool residentSegmentCall = false) {
     var asm = this._asm;
     var ops = instr.Operands;
+    if (instr is { Opcode: MOpcode.Mov, Operands: [MOperand.Register { Reg: { IsVirtual: false, Physical: Asm.Reg.ES } }, var held] }
+        && held.IsMemoryAccess() && held is not MOperand.Memory) {
+      this.EmitSegmentReload(held);
+      return;
+    }
     var transparent = this._retainSegment && this.CanTrackSegmentAcross(instr);
     if (!transparent)
       this.ForgetSegment();

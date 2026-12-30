@@ -6,7 +6,7 @@ using PowerBasic.Compiler.Tests.Exec;
 namespace PowerBasic.Compiler.Tests.CodeGen;
 
 /// <summary>
-/// FRE reports pbc's own memory (#973, #954 stage 1): -1 the bytes left in the 64 KiB array heap,
+/// FRE reports pbc's own memory (#973, #954 stage 1): -1 the largest block DOS can still give an array,
 /// -2 the stack left above the probe threshold, anything else the free string space after a
 /// compaction. PBC 3.50 answers for its own layout - 534112, 1926 and 32750 for the probe of #954 -
 /// and those are recorded here beside pbc's, not expected: a program asks FRE whether something
@@ -36,7 +36,7 @@ public sealed class FreTests {
   }
 
   [TestCaseSource(nameof(Builds))]
-  public void FreMinusOne_ThenItIsTheArrayHeapLeft_FallsByWhatAREDIMTakes_AndComesBackAfterERASE(Dialect dialect,
+  public void FreMinusOne_ThenItIsTheMemoryLeft_FallsByWhatAREDIMTakes_AndComesBackAfterERASE(Dialect dialect,
       bool optimize) {
     const string source = """
       $DYNAMIC
@@ -51,8 +51,8 @@ public sealed class FreTests {
       """;
     var answers = Run(source, dialect, optimize);
     Assert.Multiple(() => {
-      Assert.That(answers[0], Is.InRange(64000, 0xFFF0), "nearly all of the 64 KiB heap is free");
-      Assert.That(answers[0] - answers[1], Is.EqualTo(64000), "16000 DWORDs");
+      Assert.That(answers[0], Is.InRange(400000, 640000), "conventional memory behind the program");
+      Assert.That(answers[0] - answers[1], Is.EqualTo(64016), "16000 DWORDs and the header paragraph; PBC 3.50 takes 64032");
       Assert.That(answers[2], Is.EqualTo(answers[0]), "ERASE gives the block back");
     });
   }
@@ -109,12 +109,12 @@ public sealed class FreTests {
   }
 
   /// <summary>
-  /// Stage 1 changes no byte of a program that does not ask FRE: both new runtime sections are
-  /// emitted on demand only, so neither the untrimmed pb35 layout nor a trimmed one carries them.
+  /// Both runtime sections are emitted on demand only, so neither the untrimmed pb35 layout nor a
+  /// trimmed one carries them for a program without FRE and without a dynamic array.
   /// </summary>
   [TestCaseSource(nameof(Builds))]
   public void AProgramWithoutFre_ThenItsImageHoldsNeitherFreNorTheDosBlockAllocator(Dialect dialect, bool optimize) {
-    const string source = "$DYNAMIC\nDIM a(0) AS LONG\nREDIM a(0 TO 99) AS LONG\na(5) = 7\nPRINT a(5); LEN(SPACE$(3))\n";
+    const string source = "DIM a(0 TO 99) AS LONG\na(5) = 7\nPRINT a(5); LEN(SPACE$(3))\n";
     var model = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect);
     var generator = new CodeGenerator(model) { Optimize = optimize };
     Assert.That(generator.EmitExecutable(), Is.Not.Empty);

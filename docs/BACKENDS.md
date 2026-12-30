@@ -2073,26 +2073,19 @@ repair belongs to `CodeGen/`, and in one case it moves emitted bytes on the fide
   benign in the same way a missing feature is benign, but it is a difference in what the compiler
   ACCEPTS and belongs on the retirement checklist rather than in a decline table.
 
-* **An element of a DYNAMIC array passed BYREF loses the write.** The element is in the far array
-  heap and a BYREF argument here is a near offset, so the callee writes DGROUP at that offset and the
-  array is untouched:
+* **An element of a DYNAMIC array passed BYREF** (fixed with #954). A BYREF parameter is a near
+  pointer and the element lies in the array's own DOS block, so the write used to miss the array:
 
   ```basic
   REDIM a%(0 TO 7)
   a%(2) = 10
   CALL Bump(a%(2)) : CALL Bump(a%(2))   ' SUB Bump (v AS INTEGER) : v = v + 1 : END SUB
-  PRINT a%(2)                           ' real 12, direct 10
+  PRINT a%(2)                           ' 12, as genuine PBC 3.50 prints
   ```
 
-  Genuine PBC 3.50 prints the incremented value, so it either passes a far pointer or copies the
-  element in and out; the direct emitter prints the original. Numeric BYREF procedures can now route,
-  but this call still cannot: `IrLowering.AddressOfArgument` rejects the dynamic element's
-  `IrType.FarPtr` instead of narrowing it to the callee's near `Ptr` and silently losing `rt_arrseg`.
-  The whole module therefore falls back to the direct path and inherits its known wrong result.
-
-  Fixing the fidelity bug means copy-in/copy-out or a far-parameter ABI in both emitters. Until that
-  lands, `BackendByRefRoutingTests` pins the honest decline in both optimizer modes; routing a near
-  offset into DGROUP would raise coverage by producing the wrong program.
+  `IrLowering.FarArguments` copies the element into the caller's frame and back after the call, for
+  numbers, strings, records and their fields. It does not write back into an array the callee has
+  dimensioned again. `DynamicArrayBlockTests` and `BackendByRefRoutingTests` hold the cases.
 
 ### Re-sweeping the four domains that were swept with a BLIND oracle
 

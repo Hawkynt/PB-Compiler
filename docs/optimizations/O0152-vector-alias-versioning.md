@@ -115,7 +115,8 @@ introduced. Checked overflow kernels retain their statically safe path.
 
 - Given three explicit segment:offset element streams with invariant segments
   and affine 16-bit offsets, when their segments agree with each other and
-  name the program data segment or array heap, and the destination's
+  lie between the program data segment and the end of conventional memory
+  (ordinary RAM: the program and the DOS blocks behind it), and the destination's
   complete range is disjoint from both sources, then call a packed kernel in
   that common segment and restore DS before returning. Different segments
   select the scalar path (different segment words alone do not prove

@@ -63,6 +63,11 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   should set alongside does not survive to a `FSTSW` under emulation, so the flag-based form
   stored the sentinel and trapped nothing. Comparing first also keeps `8000_0000h` a legal
   value a program may store. DWORD multiply matches too (wraps, never traps).
+- **`CBYT` does not narrow to a byte.** Genuine PBC prints `CBYT(300)` as 300 and `CBYT(-1)`
+  as -1, for a literal and a variable, with or without `$ERROR NUMERIC ON`: the result is an
+  INTEGER rounded from the argument (`CBYT` of the WORD 65535 is -1, of the LONG 40000 is
+  -25536), and only storing it in a `BYTE` narrows it. PB-Compiler does the same in every
+  dialect (#958).
 - **Radix sizing is by value bit length, not digit count**: `&O177777` (6 octal
   digits, but a 16-bit value) is `-1` INTEGER, exactly like `&HFFFF`. A leading
   zero *digit* switches to unsigned interpretation and widens as needed
@@ -209,7 +214,7 @@ referenced, `FreTests`).
 
 | call | PB-Compiler answers | PBC 3.50 (default `$STRING`, probe in #954) |
 |---|---|---|
-| `FRE(-1)` | free bytes left in the array heap segment (`0xFFF0` or the ARENA top, minus the bump pointer) | 534112 - conventional memory left for arrays |
+| `FRE(-1)` | bytes of the largest DOS block a dynamic array can still get | 534112 - conventional memory left for arrays |
 | `FRE(-2)` | stack bytes left above the `$STACK` probe threshold | 1926 |
 | `FRE(0)`, `FRE(s$)`, bare `FRE`, any other number | free bytes in the 64 KiB string segment after compaction; a string argument is released first | 32750 - free bytes in the current string segment |
 | `FRE(-11)` | free EMS bytes from the EMM (unchanged) | free EMS bytes |

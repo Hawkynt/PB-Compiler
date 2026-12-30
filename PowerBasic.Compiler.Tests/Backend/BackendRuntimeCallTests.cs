@@ -224,6 +224,7 @@ public sealed class BackendRuntimeCallTests {
   private static X86MachineFunction Select(string source, string function, bool optimize = true) {
     var module = optimize ? Optimized(source) : IrLowering.TryLowerModule(Bind(source));
     Assert.That(module, Is.Not.Null, "outside the IR lowering's subset");
+    Assert.That(FarPointerSplitting.TryRun(module!, out var farReason), Is.True, farReason);
     var fn = module!.Functions.First(f => f.Name.Equals(function, StringComparison.OrdinalIgnoreCase));
     var m = InstructionSelector.TrySelect(fn, out var reason);
     Assert.That(m, Is.Not.Null, $"{function} declined: {reason}");
@@ -1085,7 +1086,7 @@ public sealed class BackendRuntimeCallTests {
       """, "main");
 
     var call = m.AllInstructions.First(i => i.Opcode == MOpcode.Call
-      && ((MOperand.LabelRef)i.Operands[0]).Name == "rt_arr_alloc");
+      && ((MOperand.LabelRef)i.Operands[0]).Name == "rt_blk_alloc");
     var staged = m.AllInstructions
       .TakeWhile(i => i != call)
       .Where(i => i.Opcode == MOpcode.Mov && i.Operands[0] is MOperand.Register { Reg.IsVirtual: false })
@@ -1096,14 +1097,13 @@ public sealed class BackendRuntimeCallTests {
   }
 
   /// <summary>
-  /// A dynamic array's elements are in the far array heap, not in the program's own memory, and the
-  /// only thing that says so is the address space on the pointer. Every access through one has to name
-  /// the segment cell - and this is the assertion that would have caught the version of this that
+  /// A dynamic array's elements are in a DOS block of their own, not in the program's memory. Every
+  /// access has to name that block's segment - and this is the assertion that would have caught the version of this that
   /// printed the right numbers: an element written and read back through the same DS-relative address
   /// round-trips perfectly while overwriting the program's own code with it.
   /// </summary>
   [Test]
-  public void Select_GivenADynamicArrayElement_ThenEveryAccessNamesTheFarHeapSegment() {
+  public void Select_GivenADynamicArrayElement_ThenEveryAccessNamesTheArraysSegment() {
     var m = Select("""
       REDIM a(1 TO 5) AS INTEGER
       a(2) = 7
@@ -1116,7 +1116,7 @@ public sealed class BackendRuntimeCallTests {
       .OfType<MOperand.Memory>()
       .ToList();
     Assert.That(accesses, Is.Not.Empty, "the element write and read should both be memory operands");
-    Assert.That(accesses.Select(a => a.SegmentCell), Has.All.EqualTo("rt_arrseg"),
-      "every dereference of far-heap storage carries its segment");
+    Assert.That(accesses.Select(a => a.Segment), Has.All.Not.Null,
+      "every dereference of the array's block carries its segment");
   }
 }

@@ -56,10 +56,10 @@ public enum IrFloatFormat {
 /// Which memory a <see cref="IrTypeKind.Ptr"/> points into - LLVM's <c>addrspace</c>, and needed here
 /// for the same reason LLVM has it: a 16-bit real-mode target has more than one memory. Space 0 is the
 /// program's own - <c>DS</c> for a global, <c>SS</c> for a frame object - and is what every pointer in
-/// the IR meant before this existed. Space 1 is <see cref="FarHeap"/>: the far array heap the runtime
-/// bump-allocates dynamic array storage out of, whose segment is a runtime cell rather than a register
-/// the caller already has. A back end with one flat memory (the C emitter, an LLVM target) ignores the
-/// number entirely; the DOS back end reads it to decide whether an access needs a segment override.
+/// the IR meant before this existed. Space 1 is <see cref="FarHeap"/>: dynamic array storage, each
+/// array a DOS block with a segment of its own. A back end with one flat memory (the C emitter, an LLVM
+/// target) ignores the number entirely; for DOS <see cref="Passes.FarPointerSplitting"/> turns such a
+/// pointer into its segment and offset behind the middle end.
 /// </param>
 public sealed record IrType(IrTypeKind Kind, int Bits, bool Signed = true,
     IrFloatFormat Format = IrFloatFormat.Ieee, int AddressSpace = 0) {
@@ -93,11 +93,11 @@ public sealed record IrType(IrTypeKind Kind, int Bits, bool Signed = true,
 
   public static readonly IrType Ptr = new(IrTypeKind.Ptr, 0);
 
-  /// <summary>The address space of the far array heap - see <see cref="AddressSpace"/>.</summary>
+  /// <summary>The address space of dynamic array storage - see <see cref="AddressSpace"/>.</summary>
   public const int FarHeap = 1;
 
   /// <summary>
-  /// A pointer into the far array heap (<see cref="FarHeap"/>). Dynamic array storage lives there and
+  /// A pointer into dynamic array storage (<see cref="FarHeap"/>). Dynamic array storage lives there and
   /// nowhere else, so this is the type <c>rt_arr_alloc</c> answers with and the type the descriptor
   /// cell holding it is allocated as - which is what carries the fact through a phi, a load and a GEP
   /// without the back end having to re-derive it.
@@ -157,7 +157,7 @@ public sealed record IrType(IrTypeKind Kind, int Bits, bool Signed = true,
   public bool IsFloat => this.Kind == IrTypeKind.Float;
   public bool IsPointer => this.Kind == IrTypeKind.Ptr;
 
-  /// <summary>True for a pointer into the far array heap - an access through it needs a segment override.</summary>
+  /// <summary>True for a pointer into dynamic array storage - an access through it needs a segment override.</summary>
   public bool IsFarPointer => this.Kind == IrTypeKind.Ptr && this.AddressSpace == FarHeap;
 
   /// <summary>True for an unsigned integer type (<c>u8</c>/<c>u16</c>/<c>u32</c>/<c>u64</c>).</summary>

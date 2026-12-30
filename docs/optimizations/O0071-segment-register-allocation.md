@@ -109,11 +109,11 @@ existing machine operand/effect model, not a port of external code.
 
 ## Implemented
 
-In the optimized x86-16 emitter, two accesses to the array heap within a
-machine block now need only one setup:
+In the optimized x86-16 emitter, two accesses to the same heap or the same
+dynamic array within a machine block need only one setup:
 
 ```asm
-    mov     es, [rt_arrseg]
+    mov     es, [bp-4]          ; the array's segment (#954)
     mov     ax, es:[si]
     mov     es:[si+2], ax
     mov     dx, es:[si+4]
@@ -121,7 +121,15 @@ machine block now need only one setup:
 
 The same rule applies to far addresses with a segment held in an unchanged
 general register. With optimization disabled, each access still emits its
-own segment load. The literal and variable string self-append routines also
+own segment load.
+
+A dynamic array's segment is an ordinary value that the allocator may spill.
+Its reload goes straight from the frame or data cell into ES
+(`SegmentReloadFolding`), without a general register, and is left out while ES
+still holds that cell. A write that may reach the cell, a call or a block
+boundary ends that knowledge.
+
+The literal and variable string self-append routines also
 hold ES between copying the bytes and updating the heap block header;
 caller ES is saved and restored once on those paths.
 

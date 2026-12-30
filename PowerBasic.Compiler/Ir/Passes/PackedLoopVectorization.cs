@@ -572,16 +572,15 @@ public static partial class PackedLoopVectorization {
     return guard;
   }
 
-  // DIM AT can address hardware. Only the program's own data and array heap segments are ordinary RAM.
+  // DIM AT can address hardware. From the program's data segment up to the end of conventional memory
+  // there is only ordinary RAM: the program itself and, behind it, the DOS blocks its arrays are in.
   private static IrValue BuildRamSegmentGuard(IrModule module, IrBasicBlock block, IrInstruction anchor,
       IrValue segment) {
     var varseg = module.FindFunction("rt_varseg") ?? module.AddFunction(new IrFunction("rt_varseg", IrType.I16));
-    var heap = module.FindGlobal("rt_arrseg") ?? module.AddGlobal(new IrGlobalVariable("rt_arrseg", IrType.I16));
     var dataSegment = block.InsertBefore(new IrCall(IrType.I16, varseg, []), anchor);
-    var heapSegment = block.InsertBefore(new IrLoad(IrType.I16, heap), anchor);
-    var inData = block.InsertBefore(new IrCmp(IrCmpPred.Eq, segment, dataSegment), anchor);
-    var inHeap = block.InsertBefore(new IrCmp(IrCmpPred.Eq, segment, heapSegment), anchor);
-    return block.InsertBefore(new IrBinary(IrBinaryOp.Or, inData, inHeap), anchor);
+    var above = block.InsertBefore(new IrCmp(IrCmpPred.Uge, segment, dataSegment), anchor);
+    var conventional = block.InsertBefore(new IrCmp(IrCmpPred.Ult, segment, new IrConstantInt(IrType.I16, unchecked((short)0xA000))), anchor);
+    return block.InsertBefore(new IrBinary(IrBinaryOp.And, above, conventional), anchor);
   }
 
   private static void JoinExit(Loop loop, IrBasicBlock header, IrBasicBlock packed, IrValue exitValue) {

@@ -120,7 +120,7 @@ public sealed class BackendDynamicDimTests {
   /// </summary>
   [Test]
   public void Lower_GivenADimWithARuntimeBound_ThenItAllocatesRatherThanIndexingNull() {
-    var module = IrLowering.TryLowerModule(Bind(_dimWithARuntimeBound))!;
+    var module = IrLowering.TryLowerModule(Bind(_dimWithARuntimeBound), true, out _)!;
     IrMiddleEndPipeline.Standard().RunOnModule(module);
     var llvm = LlvmEmitter.Emit(module);
 
