@@ -1,3 +1,5 @@
+using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
 using PowerBasic.Compiler.Syntax;
 using PowerBasic.Compiler.Tests.CodeGen;
 using PowerBasic.Compiler.Tests.Exec;
@@ -195,6 +197,33 @@ public sealed class DynamicArrayBlockTests {
       END SUB
       """;
     Assert.That(Run(source, Dialect.Pb35, optimize), Is.EqualTo(" 9  3 kept\n 9 new 0 \n 0 \n"));
+  }
+
+  /// <summary>
+  /// An inlined callee names its caller's block by the segment that was just taken from it, so that
+  /// segment is itself a call the split replaces.
+  /// </summary>
+  [Test]
+  public void TryRun_GivenABlockNamedByTheSegmentOfAnother_ThenNothingRefersToAReplacedCall() {
+    var module = new IrModule("T");
+    IrFunction Declare(string name, IrType returns, params IrType[] parameters)
+      => module.AddFunction(new IrFunction(name, returns, parameters.Select((type, index) => new IrArgument(type, index))));
+    var allocate = Declare("rt_arr_alloc", IrType.FarPtr, IrType.I32);
+    var segmentOf = Declare(FarPointerSplitting.SegmentOf, IrType.I16, IrType.FarPtr);
+    var blockAt = Declare(FarPointerSplitting.BlockAt, IrType.FarPtr, IrType.I16);
+    var main = Declare("main", IrType.Void);
+    var builder = new IrBuilder(main.CreateBlock("entry"));
+    var first = builder.Call(IrType.FarPtr, allocate, IrBuilder.ConstI32(8));
+    var again = builder.Call(IrType.FarPtr, blockAt, builder.Call(IrType.I16, segmentOf, first));
+    builder.Store(new IrConstantInt(IrType.I16, 1), again);
+    builder.Ret();
+
+    Assert.Multiple(() => {
+      Assert.That(FarPointerSplitting.TryRun(module, out var reason), Is.True, reason);
+      Assert.That(IrVerifier.Verify(main), Is.Empty);
+      Assert.That(main.AllInstructions.OfType<IrFarPtr>().Single().Operands[0],
+        Is.InstanceOf<IrCall>().With.Property(nameof(IrInstruction.Parent)).Not.Null);
+    });
   }
 
   private static string Run(string source, Dialect dialect, bool optimize) {

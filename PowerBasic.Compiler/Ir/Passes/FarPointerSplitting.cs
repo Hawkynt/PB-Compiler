@@ -33,6 +33,12 @@ public sealed class FarPointerSplitting {
   private readonly Dictionary<IrValue, Halves> _halves = new(ReferenceEqualityComparer.Instance);
   private readonly Dictionary<IrValue, Cell> _cells = new(ReferenceEqualityComparer.Instance);
 
+  /// <summary>
+  /// What each rewritten value became. A recorded half may name a value rewritten after it was
+  /// recorded, as the segment of <c>rt_arr_block(rt_arr_segment(p))</c> does.
+  /// </summary>
+  private readonly Dictionary<IrValue, IrValue> _replacements = new(ReferenceEqualityComparer.Instance);
+
   private FarPointerSplitting(IrModule module) => this._module = module;
 
   /// <summary>Splits every far pointer of <paramref name="module"/>; false with a reason for a shape it has no split for.</summary>
@@ -139,11 +145,17 @@ public sealed class FarPointerSplitting {
     if (value is IrNullPtr or IrConstantInt { IsZero: true })
       return new(Zero, Zero);
     if (this._halves.TryGetValue(value, out var known))
-      return known;
+      return new(this.Current(known.Segment), this.Current(known.Offset));
     if (value is IrPhi phi)
       return this.SplitPhi(phi);
     var at = value as IrInstruction ?? throw new NotSupportedException($"a far pointer that is a {value.GetType().Name}");
     return this._halves[value] = this.Split(at);
+  }
+
+  private IrValue Current(IrValue value) {
+    while (this._replacements.TryGetValue(value, out var replacement))
+      value = replacement;
+    return value;
   }
 
   private Halves SplitPhi(IrPhi phi) {
@@ -229,6 +241,7 @@ public sealed class FarPointerSplitting {
     T Before<T>(T instruction) where T : IrInstruction => block.InsertBefore(instruction, user);
     void Replace(IrValue replacement) {
       user.ReplaceAllUsesWith(replacement);
+      this._replacements.Add(user, replacement);
       Drop();
     }
     void Drop() {
