@@ -158,7 +158,8 @@ public static class LateLoadStoreOptimization {
       out MReg destination, out MOperand.StackSlot slot) {
     if (instruction.Opcode == MOpcode.Mov
         && instruction.Operands is [MOperand.Register { Reg: var register }, MOperand.StackSlot stack]
-        && stack.Index >= firstSpillSlot) {
+        && stack.Index >= firstSpillSlot
+        && (register.IsVirtual || !register.Physical.IsSegment())) {   // the emitter reloads ES on its own account
       destination = register;
       slot = stack;
       return true;

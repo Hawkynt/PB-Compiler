@@ -212,6 +212,7 @@ public sealed partial class IrLowering {
       this.ClosureWord(closure, 1));
     this.StoreNullEnvironment(closure);
 
+    var firstFar = this._farArguments.Count;
     var arguments = new List<IrValue> { new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0) };
     foreach (var argument in cp.Arguments) {
       if (argument is ByValArgExpr byValue) {
@@ -224,6 +225,7 @@ public sealed partial class IrLowering {
       arguments.Add(this.AddressOfArgument(argument, this._model.TypeOf(argument)));
     }
     this._b.Call(IrType.Void, closure, IrCallConvention.BasicClosure, arguments);
+    this.WriteBackFarArguments(firstFar);
   }
 
   /// <summary>

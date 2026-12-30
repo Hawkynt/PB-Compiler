@@ -170,7 +170,7 @@ public sealed partial class IrLowering {
       return;
     }
     this._b.Store(this._b.Cast(IrCastOp.PtrToInt, block, IrType.U16), this.ClosureWord(closure, ClosureEnvWord));
-    this._b.Store(this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16)),
+    this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn(Passes.FarPointerSplitting.SegmentOf, IrType.I16, IrType.FarPtr), block),
       this.ClosureWord(closure, ClosureEnvWord + 1));
   }
 

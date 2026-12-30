@@ -177,19 +177,12 @@ public sealed class BackendByRefRoutingTests {
 
   /// <summary>
   /// A DYNAMIC array's element passed BYREF. Its storage is in the far heap, so its address is not
-  /// something a near-pointer parameter can receive: the callee would read the offset through
-  /// <c>DS</c> and reach the program's own data.
-  ///
-  /// <para>
-  /// The direct emitter's answer was a hidden stack temp, copy-IN only - its BYREF push takes an
-  /// address only of a NEAR lvalue and copies anything else - so the callee's write lands in the temp
-  /// and is discarded. The routed path does the same rather than declining the whole module, so the
-  /// program prints 10: nothing writes the element back.
-  /// </para>
+  /// something a near-pointer parameter can receive: the callee gets a near copy, and the copy goes
+  /// back into the element after the call. Genuine PBC 3.50 changes the element: it prints 11.
   /// </summary>
   [TestCase(false)]
   [TestCase(true)]
-  public void Execute_GivenAFarDynamicArrayElementPassedByRef_ThenTheArgumentIsCopiedInOnly(bool optimize) {
+  public void Execute_GivenAFarDynamicArrayElementPassedByRef_ThenTheElementChanges(bool optimize) {
     const string source = """
       REDIM values%(0 TO 7)
       values%(2) = 10
@@ -204,7 +197,7 @@ public sealed class BackendByRefRoutingTests {
 
     Assert.Multiple(() => {
       Assert.That(routedNames, Does.Contain("main"), "a far element no longer takes the module body with it");
-      Assert.That(routed.Output.Trim(), Is.EqualTo("10"), "copy-in only: the callee's write is discarded");
+      Assert.That(routed.Output.Trim(), Is.EqualTo("11"));
     });
   }
 }

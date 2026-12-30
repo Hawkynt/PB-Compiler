@@ -121,6 +121,65 @@ public sealed class SegmentRegisterAllocationTests {
     Assert.That(Count(code, 0x8E, 0xC3), Is.EqualTo(3));
   }
 
+  // ---- SegmentReloadFolding: a dynamic array's segment out of its cell ----
+
+  private static readonly MReg _SEGMENT = MReg.Virtual(0), _SECOND = MReg.Virtual(1);
+
+  private static MInstr Reload(MReg segment, MOperand cell)
+    => new(MOpcode.Mov, [new MOperand.Register(segment), cell], new([0], [], false, false, true, false));
+
+  private static MOperand.Memory Element(MReg segment, int offset)
+    => new(MReg.Physical_(Reg.SI), null, 1, offset, MRegSize.Word, Segment: segment);
+
+  /// <summary>How often the body loads ES at all, and how many instructions read a segment out of a cell.</summary>
+  private static (int EsLoads, int Folded) Fold(params MInstr[] body) {
+    var function = new X86MachineFunction("segment");
+    var block = new MBlock("block0");
+    block.Instructions.AddRange(body);
+    function.Blocks.Add(block);
+    MachineOptimizationState.Mark(function);                // slots from here on are the spiller's
+    function.StackSlots.AddRange([2, 2]);
+    var folded = SegmentReloadFolding.Run(function);
+    var asm = new Assembler();
+    MachineEmitter.EmitFunction(asm, function, new Dictionary<int, Reg> { [0] = Reg.AX, [1] = Reg.CX }, [], 0,
+      resolveData: name => Mem.Word(asm.Lbl(name)));
+    asm.MarkLabel("cell");
+    asm.Dw(0);
+    return (asm.ToArray().Count(value => value == 0x8E), folded);
+  }
+
+  private static readonly MOperand.StackSlot _slot = new(0, MRegSize.Word), _otherSlot = new(1, MRegSize.Word);
+  private static readonly MOperand.DataCell _cell = new("cell", 0, MRegSize.Word);
+
+  [Test]
+  public void Fold_GivenTwoReloadsOfOneSpilledSegment_ThenEsIsLoadedOnceFromTheSlot()
+    => Assert.That(Fold(Reload(_SEGMENT, _slot), Load(Reg.DX, Element(_SEGMENT, 0)),
+      Reload(_SECOND, _slot), Store(Element(_SECOND, 2))), Is.EqualTo((1, 2)));
+
+  [Test]
+  public void Fold_GivenTheSlotIsWrittenInBetween_ThenEsIsLoadedAgain()
+    => Assert.That(Fold(Reload(_SEGMENT, _slot), Load(Reg.DX, Element(_SEGMENT, 0)), Store(_slot),
+      Reload(_SECOND, _slot), Load(Reg.DX, Element(_SECOND, 2))), Is.EqualTo((2, 2)));
+
+  [Test]
+  public void Fold_GivenAnotherSegmentInBetween_ThenEsIsLoadedAgain()
+    => Assert.That(Fold(Reload(_SEGMENT, _slot), Load(Reg.DX, Element(_SEGMENT, 0)),
+      Reload(_SECOND, _otherSlot), Load(Reg.DX, Element(_SECOND, 2))), Is.EqualTo((2, 2)));
+
+  [Test]
+  public void Fold_GivenADataCellAndAStoreThroughMemory_ThenTheCellIsReadAgain()
+    => Assert.That(Fold(Reload(_SEGMENT, _cell), Store(Element(_SEGMENT, 0)),
+      Reload(_SECOND, _cell), Load(Reg.DX, Element(_SECOND, 2))), Is.EqualTo((2, 2)));
+
+  [Test]
+  public void Fold_GivenTheCellIsWrittenBeforeTheAccess_ThenTheReloadStays()
+    => Assert.That(Fold(Reload(_SEGMENT, _slot), Store(_slot), Load(Reg.DX, Element(_SEGMENT, 0))), Is.EqualTo((1, 0)));
+
+  [Test]
+  public void Fold_GivenAValueUsedForMoreThanTheSegment_ThenTheReloadStays()
+    => Assert.That(Fold(Reload(_SEGMENT, _slot), Load(Reg.DX, new MOperand.Register(_SEGMENT)),
+      Load(Reg.DX, Element(_SEGMENT, 0))), Is.EqualTo((1, 0)));
+
   // The capacity append (O0294) writes no block header inside the append, so the unoptimized path
   // loads rt_strseg once too: O0071's saving is subsumed there.
   [TestCase(false, 1)]

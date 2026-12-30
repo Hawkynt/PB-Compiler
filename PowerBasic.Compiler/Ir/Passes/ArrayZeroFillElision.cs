@@ -357,7 +357,7 @@ public static class ArrayZeroFillElision {
       (start, end) = (end, start);
     // Comparing the address alone is insufficient: the bound may have changed between DIM and FOR.
     for (var index = start + 1; index < end; ++index) {
-      if (instructions[index] is IrCall call && !ReferenceEquals(call, allocation))
+      if (instructions[index] is IrCall { Callee: not IrFunction { Name: "rt_arr_free" } } call && !ReferenceEquals(call, allocation))
         return false;
       if (instructions[index] is IrStore store
           && (ReferenceEquals(store.Pointer, first.Pointer)

@@ -1249,6 +1249,16 @@ internal static class RuntimeAbi {
     //
     // The byte counts are real PAIRS rather than LowWord: a HUGE array is over 64 KiB by the time it
     // is worth declaring one, which is the whole point of the class.
+    //   "rt_blk_alloc:  DX:AX = bytes -> AX = segment of a zero-filled DOS block"
+    //   "rt_blk_alloc_nz: the same, not initialized"
+    //   "rt_blk_free:   AX = segment; one that names no DOS block of an array is left alone"
+    //   "rt_blk_resize: BX:SI = old data, CX = old bytes, DX:AX = new bytes -> AX = segment"
+    ["rt_blk_alloc"] = new("rt_blk_alloc", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
+    ["rt_blk_alloc_nz"] = new("rt_blk_alloc_nz", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
+    ["rt_blk_free"] = new("rt_blk_free", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_blk_resize"] = new("rt_blk_resize",
+      [new(ArgKind.Word, Reg.BX), new(ArgKind.Word, Reg.SI), new(ArgKind.LowWord, Reg.CX), new(ArgKind.Pair, Reg.AX, Reg.DX)],
+      _callerSaved, Result: Reg.AX),
     ["rt_huge_alloc"] = new("rt_hugealloc", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
     ["rt_huge_free"] = new("rt_hugefree", [new(ArgKind.Word, Reg.AX)], _callerSaved),
     ["rt_huge_zero"] = new("rt_hugezero",

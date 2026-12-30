@@ -1507,6 +1507,9 @@ public sealed partial class IrLowering {
     // that holds the block address is the only place that fact is written down. Every read of it - a
     // load here, a phi mem2reg mints for it, a GEP off either - inherits the space from this type.
     var data = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.FarPtr) { Name = symbol.Name + ".data" });
+    // no block yet: the first REDIM gives back what the cell holds
+    if (GivesBlockBack(symbol))
+      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrNullPtr(IrType.FarPtr), data));
     var lo = new IrValue[rank];
     var size = new IrValue[rank];
     for (var k = 0; k < rank; ++k) {
@@ -1572,6 +1575,11 @@ public sealed partial class IrLowering {
     var count = this.DynElementCount(descriptor, arr.Rank);
     if (arr.Element is StringType)
       this.ReleaseElements(descriptor, new IrConstantInt(IrType.I32, 0), count);
+    if (descriptor.Segment is { } segment) {
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_blk_free", IrType.Void, IrType.I16), this._b.Load(IrType.I16, segment));
+      this._b.Store(new IrConstantInt(IrType.I16, 0), segment);
+      return;
+    }
     var block = this._b.Load(IrType.FarPtr, descriptor.Data);
     if (arr.Element is StringType)
       this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free_ptr", IrType.Void, IrType.FarPtr, IrType.I32), block, count);
@@ -3185,7 +3193,7 @@ public sealed partial class IrLowering {
     if (e is CallOrIndexExpr call && this._model.IntrinsicBindings.TryGetValue(call, out var intrinsic)
         && intrinsic.Name.Equals("VARPTR32", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 1) {
       var address = this.AddressOfStorage(call.Arguments[0]);
-      return address.Type.IsFarPointer
+      return address is IrFarPtr || address.Type.IsFarPointer
         ? throw new IrLoweringException("VARPTR32 of storage outside the default data segment")
         : address;
     }
@@ -3291,7 +3299,7 @@ public sealed partial class IrLowering {
         segment = this._b.Load(IrType.I16, segmentCell);
       } else {
         baseOffset = this._b.Cast(IrCastOp.PtrToInt, this._b.Load(IrType.FarPtr, descriptor.Data), IrType.I16);
-        segment = this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16));
+        segment = this.SegmentOfBlock(descriptor);
       }
     } else {
       baseOffset = this._b.Cast(IrCastOp.PtrToInt, this.SlotFor(symbol), IrType.I16);
@@ -3320,6 +3328,12 @@ public sealed partial class IrLowering {
       return this.DerefAddress(deref);
     throw new IrLoweringException("VARPTR of an expression that is not storage");
   }
+
+  /// <summary>The offset half of a storage address, whichever segment it is in.</summary>
+  private IrValue OffsetOf(IrValue address)
+    => address is IrFarPtr far
+      ? this._b.Cast(IrCastOp.BitCast, far.Offset, IrType.U16)
+      : this._b.Cast(IrCastOp.PtrToInt, address, IrType.U16);
 
   /// <summary>
   /// The segment <c>VARSEG</c> answers for what <paramref name="e"/> names.
@@ -3364,8 +3378,8 @@ public sealed partial class IrLowering {
         return this._absoluteSegments.TryGetValue(array, out var segmentCell)
           ? this._b.Load(IrType.I16, segmentCell)
           : throw new IrLoweringException($"VARSEG of {array.Name} before its DIM ... AT was lowered");
-      if (element.IsDynamic)
-        return this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16));
+      if (element.IsDynamic || array.Storage == VariableStorage.Parameter)
+        return this.SegmentOfBlock(this.DynDescriptor(array, element.Rank));
     } else {
       this.AddressOfStorage(e);
     }
@@ -4816,8 +4830,9 @@ public sealed partial class IrLowering {
         : () => this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]));
     // REDIM PRESERVE carries the old contents over, so all OLD descriptor values that are needed
     // after the rewrite are captured before the first new bound is stored.
-    var oldCount = preserve || releases ? this.DynElementCount(descriptor, arr.Rank) : null;
-    var old = preserve ? this._b.Load(IrType.FarPtr, descriptor.Data) : null;
+    var frees = !preserve && descriptor.Segment is null && !this.IsFlat && GivesBlockBack(symbol);
+    var oldCount = preserve || releases || frees ? this.DynElementCount(descriptor, arr.Rank) : null;
+    var old = (preserve || frees) && descriptor.Segment is null ? this._b.Load(IrType.FarPtr, descriptor.Data) : null;
 
     // A far-heap pointer value is its OFFSET tagged with address space; offset zero is a valid first
     // allocation, so `old != null` cannot tell an allocated array from a never-allocated one. The
@@ -4860,22 +4875,38 @@ public sealed partial class IrLowering {
       }
     }
 
-    // Until the new block is in place the descriptor describes neither shape: an error in between must
-    // not have the array released by it.
-    if (replaces)
-      this.MarkLive(symbol, false);
     IrValue? count = null;
-    for (var k = 0; k < bounds.Count; ++k) {
-      this._b.Store(bounds[k].Lower, descriptor.Lo[k]);
-      this._b.Store(sizes[k], descriptor.Size[k]);
-      count = count is null ? sizes[k] : this._b.Mul(count, sizes[k]);
+    foreach (var size in sizes)
+      count = count is null ? size : this._b.Mul(count, size);
+    // The new bounds go in once the new block is there. Until then the descriptor is what an error 7 or
+    // 9 leaves behind: the old array for PRESERVE, an array without elements otherwise.
+    void StoreBounds() {
+      for (var k = 0; k < bounds.Count; ++k) {
+        this._b.Store(bounds[k].Lower, descriptor.Lo[k]);
+        this._b.Store(sizes[k], descriptor.Size[k]);
+      }
     }
+    if (replaces && !preserve)
+      this.MarkLive(symbol, false);
 
     // The strings the new shape has no room for go before the block does: all of them for a plain REDIM,
     // the tail for a shrinking PRESERVE - the elements that stay are a prefix, since only the last
     // dimension may change (#975).
     if (releases)
       this.ReleaseElements(descriptor, preserve ? count! : new IrConstantInt(IrType.I32, 0), oldCount!);
+
+    if (!preserve && !this.IsFlat)
+      this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]);
+
+    if (descriptor.Segment is { } blockSegment) {
+      this.AllocateParameterBlock(symbol, arr, descriptor, blockSegment, preserve ? oldCount : null, count!, StoreBounds);
+      return;
+    }
+    if (frees) {
+      // the old block goes first, so both never have to fit at once
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_arr_free", IrType.Void, IrType.FarPtr, IrType.I32), old!, this.ArrayBytes(oldCount!, arr));
+      this._b.Store(new IrNullPtr(IrType.FarPtr), descriptor.Data);
+    }
 
     IrValue data;
     if (symbol.ArrayClass == ArrayClass.Arena) {
@@ -4894,19 +4925,50 @@ public sealed partial class IrLowering {
         ? this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arr_alloc_ptr", IrType.FarPtr, IrType.I32), count!)      // count target-pointers
         : this._b.Call(IrType.FarPtr, this.RuntimeFn("rt_arr_alloc", IrType.FarPtr, IrType.I32), this.ArrayBytes(count!, arr));
     }
-    if (descriptor.Segment is { } segmentCell) {
-      // A PARAMETER's block address is two separate words, and the second half of the job is the
-      // caller's own descriptor: the callee holds a widened copy, so a REDIM that stopped here would
-      // leave the caller describing a block this call has just freed.
-      this._b.Store(this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16)), segmentCell);
-      this._b.Store(this._b.Cast(IrCastOp.PtrToInt, data, IrType.I16), descriptor.Data);
-      this.WriteBackParameterDescriptor(symbol, arr, descriptor);
-      return;
-    }
     this._b.Store(data, descriptor.Data);
+    StoreBounds();
     this.MarkLive(symbol, true);
     if (descriptor.FlatParameter)
       this.WriteBackFlatParameterDescriptor(symbol, arr, descriptor);
+  }
+
+  /// <summary>
+  /// Whether an array's block is given back to DOS when the array is dimensioned again (#954). An
+  /// arena's array goes with its arena, and the paged classes have allocators of their own.
+  /// </summary>
+  private static bool GivesBlockBack(VariableSymbol symbol) => symbol.ArrayClass is ArrayClass.Default or ArrayClass.Dynamic;
+
+  /// <summary>The segment a dynamic array's elements are in; an array without elements answers 0.</summary>
+  private IrValue SegmentOfBlock(DynArr descriptor)
+    => descriptor.Segment is { } segment ? this._b.Load(IrType.I16, segment)
+      : this.IsFlat ? this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16))
+      : this._b.Call(IrType.I16, this.RuntimeFn(Passes.FarPointerSplitting.SegmentOf, IrType.I16, IrType.FarPtr),
+          this._b.Load(IrType.FarPtr, descriptor.Data));
+
+  /// <summary>
+  /// Gives the array a PARAMETER names the block its new shape needs, and tells the caller. The block it
+  /// had may be no DOS block - a static array's storage, an arena's - which the runtime copies from and
+  /// leaves alone (<c>rt_blk_resize</c>, <c>rt_blk_free</c>).
+  /// </summary>
+  private void AllocateParameterBlock(VariableSymbol symbol, ArrayType arr, DynArr descriptor, IrValue segmentCell,
+      IrValue? oldCount, IrValue count, Action storeBounds) {
+    var bytes = this.ArrayBytes(count, arr);
+    IrValue block;
+    if (oldCount is not null)
+      block = this._b.Call(IrType.I16,
+        this.RuntimeFn("rt_blk_resize", IrType.I16, IrType.I16, IrType.I16, IrType.I32, IrType.I32),
+        this._b.Load(IrType.I16, segmentCell), this._b.Load(IrType.I16, descriptor.Data),
+        this.ArrayBytes(oldCount, arr), bytes);
+    else {
+      this._b.Call(IrType.Void, this.RuntimeFn("rt_blk_free", IrType.Void, IrType.I16), this._b.Load(IrType.I16, segmentCell));
+      this._b.Store(new IrConstantInt(IrType.I16, 0), segmentCell);
+      this.WriteBackParameterDescriptor(symbol, arr, descriptor);      // the caller's array is gone, should the next line fail
+      block = this._b.Call(IrType.I16, this.RuntimeFn("rt_blk_alloc", IrType.I16, IrType.I32), bytes);
+    }
+    this._b.Store(block, segmentCell);
+    this._b.Store(new IrConstantInt(IrType.I16, 0), descriptor.Data);
+    storeBounds();
+    this.WriteBackParameterDescriptor(symbol, arr, descriptor);
   }
 
   /// <summary>The bounds of a DIM or REDIM as LONGs, evaluated once and in source order; an omitted lower bound is 0.</summary>
@@ -5019,7 +5081,7 @@ public sealed partial class IrLowering {
     // The byte count travels with the pointer: the DOS heap is a bump allocator that can only give
     // a block back when it is the topmost one, and "is this block on top" is `offset + bytes == top`.
     this.FreeDynamicBlock(descriptor, arr);
-    this._b.Store(new IrNullPtr(descriptor.Segment is null ? IrType.FarPtr : IrType.Ptr), descriptor.Data);
+    this._b.Store(descriptor.Segment is null ? new IrNullPtr(IrType.FarPtr) : new IrConstantInt(IrType.I16, 0), descriptor.Data);
     this._b.Store(new IrConstantInt(IrType.I32, 0), descriptor.Size[0]);
     this.MarkLive(symbol, false);
     if (descriptor.Segment is not null)
@@ -6928,7 +6990,7 @@ public sealed partial class IrLowering {
     // loaded: VARPTR of a string names the handle's cell, not the characters.
     if (name.Equals("VARPTR", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 1)
       return this.Coerce(
-        this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U16),
+        this.OffsetOf(this.AddressOfStorage(call.Arguments[0])),
         PbType.Word, this._model.TypeOf(call));
     if (name.Equals("VARSEG", StringComparison.OrdinalIgnoreCase) && call.Arguments.Count == 1)
       return this.Coerce(this.SegmentOfStorage(call.Arguments[0]), PbType.Integer, this._model.TypeOf(call));
@@ -7193,7 +7255,7 @@ public sealed partial class IrLowering {
         this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U32),
         PbType.Dword, this._model.TypeOf(call)),
       "VARPTR32" => this.Coerce(
-        this.FarValue(this._b.Cast(IrCastOp.PtrToInt, this.AddressOfStorage(call.Arguments[0]), IrType.U16),
+        this.FarValue(this.OffsetOf(this.AddressOfStorage(call.Arguments[0])),
           this.SegmentOfStorage(call.Arguments[0])),
         PbType.Dword, this._model.TypeOf(call)),
       // STRPTR32 is deliberately absent. Its halves exist - STRPTR's heap offset and rt_strseg - but
@@ -8191,12 +8253,7 @@ public sealed partial class IrLowering {
       if (argument is CallOrIndexExpr indexed
           && this._model.VariableBindings.TryGetValue(indexed, out var array)
           && array.Type is ArrayType { Element: StringType }) {
-        var address = this.ElementAddress(indexed).Address;
-        if (!address.Type.IsFarPointer)
-          return address;
-        // A BASIC BYREF parameter carries only a near offset. A far array element therefore follows
-        // the direct emitter's ordinary non-near-lvalue rule below: copy it into a near temporary,
-        // let the callee mutate that copy, then release it without writing it back.
+        return this.NearArgument(this.ElementAddress(indexed).Address, PbType.String);
       }
     }
 
@@ -8211,6 +8268,7 @@ public sealed partial class IrLowering {
 
   private IrValue EmitCall(IrFunction callee, HirDirectCall directCall, IrValue? wideResult = null) {
     var args = new List<IrValue>(directCall.Arguments.Count);
+    var firstFar = this._farArguments.Count;
     var stringTemporaries = new List<IrValue>();
     var arrayArguments = new List<(IrValue Block, VariableSymbol Symbol, ArrayType Array)>();
     foreach (var argument in directCall.Arguments) {
@@ -8225,7 +8283,7 @@ public sealed partial class IrLowering {
         continue;
       }
       args.Add(parameterType is UdtType
-        ? this.UdtAddress(value)                 // a record argument passes its address (BYVAL callee copies, BYREF uses it)
+        ? this.NearArgument(this.UdtAddress(value), parameterType, argument.ByValue)  // a record argument passes its address (BYVAL callee copies, BYREF uses it)
         : parameterType is ArrayType
           ? this.ArrayDescriptorArgument(value, arrayArguments)  // an array argument passes a descriptor, never element storage
         : parameterType is StringType
@@ -8243,6 +8301,7 @@ public sealed partial class IrLowering {
     // see the new bounds - which is what genuine PBC 3.50 does, and what tests/diff/DIFF124.BAS pins.
     foreach (var (block, symbol, array) in arrayArguments)
       this.ReadBackArrayDescriptor(block, symbol, array);
+    this.WriteBackFarArguments(firstFar);
     // A FIX result arrives as the numeric value in ST(0) (see TrySignature), while every expression
     // around this call is typed FIX and therefore expects the scaled cell. Scaling it straight back is
     // not a round trip introduced here: the direct emitter does the identical pair - rt_fixdn in the
@@ -8304,9 +8363,6 @@ public sealed partial class IrLowering {
     IrValue Narrow(IrValue wide) => this._b.Cast(IrCastOp.Trunc, wide, IrType.I16);
 
     if (arr.IsDynamic || symbol.Storage == VariableStorage.Parameter) {
-      // A dynamic array's block lives in the runtime's one far array heap, so its segment is that
-      // heap's own cell - the same rt_arrseg the direct emitter loads ES from - and the pointer's
-      // near half is the offset within it.
       var descriptor = this.DynDescriptor(symbol, arr.Rank);
       // Forwarding a parameter onward: its two words are already the pair this block wants, and its
       // segment is whatever the original caller's was rather than necessarily the array heap's.
@@ -8314,7 +8370,7 @@ public sealed partial class IrLowering {
         Put(0, this._b.Load(IrType.I16, forwarded));
         Put(1, this._b.Load(IrType.I16, descriptor.Data));
       } else {
-        Put(0, this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16)));
+        Put(0, this.SegmentOfBlock(descriptor));
         Put(1, this._b.Cast(IrCastOp.PtrToInt, this._b.Load(IrType.FarPtr, descriptor.Data), IrType.I16));
       }
       for (var k = 0; k < arr.Rank; ++k) {
@@ -8360,12 +8416,9 @@ public sealed partial class IrLowering {
       this._b.Store(Word(0), segmentCell);
       this._b.Store(Word(1), descriptor.Data);
     } else {
-      // The routed backend's far pointers are all relative to the ONE far array heap segment
-      // (SegmentCellOf answers rt_arrseg for every far pointer), so the offset alone reconstitutes
-      // the pointer - and a composed IrFarPtr could not be stored anyway, being an address former
-      // with no register to hold it. The segment word is read and discarded deliberately: a REDIM
-      // allocates from that same heap, so it cannot disagree.
-      this._b.Store(this._b.Cast(IrCastOp.IntToPtr, Word(1), IrType.FarPtr), descriptor.Data);
+      // a block starts at offset 0, so its segment alone names it (FarPointerSplitting)
+      this._b.Store(this._b.Call(IrType.FarPtr, this.RuntimeFn(Passes.FarPointerSplitting.BlockAt, IrType.FarPtr, IrType.I16), Word(0)),
+        descriptor.Data);
     }
     for (var k = 0; k < arr.Rank; ++k) {
       this._b.Store(this._b.Cast(IrCastOp.SExt, Word(4 + k * 2), IrType.I32), descriptor.Lo[k]);
@@ -8420,20 +8473,14 @@ public sealed partial class IrLowering {
         && this._model.VariableBindings.TryGetValue(indexed, out var arrSym)
         && arrSym.Type is ArrayType) {
       var (address, element) = this.ElementAddress(indexed);
-      // A FAR element - a dynamic array's storage lives in the far heap - cannot be the address a
-      // near-pointer parameter receives: the callee would read the offset through DS and reach the
-      // program's own data. It falls to the temp copy below, which is not a compromise but the DIRECT
-      // emitter's own answer: its BYREF push takes the address only of a NEAR lvalue, and copies
-      // anything else into a hidden stack temp, copy-in only. So a callee's write to such a parameter
-      // is discarded on both paths, and `Bump values%(2)` leaves values%(2) alone on both.
-      if (element.Equals(paramType) && !address.Type.IsFarPointer)
-        return address;
+      if (element.Equals(paramType))
+        return this.NearArgument(address, paramType);
     }
     // A record MEMBER is storage like any other, and the callee writes THROUGH it. Falling to the
     // temp copy below turned a BYREF parameter into a BYVAL one without saying so: `CALL Neg(r.A)`
     // left `r.A` alone, where the direct emitter and genuine PBC 3.5 both negate it.
     if (arg is MemberExpr member && this.IsAddressableMember(member, paramType))
-      return this.MemberLValue(member).Address;
+      return this.NearArgument(this.MemberLValue(member).Address, paramType);
     // a constant / expression / type-mismatched lvalue: materialize a temporary
     var temp = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(MapType(paramType)) { Name = "byref.tmp" });
     this._b.Store(this.Coerce(this.LowerExpr(arg), this._model.TypeOf(arg), paramType), temp);

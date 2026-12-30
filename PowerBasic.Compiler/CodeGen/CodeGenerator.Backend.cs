@@ -352,6 +352,10 @@ public sealed partial class CodeGenerator {
     if (this.Optimize && !this.OptimizeSize && !this._isUnit && StringAllocationElimination.RunDataValues(module) > 0)
       this._rt.EmitInPlaceValue = true;
 
+    // every proof about dynamic arrays is made; from here on a pointer into one is a segment and an offset
+    if (!FarPointerSplitting.TryRun(module, out var farReason))
+      return DeclineModuleBoundary("far pointers: " + farReason);
+
     if (this._closedLto)
       foreach (var global in module.Globals.Where(global => DosIrLink.IsImportedCell(global) && global.HasNoUsers).ToArray())
         module.RemoveGlobal(global);

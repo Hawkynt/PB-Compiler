@@ -267,13 +267,12 @@ public sealed class BackendPointerTests {
   // the data lands is a layout fact and only the relationship is a property of the language.
 
   /// <summary>
-  /// A dynamic array's elements live in the far array heap, one segment for the whole image, which is
-  /// the <c>rt_arrseg</c> cell the direct emitter loads <c>ES</c> from before every element access.
+  /// A dynamic array's elements live in a DOS block of their own, whose segment its descriptor holds.
   /// The subscript comes back through a two-call-site <c>NOINLINE</c> function so nothing about the
   /// access folds; the segment does not depend on it either way, which is the point.
   /// </summary>
   [Test]
-  public void VarSeg_GivenADynamicArrayElement_ThenItAnswersTheFarHeapSegmentRatherThanDs() {
+  public void VarSeg_GivenADynamicArrayElement_ThenItAnswersTheArraysOwnSegmentRatherThanDs() {
     var (output, names) = Run("""
       DECLARE FUNCTION Given%(BYVAL v%)
       DIM k AS INTEGER
@@ -282,7 +281,7 @@ public sealed class BackendPointerTests {
       k = Given%(2)
       scal = Given%(1)
       a%(k) = Given%(33)
-      PRINT VARSEG(a%(k)) - VARSEG(scal);
+      PRINT VARSEG(a%(k)) <> VARSEG(scal);
       DEF SEG = VARSEG(a%(k))
       PRINT PEEK(VARPTR(a%(k)));
       DEF SEG
@@ -295,9 +294,9 @@ public sealed class BackendPointerTests {
       """);
 
     Assert.That(names, Does.Contain("main"), "the back end did not take the module body under test");
-    // the far heap is 0x2000 paragraphs above DGROUP here, and PEEK through the pair reads the very
+    // PEEK through the pair reads the very
     // byte the element holds - which is the half a DS-shaped answer got wrong
-    Assert.That(output.Trim(), Is.EqualTo("8192  33  33"));
+    Assert.That(output.Trim(), Is.EqualTo("-1  33  33"));
   }
 
   /// <summary>

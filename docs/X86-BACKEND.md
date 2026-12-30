@@ -146,8 +146,8 @@ A target-level IR over virtual registers, distinct from the SSA IR. Sketch:
 - `MOperand` — `MReg` | immediate | memory (`[base+index*scale+disp]`, base/index are
   `MReg`, plus an optional **segment**) | label/global | stack-slot (for spills and allocas).
   **segment cell**: a runtime word holding the segment the address is relative to, for the one
-  memory that is not the program's own (the far array heap at `rt_arrseg`, which is what an IR
-  pointer in address space 1 points into — docs/IR.md). The emitter reloads `ES` from that cell
+  memory that is not the program's own (the string heap at `rt_strseg`, an arena's arrays at
+  `rt_arrseg`). A dynamic array's element carries its segment in a register instead — docs/IR.md. The emitter reloads `ES` from that cell
   immediately before the access and prefixes the operand with `ES:`, after scheduling and
   allocation, so the load and its use are adjacent bytes and no call can be moved between them.
 - `MInstr` — an opcode (`Mov, Add, Sub, Imul, Cmp, Test, Lea, Shl, …, Jcc, Jmp, Call,
@@ -1903,13 +1903,12 @@ and it is wrong for two of those in opposite ways:
 | operand | direct (`place.Far ? ES : DS`) | routed, before | genuine PBC 3.50 |
 |---|---|---|---|
 | a scalar, a UDT field, a static array's element, a string's handle | `DS` | `DS` | the data segment |
-| an element of a DYNAMIC array | `[rt_arrseg]` | `DS` | `DS + 3144` |
+| an element of a DYNAMIC array | the array's block (#954) | `DS` | `DS + 3144` |
 | an element of a `DIM … AT` array | the `AT` segment | `DS` | the `AT` segment |
 
 `DEF SEG = VARSEG(a%(k)) : PRINT PEEK(VARPTR(a%(k)))` over a dynamic array prints the element direct
 and a byte of the program's own data routed. Both non-DS rows are decided **before** any address is
-formed, which is what makes them cheap: the far array heap is one segment for the whole image (the
-very cell the direct emitter loads `ES` from), and an `AT` array's is the compile-time constant its
+formed, which is what makes them cheap: a dynamic array's block has one segment, held in its descriptor, and an `AT` array's is the compile-time constant its
 `DIM` named. `HUGE`/`VIRTUAL`/`EMS`/`XMS` decline instead — their segment is recomputed per element
 from the byte offset or from the EMS window, so there is no one answer and inventing one would be the
 same defect again.
@@ -1951,9 +1950,12 @@ versus one that gets the runtime's refusal. The `_ptr` entries stay count-based 
 reason — their element is a target pointer, whose width only the runtime knows.
 
 That refusal is the run-time error genuine PBC 3.50 raises (#980): a block of 64 KiB or more is error 9
-(`rt_err_arr_big`), one the far array heap has no room for is error 7 (`rt_err_arr`). Under `ON ERROR`
+(`rt_err_arr_big`), one DOS has no room for is error 7 (`rt_err_arr`). Under `ON ERROR`
 both go through `rt_raise` to the handler, and `RESUME NEXT` continues after the failed `DIM`/`REDIM`;
 without a handler the program still ends with `OUT OF ARRAY SPACE`.
+
+Since #954 each array is a DOS block of its own; the paragraphs below describe the one-segment heap
+this started from. `FarPointerSplitting` (docs/IR.md) took the place of the segment cell for them.
 
 ### The part that was not a signature question
 

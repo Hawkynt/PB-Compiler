@@ -2087,7 +2087,7 @@ repair belongs to `CodeGen/`, and in one case it moves emitted bytes on the fide
   Genuine PBC 3.50 prints the incremented value, so it either passes a far pointer or copies the
   element in and out; the direct emitter prints the original. Numeric BYREF procedures can now route,
   but this call still cannot: `IrLowering.AddressOfArgument` rejects the dynamic element's
-  `IrType.FarPtr` instead of narrowing it to the callee's near `Ptr` and silently losing `rt_arrseg`.
+  `IrType.FarPtr` instead of narrowing it to the callee's near `Ptr` and silently losing its segment.
   The whole module therefore falls back to the direct path and inherits its known wrong result.
 
   Fixing the fidelity bug means copy-in/copy-out or a far-parameter ABI in both emitters. Until that

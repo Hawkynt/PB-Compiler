@@ -77,7 +77,7 @@ public static class Intrinsics {
     Add("CSNG", 1, 1, IntrinsicReturn.Single);
     Add("CDBL", 1, 1, IntrinsicReturn.Double);
     Add("CEXT", 1, 1, IntrinsicReturn.Ext);
-    Add("CBYT", 1, 1, IntrinsicReturn.Word);
+    Add("CBYT", 1, 1, IntrinsicReturn.Integer);     // no byte: PBC 3.50 prints CBYT(300) as 300, CBYT(-1) as -1
     Add("CWRD", 1, 1, IntrinsicReturn.Word);
     Add("CDWD", 1, 1, IntrinsicReturn.Dword);
     Add("CQUD", 1, 1, IntrinsicReturn.Quad);

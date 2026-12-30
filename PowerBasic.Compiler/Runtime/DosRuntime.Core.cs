@@ -392,6 +392,8 @@ public sealed partial class DosRuntime {
     ("qword", this.EmitQwordProcedures),
     ("print_u64", this.EmitQwordPrint),
     ("fre", this.EmitFreProcedures),
+    ("arrblock", this.EmitArrayBlockProcedures),
+    ("arrblock_nz", this.EmitUninitializedArrayBlockProcedure),
     ("dosblock", this.EmitDosBlockProcedures),
     ("ems", this.EmitEmsProcedures),
     ("pagedcopy", this.EmitPagedCopyProcedures),
@@ -412,7 +414,10 @@ public sealed partial class DosRuntime {
       ["fre"] = ["rt_fre"],
       ["mke"] = ["rt_mke"],
       ["unwind"] = ["rt_unwind_to", "rt_unwind_push", "rt_unwind_pop"],
-      ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize"],
+      ["arrblock"] = ["rt_blk_alloc", "rt_blk_free", "rt_blk_resize"],
+      ["arrblock_nz"] = ["rt_blk_alloc_nz"],
+      ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize",
+        "rt_blk_alloc", "rt_blk_alloc_nz", "rt_blk_free", "rt_blk_resize"],   // the arrays' entries call these
     };
 
   public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,
