@@ -124,6 +124,14 @@ public sealed class IrAlloca(IrType allocated) : IrInstruction(IrType.Ptr) {
   internal bool HasUnobservableZeroStart { get; set; }
 
   /// <summary>
+  /// An unwind record (#984, #1009): words the frame's cells were moved into, each reached by a GEP at
+  /// its constant word. <see cref="Analysis.IrSlotInitialization"/> gives it a zero start word by word,
+  /// and does not count <c>rt_unwind_push</c>'s use of it as a read: the runtime reads only the words
+  /// the lowering wrote before the push, and an array's other cells only behind its live flag.
+  /// </summary>
+  internal bool IsUnwindRecord { get; init; }
+
+  /// <summary>
   /// Which half of a pb36 capturing lambda's ENVIRONMENT POINTER this slot holds, when it holds one.
   ///
   /// <para>

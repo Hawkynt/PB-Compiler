@@ -33,6 +33,15 @@ public sealed partial class CodeGenerator {
   /// </summary>
   public bool MeasureProcedures { get; init; }
 
+  /// <summary>
+  /// Builds a program that needs unwind records (#984) without them, so a measurement can tell what the
+  /// records cost (#1009). An error that leaves a procedure then skips what the procedure owns.
+  /// </summary>
+  internal bool OmitUnwindRecords { get; init; }
+
+  /// <summary>Whether this program links unwind records (#984).</summary>
+  private bool UnwindRecords(SemanticModel model) => !this._isUnit && !this.OmitUnwindRecords && Ir.IrLowering.NeedsUnwindRecords(model);
+
   /// <summary>One procedure entry in a <see cref="ListingInfo"/>.</summary>
   /// <summary>
   /// One procedure entry in a <see cref="ListingInfo"/>. <paramref name="CodeOffset"/> counts from the

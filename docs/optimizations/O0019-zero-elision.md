@@ -4,9 +4,9 @@
 |---|---|
 | **Status** | ✅ Implemented for stack frames; array/heap zero-fill elision is [O0068](O0068-array-zero-fill-elision.md) |
 | **Stage** | IR analysis + x86 back end (frame prologue) |
-| **Source** | `Ir/Analysis/IrSlotInitialization.cs` — `NeedingZeroStart`; `Backend/InstructionSelector.cs` — `SelectAlloca` (records `ZeroStartSlots`); `Backend/MachineEmitter.cs` — `ZeroStartRange`, `EmitFunction` |
+| **Source** | `Ir/Analysis/IrSlotInitialization.cs` — `NeedingZeroStart`, `NeedingZeroWords`; `Backend/InstructionSelector.cs` — `SelectAlloca` (records `ZeroStartSlots`); `Backend/MachineEmitter.cs` — `ZeroStartRange`, `EmitFunction` |
 | **Gate** | `--optimize` |
-| **Verified by** | `tests/diff/DIFF22.BAS` (locals must read `0`/`""` before assignment on every call, with and without elision) |
+| **Verified by** | `tests/diff/DIFF22.BAS` (locals must read `0`/`""` before assignment on every call, with and without elision); `UnwindReleaseTests` (errors before and between a cell's writes release nothing that is not valid) |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0070](O0070-leaf-frame-elision.md) |
 
 ## What it is
@@ -81,6 +81,14 @@ END SUB
   graph does not show, so every slot of such a function keeps its zero.
 - Assigning a dynamic string loads the old handle to free it, which is a read,
   so a handle slot that could be freed before it was written keeps its zero.
+- An unwind record (#1009) is one multi-word slot, so it is analysed word by
+  word (`NeedingZeroWords`): only the words some path reads before writing
+  keep their zero. Linking the record with `rt_unwind_push` is not a read: the
+  releasing function reads a cell only as the return path does. A string
+  handle is freed by every assignment before it is written, which is a read,
+  so it keeps its zero; an array's data and size are read only while its live
+  flag, cleared at entry, says the array is allocated. An error between a
+  cell's first and second write therefore releases a zero or a valid value.
 
 ## Limits
 

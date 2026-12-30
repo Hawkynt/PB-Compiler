@@ -269,7 +269,7 @@ public sealed partial class CodeGenerator {
     // declines its caller before selection.
     this.PlaceEachProcedureInItsOwnSegment();
     var module = IrLowering.TryLowerModule(model, this._unreachableDeferred, out var moduleDeclinedBecause,
-      unwindRecords: !this._isUnit && IrLowering.NeedsUnwindRecords(model));
+      unwindRecords: this.UnwindRecords(model));
     this._moduleLoweringDecline = moduleDeclinedBecause;
     if (module is null) {
       // Every procedure in the program goes with it, and each is recorded rather than left out: a
