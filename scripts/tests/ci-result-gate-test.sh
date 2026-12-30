@@ -17,18 +17,23 @@ expectStatus() {
 
 for core in success failure cancelled skipped; do
   for oracle in success failure cancelled skipped; do
-    expected=1
-    if [ "$core" = success ] && [ "$oracle" = success ]; then
-      expected=0
-    fi
-    expectStatus "$expected" "$core" "$oracle"
+    for flat in success failure cancelled skipped; do
+      expected=1
+      if [ "$core" = success ] && [ "$oracle" = success ] && [ "$flat" = success ]; then
+        expected=0
+      fi
+      expectStatus "$expected" "$core" "$oracle" "$flat"
+    done
   done
 done
 expectStatus 2
 expectStatus 2 success
-expectStatus 2 success success success
-expectStatus 2 '' success
-expectStatus 2 success ''
-expectStatus 2 unknown success
-expectStatus 2 success unknown
-echo 'PASS: required status accepts only two successful job groups'
+expectStatus 2 success success
+expectStatus 2 success success success success
+expectStatus 2 '' success success
+expectStatus 2 success '' success
+expectStatus 2 success success ''
+expectStatus 2 unknown success success
+expectStatus 2 success unknown success
+expectStatus 2 success success unknown
+echo 'PASS: required status accepts only three successful job groups'

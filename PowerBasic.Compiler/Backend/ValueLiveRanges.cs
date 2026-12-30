@@ -93,20 +93,37 @@ public static class ValueLiveRanges {
         ownPhiBits[at][i >> 6] |= 1UL << (i & 63);
     var liveIn = blocks.Select(_ => new ulong[words]).ToArray();
     var liveOut = blocks.Select(_ => new ulong[words]).ToArray();
+    // a block is looked at again only when what is live into one of its successors has grown
+    var predecessors = blocks.Select(_ => new List<int>()).ToArray();
+    for (var b = 0; b < blocks.Count; ++b)
+      foreach (var successor in blocks[b].Successors)
+        predecessors[blockIndex[successor]].Add(b);
+    var pending = new bool[blocks.Count];
+    Array.Fill(pending, true);
     for (var changed = true; changed;) {
       changed = false;
       for (var b = blocks.Count - 1; b >= 0; --b) {
-        var output = (ulong[])incomingBits[b].Clone();
+        if (!pending[b])
+          continue;
+        pending[b] = false;
+        var output = liveOut[b];
+        incomingBits[b].CopyTo(output, 0);
         foreach (var successor in blocks[b].Successors) {
           var s = blockIndex[successor];
           for (var w = 0; w < words; ++w)
             output[w] |= liveIn[s][w] & ~ownPhiBits[s][w];
         }
-        var input = new ulong[words];
-        for (var w = 0; w < words; ++w)
-          input[w] = upwardBits[b][w] | output[w] & ~definedBits[b][w] | headPhiBits[b][w];
-        if (!output.AsSpan().SequenceEqual(liveOut[b]) || !input.AsSpan().SequenceEqual(liveIn[b]))
-          (liveOut[b], liveIn[b], changed) = (output, input, true);
+        var input = liveIn[b];
+        var grown = false;
+        for (var w = 0; w < words; ++w) {
+          var bits = upwardBits[b][w] | output[w] & ~definedBits[b][w] | headPhiBits[b][w];
+          grown |= bits != input[w];
+          input[w] = bits;
+        }
+        if (!grown)
+          continue;
+        foreach (var predecessor in predecessors[b])
+          pending[predecessor] = changed = true;
       }
     }
     void CoverAll(ulong[] bits, int at) {

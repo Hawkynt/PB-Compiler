@@ -335,7 +335,7 @@ of the build. `NativeBatteryTests` run every DOS battery program the back end ac
 DOS golden output, per machine, with a floor under how many that is.
 
 `FlatTargetDiffBatteryTests` (explicit: run it with `--filter FullyQualifiedName~FlatTargetDiffBatteryTests.Run_`,
-since it takes hours; only its pin guard runs in CI) runs the differential battery on the flat targets:
+about half an hour; CI does in a job of its own, `DIFF_SHARD=k/n` taking every n-th program) runs the differential battery on the flat targets:
 every `tests/diff/**/*.BAS`, in its directory's dialect, compiled for x86-32, x64 and the 6502 and
 held to what its DOS build leaves on `Cpu8086` - the files it writes and what it prints. A flat
 target stores Microsoft Binary Format through the runtime's own conversions
