@@ -31,7 +31,7 @@ public static class ElfWriter {
     var textOffset = ExecutableTextOffset(asm.Machine);
     var dataOffset = Align(textOffset + asm.Text.Count, 16);
     var fileSize = dataOffset + asm.Data.Count;
-    var bssAddress = baseAddress + Align(fileSize, 16);
+    var bssAddress = Align(baseAddress + fileSize, asm.BssAlignment);
     var memorySize = bssAddress - baseAddress + asm.BssSize;
     var (text, data) = asm.Link(baseAddress + textOffset, baseAddress + dataOffset, bssAddress);
     var entry = asm.AddressOf(program.Start, baseAddress + textOffset, baseAddress + dataOffset, bssAddress);
@@ -88,7 +88,7 @@ public static class ElfWriter {
     var dataOffset = Align(textEnd, 4096);
     var fileSize = checked(dataOffset + asm.Data.Count);
     var baseAddress = is64 ? Amd64Base : I386Base;
-    var bssAddress = baseAddress + Align(fileSize, 16);
+    var bssAddress = Align(baseAddress + fileSize, asm.BssAlignment);
     var (text, data) = asm.Link(baseAddress + textOffset, baseAddress + dataOffset, bssAddress);
     var entry = asm.AddressOf(program.Start, baseAddress + textOffset, baseAddress + dataOffset, bssAddress);
 
@@ -260,7 +260,7 @@ public static class ElfWriter {
     h.Section(0, 0, 0, 0, 0, 0, 0, 0, 0);
     h.Section(names[1], 1, 6, offsets[1], text.Length, 0, 0, 16, 0);
     h.Section(names[2], 1, 3, offsets[2], data.Length, 0, 0, 16, 0);
-    h.Section(names[3], 8, 3, offsets[3], asm.BssSize, 0, 0, 16, 0);
+    h.Section(names[3], 8, 3, offsets[3], asm.BssSize, 0, 0, asm.BssAlignment, 0);
     h.Section(names[4], 2, 0, offsets[4], symbols.Length, 5, 4, 8, symbolSize);
     h.Section(names[5], 3, 0, offsets[5], contents[5].Length, 0, 0, 1, 0);
     h.Section(names[6], is64 ? 4 : 9, 0x40, offsets[6], contents[6].Length, 4, 1, 8, is64 ? 24 : 8);

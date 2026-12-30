@@ -118,6 +118,8 @@ public sealed class IrBackendModule {
       declinedBecause = mbfDeclined;
       return null;
     }
+    module.AddressesDataBySegment = options.Target is IrBackendTarget.X86_32 or IrBackendTarget.X64
+      && options.PortableRuntimeHeapBytes is not null && FarPointerFlattening.AddressesDataBySegment(module);
     if (options.PortableRuntimeHeapBytes is { } heap) {
       // Only O0290's private producer candidates need to be seen before the runtime is defined.
       // Keep ordinary console/file/string routines on their established early-definition path.

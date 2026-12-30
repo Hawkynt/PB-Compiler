@@ -144,8 +144,7 @@ public sealed class FlatTargetDiffBatteryTests {
     .. ((string[])["SCREENRE.BAS", "gw/SCREENRE.BAS", "qb45/SCREENRE.BAS", "qb45/DIFF03.BAS", "qb45/DIFF04.BAS"])
       .Select(program => new Pin(program, Every, Graphics, "a graphics statement")),
     // the C64's 46 KB: code and data past $C000, where the KERNAL and I/O live
-    .. ((string[])["qb10/DIFF01.BAS", "qb20/DIFF01.BAS", "qb30/DIFF01.BAS", "pb21/DIFF02.BAS", "qb40/DIFF02.BAS",
-      "qb45/DIFF02.BAS", "pds70/DIFF02.BAS", "pds71/DIFF02.BAS"])
+    .. ((string[])["qb10/DIFF01.BAS", "qb20/DIFF01.BAS", "qb30/DIFF01.BAS"])
       .Select(program => new Pin(program, C64, @"past the \$C000 available", "too large for a C64")),
   ];
 
@@ -153,13 +152,6 @@ public sealed class FlatTargetDiffBatteryTests {
   private static readonly Pin[] _divergences = [
     // CONSIN / CONSOUT ask whether the console is a terminal; the battery runs the program in a pipe
     new("DIFF08.BAS", Hosted, " 3\n-1\n 0\n 0\n", "CONSIN / CONSOUT in a pipe"),
-    // runaway recursion: 4 MB of hosted stack holds more than 32767 x86-32 frames, so the INTEGER
-    // depth overflows (6) before the stack probe raises 201
-    new("DIFF19.BAS", "x86-32", " 11  55\n 6\n", "the hosted stack is deeper than DOS's"),
-    // NOT principled - a gap: on a hosted target PEEK reads the megabyte standing in for DOS's, and
-    // VARPTR's offset is not an address in it, so PEEK(VARPTR(x)) is 0 rather than x's byte
-    new("gw/MBF32MIN.BAS", Hosted, "== RESULT.TXT\n 0  0  0  0\n", "PEEK of a VARPTR on a hosted target (open gap)"),
-    new("gw/MBFABS.BAS", Hosted, "== RESULT.TXT\n 0  0  0  0\n", "PEEK of a VARPTR on a hosted target (open gap)"),
     // a 400 KB DIM HUGE does not fit a C64 (7); a STRING$(8174) does not fit its string heap (14)
     new("DIFF17.BAS", C64, "Error 7", "too large for a C64"),
     new("DIFF20.BAS", C64, " 14  0\n", "too large for a C64's string heap"),

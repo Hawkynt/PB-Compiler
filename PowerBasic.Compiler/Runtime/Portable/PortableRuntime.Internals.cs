@@ -15,11 +15,12 @@ public static partial class PortableRuntime {
     /// <summary>Gives every internal-variable cell the module declares the DOS runtime's starting value.</summary>
     private void InitialiseInternalVariables() {
       foreach (var variable in DosRuntime.InternalVariables.Values) {
-        if (module.FindGlobal(variable.Label) is not { Bytes: null } cell || variable.Initial == 0)
+        var initial = variable.Label == "rt_defseg" ? this.DataSegment : (long)variable.Initial;
+        if (module.FindGlobal(variable.Label) is not { Bytes: null } cell || initial == 0)
           continue;
         var size = Math.Max(1, cell.ValueType.Bits / 8);
         var initialised = new IrGlobalVariable(variable.Label, cell.ValueType) {
-          Bytes = BitConverter.GetBytes((long)variable.Initial).AsSpan(0, size).ToArray(), IsZeroInitialized = false,
+          Bytes = BitConverter.GetBytes(initial).AsSpan(0, size).ToArray(), IsZeroInitialized = false,
         };
         module.RemoveGlobal(cell);
         cell.ReplaceAllUsesWith(initialised);

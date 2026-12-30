@@ -60,6 +60,9 @@ public sealed partial class X86Assembler(X86Machine machine) {
   public IReadOnlyList<byte> Text => this._text;
   public IReadOnlyList<byte> Data => this._data;
   public int BssSize => this._bssSize;
+
+  /// <summary>The alignment the uninitialised storage as a whole needs.</summary>
+  public int BssAlignment { get; private set; } = 16;
   public IReadOnlyList<X86Fixup> Fixups => this._fixups;
   public IReadOnlyDictionary<X86Label, (X86Section Section, int Offset)> Labels => this._bound;
   public string NameOf(X86Label label) => this._names[label.Id];
@@ -109,9 +112,14 @@ public sealed partial class X86Assembler(X86Machine machine) {
   /// <summary>Uninitialised storage: zero when the program starts.</summary>
   public void Reserve(X86Label label, int bytes, int alignment = 1) {
     this._bssSize = (this._bssSize + alignment - 1) / alignment * alignment;
+    this.BssAlignment = Math.Max(this.BssAlignment, alignment);
     this.BindIn(label, X86Section.Bss, this._bssSize);
     this._bssSize += bytes;
   }
+
+  /// <summary>A second label <paramref name="offset"/> bytes into storage already reserved.</summary>
+  public void ReserveWithin(X86Label label, X86Label storage, int offset)
+    => this.BindIn(label, X86Section.Bss, this._bound[storage].Offset + offset);
 
   // --- encoding helpers ------------------------------------------------------------------------
 

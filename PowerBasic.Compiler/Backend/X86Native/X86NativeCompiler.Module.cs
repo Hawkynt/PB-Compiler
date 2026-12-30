@@ -1,4 +1,5 @@
 using PowerBasic.Compiler.Ir;
+using PowerBasic.Compiler.Ir.Passes;
 
 namespace PowerBasic.Compiler.Backend.X86Native;
 
@@ -83,7 +84,10 @@ public static partial class X86NativeCompiler {
       // where the kernel left argc, the argument vector and the environment - only _start has them
       this._asm.Mov(this.Word, X86Mem.At(this._processStack),
         operatingSystem == X86OperatingSystem.FreeBsd && machine == X86Machine.Amd64 ? X86Reg.Di : X86Reg.Sp);
-      X86Label? lowStack = this.NeedsLowStack(defined) ? this._asm.NewLabel("pb.lowStack") : null;
+      this._addressesFitDword = this.KeepsDwordAddresses(defined);
+      this._dataSegmentVariables = this.DataSegmentVariables();
+      X86Label? lowStack = this._addressesFitDword || module.AddressesDataBySegment ? this._asm.NewLabel("pb.lowStack") : null;
+      this._lowStack = lowStack;
       if (lowStack != null)
         this.EnterLowStack(lowStack.Value);
       this._asm.Mov(this.Word, X86Mem.At(this._stackTop), X86Reg.Sp);
@@ -119,9 +123,11 @@ public static partial class X86NativeCompiler {
       this._asm.Bind(this._resumeNextStub);
       this._asm.JumpIndirect(X86Mem.At(this._faultNext));
 
+      if (lowStack != null)
+        this.PlaceLowStack(lowStack.Value);
       foreach (var (global, label) in this._globals) {
         if (this._asm.Labels.ContainsKey(label))
-          continue; // already placed after a non-fallthrough code block
+          continue; // already placed after a non-fallthrough code block, or in the data segment
         var size = this.SizeOf(global.ValueType) * global.Count;
         if (!global.HasConstantInitializer) {
           this._asm.Reserve(label, Math.Max(size, 1), 16);
@@ -141,8 +147,6 @@ public static partial class X86NativeCompiler {
           global.Bytes!.CopyTo(bytes, 0);
         this._asm.DataBytes(label, bytes, 16);
       }
-      if (lowStack != null)
-        this._asm.Reserve(lowStack.Value, LowStackBytes, 16);
       this._asm.Reserve(this._returnArea, 16, 16);
       this._asm.Reserve(this._staging, this._stagingBytes, 16);
       this._asm.Reserve(this._controlWord, 4, 4);
@@ -196,11 +200,49 @@ public static partial class X86NativeCompiler {
 
     private const int LowStackBytes = 8 << 20, GuardBytes = 4096;
 
+    /// <summary>A DS is 64 KB; its variables take at most half of it, so that the main program's frame fits below them.</summary>
+    private const int DataSegmentBytes = 1 << 16, DataSegmentVariableBytes = DataSegmentBytes / 2;
+
+    /// <summary>The bytes of the program's own stack that hold variables, above where the stack starts.</summary>
+    private int _lowStackVariableBytes;
+    private List<(IrGlobalVariable Global, int Offset)> _dataSegmentVariables = [];
+    private bool _addressesFitDword;
+    private X86Label? _lowStack;
+
+    /// <summary>
+    /// The variables that go into the data segment's 64 KB with the stack, each at its offset above the
+    /// point the stack starts at: smallest first, since what does not fit is out of PEEK's reach.
+    /// </summary>
+    private List<(IrGlobalVariable Global, int Offset)> DataSegmentVariables() {
+      var placed = new List<(IrGlobalVariable, int)>();
+      if (!module.AddressesDataBySegment)
+        return placed;
+      var at = 0;
+      foreach (var (global, size) in module.Globals
+          .Where(global => !global.HasConstantInitializer && !global.Name.StartsWith("rt", StringComparison.Ordinal))
+          .Select(global => (Global: global, Size: Math.Max(1L, (long)this.SizeOf(global.ValueType) * global.Count)))
+          .OrderBy(entry => entry.Size)) {
+        if (at + size > DataSegmentVariableBytes)
+          break;
+        placed.Add((global, at));
+        at = (at + (int)size + 15) / 16 * 16;
+      }
+      this._lowStackVariableBytes = at;
+      return placed;
+    }
+
+    /// <summary>The program's own stack, with the data segment - when it has one - as its topmost 64 KB.</summary>
+    private void PlaceLowStack(X86Label stack) {
+      this._asm.Reserve(stack, LowStackBytes, module.AddressesDataBySegment ? DataSegmentBytes : 16);
+      foreach (var (global, offset) in this._dataSegmentVariables)
+        this._asm.ReserveWithin(this._globals[global], stack, LowStackBytes - this._lowStackVariableBytes + offset);
+    }
+
     /// <summary>
     /// Whether the program keeps addresses in PB's four-byte pointers. The image and its heap sit
     /// below 4 GB; the stack x64 systems hand a process does not, so such a program runs on its own.
     /// </summary>
-    private bool NeedsLowStack(List<IrFunction> defined)
+    private bool KeepsDwordAddresses(List<IrFunction> defined)
       => machine == X86Machine.Amd64 && defined.Any(function => function.Blocks.Any(block => block.Instructions.Any(
         instruction => instruction is IrCast { Op: IrCastOp.PtrToInt } cast && cast.Type.Equals(IrType.U32))));
 
@@ -209,9 +251,29 @@ public static partial class X86NativeCompiler {
     /// running out faults as it does on the system's.
     /// </summary>
     private void EnterLowStack(X86Label stack) {
-      this._asm.MovAddress32(X86Reg.Di, stack, GuardBytes - 1);   // the first whole page inside
+      var top = X86Mem.At(stack, LowStackBytes - this._lowStackVariableBytes);
+      if (machine == X86Machine.I386) {
+        this._asm.Mov(X86Width.Dword, X86Reg.Si, X86Reg.Bx);   // the caller's stack pointer is kept in EBX
+        this._asm.Lea(X86Width.Dword, X86Reg.Bx, X86Mem.At(stack, GuardBytes - 1));
+        this._asm.AluImmediate(X86Alu.And, X86Width.Dword, X86Reg.Bx, -GuardBytes);
+        this._asm.Lea(X86Width.Dword, X86Reg.Sp, top);
+        this._asm.MovImmediate(X86Width.Dword, X86Reg.Cx, GuardBytes);
+        this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Dx, X86Reg.Dx);
+        if (this.IsBsd)
+          this.EmitBsdSystemCall(74, 3);
+        else {
+          this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, 125);
+          this._asm.SystemCall();
+        }
+        this._asm.Mov(X86Width.Dword, X86Reg.Bx, X86Reg.Si);
+        return;
+      }
+      if (this._addressesFitDword)
+        this._asm.MovAddress32(X86Reg.Di, stack, GuardBytes - 1);   // the first whole page inside
+      else
+        this._asm.Lea(this.Word, X86Reg.Di, X86Mem.At(stack, GuardBytes - 1));
       this._asm.AluImmediate(X86Alu.And, this.Word, X86Reg.Di, -GuardBytes);
-      this._asm.Lea(this.Word, X86Reg.Sp, X86Mem.At(stack, LowStackBytes));
+      this._asm.Lea(this.Word, X86Reg.Sp, top);
       this._asm.MovImmediate(X86Width.Dword, X86Reg.Si, GuardBytes);
       this._asm.Alu(X86Alu.Xor, X86Width.Dword, X86Reg.Dx, X86Reg.Dx);
       this._asm.MovImmediate(X86Width.Dword, X86Reg.Ax, this.IsBsd ? 74 : 10);   // mprotect(stack, page, PROT_NONE)
