@@ -52,6 +52,12 @@ public sealed partial class IrLowering {
     if (strings.Count == 0 && this._releasedArrays.Count == 0)
       return;
 
+    foreach (var (symbol, _) in this._releasedArrays) {
+      var handed = this._entry.InsertAt(this._entryAllocaCount++, new IrAlloca(IrType.Ptr) { Name = symbol.Name + ".handed" });
+      this._entry.InsertAt(this._entryAllocaCount++, new IrStore(new IrNullPtr(), handed));
+      this._handedArrays.Add(symbol, handed);
+    }
+
     var release = module.AddFunction(new IrFunction(fn.Name + UnwindSuffix, IrType.Void, []) { NoInline = true, MayGainCallers = true, CalledByRuntime = true });
     // only the cells' own slots move: a slot the name merely resolves to, such as a lambda's capture
     // record holding a captured string at offset 0, stays where the rest of the lowering points
@@ -65,7 +71,7 @@ public sealed partial class IrLowering {
       movable.Remove(captures);
     var cells = new UnwindCells(this._entry, movable);
     new IrLowering(this._model, this._procMap, module, this._sharedStorage, this._escapesToProcedures)
-      .LowerUnwindInto(release, cells, strings, this._releasedArrays, this._dynArrays);
+      .LowerUnwindInto(release, cells, strings, this._releasedArrays, this._dynArrays, this._handedArrays);
 
     // The record goes first in the frame's entry, where every use of a cell it takes over follows it.
     var record = this._entry.InsertAt(0,
@@ -152,7 +158,8 @@ public sealed partial class IrLowering {
   }
 
   private void LowerUnwindInto(IrFunction fn, UnwindCells cells, IReadOnlyList<(IrValue Slot, int Count)> strings,
-      IReadOnlyList<(VariableSymbol Symbol, IrValue Live)> arrays, IReadOnlyDictionary<VariableSymbol, DynArr> descriptors) {
+      IReadOnlyList<(VariableSymbol Symbol, IrValue Live)> arrays, IReadOnlyDictionary<VariableSymbol, DynArr> descriptors,
+      IReadOnlyDictionary<VariableSymbol, IrValue> handedArrays) {
     this._fn = fn;
     this._entry = fn.CreateBlock("entry");
     this._b = new IrBuilder(this._entry);
@@ -175,6 +182,16 @@ public sealed partial class IrLowering {
       var size = frame.Size.Select(Cell).ToArray();
       this._dynArrays[symbol] = new DynArr(Cell(frame.Data), size, size);
       this._releasedArrays.Add((symbol, Cell(live)));
+
+      // an array a call was still holding is described by the block it was handed over in (#1003)
+      var block = this._b.Load(IrType.Ptr, Cell(handedArrays[symbol]));
+      var held = this.NewBlock("unwind.handed");
+      var own = this.NewBlock("unwind.own");
+      this._b.CondBr(this._b.Cmp(IrCmpPred.Ne, block, new IrNullPtr()), held, own);
+      this._b.Position(held);
+      this.ReadBackArrayDescriptor(block, symbol, (ArrayType)symbol.Type);
+      this._b.Br(own);
+      this._b.Position(own);
     }
     this.ReleaseOwnedProcedureArrays();
     this._b.Ret();

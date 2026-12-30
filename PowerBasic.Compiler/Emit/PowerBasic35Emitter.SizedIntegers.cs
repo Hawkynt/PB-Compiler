@@ -244,7 +244,9 @@ public sealed partial class PowerBasic35Emitter {
     if (!x.Arguments.Any(a => this.LoweredType(a) is WideIntType))
       return null;
     // an integer intrinsic of a wide value reads its low 32 bits
-    var args = x.Arguments.Select(a => this.LoweredType(a) is WideIntType ? this.Expr(a) + ".l" : this.Expr(a));
+    // but MKQ$, MKF$ and MKB$, which write 64 bits
+    var view = x.Name.TrimEnd('$').ToUpperInvariant() is "MKQ" or "MKF" or "MKB" ? ".q" : ".l";
+    var args = x.Arguments.Select(a => this.LoweredType(a) is WideIntType ? this.Expr(a) + view : this.Expr(a));
     return $"{this.CallName(x, x.Name, x.Suffix)}({string.Join(", ", args)})";
   }
 
@@ -634,7 +636,7 @@ public sealed partial class PowerBasic35Emitter {
     var parameters = decl is FunctionDecl f
       ? f.Parameters.Select(this.FormatParam).ToList()
       : proc.Parameters.Take(proc.VisibleParameterCount).Select(this.FormatParamSymbol).ToList();
-    parameters.Add($"BYREF {_wideResult} AS {WideTypeName(Bits(result))}");
+    parameters.Add($"{_wideResult} AS {WideTypeName(Bits(result))}");
     return string.Join(", ", parameters);
   }
 

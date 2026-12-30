@@ -121,9 +121,9 @@ an explicit `IrFarPtr` (two word-sized segment/offset operands), and the formal
 is only used for direct loads/stores through that address, then transfer offset
 and segment in a legal Watcom pair (or adjacent stack words after overflow).
 The callee uses the received segment rather than DS. Mixed near/far actuals,
-pointer escapes and other uses retain their existing ABI. The implicit far heap
-address space still represents an offset with a runtime-selected segment;
-it is not interchangeable with an explicit far value.
+pointer escapes and other uses retain their existing ABI. A dynamic array's
+address becomes such an explicit pair only behind this pass (`FarPointerSplitting`), so
+it keeps the existing ABI.
 
 ## Aggregate result channel (O0281)
 

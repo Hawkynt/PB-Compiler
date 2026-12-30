@@ -102,16 +102,28 @@ LLVM has it: a 16-bit real-mode target has more than one memory.
 
 - **Space 0** is the program's own — `DS` for a global, `SS` for a frame object — and is
   what every pointer in the IR meant before this existed.
-- **Space 1** (`IrType.FarPtr`) is the **far array heap**: the segment the runtime
-  bump-allocates dynamic array storage out of, whose value lives in the `rt_arrseg` cell
-  rather than in a register the caller already holds. `rt_arr_alloc` answers in it, the
-  descriptor cell is allocated as it, and a GEP inherits it from its base — which is what
+- **Space 1** (`IrType.FarPtr`) is **dynamic array storage**. `rt_arr_alloc` answers in it,
+  the descriptor cell is allocated as it, and a GEP inherits it from its base — which is what
   carries the fact through a phi, a load and an index without the back end re-deriving it.
 
-The x86-16 back end reads the space to decide whether an access needs a segment override:
-a load or store through a space-1 pointer becomes `MOV ES, [rt_arrseg]` followed by an
-`ES:`-prefixed operand, which is instruction for instruction what the direct emitter writes
-for the same element. A back end with one flat memory — `CEmitter`, `LlvmEmitter`, any
+On DOS every dynamic array is a DOS block of its own (#954), so a space-1 pointer is two words
+there. The middle end never sees them: it proves what it proves about blocks, and
+`FarPointerSplitting` runs once behind it, in both optimizer modes, and turns each such pointer
+into a segment and an offset:
+
+- `rt_arr_alloc`/`_nz`/`_realloc`/`_free` become `rt_blk_alloc`/`_nz`/`_resize`/`_free`, which
+  answer and take a segment; a block starts at offset 0.
+- a descriptor cell becomes the segment word, plus an offset word where it can hold an arena's
+  array, which lies inside the one segment at `rt_arrseg`.
+- a load, a store or a runtime argument names both halves through an `IrFarPtr`, and the x86-16
+  back end loads `ES` from the segment.
+- `rt_arr_segment(ptr)` and `rt_arr_block(segment)` name the halves before the pass (`VARSEG`, an
+  array descriptor, a closure's environment) and are gone behind it.
+
+A callee's BYREF parameter is a near pointer. An element of a dynamic array is copied to the
+caller's frame and back after the call (`IrLowering.FarArguments`), as PBC 3.50 programs observe it.
+
+A back end with one flat memory — `CEmitter`, `LlvmEmitter`, any
 32/64-bit target — ignores the number and renders `void *` / `ptr` as before.
 
 `SameStorage` deliberately ignores the space, for the same reason it ignores signedness: it
@@ -228,7 +240,8 @@ Supported today:
   A string array's strings are released before its block, element by element, by `ERASE`, `REDIM` and
   the return path alike (#974, #975); `ERASE` also zeroes the element count.
   Element access uses PowerBASIC's first-subscript-fastest flattening relative to the bounds;
-  `LBOUND`/`UBOUND` fold to constants for static arrays and read the descriptor for dynamic;
+  `LBOUND`/`UBOUND` fold to constants for static arrays and read the descriptor for dynamic; a first
+  extent of zero means no storage - before a `DIM` or after an `ERASE` - and raises error 5 (#995);
 - **strings** via a runtime-handle ABI (`rt_str_*`): assignment, `&` concat, all
   comparisons, `LEN`, `LEFT$`/`RIGHT$`/`MID$`, `CHR$`/`ASC`, `STR$`/`VAL`,
   `SPACE$`/`STRING$`, `HEX$`/`OCT$`, `UCASE$`/`LCASE$`/`LTRIM$`/`RTRIM$`, `INSTR`
@@ -242,7 +255,7 @@ Supported today:
   via `rt_print_*` / `rt_input_*` / `rt_file_*` declarations; **random/binary record I/O**
   (`OPEN … FOR RANDOM/BINARY … LEN=`, `GET`/`PUT #n, rec, var`) of a fixed-size scalar
   variable via `rt_file_get`/`rt_file_put`; the **FIELD-buffer form** as well - `FIELD #n, w AS a$`
-  registers a window on the record buffer (`rt_field_add`), `LSET`/`RSET` justify inside that
+  registers a window at its offset in the record buffer (`rt_field_add`), `LSET`/`RSET` justify inside that
   window without replacing the handle (`rt_str_justify`), and a bare `GET`/`PUT #n [, rec]`
   positions (`rt_file_setpos`) and then scatters/gathers the whole record through the
   registered names (`rt_field_get`/`rt_field_put`). A FIELD variable is forced into module
@@ -291,7 +304,8 @@ The computation in a program is fully optimized; runtime-ABI calls (I/O, strings
 opaque but their inputs are optimized. Hello world, numeric/string compute-and-report,
 and sequential file-processing programs lower, optimize and compile to a native x86-64
 object via `pbc --emit-llvm | llc` (linked against a runtime providing the `rt_*`
-functions; the `llvm.*` math intrinsics need no runtime).
+functions; the `llvm.*` math intrinsics need no runtime). `runtime/pbc_rt.c` is one: it has a `main`
+of its own that calls `pb_main`, so the module's `main` is renamed to that first.
 
 `DIM a(…) AT segment` lowers. An `ABSOLUTE` array is a VIEW of memory the program does not
 own - the text screen at `&HB800`, a BIOS area - so its elements are not at a near address,
@@ -557,7 +571,7 @@ LLVM's `fptosi` both truncate. The IR therefore has to say which it means, and
 | `FPToSI` | truncate toward zero | `FIX`, `INT` | (declines) | `(int)x` | `fptosi` |
 | `FPToSIRound` | round to nearest, ties to even | assignment to a signed integer variable, `CINT`/`CLNG` | `FISTP` through a dword cell | `(int)llrint(x)` | `llvm.rint` then `fptosi` |
 | `FPToUI` | truncate toward zero, unsigned | (nothing today) | (declines) | `(unsigned)x` | `fptoui` |
-| `FPToUIRound` | round to nearest, ties to even, unsigned | assignment to a `BYTE`/`WORD`/`DWORD` variable, `CBYT`/`CWRD`/`CDWD` | `FISTP` through a cell one size larger | `(unsigned)llrint(x)` | `llvm.rint` then `fptoui` |
+| `FPToUIRound` | round to nearest, ties to even, unsigned | assignment to a `BYTE`/`WORD`/`DWORD` variable, `CWRD`/`CDWD` (`CBYT` is a `CINT`, QUIRKS.md) | `FISTP` through a cell one size larger | `(unsigned)llrint(x)` | `llvm.rint` then `fptoui` |
 
 The two disagree on every value with a fraction, which is the kind of difference that shows up as a
 wrong number in program output rather than as a crash — the IR path used to emit the truncating one

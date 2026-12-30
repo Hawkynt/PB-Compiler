@@ -34,8 +34,8 @@ The runtime entries accepted are literal/duplicate/CHR$/SPACE$/numeric
 STRING$ construction; LEFT$/RIGHT$/MID$/bounded REPEAT$ with a unique,
 freshly allocated owned input; and the conventional array allocators with matching release and
 byte/element counts. Array addresses must remain confined to explicit memory
-accesses in the allocating region, without another heap operation (the DOS
-array heap is a bump allocator). Release on every boundary edge leaving the
+accesses in the allocating region, without another heap operation (which
+memory is left for it could otherwise change). Release on every boundary edge leaving the
 allocating region, splitting mixed-successor edges and renaming successor phi
 predecessors as necessary. The shared suffix up to original cleanup must be
 transparent. Borrowed string handles may pass through mixed joins when each incoming

@@ -77,7 +77,7 @@ public static class Intrinsics {
     Add("CSNG", 1, 1, IntrinsicReturn.Single);
     Add("CDBL", 1, 1, IntrinsicReturn.Double);
     Add("CEXT", 1, 1, IntrinsicReturn.Ext);
-    Add("CBYT", 1, 1, IntrinsicReturn.Word);
+    Add("CBYT", 1, 1, IntrinsicReturn.Integer);     // no byte: PBC 3.50 prints CBYT(300) as 300, CBYT(-1) as -1
     Add("CWRD", 1, 1, IntrinsicReturn.Word);
     Add("CDWD", 1, 1, IntrinsicReturn.Dword);
     Add("CQUD", 1, 1, IntrinsicReturn.Quad);
@@ -91,6 +91,12 @@ public static class Intrinsics {
     Add("CVWRD", 1, 2, IntrinsicReturn.Word);
     Add("CVDWD", 1, 2, IntrinsicReturn.Dword);
     Add("CVBYT", 1, 2, IntrinsicReturn.Word);
+    Add("CVQ", 1, 2, IntrinsicReturn.Quad);
+    Add("CVF", 1, 2, IntrinsicReturn.Fix);
+    Add("CVB", 1, 2, IntrinsicReturn.Bcd);
+    Add("MKQ$", 1, 1, IntrinsicReturn.String);
+    Add("MKF$", 1, 1, IntrinsicReturn.String);
+    Add("MKB$", 1, 1, IntrinsicReturn.String);
     Add("VAL", 1, 1, IntrinsicReturn.Ext);
 
     // --- numeric: math ------------------------------------------------------
@@ -196,16 +202,18 @@ public static class Intrinsics {
     Add("SHUFFLE", 2, 2, IntrinsicReturn.MatchArg);
     foreach (var converter in new[] { "CINT8", "CQWD", "CINT128", "CINT256", "CINT512", "CUINT128", "CUINT256", "CUINT512" })
       Add(converter, 1, 1, IntrinsicReturn.MatchArg);
-    Add("MKQ$", 1, 1, IntrinsicReturn.String);
     Add("MKQWD$", 1, 1, IntrinsicReturn.String);
     Add("MKBITS$", 1, 1, IntrinsicReturn.String);
-    Add("CVQ", 1, 1, IntrinsicReturn.Quad);
     Add("CVQWD", 1, 1, IntrinsicReturn.MatchArg);
     Add("CVBITS", 2, 2, IntrinsicReturn.MatchArg);
   }
 
   /// <summary>The six bit counts: each answers an INTEGER at the argument's own width.</summary>
   public static readonly IReadOnlyList<string> BitCountNames = ["POPCNT", "ZEROCNT", "LZCNT", "TZCNT", "LOCNT", "TOCNT"];
+
+  /// <summary>The binary strings of QUAD, FIX and BCD values, which every PowerBASIC has.</summary>
+  public static bool IsWideRecordConversion(string name)
+    => name.ToUpperInvariant() is "MKQ$" or "MKF$" or "MKB$" or "CVQ" or "CVF" or "CVB";
 
   /// <summary>Whether <paramref name="name"/> is one of the pb36 bit intrinsics (the counts, PDEP .. SHUFFLE, the converters and the 64-bit and wider MKx$/CVx).</summary>
   public static bool IsBitIntrinsic(string name)

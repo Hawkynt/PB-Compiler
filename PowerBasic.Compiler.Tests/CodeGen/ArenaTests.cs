@@ -83,25 +83,33 @@ public sealed class ArenaTests {
     Assert.That(Run(source), Is.EqualTo("-4  4  11  22\n 77\n"));
   }
 
+  /// <summary>The live regions share 32752 bytes; a dynamic array has a block of its own and takes none of them (#954).</summary>
   [Test]
   public void Execute_GivenOverlappingHeapRequests_WhenRejected_ThenErrorSevenAndPreviousContentsSurvive() {
     const string source = """
       DIM DYNAMIC keep(1 TO 18000) AS INTEGER
       keep(1) = 42
-      TRY
-        ARENA
-          DIM ARENA a(1 TO 16000) AS INTEGER
-          PRINT "unreached"
-        END ARENA
-      CATCH
-        PRINT ERR
-      END TRY
+      ARENA
+        DIM ARENA outer(1 TO 16000) AS INTEGER
+        outer(1) = 43
+        PRINT "fits"
+        TRY
+          ARENA
+            DIM ARENA inner(1 TO 8000) AS INTEGER
+            DIM ARENA more(1 TO 16000) AS INTEGER
+            PRINT "unreached"
+          END ARENA
+        CATCH
+          PRINT ERR
+        END TRY
+        PRINT outer(1)
+      END ARENA
       ARENA
         DIM ARENA b(1 TO 8000) AS INTEGER
         PRINT b(1); keep(1)
       END ARENA
       """;
-    Assert.That(Run(source), Is.EqualTo(" 7\n 0  42\n"));
+    Assert.That(Run(source), Is.EqualTo("fits\n 7\n 43\n 0  42\n"));
   }
 
   [Test]

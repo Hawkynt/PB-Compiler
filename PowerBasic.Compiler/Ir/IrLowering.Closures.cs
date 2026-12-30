@@ -40,7 +40,7 @@ public sealed partial class IrLowering {
 
   /// <summary>
   /// The capture record's layout for <paramref name="enclosing"/>: every local any of its lambdas
-  /// captures, each rounded up to an even size.
+  /// captures, each rounded up to an even size (to eight bytes on a flat target).
   ///
   /// <para>
   /// It is laid out over the PROCEDURE rather than over one lambda, because a local two lambdas
@@ -50,8 +50,10 @@ public sealed partial class IrLowering {
   /// sides of the boundary compute the identical layout without either telling the other.
   /// </para>
   /// </summary>
-  private static (Dictionary<VariableSymbol, int> Offsets, int Size) CaptureRecord(
+  private (Dictionary<VariableSymbol, int> Offsets, int Size) CaptureRecord(
       SemanticModel model, ProcedureSymbol? enclosing) {
+    // a string handle or a data pointer is a whole address on a flat target, up to eight bytes
+    var unit = this.FlatDescriptors ? 8 : 2;
     var offsets = new Dictionary<VariableSymbol, int>(ReferenceEqualityComparer.Instance);
     var size = 0;
     foreach (var lifted in model.ProcedureList) {
@@ -61,7 +63,7 @@ public sealed partial class IrLowering {
         if (offsets.ContainsKey(captured))
           continue;
         offsets[captured] = size;
-        size += Math.Max(2, (captured.Type.Size + 1) & ~1);
+        size += Math.Max(unit, (captured.Type.Size + unit - 1) / unit * unit);
       }
     }
     return (offsets, size);
@@ -81,7 +83,10 @@ public sealed partial class IrLowering {
       return;
     this._captureOffsets = offsets;
     this._captureRecord = this._entry.InsertAt(this._entryAllocaCount++,
-      new IrAlloca(IrType.I8) { Count = size, Name = (proc?.Name ?? "main") + ".env" });
+      new IrAlloca(IrType.I8) {
+        Count = size, Name = (proc?.Name ?? "main") + ".env",
+        IsSourceVariable = this.FlatDescriptors,   // the flat prologues zero only the program's own variables
+      });
   }
 
   /// <summary>
@@ -90,6 +95,8 @@ public sealed partial class IrLowering {
   /// mark on each alloca says; see <see cref="IrAlloca.EnvRole"/>.
   /// </summary>
   private void SetUpClosureEntry() {
+    if (this.FlatDescriptors)
+      return;   // the record's address is the last parameter (see EnvironmentParameter)
     var offset = this._entry.InsertAt(this._entryAllocaCount++,
       new IrAlloca(IrType.I16) { Name = "env.off", EnvRole = ClosureEnvRole.Offset });
     var segment = this._entry.InsertAt(this._entryAllocaCount++,
@@ -103,7 +110,7 @@ public sealed partial class IrLowering {
   /// and the lambda cannot tell which - nor does it need to, which is the whole point of the pair.
   /// </summary>
   private IrValue CapturedAddress(VariableSymbol captured) {
-    if (this._closureEnv is not { } env)
+    if (this._closureEnv is null && !this.FlatDescriptors)
       throw new IrLoweringException($"captured name {captured.Name} outside a capturing lambda");
     if (this._proc is not { } lambda || lambda.Captures.Count <= captured.Offset)
       throw new IrLoweringException($"captured name {captured.Name} has no environment slot");
@@ -113,6 +120,9 @@ public sealed partial class IrLowering {
     var (offsets, _) = CaptureRecord(this._model, this._model.LambdaEnclosing.GetValueOrDefault(lambda));
     if (!offsets.TryGetValue(lambda.Captures[captured.Offset], out var within))
       throw new IrLoweringException($"captured name {captured.Name} is not in its environment record");
+    if (this._closureEnv is not { } env)
+      return this._entry.InsertAt(this._entryAllocaCount++,
+        new IrGep(this._fn.Parameters[^1], new IrConstantInt(IrType.I32, within)));
     return this._b.FarPtr(this._b.Load(IrType.I16, env.Segment),
       this._b.Add(this._b.Load(IrType.I16, env.Offset), new IrConstantInt(IrType.I16, (short)within)));
   }
@@ -138,6 +148,10 @@ public sealed partial class IrLowering {
     if (this._captureRecord is not { } record)
       throw new IrLoweringException($"lambda {lifted.Name} captures locals this body has no record for");
 
+    if (!lifted.IsEscapingClosure && this.FlatDescriptors) {
+      this.StoreFlatEnvironment(record, closure);
+      return;
+    }
     if (!lifted.IsEscapingClosure) {
       this._b.Store(this._b.Cast(IrCastOp.PtrToInt, record, IrType.U16), this.ClosureWord(closure, ClosureEnvWord));
       this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn("rt_stack_seg", IrType.I16)),
@@ -151,8 +165,23 @@ public sealed partial class IrLowering {
     this._b.Call(IrType.Void,
       this.RuntimeFn("llvm.memcpy.p0.p0.i32", IrType.Void, IrType.Ptr, IrType.Ptr, IrType.I32, IrType.I1),
       block, record, new IrConstantInt(IrType.I32, size), IrBuilder.ConstBool(false));
+    if (this.FlatDescriptors) {
+      this.StoreFlatEnvironment(block, closure);
+      return;
+    }
     this._b.Store(this._b.Cast(IrCastOp.PtrToInt, block, IrType.U16), this.ClosureWord(closure, ClosureEnvWord));
-    this._b.Store(this._b.Load(IrType.I16, this.RuntimeCell("rt_arrseg", IrType.I16)),
+    this._b.Store(this._b.Call(IrType.I16, this.RuntimeFn(Passes.FarPointerSplitting.SegmentOf, IrType.I16, IrType.FarPtr), block),
       this.ClosureWord(closure, ClosureEnvWord + 1));
+  }
+
+  /// <summary>
+  /// The environment on a flat target: the record's whole address in the three words behind the code
+  /// offset. There is no code segment to keep, and 48 bits hold any x64 user address.
+  /// </summary>
+  private void StoreFlatEnvironment(IrValue record, IrValue closure) {
+    var address = this._b.Cast(IrCastOp.PtrToInt, record, IrType.U64);
+    for (var word = 1; word < ClosureWords; ++word)
+      this._b.Store(this._b.Trunc(this._b.Binary(IrBinaryOp.LShr, address, new IrConstantInt(IrType.U64, 16 * (word - 1))), IrType.I16),
+        this.ClosureWord(closure, word));
   }
 }

@@ -46,6 +46,9 @@ public static class LoopTemporaryReuse {
     if (function.IsDeclaration || function.HasErrorHandler || function.HasInlineAsm || function.Entry is null)
       return 0;
 
+    if (!stringsOnly)
+      RemoveEmptyReleases(function);
+
     var changed = 0;
     foreach (var header in function.Blocks.ToList()) {
       if (header.Parent is null || CountedLoop.Match(function, header) is not { Trips: > 1 } loop)
@@ -54,6 +57,28 @@ public static class LoopTemporaryReuse {
         ++changed;
     }
     return changed;
+  }
+
+  /// <summary>
+  /// REDIM releases what the array held before, which in a loop that ends in ERASE is never anything:
+  /// the release of a null block does nothing and would only stand between the loop and the proof.
+  /// </summary>
+  private static void RemoveEmptyReleases(IrFunction function) {
+    foreach (var call in function.AllInstructions.OfType<IrCall>().ToList())
+      if ((IsCall(call, _FREE, 2) || IsCall(call, _FREE_PTR, 2)) && IsNull(call.GetOperand(1))) {
+        var bytes = call.GetOperand(2);
+        call.DropOperandUses();
+        call.Parent!.Remove(call);
+        while (bytes is IrBinary { HasNoUsers: true, Op: IrBinaryOp.Mul } product) {     // the byte count was only for the call
+          bytes = product.Lhs;
+          product.DropOperandUses();
+          product.Parent!.Remove(product);
+        }
+      }
+
+    static bool IsNull(IrValue pointer) => pointer is IrNullPtr
+      || pointer is IrPhi { Operands.Count: > 0 } phi
+        && phi.Operands.All(incoming => incoming is IrNullPtr || ReferenceEquals(incoming, phi));
   }
 
   private static bool TryReuse(CountedLoop loop, bool stringsOnly) {

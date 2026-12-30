@@ -183,6 +183,9 @@ internal static class RuntimeAbi {
     /// <summary>An IEEE binary64 bit pattern written to <c>rt_scratch</c>.</summary>
     ScratchF64,
 
+    /// <summary>An x87 80-bit pattern written to <c>rt_scratch</c>.</summary>
+    ScratchF80,
+
     /// <summary>
     /// An 8-bit answer in the low half of <see cref="Routine.Result"/>. A BYTE has no register pair
     /// and no word of its own here - <c>RegSize</c> makes it a byte register - so <see cref="Word"/>
@@ -500,6 +503,7 @@ internal static class RuntimeAbi {
     ["rt_str_mkdwd"] = new("rt_mkdwd", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
     ["rt_str_mks"] = new("rt_mks", [new(ArgKind.St0, default)], _callerSaved, Result: Reg.AX),
     ["rt_str_mkd"] = new("rt_mkd", [new(ArgKind.St0, default)], _callerSaved, Result: Reg.AX),
+    ["rt_str_mke"] = new("rt_mke", [new(ArgKind.St0, default)], _callerSaved, Result: Reg.AX),
 
     // rt_cv consumes the handle in AX and copies/pads CX bytes into rt_scratch. The result kind says
     // how the selector must load those exact bytes after the call.
@@ -518,7 +522,7 @@ internal static class RuntimeAbi {
     ["rt_str_cvd"] = new("rt_cv", [new(ArgKind.Word, Reg.AX)], _callerSaved,
       Answer: ResultKind.ScratchF64, Constants: [(Reg.CX, 8)]),
     ["rt_str_cve"] = new("rt_cv", [new(ArgKind.Word, Reg.AX)], _callerSaved,
-      Answer: ResultKind.ScratchF64, Constants: [(Reg.CX, 8)]),
+      Answer: ResultKind.ScratchF80, Constants: [(Reg.CX, 10)]),
 
     // Raw memcmp: DX:SI=left, BX:DI=right, CX=byte count -> AX=-1/0/1. The portable declaration
     // returns i32, so the signed word answer is widened exactly like LEN/ASC.
@@ -1102,10 +1106,12 @@ internal static class RuntimeAbi {
       [new(ArgKind.Pair, Reg.AX, Reg.DX), new(ArgKind.Pair, Reg.BX, Reg.CX)],
       _callerSaved, Result: Reg.AX, Answer: ResultKind.Pair),
 
-    // LOF(n) and SEEK(n)/LOC(n): AX = the file number -> DX:AX
+    // LOF(n), SEEK(n) and LOC(n): AX = the file number -> DX:AX
     ["rt_file_length"] = new("rt_lof", [new(ArgKind.Word, Reg.AX)], _callerSaved,
       Result: Reg.AX, Answer: ResultKind.Pair),
     ["rt_file_pos"] = new("rt_fpos", [new(ArgKind.Word, Reg.AX)], _callerSaved,
+      Result: Reg.AX, Answer: ResultKind.Pair),
+    ["rt_file_loc"] = new("rt_floc", [new(ArgKind.Word, Reg.AX)], _callerSaved,
       Result: Reg.AX, Answer: ResultKind.Pair),
 
     // SEEK #n, p: AX = the file number, DX:CX = the position - a LONG, and the HIGH half matters.
@@ -1121,6 +1127,9 @@ internal static class RuntimeAbi {
     ["rt_fput_str"] = new("rt_fputstr",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.DX)], _callerSaved),
     ["rt_fget_str"] = new("rt_fgetstr",
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)], _callerSaved, Result: Reg.AX),
+    // INPUT$(n, #f): all n characters or an error, where GET$ takes what is left
+    ["rt_finput_chars"] = new("rt_fchars",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX)], _callerSaved, Result: Reg.AX),
     // INPUT$(n) with no file: the KEYBOARD form, which blocking-reads CX characters without echo.
     ["rt_key_input"] = new("rt_keyinput", [new(ArgKind.Word, Reg.CX)], _callerSaved, Result: Reg.AX),
@@ -1240,6 +1249,16 @@ internal static class RuntimeAbi {
     //
     // The byte counts are real PAIRS rather than LowWord: a HUGE array is over 64 KiB by the time it
     // is worth declaring one, which is the whole point of the class.
+    //   "rt_blk_alloc:  DX:AX = bytes -> AX = segment of a zero-filled DOS block"
+    //   "rt_blk_alloc_nz: the same, not initialized"
+    //   "rt_blk_free:   AX = segment; one that names no DOS block of an array is left alone"
+    //   "rt_blk_resize: BX:SI = old data, CX = old bytes, DX:AX = new bytes -> AX = segment"
+    ["rt_blk_alloc"] = new("rt_blk_alloc", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
+    ["rt_blk_alloc_nz"] = new("rt_blk_alloc_nz", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
+    ["rt_blk_free"] = new("rt_blk_free", [new(ArgKind.Word, Reg.AX)], _callerSaved),
+    ["rt_blk_resize"] = new("rt_blk_resize",
+      [new(ArgKind.Word, Reg.BX), new(ArgKind.Word, Reg.SI), new(ArgKind.LowWord, Reg.CX), new(ArgKind.Pair, Reg.AX, Reg.DX)],
+      _callerSaved, Result: Reg.AX),
     ["rt_huge_alloc"] = new("rt_hugealloc", [new(ArgKind.Pair, Reg.AX, Reg.DX)], _callerSaved, Result: Reg.AX),
     ["rt_huge_free"] = new("rt_hugefree", [new(ArgKind.Word, Reg.AX)], _callerSaved),
     ["rt_huge_zero"] = new("rt_hugezero",
@@ -1274,14 +1293,13 @@ internal static class RuntimeAbi {
     // ever be registered. An Offset refuses everything else; a Pointer would have handed over a
     // frame displacement read as though it were a data one.
     ["rt_field_add"] = new("rt_fldadd",
-      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX), new(ArgKind.Offset, Reg.BX)], _callerSaved),
+      [new(ArgKind.Word, Reg.AX), new(ArgKind.Word, Reg.CX), new(ArgKind.Word, Reg.DX), new(ArgKind.Offset, Reg.BX)], _callerSaved),
     ["rt_field_get"] = new("rt_fldget", [new(ArgKind.Word, Reg.AX)], _callerSaved),
     ["rt_field_put"] = new("rt_fldput", [new(ArgKind.Word, Reg.AX)], _callerSaved),
 
-    // "FSetPos: AX = PB file number, DX:CX = 1-based position (record number when the file's
-    // reclen > 1, byte position otherwise)". This is the positioning a BARE GET/PUT does, and it is
-    // NOT the one SEEK does - rt_fseekstmt applies PB's statement-level numbering on top. The high
-    // half matters, so the position takes a register pair.
+    // "FSetPos: AX = PB file number, DX:CX = the position": a RANDOM file's record from 1, a BINARY
+    // file's byte from 0 - from 1 in the Microsoft dialects, where SEEK counts otherwise. The high half
+    // matters, so the position takes a register pair.
     ["rt_file_setpos"] = new("rt_fsetpos",
       [new(ArgKind.Word, Reg.AX), new(ArgKind.Pair, Reg.CX, Reg.DX)], _callerSaved),
 

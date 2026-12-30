@@ -4007,6 +4007,8 @@ public sealed partial class InstructionSelector {
       case IrCastOp.IntToPtr when from.IsInteger && from.Bits == 16: {
         if (!this.TryOperand(cast.Value, out var word))
           return false;
+        if (word is MOperand.Immediate)
+          word = this.InRegister(word);   // a pointer field a constant was forwarded out of
         if (word is not MOperand.Register number)
           return this.Decline("inttoptr: the value is not in a register");
         this._vregs[cast] = number.Reg with { Size = MRegSize.Word };
@@ -5044,6 +5046,8 @@ public sealed partial class InstructionSelector {
       => this.Decline($"call: {callee.Name} answers with scratch binary32, but the call is typed {call.Type}"),
     RuntimeAbi.ResultKind.ScratchF64 when !call.Type.IsIeeeFloat || call.Type.Bits is not (64 or 80)
       => this.Decline($"call: {callee.Name} answers with scratch binary64, but the call is typed {call.Type}"),
+    RuntimeAbi.ResultKind.ScratchF80 when !call.Type.IsIeeeFloat || call.Type.Bits != 80
+      => this.Decline($"call: {callee.Name} answers with a scratch x87 value, but the call is typed {call.Type}"),
     RuntimeAbi.ResultKind.LowByte when !call.Type.IsInteger || RegSize(call.Type) != MRegSize.Byte
       => this.Decline($"call: {callee.Name} answers with a byte, but the call is typed {call.Type}"),
     RuntimeAbi.ResultKind.St0ToQword when !call.Type.IsInteger || call.Type.Bits != 64
@@ -5119,8 +5123,12 @@ public sealed partial class InstructionSelector {
       return true;
     }
 
-    if (routine.Answer is RuntimeAbi.ResultKind.ScratchF32 or RuntimeAbi.ResultKind.ScratchF64) {
-      var size = routine.Answer == RuntimeAbi.ResultKind.ScratchF32 ? MRegSize.Dword : MRegSize.Qword;
+    if (routine.Answer is RuntimeAbi.ResultKind.ScratchF32 or RuntimeAbi.ResultKind.ScratchF64 or RuntimeAbi.ResultKind.ScratchF80) {
+      var size = routine.Answer switch {
+        RuntimeAbi.ResultKind.ScratchF32 => MRegSize.Dword,
+        RuntimeAbi.ResultKind.ScratchF64 => MRegSize.Qword,
+        _ => MRegSize.Tbyte,
+      };
       this.EmitX87(MOpcode.Fld, new MOperand.DataCell("rt_scratch", 0, size), reads: true);
       this.EmitX87(MOpcode.Fstp, this.FloatCell(call), reads: false);
       return true;

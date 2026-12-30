@@ -260,21 +260,57 @@ jobs:
           path: build/diff-failures/**
           if-no-files-found: ignore
 
+  # Every tests/diff program built for x86-32, x64 and the 6502 against its DOS build. It needs no
+  # emulator and no toolchain: both sides are this compiler's, and the 8086 and 6502 are the tests' own.
+  flat-battery:
+    name: Flat-target battery (${{ matrix.shard }}/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                          # version.pl needs full history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Differential battery on the flat targets
+        env:
+          DIFF_SHARD: ${{ matrix.shard }}/2
+        # the test is explicit, so the filter has to name it
+        run: |
+          dotnet test PowerBasic.Compiler.Tests --configuration Release \
+            --filter "FullyQualifiedName~FlatTargetDiffBatteryTests.Run_" --logger "trx;LogFileName=flat-battery.trx"
+
+      - name: Upload results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flat-battery-results-${{ matrix.shard }}
+          path: '**/*.trx'
+          if-no-files-found: ignore
+
   # Preserve the protected check name. A skipped or cancelled dependency must
   # never satisfy it; always() lets the guard report failure rather than skip.
   linux-required:
     name: ubuntu-latest
-    needs: [test, oracle]
+    needs: [test, oracle, flat-battery]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Require complete core and oracle success
+      - name: Require complete core, oracle and flat battery success
         env:
           CORE_RESULT: ${{ needs.test.result }}
           ORACLE_RESULT: ${{ needs.oracle.result }}
-        run: bash scripts/require-ci-success.sh "$CORE_RESULT" "$ORACLE_RESULT"
+          FLAT_RESULT: ${{ needs.flat-battery.result }}
+        run: bash scripts/require-ci-success.sh "$CORE_RESULT" "$ORACLE_RESULT" "$FLAT_RESULT"
 
   # A text lint over README.md against the house convention — no build, no toolchain — so it
   # runs beside the rest rather than inside it and cannot mask them.

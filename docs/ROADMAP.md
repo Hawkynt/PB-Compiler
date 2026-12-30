@@ -262,12 +262,11 @@ floor under how many they accept - they are this section's to-do list.
 - **The differential battery on the flat targets.** `FlatTargetDiffBatteryTests` compiles
   `tests/diff/**/*.BAS` for x86-32, x64 and the 6502 against the DOS build and pins, by name, every
   program that does not agree (`docs/BACKENDS.md`): `COLOR`, graphics, the console
-  in a pipe, the hosted stack's depth and the C64's 46 KB. One gap is left: on x86-32 and x64
-  `PEEK(VARPTR(x))` reads the stand-in megabyte rather than `x` (`gw/MBF32MIN`, `gw/MBFABS`; #902).
+  in a pipe and the C64's 46 KB.
   Compile time under `$OPTIMIZE SPEED` (`DIFF83`, `DIFF94`, `DIFF95`) dropped from tens of minutes
   to one or two per flat target: predecessors come from a cached map, dominance is a constant-time
-  query, and frame-cell packing and liveness are no longer quadratic. The battery stays explicit
-  until it has a CI job of its own (#903).
+  query, and frame-cell packing and liveness are no longer quadratic. CI runs the battery in a job of
+  its own, two shards.
 - **Smaller 6502 code.** Code is dominated by `LDA`/`STA` between memory cells, every SSA value
   living in one. Done: frames overlay along the call graph (the innermost in page zero), values
   whose lives never meet share a cell, a narrowing cast takes its source's cell, phi copies move

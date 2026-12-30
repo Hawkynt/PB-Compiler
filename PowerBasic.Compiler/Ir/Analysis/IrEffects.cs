@@ -167,6 +167,9 @@ public static class IrEffects {
         IrEffectKind.WritesMemory | IrEffectKind.Volatile,
         Deterministic: false),
 
+      // names for the halves of a far pointer, gone behind FarPointerSplitting
+      "rt_arr_segment" or "rt_arr_block" => _pureDeterministic,
+
       // Dynamic-array lifetime. Allocation can raise PB Error 7; PRESERVE copies the old bytes before release.
       "rt_arr_alloc" or "rt_arr_alloc_ptr" => _allocateZeroed,
       "rt_arr_alloc_nz" => _allocate,
@@ -177,8 +180,8 @@ public static class IrEffects {
       // external memory, zeroing writes it, page-frame discovery caches runtime state and can raise
       // Error 7, mapping changes the active EMS window and can raise, and FRE(-11) is a read-only
       // query of the driver's allocation state.
-      "rt_huge_alloc" => _allocate,
-      "rt_huge_free" => _release,
+      "rt_huge_alloc" or "rt_blk_alloc" or "rt_blk_alloc_nz" => _allocate,
+      "rt_huge_free" or "rt_blk_free" => _release,
       "rt_huge_zero" => _write,
       "rt_huge_copy" => _readWrite,
       "rt_ems_alloc" => _allocate,

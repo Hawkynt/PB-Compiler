@@ -477,14 +477,19 @@ public sealed partial class Parser {
   private Statement ParseOn() {
     var pos = this.Advance().Position;
 
+    var local = this.IsKeyword(0, "LOCAL") && this.IsKeyword(1, "ERROR");
+    if (local) {
+      this.Require(LanguageFeature.OnLocalError);
+      this.Advance();
+    }
     if (this.TryMatchKeyword("ERROR")) {
       if (this.TryMatchKeyword("RESUME")) {
         this.ExpectKeyword("NEXT");
-        return new OnErrorStmt(pos, null, true);
+        return new OnErrorStmt(pos, null, true, local);
       }
       this.ExpectKeyword("GOTO");
       var errorTarget = this.ParseLabelReference();
-      return new OnErrorStmt(pos, errorTarget == "0" ? null : errorTarget, false);
+      return new OnErrorStmt(pos, errorTarget == "0" ? null : errorTarget, false, local);
     }
 
     if (this.Current.Kind == TokenKind.Identifier && _eventKinds.Contains(this.Current.Text)

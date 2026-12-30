@@ -93,7 +93,7 @@ public sealed partial class IrLowering {
         }
         case "CINT8" or "CQWD":
           return this.LowerBitConversion(call.Arguments[0], (ScalarType)resultType);
-        case "CVQ" or "CVQWD" or "CVBITS":
+        case "CVQWD" or "CVBITS":
           return this.BitResult(this.BitsFromString(call.Arguments[^1], resultType), (ScalarType)resultType);
       }
       var result = (ScalarType)resultType;
@@ -181,7 +181,7 @@ public sealed partial class IrLowering {
 
   /// <summary>
   /// The first W/8 bytes of a string, low byte first, in a cell of <paramref name="type"/>'s words: what
-  /// CVQ, CVQWD and CVBITS decode. A shorter string leaves the bytes it does not have zero.
+  /// CVQWD and CVBITS decode. A shorter string leaves the bytes it does not have zero.
   /// </summary>
   private IrValue BitsFromString(Expression text, PbType type) {
     var bytes = BitWidth(type) / 8;
@@ -200,7 +200,7 @@ public sealed partial class IrLowering {
     return cell;
   }
 
-  /// <summary>MKQ$, MKQWD$ and MKBITS$: the value's W/8 bytes, low byte first, as a string.</summary>
+  /// <summary>MKQWD$ and MKBITS$, and MKQ$: the value's W/8 bytes, low byte first, as a string.</summary>
   private IrValue LowerBitString(CallOrIndexExpr call, string upper) {
     var argument = call.Arguments[0];
     var type = upper switch {

@@ -237,9 +237,12 @@ nearest meaning it can keep:
 | Idiom | On DOS | On x86-32 / x64 | On the 6502 |
 |---|---|---|---|
 | `DEF SEG` / `PEEK` / `POKE` / `PEEK$` / `POKE$`, `DIM ... AT` | the real-mode byte `seg * 16 + off` | a megabyte of the process standing in for DOS's (`Ir/Passes/FarPointerFlattening`): every route to one segment and offset agrees, DOS's own areas read as zero | the machine's own memory, wrapped to 64 KB |
+| `VARSEG`, `PEEK` / `POKE` at a `VARPTR` | DS, where the variables and the stack are | a program that uses them has a DS too, segment 2000h and the default `DEF SEG`: the top 64 KB of an 8 MB stack of its own hold its shared and static variables (up to 32 KB, smallest first) and the outermost 32 KB or more of frames; dynamic array elements and string bytes are on the heap, outside it | `VARPTR` is the address |
 | `DIM HUGE` / `VIRTUAL` / `EMS` / `XMS` | segment stepping, the EMS page window | an ordinary dynamic array | likewise, within the heap |
 | An array passed to a procedure | the DOS descriptor: segment, offset, element size, rank, word bounds | a flat descriptor: a pointer-width data address, then LONG bounds (`IrModule.FlatArrayDescriptors`) | likewise |
-| `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`) | likewise |
+| `CODEPTR32(label)`, `GOTO` / `GOSUB DWORD` | the label's segment and offset | a label ordinal, the computed jump a switch over them (`Ir/Passes/ComputedJumpOrdinals`); `--emit-c` and `--emit-llvm` do the same | likewise |
+| `CODEPTR32(procedure)`, delegates, closures, events | the far entry thunk's segment and offset | a procedure ordinal, the call a dispatcher per signature; a closure's other three words hold the address of its captured record (`Ir/Passes/ProcedureOrdinals`); `--emit-c` and `--emit-llvm` do the same | likewise |
+| `type PTR` in a TYPE, `VARPTR32` | segment and offset in four bytes | the address in the same four bytes; an x64 program that keeps one runs on an 8 MB stack of its own inside the image, which sits below 4 GB, so its object file links only with `-no-pie`; `--emit-c` and `--emit-llvm` decline it | the address, zero-extended |
 | `CONSIN` / `CONSOUT` | DOS IOCTL | whether the descriptor is a terminal (`TIOCGWINSZ`) | always the console |
 | `$ERROR STACK ON` | headroom probe, error 201 | 201 once 4 MB of stack is used | 201 when the processor stack is nearly full; the soft stack raises 7 itself |
 | `DIR$` | FindFirst / FindNext | `getdents64`, the mask matched as DOS matches it | the 1541's directory listing (`"$"`) |
@@ -332,7 +335,7 @@ of the build. `NativeBatteryTests` run every DOS battery program the back end ac
 DOS golden output, per machine, with a floor under how many that is.
 
 `FlatTargetDiffBatteryTests` (explicit: run it with `--filter FullyQualifiedName~FlatTargetDiffBatteryTests.Run_`,
-since it takes hours; only its pin guard runs in CI) runs the differential battery on the flat targets:
+about half an hour; CI does in a job of its own, `DIFF_SHARD=k/n` taking every n-th program) runs the differential battery on the flat targets:
 every `tests/diff/**/*.BAS`, in its directory's dialect, compiled for x86-32, x64 and the 6502 and
 held to what its DOS build leaves on `Cpu8086` - the files it writes and what it prints. A flat
 target stores Microsoft Binary Format through the runtime's own conversions
@@ -344,11 +347,9 @@ applying fails until it is removed:
 |---|---|---|
 | `CONSET` (all 15 dialects), `qb45/CONSETG` | all three | declined: `COLOR` has no flat-target console meaning yet |
 | `SCREENRE` (pb35, gw, qb45), `qb45/DIFF03`, `qb45/DIFF04` | all three | declined: graphics (`PSET`, `POINT`, `LINE`); text is the only mode there is, and a graphics `SCREEN` is error 5 |
-| `qb10`/`qb20`/`qb30` `DIFF01`; `pb21`/`qb40`/`qb45`/`pds70`/`pds71` `DIFF02` | 6502 | declined: past the C64's 46 KB |
+| `qb10`/`qb20`/`qb30` `DIFF01` | 6502 | declined: past the C64's 46 KB |
 | `DIFF08` | x86-32, x64 | `CONSIN`/`CONSOUT` are 0: the battery runs the program in a pipe |
-| `DIFF19` | x86-32 | 4 MB of stack outlasts the INTEGER recursion depth: 6 before 201 |
 | `DIFF17`, `DIFF20` | 6502 | a 400 KB `DIM HUGE` (7) and an 8174-byte string (14) do not fit a C64 |
-| `gw/MBF32MIN`, `gw/MBFABS` | x86-32, x64 | **open gap**: hosted `PEEK` reads the stand-in megabyte, which `VARPTR`'s offset does not address, so `PEEK(VARPTR(x))` is 0 |
 
 ## The 6502 back end (`--platform 6502`)
 
@@ -1534,8 +1535,8 @@ four or eight bytes, so `ERASE s$` of `DIM s$(2)` cleared six bytes: x64 kept `s
 element through a pointer-typed GEP, which each back end scales by its own pointer size, unrolled up to
 eight elements and a counted loop past that. DOS output is unchanged. `EraseStaticStringArrayTests`
 runs a one- and a two-dimensional array on x86-32, x64, the 6502 and DOS, for pb35 and pb36, optimizer
-on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, needs the
-PB 3.5 manual or the vintage oracle and is not settled here.
+on and off. The issue's second question, what `UBOUND` of an erased dynamic array answers, was settled by
+genuine PBC 3.50: it raises error 5 (#995, `docs/QUIRKS.md`).
 
 ### `EXIT IF` parsed but never lowered - FIXED (#960)
 
@@ -2072,26 +2073,19 @@ repair belongs to `CodeGen/`, and in one case it moves emitted bytes on the fide
   benign in the same way a missing feature is benign, but it is a difference in what the compiler
   ACCEPTS and belongs on the retirement checklist rather than in a decline table.
 
-* **An element of a DYNAMIC array passed BYREF loses the write.** The element is in the far array
-  heap and a BYREF argument here is a near offset, so the callee writes DGROUP at that offset and the
-  array is untouched:
+* **An element of a DYNAMIC array passed BYREF** (fixed with #954). A BYREF parameter is a near
+  pointer and the element lies in the array's own DOS block, so the write used to miss the array:
 
   ```basic
   REDIM a%(0 TO 7)
   a%(2) = 10
   CALL Bump(a%(2)) : CALL Bump(a%(2))   ' SUB Bump (v AS INTEGER) : v = v + 1 : END SUB
-  PRINT a%(2)                           ' real 12, direct 10
+  PRINT a%(2)                           ' 12, as genuine PBC 3.50 prints
   ```
 
-  Genuine PBC 3.50 prints the incremented value, so it either passes a far pointer or copies the
-  element in and out; the direct emitter prints the original. Numeric BYREF procedures can now route,
-  but this call still cannot: `IrLowering.AddressOfArgument` rejects the dynamic element's
-  `IrType.FarPtr` instead of narrowing it to the callee's near `Ptr` and silently losing `rt_arrseg`.
-  The whole module therefore falls back to the direct path and inherits its known wrong result.
-
-  Fixing the fidelity bug means copy-in/copy-out or a far-parameter ABI in both emitters. Until that
-  lands, `BackendByRefRoutingTests` pins the honest decline in both optimizer modes; routing a near
-  offset into DGROUP would raise coverage by producing the wrong program.
+  `IrLowering.FarArguments` copies the element into the caller's frame and back after the call, for
+  numbers, strings, records and their fields. It does not write back into an array the callee has
+  dimensioned again. `DynamicArrayBlockTests` and `BackendByRefRoutingTests` hold the cases.
 
 ### Re-sweeping the four domains that were swept with a BLIND oracle
 
@@ -2461,10 +2455,10 @@ What declines, measured rather than assumed - the corpus figures are what
 | construct | C | LLVM | why |
 |---|---|---|---|
 | Microsoft Binary Format (`mbf32`/`mbf64`) | declines | declines | a DOS storage encoding with no C or LLVM type. Lowering now emits `MbfToFP`/`FPToMbf`, and x86-16 converts address-bound scalar cells; portable emitters still refuse the foreign storage rather than silently substitute IEEE |
-| the address of a basic block | declines | renders | `ON ERROR` arms a handler with one and `CODEPTR32` of a label is one; standard C has no such value (see above) |
+| the address of a basic block | declines | renders | `ON ERROR` arms a handler with one; standard C has no such value (see above). `CODEPTR32` of a label is an ordinal by then |
 | `IrFarPtr` | declines | declines | a segment:offset pointer (`DIM … AT`, a segmented access); flattening it to a near pointer silently substitutes the default segment. The native flat back ends get it flattened first, by `FarPointerFlattening`, to an address they can name |
 | `IrInlineAsm` | declines | declines | x86-16 machine code by definition |
-| `IrIndirectBr` | (unreachable) | renders | `GOTO DWORD`/`GOSUB DWORD`. LLVM has `indirectbr`; the C arm exists but nothing reaches it, because the address such a branch jumps to is a block address, which the row above declines first. Plain `GOSUB` is a `switch` and renders in both |
+| `IrIndirectBr` | (unreachable) | (unreachable) | `GOTO DWORD`/`GOSUB DWORD` are a `switch` over label ordinals before either emitter sees them, as plain `GOSUB` is one over its return points. Where the program takes no label's address - a jump to a procedure - both decline |
 | `rt_using_field`, `rt_fusing_field` | declines if the call remains | renders | `runtime/pbc_rt.c` has no entry; [O0303](optimizations/O0303-formatted-print-specialization.md) can replace literal-format fields with ordinary output before emission |
 | `rt_lprint_*`, `rt_capture_*`, `rt_reg_*`, `rt_interrupt*` | declines | renders | `runtime/pbc_rt.c` has no entry, and a stub would lie about what the program did |
 

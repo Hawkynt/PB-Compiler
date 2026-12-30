@@ -543,6 +543,10 @@ clears the flag, and `x = otherNullable` copies both.
   single `?` (`LONG?`) is the nullable marker.
 - Nullable variables are supported with integer, float and string values. A TYPE field or array
   element cannot be nullable directly; use a TYPE with explicit `Value`/`HasValue` fields.
+- The parts of a `STRING?` are two ordinary variables, a STRING and an INTEGER (`S_val_s` and `S_has_s`
+  in the decompilation), because a TYPE holds no dynamic string. An intrinsic reads its value too:
+  `LEN(s)` is the length of the string, and error 5 when `s` is empty. A `STRING?` cannot be a
+  parameter; pass `s.Value` and `s.HasValue`.
 
 Gate: `NullableTypes`. Example: [Nullable type](PB36-DECOMPILATION.md#nullable-type). See also
 [null-conditional access](#null-conditional-access).
@@ -633,7 +637,7 @@ when used: `pbWAdd`, `pbWSub`, `pbWMul`, `pbWDM` (`\` and `MOD`, error 11 on a z
 `pbWC` (a comparison is `pbWC128(a, b, signed) < 0`), `pbWSh`, `pbWBit`, `pbWNeg`, `pbWNot`, `pbWX`
 (between widths), and `pbWS` for `PRINT` / `STR$`. An expression is computed into `pbtmp` temporaries, the last operation
 straight into the assigned variable. A FUNCTION returning a wide value becomes a SUB with a trailing
-`BYREF pbres` parameter, and a BYVAL wide parameter becomes BYREF to a copy the caller makes.
+`pbres` parameter passed by reference, and a BYVAL wide parameter becomes BYREF to a copy the caller makes.
 `SizedIntegerLiftTests` recompiles the lifted programs as pb35 and checks them against `BigInteger` on
 the 8086.
 
@@ -898,11 +902,12 @@ is rounded half to even first (`CINT8(2.5)` = 2, `CINT8(-129.5)` = -130 wrapped 
 outside the 64-bit range converted to INT8 or QWORD is unspecified; the wide converters take any real.
 The 16-, 32- and 64-bit types keep their classic converters (`CINT`, `CWRD`, `CLNG`, `CDWD`, `CQUD`).
 
-**Binary string forms.** `MKQ$(q)`/`CVQ(s$)` (QUAD) and `MKQWD$(q)`/`CVQWD(s$)` (QWORD) are the
-eight-byte members of the `MKL$`/`CVL` family. `MKBITS$(x)` writes the W/8 bytes of any integer, low
+**Binary string forms.** `MKQWD$(q)`/`CVQWD(s$)` (QWORD) go with PowerBASIC's own `MKQ$`/`CVQ` (QUAD)
+as eight-byte members of the `MKL$`/`CVL` family. `MKBITS$(x)` writes the W/8 bytes of any integer, low
 byte first, and `CVBITS(type, s$)` reads them back as the named integer type
-(`CVBITS(INT128, s$)`). A string shorter than W/8 bytes reads as if padded with zero bytes; extra
-bytes are ignored.
+(`CVBITS(INT128, s$)`). `CVQWD` and `CVBITS` read a string shorter than W/8 bytes as if
+padded with zero bytes, where `CVQ` and the rest of the classic family raise error 5; extra bytes are
+ignored.
 
 **Names a program already uses.** The names are pb36 built-ins only. A program's own SUB or FUNCTION
 of the same name keeps its meaning in every dialect, pb36 included, and an array or variable of that
@@ -1445,14 +1450,21 @@ A fault in the body goes to a `CATCH` with `ERR`, `ERL` and `ERR$` set as a clas
 there is no `RESUME`. `FINALLY` runs on every path: after the body, after a `CATCH`, or before the
 error propagates when nothing caught it. At least one `CATCH` or `FINALLY` is required.
 
+A jump out of the body or a `CATCH` runs `FINALLY` first, and gives back the trap that was active
+before: `EXIT SUB`/`FUNCTION`, `EXIT` and `ITERATE` of a loop around the `TRY`, a `GOTO` or `ON n GOTO`
+to a label outside, `PROPAGATE`, and a `RETURN` when the block holds no label. Nested `TRY`s are left
+from the inside out. `END`, `STOP` and a bare `EXIT FAR` abandon the program or the frame and run no
+`FINALLY`.
+
 `CATCH n`, `CATCH WHEN cond` and `CATCH n WHEN cond` filter; the clauses are tried in order, a `WHEN`
 condition is evaluated only when the number matches, and a plain `CATCH` catches everything. When no
 clause matches, the error propagates to the outer handler after `FINALLY`.
 
 `TRY` lowers onto the `ON ERROR` trap with no new runtime: entry pushes the previous handler and arms
 a dispatcher, the dispatcher pops it back (which is what makes `TRY` nest and restores any trap that
-was active before), and `FINALLY` is emitted on each exit edge. Without a `CATCH` the fault edge runs
-`FINALLY` and re-raises the still-set `ERR`.
+was active before), and every exit goes through the one copy of `FINALLY`: a jump out notes its number
+in a frame slot, and is carried out behind it. Without a `CATCH` the fault edge runs `FINALLY` and
+re-raises the still-set `ERR`.
 
 Gate: `TryCatch`. Example: [TRY / CATCH / FINALLY](PB36-DECOMPILATION.md#try--catch--finally).
 
@@ -1466,8 +1478,8 @@ END SUB
 Work
 ```
 
-`DEFER statement` runs the statement when the enclosing block exits, normally or while a fault
-unwinds; several DEFERs run last-in-first-out. The parser wraps the rest of the block in
+`DEFER statement` runs the statement when the enclosing block exits - normally, by a jump such as
+`EXIT SUB`, or while a fault unwinds; several DEFERs run last-in-first-out. The parser wraps the rest of the block in
 `TRY … FINALLY`; the re-raise carries the saved error code, so a FINALLY that handles its own errors
 cannot corrupt it. Under pb35 the decompilation keeps the fault path (`ON ERROR GOTO` and a re-raise
 with `ERROR ERR`) instead of flattening the cleanup into a plain statement.
@@ -1637,7 +1649,7 @@ the region:
 
 - Bounds are evaluated on entry and must fit signed 16-bit indices. Each rank-one array is
   zero-filled, aligned to 8 bytes and at most 32752 bytes, the same ceiling as for all arena storage
-  live at once. The ordinary heap grows up and the arena grows down; a collision is error 7.
+  live at once. Going past it is error 7. Dynamic arrays do not count towards it.
 - Subscripts are always checked (error 9), even with bounds checking off, so an unchecked write cannot
   corrupt another region.
 - An arena array has a unique name in its procedure, is usable only inside its region, and cannot be

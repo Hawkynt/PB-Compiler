@@ -53,6 +53,26 @@ public sealed class BackendRoundingTests {
     """;
 
   /// <summary>
+  /// Issue #958: <c>CBYT</c> rounds to an INTEGER and only a store into a BYTE narrows. Genuine PBC 3.50
+  /// prints every value below, for a literal and a variable, with and without <c>$ERROR NUMERIC ON</c>.
+  /// </summary>
+  [Test]
+  public void Cbyt_GivenAValueOutsideAByte_ThenPrintsItUnnarrowed(
+      [Values(Dialect.Pb35, Dialect.Pb36)] Dialect dialect, [Values] bool optimize) {
+    const string source = """
+      DIM n AS INTEGER, b AS BYTE, w AS WORD, l AS LONG
+      n = 300
+      PRINT CBYT(300); CBYT(-1); CBYT(n);
+      n = -1
+      b = CBYT(300)
+      PRINT CBYT(n); b; CBYT(2.5); CBYT(3.5);
+      w = 65535: l = 40000
+      PRINT CBYT(w); CBYT(l)
+      """;
+    Assert.That(Cpu8086.Run(IssueProgram.Build(source, dialect, optimize)).Output.TrimEnd(), Is.EqualTo(" 300 -1  300 -1  44  2  4 -1 -25536"));
+  }
+
+  /// <summary>
   /// <c>FIX</c>, <c>INT</c> and <c>CINT</c> of a runtime argument, run and compared with the answer
   /// PowerBASIC gives. The expectations are the printed line, leading blank on a non-negative number
   /// included.

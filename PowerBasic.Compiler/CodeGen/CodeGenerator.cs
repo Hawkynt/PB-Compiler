@@ -454,6 +454,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     if (this._rt.SampleProfile && !this.EmitDosSamplingRoutines())
       return [];
 
+    this._rt.ArraysAreAllDosBlocks = this.ArraysAreAllDosBlocks();
     if (!trimRuntime) {
       // the on-demand sections the whole-runtime block left out, for the calls that name them
       var called = this.CodeReferences().Select(r => r.Target)
@@ -519,7 +520,7 @@ public sealed partial class CodeGenerator(SemanticModel model) {
     if (this.Errors.Count > 0)
       return [];
 
-    var heapParagraphs = HeapParagraphs(trimmedSections);
+    var heapParagraphs = HeapParagraphs(trimmedSections, this.ArraysAreAllDosBlocks());
     if (emitCom)
       DosRuntime.BindComParagraphs(asm, 0x1000 + heapParagraphs);   // the whole 64 KiB segment, then the heaps
 
@@ -591,13 +592,26 @@ public sealed partial class CodeGenerator(SemanticModel model) {
   }
 
   /// <summary>
+  /// Whether the program takes its dynamic arrays from DOS and nothing from the array heap segment, which
+  /// then need not be reserved: DOS can hand those 64 KiB to an array (#954).
+  /// </summary>
+  private bool ArraysAreAllDosBlocks() {
+    if (this._allowExternalCalls || this._backendModule is not { } module)
+      return false;
+    bool Calls(string name) => module.FindFunction(name) is { } function && function.Users.Count > 0;
+    return (Calls("rt_blk_alloc") || Calls("rt_blk_alloc_nz") || Calls("rt_blk_resize"))
+      && !new[] { "rt_arr_alloc", "rt_arr_alloc_nz", "rt_arr_alloc_ptr", "rt_arr_realloc", "rt_arr_realloc_ptr", "rt_arena_mark", "rt_arena_alloc" }.Any(Calls);
+  }
+
+  /// <summary>
   /// The far heap segments reserved behind the 64 KiB main segment: both unless the trimmed runtime
   /// proves a heap unused (P4). The EXE header and the COM block resize read the same answer.
   /// </summary>
-  private static int HeapParagraphs(HashSet<string>? trimmedSections) {
+  private static int HeapParagraphs(HashSet<string>? trimmedSections, bool arraysAreDosBlocks) {
     if (trimmedSections is null || trimmedSections.Contains("chain"))
-      return DosRuntime.ExtraHeapParagraphs;
-    var needArrayHeap = trimmedSections.Contains("arrays") || trimmedSections.Contains("ems");
+      return arraysAreDosBlocks && trimmedSections is null ? DosRuntime.ExtraHeapParagraphs / 2 : DosRuntime.ExtraHeapParagraphs;
+    var needArrayHeap = !arraysAreDosBlocks && (trimmedSections.Contains("arrays")
+      || trimmedSections.Contains("arrblock") || trimmedSections.Contains("ems"));
     var needStringHeap = trimmedSections.Contains("strings");
     return needArrayHeap ? DosRuntime.ExtraHeapParagraphs
       : needStringHeap ? DosRuntime.ExtraHeapParagraphs / 2

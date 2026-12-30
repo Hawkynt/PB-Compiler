@@ -135,9 +135,10 @@ public static partial class PortableRuntime {
         // DEF SEG and the memory it names: a segment and an offset, which the back end turns into
         // whatever address the target has for them (FarPointerFlattening)
         "rt_defseg_reset" => w => {
-          w.B.Store(IrBuilder.ConstInt(IrType.I16, 0), this.DefaultSegment);
+          w.B.Store(IrBuilder.ConstInt(IrType.I16, this.DataSegment), this.DefaultSegment);
           w.B.Ret();
         },
+        "rt_varseg" => w => w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, this.DataSegment)),
         "rt_peek" => w => w.B.Ret(w.B.ZExt(w.B.Load(IrType.I8, this.Segmented(w, w.Function.Parameters[0])), w.Function.ReturnType)),
         "rt_peeki" or "rt_peekl" => w => w.B.Ret(w.B.Load(w.Function.ReturnType, this.Segmented(w, w.Function.Parameters[0]))),
         "rt_poke" => w => {
@@ -201,7 +202,12 @@ public static partial class PortableRuntime {
       };
     }
 
-    private IrGlobalVariable DefaultSegment => this.Shared(new IrGlobalVariable("rt_defseg", IrType.I16) { IsZeroInitialized = true });
+    private IrGlobalVariable DefaultSegment => this.Shared(this.DataSegment == 0
+      ? new IrGlobalVariable("rt_defseg", IrType.I16) { IsZeroInitialized = true }
+      : new IrGlobalVariable("rt_defseg", IrType.I16) { Bytes = [(byte)this.DataSegment, (byte)(this.DataSegment >> 8)], IsZeroInitialized = false });
+
+    /// <summary>Where the program's own data is: a segment of its own on a hosted target that needs one, else 0.</summary>
+    private int DataSegment => module.AddressesDataBySegment ? FarPointerFlattening.DataSegment : 0;
 
     /// <summary>The byte at DEF SEG:<paramref name="offset"/>.</summary>
     private IrValue Segmented(IrWriter w, IrValue offset) => w.B.FarPtr(w.B.Load(IrType.I16, this.DefaultSegment), offset);
@@ -304,13 +310,18 @@ public static partial class PortableRuntime {
 
     private void PrintTab(IrWriter w) {
       var target = w.Variable(w.Index, w.ToIndex(w.Function.Parameters[0]));
-      w.If(w.Cmp(IrCmpPred.Slt, target.Get(), w.Ix(1)), () => target.Set(w.Ix(1)));
+      ClampTabColumn(w, target);
       w.While(() => w.Cmp(IrCmpPred.Sgt, this.GetColumn(w), w.B.Sub(target.Get(), w.Ix(1))),
         () => this.OutByte(w, w.I8('\n')));
       w.While(() => w.Cmp(IrCmpPred.Slt, this.GetColumn(w), w.B.Sub(target.Get(), w.Ix(1))),
         () => this.OutByte(w, w.I8(' ')));
       w.B.Ret();
     }
+
+    /// <summary>A <c>TAB</c> column outside 1 to 256 is column 1, as in PBC 3.50 (#1004).</summary>
+    private static void ClampTabColumn(IrWriter w, IrWriter.Local target)
+      => w.If(w.B.Or(w.Cmp(IrCmpPred.Slt, target.Get(), w.Ix(1)), w.Cmp(IrCmpPred.Sgt, target.Get(), w.Ix(256))),
+        () => target.Set(w.Ix(1)));
 
     private void PrintSpaces(IrWriter w) {
       var count = w.Variable(w.Index, w.ToIndex(w.Function.Parameters[0]));

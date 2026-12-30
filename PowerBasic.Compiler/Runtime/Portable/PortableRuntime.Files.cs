@@ -23,14 +23,22 @@ public static partial class PortableRuntime {
   /// <summary>File numbers run 1 to 15; slot 0 is the console's input.</summary>
   private const int FileSlots = 16;
 
-  /// <summary>The longest path, and the longest line or field, a read gathers.</summary>
+  /// <summary>The longest path.</summary>
   private const int PathBytes = 260;
-  private const int LineBytes = 1024;
+
+  /// <summary>The bytes of a line or field gathered before they join its string.</summary>
+  private const int LineChunk = 255;
+
+  /// <summary>Byte 26, which ends a text file.</summary>
+  private const int EndOfText = 26;
+
+  /// <summary>What <c>rt.getField</c> reads: a whole line, or an INPUT field for a string or a number.</summary>
+  private const int WholeLine = 0, TextField = 1, NumberField = 2;
 
   private sealed partial class Definer {
 
     private IrFunction? _read, _open, _close, _seek, _unlink;
-    private IrFunction? _fileDescriptor, _readByte, _getField, _fileOut, _pathOf, _val;
+    private IrFunction? _fileDescriptor, _readByte, _getField, _appendBytes, _fileOut, _pathOf, _val;
     private IrGlobalVariable? _descriptors, _columns, _lookAhead;
 
     private IrFunction ReadCall => this._read ??= this.Declare("sys_read", IrType.I32, IrType.I32, IrType.Ptr, IrType.I32);
@@ -50,8 +58,8 @@ public static partial class PortableRuntime {
         w.B.Call(IrType.Void, this.Out, w.Function.Parameters[0], w.Function.Parameters[1]);
         w.B.Ret();
       },
-      "rt_input_str" => w => w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, w.Ix(0), w.Ix(0), IrBuilder.ConstBool(false))),
-      "rt_input_line" => w => w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, w.Ix(0), w.Ix(0), IrBuilder.ConstBool(true))),
+      "rt_input_str" => w => w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, w.Ix(0), w.Ix(0), w.Ix(TextField))),
+      "rt_input_line" => w => w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, w.Ix(0), w.Ix(0), w.Ix(WholeLine))),
       "rt_input_i8" or "rt_input_u8" or "rt_input_i16" or "rt_input_u16" or "rt_input_i32" or "rt_input_u32" or "rt_input_i64"
         or "rt_input_single" or "rt_input_double" or "rt_input_ext" => w => this.InputNumber(w, w.Ix(0), w.Ix(0)),
       "rt_finput_i8" or "rt_finput_u8" or "rt_finput_i16" or "rt_finput_u16" or "rt_finput_i32" or "rt_finput_u32"
@@ -82,14 +90,7 @@ public static partial class PortableRuntime {
         w.B.Call(IrType.Void, this.ErrorFunction, w.I32(67));
         w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, 0));
       },
-      "rt_eof" => w => {
-        var slot = w.ToIndex(w.Function.Parameters[0]);
-        var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-        w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => w.Return(IrBuilder.ConstInt(w.Function.ReturnType, -1)));
-        w.B.Store(w.B.Add(next, w.Ix(1)), this.Cell(w, this.LookAhead, slot));
-        w.B.Ret(IrBuilder.ConstInt(w.Function.ReturnType, 0));
-      },
+      "rt_eof" => this.EndOfFile,
       "rt_kill" => w => {
         var path = w.B.Call(IrType.Ptr, this.PathOf, w.Function.Parameters[0], w.Buffer(PathBytes));
         var removed = this.System(w, this.UnlinkCall, path);
@@ -101,7 +102,8 @@ public static partial class PortableRuntime {
         w.B.Call(IrType.Void, this.FileOut, w.ToIndex(w.Function.Parameters[0]), w.Function.Parameters[1], w.ToIndex(w.Function.Parameters[2]));
         w.B.Ret();
       },
-      "rt_fprint_strvar" or "rt_fput_str" => w => {
+      "rt_fput_str" => this.PutBytes,
+      "rt_fprint_strvar" => w => {
         var (n, handle) = (w.ToIndex(w.Function.Parameters[0]), w.Function.Parameters[1]);
         var (bytes, length) = this.View(w, handle, w.Ix(1), this.Length(w, handle));
         w.If(w.Cmp(IrCmpPred.Sgt, length, w.Ix(0)), () => w.B.Call(IrType.Void, this.FileOut, n, bytes, length));
@@ -133,13 +135,14 @@ public static partial class PortableRuntime {
       "rt_fprint_spc" => this.FilePrintSpaces,
       "rt_finput_str" => w => {
         var slot = w.ToIndex(w.Function.Parameters[0]);
-        w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, slot, w.B.Call(w.Index, this.FileDescriptor, slot), IrBuilder.ConstBool(false)));
+        w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, slot, w.B.Call(w.Index, this.FileDescriptor, slot), w.Ix(TextField)));
       },
       "rt_finput_line" => w => {
         var slot = w.ToIndex(w.Function.Parameters[0]);
-        w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, slot, w.B.Call(w.Index, this.FileDescriptor, slot), IrBuilder.ConstBool(true)));
+        w.B.Ret(w.B.Call(IrType.Ptr, this.GetField, slot, w.B.Call(w.Index, this.FileDescriptor, slot), w.Ix(WholeLine)));
       },
       "rt_fget_str" => this.GetBytes,
+      "rt_finput_chars" => this.InputCharacters,
       "rt_file_put" => w => this.RecordTransfer(w, write: true),
       "rt_file_get" => w => this.RecordTransfer(w, write: false),
       "rt_file_length" => w => {
@@ -149,20 +152,11 @@ public static partial class PortableRuntime {
         this.System(w, this.SeekCall, fd, here, w.Ix(0));
         w.B.Ret(w.FromIndex(end, w.Function.ReturnType));
       },
-      "rt_file_pos" => w => {
-        // the look-ahead byte has been read from the file but not yet by the program
-        var slot = w.ToIndex(w.Function.Parameters[0]);
-        var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        var here = this.System(w, this.SeekCall, fd, w.Ix(0), w.Ix(1));
-        var pending = w.Cmp(IrCmpPred.Ne, w.B.Load(w.Index, this.Cell(w, this.LookAhead, slot)), w.Ix(0));
-        w.B.Ret(w.FromIndex(w.B.Sub(here, w.B.Select(pending, w.Ix(1), w.Ix(0))), w.Function.ReturnType));
-      },
+      "rt_file_pos" => w => this.FileLocation(w, last: false),
+      "rt_file_loc" => w => this.FileLocation(w, last: true),
       "rt_file_seek" => w => {
         var slot = w.ToIndex(w.Function.Parameters[0]);
-        var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-        var position = w.ToIndex(w.Function.Parameters[1]);
-        this.System(w, this.SeekCall, fd, w.B.Select(w.Cmp(IrCmpPred.Slt, position, w.Ix(0)), w.Ix(0), position), w.Ix(0));
-        w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, slot));
+        this.Position(w, slot, w.B.Call(w.Index, this.FileDescriptor, slot), w.Function.Parameters[1], bytesFrom: 0);
         w.B.Ret();
       },
       _ => null,
@@ -193,73 +187,103 @@ public static partial class PortableRuntime {
       w.B.Ret(w.B.ZExt(w.B.Load(IrType.I8, buffer), w.Index));
     });
 
+    /// <summary>The byte <paramref name="next"/> waits to be read again.</summary>
+    private void Unread(IrWriter w, IrValue slot, IrValue next) => w.B.Store(w.B.Add(next, w.Ix(1)), this.Cell(w, this.LookAhead, slot));
+
+    /// <summary><c>rt.appendBytes(text, bytes, length)</c>: the bytes at the end of the string the caller owns.</summary>
+    private IrFunction AppendBytes => this._appendBytes ??= this.Internal("rt.appendBytes", IrType.Ptr, [IrType.Ptr, IrType.Ptr, this.Index],
+      w => w.B.Ret(this.Append(w, w.Function.Parameters[0], w.Function.Parameters[1], w.Function.Parameters[2])));
+
     /// <summary>
-    /// <c>rt.getField(slot, fd, wholeLine)</c>: bytes up to the end of the line - or, for an INPUT
-    /// field, up to a comma - with carriage returns dropped; a field is trimmed of the blanks around
-    /// it, a whole line is not.
+    /// <c>rt.getField(slot, fd, kind)</c>: a line or an INPUT field, read as the DOS runtime reads it
+    /// (<c>DosRuntime.LineInput.cs</c>, #996) and as long as a string may be. One rule differs: an LF
+    /// ends a line here with or without a CR in front of it, because an LF alone is what this runtime
+    /// writes at the end of one.
     /// </summary>
-    private IrFunction GetField => this._getField ??= this.Internal("rt.getField", IrType.Ptr, [this.Index, this.Index, IrType.I1], w => {
-      var (slot, fd, wholeLine) = (w.Function.Parameters[0], w.Function.Parameters[1], w.Function.Parameters[2]);
-      var text = w.Buffer(LineBytes);
+    private IrFunction GetField => this._getField ??= this.Internal("rt.getField", IrType.Ptr, [this.Index, this.Index, this.Index], w => {
+      const int Lead = 0, Content = 1, Quoted = 2, Trail = 3;
+      var (slot, fd, kind) = (w.Function.Parameters[0], w.Function.Parameters[1], w.Function.Parameters[2]);
+      var chunk = w.Buffer(LineChunk);
       var length = w.Variable(w.Index, w.Ix(0));
+      var text = w.Variable(IrType.Ptr, new IrNullPtr());
       var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
-      // a field that opens with a quote runs to the closing quote, commas and blanks included, and
-      // whatever follows that quote up to the separator is dropped - which is how WRITE # reads back
-      var quoted = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
-      var wasQuoted = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
-      var closed = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
-      var started = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
       var anything = w.Variable(IrType.I1, IrBuilder.ConstBool(false));
-      var asField = w.B.Xor(wholeLine, IrBuilder.ConstBool(true));
+      this.RequireMode(w, slot, FileMode.Input, FileMode.Random);   // the console's slot 0 reads as INPUT
+      var state = w.Variable(w.Index, w.B.Select(w.Cmp(IrCmpPred.Eq, kind, w.Ix(WholeLine)), w.Ix(Content), w.Ix(Lead)));
+
+      void Done() => reading.Set(IrBuilder.ConstBool(false));
+      void Flush() {
+        text.Set(w.B.Call(IrType.Ptr, this.AppendBytes, text.Get(), chunk, length.Get()));
+        length.Set(w.Ix(0));
+      }
+
       w.While(() => reading.Get(), () => {
         var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-        // a file at its end before anything was read is 62, input past end
-        w.If(w.Cmp(IrCmpPred.Sge, next, w.Ix(0)), () => anything.Set(IrBuilder.ConstBool(true)),
-          () => w.If(w.B.And(w.Cmp(IrCmpPred.Eq, anything.Get(), IrBuilder.ConstBool(false)), w.Cmp(IrCmpPred.Ne, slot, w.Ix(0))),
-            () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(62))));
-        w.If(quoted.Get(), () => {
-          w.If(w.B.Or(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), w.Cmp(IrCmpPred.Eq, next, w.Ix('\n'))), () => reading.Set(IrBuilder.ConstBool(false)),
-            () => w.If(w.Cmp(IrCmpPred.Eq, next, w.Ix('"')), () => { quoted.Set(IrBuilder.ConstBool(false)); closed.Set(IrBuilder.ConstBool(true)); },
-              () => w.If(w.Cmp(IrCmpPred.Slt, length.Get(), w.Ix(LineBytes)), () => {
-                w.SetByte(text, length.Get(), w.B.Trunc(next, IrType.I8));
-                length.Set(w.B.Add(length.Get(), w.Ix(1)));
-              })));
+        IrValue Is(int character) => w.Cmp(IrCmpPred.Eq, next, w.Ix(character));
+        IrValue In(int which) => w.Cmp(IrCmpPred.Eq, state.Get(), w.Ix(which));
+
+        void EndLine() {                                       // an LF goes with the CR in front of it
+          w.If(Is('\r'), () => {
+            var after = w.B.Call(w.Index, this.ReadByte, slot, fd);
+            w.If(w.B.And(w.Cmp(IrCmpPred.Sge, after, w.Ix(0)), w.Cmp(IrCmpPred.Ne, after, w.Ix('\n'))), () => this.Unread(w, slot, after));
+          });
+          Done();
+        }
+
+        void Put() {
+          // a chunk that would pass the longest string is error 15 before it begins, its bytes unread
+          w.If(w.B.And(w.Cmp(IrCmpPred.Eq, length.Get(), w.Ix(0)),
+              w.Cmp(IrCmpPred.Sgt, this.Length(w, text.Get()), w.Ix(module.StringLengthLimit - LineChunk))), () => {
+            this.Unread(w, slot, next);
+            this.Consume(w, text.Get());
+            w.B.Call(IrType.Void, this.ErrorFunction, w.I32(15));
+          });
+          w.SetByte(chunk, length.Get(), w.B.Trunc(next, IrType.I8));
+          length.Set(w.B.Add(length.Get(), w.Ix(1)));
+          w.If(w.Cmp(IrCmpPred.Eq, length.Get(), w.Ix(LineChunk)), Flush);
+        }
+
+        w.If(w.B.Or(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), Is(EndOfText)), () => {
+          w.If(Is(EndOfText), () => this.Unread(w, slot, next));
+          // a file at its end before anything was read is 62, input past end
+          w.If(w.B.And(w.B.Xor(anything.Get(), IrBuilder.ConstBool(true)), w.Cmp(IrCmpPred.Ne, slot, w.Ix(0))),
+            () => w.B.Call(IrType.Void, this.ErrorFunction, w.I32(62)));
+          Done();
         }, () => {
-          var ends = w.B.Or(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)),
-            w.B.Or(w.Cmp(IrCmpPred.Eq, next, w.Ix('\n')), w.B.And(asField, w.Cmp(IrCmpPred.Eq, next, w.Ix(',')))));
-          var blank = w.B.Or(w.Cmp(IrCmpPred.Eq, next, w.Ix(' ')), w.Cmp(IrCmpPred.Eq, next, w.Ix('\t')));
-          var opensQuote = w.B.And(asField, w.B.And(w.B.Xor(started.Get(), IrBuilder.ConstBool(true)), w.Cmp(IrCmpPred.Eq, next, w.Ix('"'))));
-          w.If(ends, () => reading.Set(IrBuilder.ConstBool(false)),
-            () => w.If(opensQuote, () => { quoted.Set(IrBuilder.ConstBool(true)); wasQuoted.Set(IrBuilder.ConstBool(true)); started.Set(IrBuilder.ConstBool(true)); },
-              () => w.If(w.B.And(w.B.Xor(closed.Get(), IrBuilder.ConstBool(true)),
-                  w.B.And(w.Cmp(IrCmpPred.Ne, next, w.Ix('\r')), w.Cmp(IrCmpPred.Slt, length.Get(), w.Ix(LineBytes)))), () => {
-                w.SetByte(text, length.Get(), w.B.Trunc(next, IrType.I8));
-                length.Set(w.B.Add(length.Get(), w.Ix(1)));
-                w.If(w.B.Xor(blank, IrBuilder.ConstBool(true)), () => started.Set(IrBuilder.ConstBool(true)));
-              })));
+          anything.Set(IrBuilder.ConstBool(true));
+          var blank = w.B.Or(Is(' '), Is('\t'));
+          var lineEnd = w.B.Or(Is('\r'), Is('\n'));
+          w.If(w.B.And(In(Lead), w.B.Xor(blank, IrBuilder.ConstBool(true))), () => state.Set(w.Ix(Content)));
+          var opens = w.B.And(w.B.And(In(Content), w.Cmp(IrCmpPred.Eq, w.B.Or(length.Get(), this.Length(w, text.Get())), w.Ix(0))),
+            w.B.And(w.Cmp(IrCmpPred.Eq, kind, w.Ix(TextField)), Is('"')));
+          w.If(opens, () => state.Set(w.Ix(Quoted)),
+            () => w.If(In(Content),
+              () => w.If(w.B.Or(lineEnd, w.B.And(w.Cmp(IrCmpPred.Ne, kind, w.Ix(WholeLine)), Is(','))), EndLine,
+                () => w.If(w.B.And(w.Cmp(IrCmpPred.Eq, kind, w.Ix(NumberField)), Is(' ')), () => state.Set(w.Ix(Trail)),
+                  // a tab inside a field is dropped
+                  () => w.If(w.B.Or(w.Cmp(IrCmpPred.Eq, kind, w.Ix(WholeLine)), w.Cmp(IrCmpPred.Ne, next, w.Ix('\t'))), Put))),
+              () => w.If(In(Quoted),
+                () => w.If(Is('"'), () => state.Set(w.Ix(Trail)), Put),
+                // past the content: blanks and one separator belong to this field, anything else to the next
+                () => w.If(w.B.And(In(Trail), w.B.Xor(blank, IrBuilder.ConstBool(true))),
+                  () => w.If(w.B.Or(lineEnd, Is(',')), EndLine, () => {
+                    this.Unread(w, slot, next);
+                    Done();
+                  })))));
         });
       });
-      var start = w.Variable(w.Index, w.Ix(0));
-      var end = w.Variable(w.Index, length.Get());
-      // a quoted field keeps its blanks; an unquoted one is trimmed, and its leading blanks were
-      // stored before the content started
-      w.If(w.B.And(asField, w.B.Xor(wasQuoted.Get(), IrBuilder.ConstBool(true))), () => {
-        IrValue Blank(IrValue character) => w.B.Or(w.Cmp(IrCmpPred.Eq, character, w.I8(' ')), w.Cmp(IrCmpPred.Eq, character, w.I8('\t')));
-        w.While(() => w.B.And(w.Cmp(IrCmpPred.Slt, start.Get(), end.Get()), Blank(w.B.Select(w.Cmp(IrCmpPred.Slt, start.Get(), end.Get()),
-            w.ByteAt(text, start.Get()), w.I8(0)))), () => start.Set(w.B.Add(start.Get(), w.Ix(1))));
-        w.While(() => w.B.And(w.Cmp(IrCmpPred.Sgt, end.Get(), start.Get()), Blank(w.B.Select(w.Cmp(IrCmpPred.Sgt, end.Get(), start.Get()),
-            w.ByteAt(text, w.B.Sub(end.Get(), w.Ix(1))), w.I8(0)))), () => end.Set(w.B.Sub(end.Get(), w.Ix(1))));
-      });
-      w.B.Ret(this.Make(w, w.B.Gep(text, start.Get()), w.B.Sub(end.Get(), start.Get())));
+      Flush();
+      // an empty line is an empty string, not a null one
+      w.If(w.Cmp(IrCmpPred.Eq, text.Get(), new IrNullPtr()), () => text.Set(this.Make(w, chunk, w.Ix(0))));
+      w.B.Ret(text.Get());
     });
 
     /// <summary><c>rt.val(handle)</c>: VAL, as a function other routines can call.</summary>
     private IrFunction ValFunction => this._val ??= this.Internal("rt.val", IrType.F64, [IrType.Ptr], this.Val);
 
-    /// <summary>INPUT of a number: one field, read as VAL reads it, converted as a C cast converts (truncating).</summary>
     /// <summary>An INPUT field from <paramref name="slot"/>'s descriptor <paramref name="fd"/>, as the entry's number type.</summary>
     private void InputNumber(IrWriter w, IrValue slot, IrValue fd) {
-      var field = w.B.Call(IrType.Ptr, this.GetField, slot, fd, IrBuilder.ConstBool(false));
+      var field = w.B.Call(IrType.Ptr, this.GetField, slot, fd, w.Ix(NumberField));
       var value = w.B.Call(IrType.F64, this.ValFunction, field);
       var type = w.Function.ReturnType;
       IrValue result = type.IsFloat
@@ -302,12 +326,15 @@ public static partial class PortableRuntime {
       w.B.Store(w.B.Add(fd, w.Ix(1)), this.Cell(w, this.Descriptors, n));
       w.B.Store(w.Ix(0), this.Cell(w, this.Columns, n));
       w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, n));
+      w.B.Store(mode, this.Cell(w, this.Modes, n));
+      w.B.Store(w.Ix(0), this.Cell(w, this.CameShort, n));
       if (this.TracksRecords) {
-        // a RANDOM file's record length is its LEN, 128 when it gave none; GET and PUT position by it
+        // a RANDOM file's record is its LEN, 128 bytes when it gave none, a BINARY one's a byte
         var length = w.ToIndex(w.Function.Parameters[3]);
-        w.B.Store(mode, this.Cell(w, this.Modes, n));
-        w.B.Store(w.B.Select(w.B.And(w.Cmp(IrCmpPred.Eq, mode, w.Ix(3)), w.Cmp(IrCmpPred.Sle, length, w.Ix(0))), w.Ix(128), length),
-          this.Cell(w, this.RecordLengths, n));
+        w.B.Store(w.B.Select(this.InMode(w, n, FileMode.Random), w.B.Select(w.Cmp(IrCmpPred.Sle, length, w.Ix(0)), w.Ix(128), length),
+          w.B.Select(this.InMode(w, n, FileMode.Binary), w.Ix(1), w.Ix(0))), this.Cell(w, this.RecordLengths, n));
+        // the system appends without saying so: SEEK(n) starts at the end
+        w.If(this.InMode(w, n, FileMode.Append), () => this.System(w, this.SeekCall, fd, w.Ix(0), w.Ix(2)));
       }
       this.Consume(w, name);
       w.B.Ret();
@@ -360,6 +387,8 @@ public static partial class PortableRuntime {
           w.B.Store(w.Ix(0), cell);
           w.B.Store(w.Ix(0), this.Cell(w, this.Columns, n));
           w.B.Store(w.Ix(0), this.Cell(w, this.LookAhead, n));
+          if (module.FindFunction("rt_field_add") is not null)
+            this.ForgetFields(w, n);
         });
       });
     }
@@ -368,6 +397,7 @@ public static partial class PortableRuntime {
     private IrFunction FileOut => this._fileOut ??= this.Internal("rt.fileOut", IrType.Void, [this.Index, IrType.Ptr, this.Index], w => {
       var (n, bytes, length) = (w.Function.Parameters[0], w.Function.Parameters[1], w.Function.Parameters[2]);
       var fd = w.B.Call(w.Index, this.FileDescriptor, n);
+      this.RequireMode(w, n, FileMode.Output, FileMode.Append, FileMode.Random);
       var column = this.Cell(w, this.Columns, n);
       var i = w.Variable(w.Index, w.Ix(0));
       w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), length), () => {
@@ -401,7 +431,7 @@ public static partial class PortableRuntime {
     private void FilePrintTab(IrWriter w) {
       var n = w.ToIndex(w.Function.Parameters[0]);
       var target = w.Variable(w.Index, w.ToIndex(w.Function.Parameters[1]));
-      w.If(w.Cmp(IrCmpPred.Slt, target.Get(), w.Ix(1)), () => target.Set(w.Ix(1)));
+      ClampTabColumn(w, target);
       var column = this.Cell(w, this.Columns, n);
       var character = w.Buffer(1);
       w.If(w.Cmp(IrCmpPred.Sgt, w.B.Load(w.Index, column), w.B.Sub(target.Get(), w.Ix(1))), () => {
@@ -437,53 +467,6 @@ public static partial class PortableRuntime {
       var length = w.B.Call(w.Index, format, value, buffer);
       w.SetByte(buffer, length, w.I8(' '));
       w.B.Call(IrType.Void, this.FileOut, w.ToIndex(w.Function.Parameters[0]), buffer, w.B.Add(length, w.Ix(1)));
-      w.B.Ret();
-    }
-
-    /// <summary>GET$ #n, count: up to that many bytes, fewer at the end of the file.</summary>
-    private void GetBytes(IrWriter w) {
-      var slot = w.ToIndex(w.Function.Parameters[0]);
-      var count = this.NonNegative(w, w.ToIndex(w.Function.Parameters[1]));
-      var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-      var handle = w.B.Call(IrType.Ptr, this.NewString, count);
-      var got = w.Variable(w.Index, w.Ix(0));
-      var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
-      w.While(() => w.B.And(reading.Get(), w.Cmp(IrCmpPred.Slt, got.Get(), count)), () => {
-        var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-        w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => reading.Set(IrBuilder.ConstBool(false)), () => {
-          w.SetByte(Bytes(w, handle), got.Get(), w.B.Trunc(next, IrType.I8));
-          got.Set(w.B.Add(got.Get(), w.Ix(1)));
-        });
-      });
-      w.B.Store(got.Get(), handle);
-      w.B.Ret(handle);
-    }
-
-    /// <summary>
-    /// PUT/GET #n, record, variable: one fixed-size value at a 1-based record, or where the file is
-    /// for record 0. A short read leaves zeros, not stale bytes.
-    /// </summary>
-    private void RecordTransfer(IrWriter w, bool write) {
-      var (slot, record, value, size) = (w.ToIndex(w.Function.Parameters[0]), w.ToIndex(w.Function.Parameters[1]),
-        w.Function.Parameters[2], this.NonNegative(w, w.ToIndex(w.Function.Parameters[3])));
-      var fd = w.B.Call(w.Index, this.FileDescriptor, slot);
-      w.If(w.Cmp(IrCmpPred.Sgt, record, w.Ix(0)), () => this.Position(w, slot, fd, record, size));
-      if (write) {
-        this.System(w, this.WriteCall, fd, value, size);
-        w.B.Ret();
-        return;
-      }
-      var i = w.Variable(w.Index, w.Ix(0));
-      var reading = w.Variable(IrType.I1, IrBuilder.ConstBool(true));
-      w.While(() => w.Cmp(IrCmpPred.Slt, i.Get(), size), () => {
-        w.If(reading.Get(), () => {
-          var next = w.B.Call(w.Index, this.ReadByte, slot, fd);
-          w.If(w.Cmp(IrCmpPred.Slt, next, w.Ix(0)), () => reading.Set(IrBuilder.ConstBool(false)),
-            () => w.SetByte(value, i.Get(), w.B.Trunc(next, IrType.I8)));
-        });
-        w.If(w.B.Xor(reading.Get(), IrBuilder.ConstBool(true)), () => w.SetByte(value, i.Get(), w.I8(0)));
-        i.Set(w.B.Add(i.Get(), w.Ix(1)));
-      });
       w.B.Ret();
     }
   }

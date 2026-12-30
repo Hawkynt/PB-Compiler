@@ -161,6 +161,7 @@ public sealed partial class IrLowering {
     var descriptor = this.PagedDescriptor(symbol);
     var bounds = this.DynDescriptor(symbol, arr.Rank);
     var paged = IsEmsPaged(symbol.ArrayClass);
+    var newBounds = this.LowerBounds(dims);
 
     // the previous allocation goes back BEFORE the new bounds are written, because the bounds about to
     // be overwritten are the ones that block was measured by
@@ -174,13 +175,10 @@ public sealed partial class IrLowering {
       this._b.Store(new IrConstantInt(IrType.I16, 0), descriptor.Segment);
     }
 
+    this.RaiseWhenReversed(newBounds, () => this._b.Store(new IrConstantInt(IrType.I32, 0), bounds.Size[0]));
     IrValue? count = null;
-    for (var k = 0; k < dims.Count; ++k) {
-      var (lower, upper) = dims[k];
-      var lo = lower is null
-        ? new IrConstantInt(IrType.I32, 0)
-        : this.Coerce(this.LowerExpr(lower), this._model.TypeOf(lower), PbType.Long);
-      var hi = this.Coerce(this.LowerExpr(upper), this._model.TypeOf(upper), PbType.Long);
+    for (var k = 0; k < newBounds.Count; ++k) {
+      var (lo, hi) = newBounds[k];
       var size = this._b.Add(this._b.Sub(hi, lo), new IrConstantInt(IrType.I32, 1));
       this._b.Store(lo, bounds.Lo[k]);
       this._b.Store(size, bounds.Size[k]);

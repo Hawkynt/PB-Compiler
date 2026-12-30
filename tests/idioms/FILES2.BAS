@@ -13,7 +13,7 @@ CLOSE #1
 NAME "T1.DAT" AS "T2.DAT"
 OPEN "T2.DAT" FOR BINARY AS #2
 s$ = SPACE$(4)
-GET #2, 13, s$
+GET #2, 12, s$
 PRINT "["; s$; "]"
 SEEK #2, 1
 z$ = "ZZ": PUT #2, , z$

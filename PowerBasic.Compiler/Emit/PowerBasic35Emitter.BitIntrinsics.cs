@@ -81,12 +81,12 @@ public sealed partial class PowerBasic35Emitter {
           return this.Expr(argument) + ".q";
         return sourceType is ScalarType { IsFloat: false, ByteSize: 8 } ? this.Expr(argument) : $"CQUD({this.Expr(argument)})";
       }
-      case "MKQ$" or "MKQWD$" or "MKBITS$": {
-        var type = name switch { "MKQ$" => PbType.Quad, "MKQWD$" => PbType.QWord, _ => this.LoweredType(call.Arguments[0]) };
+      case "MKQWD$" or "MKBITS$": {
+        var type = name == "MKQWD$" ? PbType.QWord : this.LoweredType(call.Arguments[0]);
         var operand = this.BitOperand(call.Arguments[0], type);
         return $"{this.Need("BitMk", CarrierBits(type))}({operand}, {OperandBits(type) / 8})";
       }
-      case "CVQ" or "CVQWD" or "CVBITS": {
+      case "CVQWD" or "CVBITS": {
         var cell = this.NewWideTempBits(CarrierBits(result));
         this.Line($"CALL {this.Need("BitCv", CarrierBits(result))}({cell}, {this.Expr(call.Arguments[^1])}, {OperandBits(result) / 8})");
         return this.BitView(cell, (ScalarType)result);
@@ -155,7 +155,7 @@ public sealed partial class PowerBasic35Emitter {
     switch (h.Kind) {
       case "BitSet":   // sets bit i
         return $$"""
-          SUB {{name}}(BYREF x AS {{t}}, BYVAL i AS INTEGER)
+          SUB {{name}}(x AS {{t}}, BYVAL i AS INTEGER)
             LOCAL m AS WORD
             m = 1
             SHIFT LEFT m, i AND 15
@@ -165,7 +165,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "BitGB":    // byte k
         return $$"""
-          FUNCTION {{name}}(BYREF a AS {{t}}, BYVAL k AS INTEGER) AS INTEGER
+          FUNCTION {{name}}(a AS {{t}}, BYVAL k AS INTEGER) AS INTEGER
             IF (k AND 1) = 0 THEN
               {{name}} = a.w(k \ 2) AND 255
             ELSE
@@ -176,7 +176,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "BitSB":    // byte k of a cleared value set to c
         return $$"""
-          SUB {{name}}(BYREF x AS {{t}}, BYVAL k AS INTEGER, BYVAL c AS INTEGER)
+          SUB {{name}}(x AS {{t}}, BYVAL k AS INTEGER, BYVAL c AS INTEGER)
             LOCAL y AS LONG
             y = x.w(k \ 2)
             IF (k AND 1) = 0 THEN
@@ -190,7 +190,7 @@ public sealed partial class PowerBasic35Emitter {
           """;
       case "BitCnt": { // kind 0 POPCNT, 1 ZEROCNT, 2 LZCNT, 3 TZCNT, 4 LOCNT, 5 TOCNT of the low nb bits
         return $$"""
-          FUNCTION {{name}}(BYREF a AS {{t}}, BYVAL nb AS INTEGER, BYVAL kind AS INTEGER) AS INTEGER
+          FUNCTION {{name}}(a AS {{t}}, BYVAL nb AS INTEGER, BYVAL kind AS INTEGER) AS INTEGER
             LOCAL i AS INTEGER, s AS INTEGER, c AS INTEGER, inv AS INTEGER, v AS INTEGER
             inv = 0
             IF kind = 1 OR kind >= 4 THEN inv = 1
@@ -222,7 +222,7 @@ public sealed partial class PowerBasic35Emitter {
         var set = this.Need("BitSet", h.Bits);
         var (test, place) = h.Kind == "BitDep" ? ("j", "i") : ("i", "j");
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF s AS {{t}}, BYREF m AS {{t}}, BYVAL nb AS INTEGER)
+          SUB {{name}}(r AS {{t}}, s AS {{t}}, m AS {{t}}, BYVAL nb AS INTEGER)
             LOCAL x AS {{t}}, i AS INTEGER, j AS INTEGER
             CALL pbWF{{h.Bits}}(x, 0)
             j = 0
@@ -241,7 +241,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Need("F", h.Bits);
         var set = this.Need("BitSet", h.Bits);
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF s AS {{t}}, BYVAL nb AS INTEGER)
+          SUB {{name}}(r AS {{t}}, s AS {{t}}, BYVAL nb AS INTEGER)
             LOCAL x AS {{t}}, i AS INTEGER
             CALL pbWF{{h.Bits}}(x, 0)
             FOR i = 0 TO nb - 1
@@ -259,9 +259,9 @@ public sealed partial class PowerBasic35Emitter {
         var body = h.Kind == "BitSwp"
           ? $"    CALL {put}(x, nbytes - 1 - k, {get}(s, k))\n"
           : $"    c = {get}(sel, k)\n    IF c < 128 THEN CALL {put}(x, k, {get}(s, c AND (nbytes - 1)))\n";
-        var selector = h.Kind == "BitSwp" ? "" : $"BYREF sel AS {t}, ";
+        var selector = h.Kind == "BitSwp" ? "" : $"sel AS {t}, ";
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYREF s AS {{t}}, {{selector}}BYVAL nbytes AS INTEGER)
+          SUB {{name}}(r AS {{t}}, s AS {{t}}, {{selector}}BYVAL nbytes AS INTEGER)
             LOCAL x AS {{t}}, k AS INTEGER, c AS INTEGER
             CALL pbWF{{h.Bits}}(x, 0)
             FOR k = 0 TO nbytes - 1
@@ -274,7 +274,7 @@ public sealed partial class PowerBasic35Emitter {
       case "BitMk": {
         var get = this.Need("BitGB", h.Bits);
         return $$"""
-          FUNCTION {{name}}(BYREF a AS {{t}}, BYVAL nbytes AS INTEGER) AS STRING
+          FUNCTION {{name}}(a AS {{t}}, BYVAL nbytes AS INTEGER) AS STRING
             LOCAL k AS INTEGER, s AS STRING
             s = ""
             FOR k = 0 TO nbytes - 1
@@ -289,7 +289,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Need("F", h.Bits);
         var put = this.Need("BitSB", h.Bits);
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, s AS STRING, BYVAL nbytes AS INTEGER)
+          SUB {{name}}(r AS {{t}}, s AS STRING, BYVAL nbytes AS INTEGER)
             LOCAL k AS INTEGER, n AS INTEGER
             CALL pbWF{{h.Bits}}(r, 0)
             n = LEN(s)
@@ -305,7 +305,7 @@ public sealed partial class PowerBasic35Emitter {
         this.Need("Q", h.Bits);
         this.Need("Neg", h.Bits);
         return $$"""
-          SUB {{name}}(BYREF r AS {{t}}, BYVAL x AS EXT)
+          SUB {{name}}(r AS {{t}}, BYVAL x AS EXT)
             LOCAL k AS INTEGER, ng AS INTEGER, d AS EXT, q AS QUAD
             IF ABS(x) < 9.2E+18 THEN
               q = CQUD(x)

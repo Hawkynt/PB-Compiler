@@ -30,6 +30,12 @@ public sealed class PowerBasic35EmitterTests {
     return basic;
   }
 
+  /// <summary>MKQ$ and CVQ are PBC's own, so they stay calls; MKQ$ of a wide value takes its low 64 bits (#1017).</summary>
+  [Test]
+  public void Render_GivenTheQuadStringOfAWideValue_ThenItIsPbcsOwnCall()
+    => Assert.That(RenderAndRebind("DIM u AS INT128\nu = 5\na$ = MKQ$(u)\nPRINT CVQ(a$, 1)\n", Dialect.Pb36),
+      Does.Contain("MKQ$(u.q)").And.Contain("CVQ(a$, 1)"));
+
   /// <summary>
   /// #960: an EXIT IF in a single-line IF leaves the block IF around it. Written as a block it would
   /// leave only itself, so the single-line form is kept; a block EXIT IF stays a block.
@@ -47,6 +53,78 @@ public sealed class PowerBasic35EmitterTests {
     var basic = RenderAndRebind("DIM X AS INTEGER\nX = 0\nDIM Y AS INTEGER\nY = IF(X = 0, 42, 100 \\ X)\nPRINT Y\n", Dialect.Pb36);
     Assert.That(basic, Does.Not.Contain("IIF").And.Not.Contain("IF("), "the value-position ternary is hoisted, not emitted as an inline IIF");
     Assert.That(basic, Does.Contain("IF X = 0 THEN"), "hoisted into a real IF/ELSE block (preserving short-circuit)");
+  }
+
+  /// <summary>#896: PBC 3.50 has no BYREF and answers it with error 414.</summary>
+  [Test]
+  public void Render_GivenAByReferenceParameter_ThenByrefIsNotWritten()
+    => Assert.That(RenderAndRebind("CALL A(n%)\nSUB A(BYREF k AS INTEGER)\n  k = 1\nEND SUB\n", Dialect.Pb36), Does.Contain("SUB A(k AS INTEGER)"));
+
+  /// <summary>#896: names that are keywords of PBC 3.50 get another name, and the keyword itself stays.</summary>
+  [Test]
+  public void Render_GivenNamesPbcReserves_ThenOnlyTheNamesChange() {
+    var basic = RenderAndRebind("TYPE Point\n  x AS INTEGER\n  len AS INTEGER\nEND TYPE\nDIM p AS Point\np.len = LEN(\"Point\")\nPRINT p.len\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("TYPE Point_").And.Contain("len_ AS INTEGER").And.Contain("DIM p AS Point_").And.Contain("p.len_ = "));
+    Assert.That(basic, Does.Not.Contain("LEN_"));
+  }
+
+  /// <summary>A pbv variable belongs to PBC's runtime, so it keeps its name.</summary>
+  [Test]
+  public void Render_GivenAnInternalVariable_ThenItsNameStays()
+    => Assert.That(RenderAndRebind("n% = pbvDefSeg\nPOKE &H40:0, 1\nPRINT n%\n", Dialect.Pb36), Does.Contain("pbvDefSeg").And.Not.Contain("pbvDefSeg_"));
+
+  /// <summary>#896: PBC 3.50 passes no TYPE by value (error 480), so the procedure copies it.</summary>
+  [Test]
+  public void Render_GivenARecordByValue_ThenTheProcedureCopiesIt() {
+    var basic = RenderAndRebind("TYPE T\n  a AS INTEGER\nEND TYPE\nDIM v AS T\nCALL A(v)\nSUB A(BYVAL p AS T) NOINLINE\n  p.a = 1\nEND SUB\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("SUB A(p_arg AS T)").And.Contain("DIM p AS LOCAL T").And.Contain("p = p_arg"));
+  }
+
+  /// <summary>#896: LOCAL, STATIC and SHARED take no type in PBC 3.50 (error 527); DIM x AS LOCAL type does.</summary>
+  [Test]
+  public void Render_GivenTypedStorage_ThenItIsWrittenAsADim() {
+    var basic = RenderAndRebind("CALL A\nSUB A\n  LOCAL k AS LONG, m%\n  STATIC s AS LONG\n  INCR s: k = s: m% = k: PRINT m%\nEND SUB\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM k AS LOCAL LONG").And.Contain("LOCAL m%").And.Contain("DIM s AS STATIC LONG"));
+  }
+
+  /// <summary>#896: SHARED reaches a module variable with a type only if its DIM says AS SHARED.</summary>
+  [Test]
+  public void Render_GivenATypedModuleVariableNamedInShared_ThenItsDimSaysShared() {
+    var basic = RenderAndRebind("DIM g AS LONG, h AS LONG\nCALL A\nPRINT g; h\nSUB A\n  SHARED g\n  g = 7\nEND SUB\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM g AS SHARED LONG").And.Contain("DIM h AS LONG"));
+  }
+
+  /// <summary>#896: a label belongs to the whole program in PBC 3.50 (error 466 for the second one).</summary>
+  [Test]
+  public void Render_GivenTheSameLabelInTwoProcedures_ThenTheSecondIsRenamedWithItsUses() {
+    const string body = "\n  GOTO done\n  PRINT 1\ndone:\n  PRINT 2\nEND SUB\n";
+    var basic = RenderAndRebind("CALL A\nCALL B\nSUB A" + body + "SUB B" + body, Dialect.Pb36);
+    Assert.That(basic, Does.Contain("GOTO done\n").And.Contain("GOTO done_B").And.Contain("done_B:"));
+  }
+
+  /// <summary>#896: in PBC 3.50 a function name inside its body calls the function, so a result that is read lives in a local.</summary>
+  [Test]
+  public void Render_GivenAFunctionThatReadsItsResult_ThenTheResultLivesInALocal() {
+    var basic = RenderAndRebind("PRINT F(3)\nFUNCTION F(BYVAL n AS INTEGER) AS LONG NOINLINE\n  F = n\n  IF n > 5 THEN EXIT FUNCTION\n  F = F + 1\nEND FUNCTION\n", Dialect.Pb36);
+    Assert.That(basic, Does.Contain("DIM F_result AS LOCAL LONG").And.Contain("F_result = F_result + 1").And.Contain("F = F_result: EXIT FUNCTION"));
+  }
+
+  /// <summary>#896: ON ERROR in a PBC 3.50 procedure runs the handler in the frame of the procedure that failed.</summary>
+  [Test]
+  public void Render_GivenATryInAProcedure_ThenItsHandlerIsLocal() {
+    var basic = RenderAndRebind("CALL A\nTRY\n  ERROR 5\nCATCH\n  PRINT ERR\nEND TRY\nSUB A\n  TRY\n    ERROR 6\n  CATCH\n    PRINT ERR\n  END TRY\nEND SUB\n", Dialect.Pb36);
+    var procedure = basic.IndexOf("SUB A", StringComparison.Ordinal);
+    Assert.That(basic[..procedure], Does.Contain("ON ERROR GOTO").And.Not.Contain("LOCAL"));
+    Assert.That(basic[procedure..], Does.Contain("ON LOCAL ERROR GOTO").And.Not.Contain("ON ERROR"));
+  }
+
+  /// <summary>PBC 3.0 and 3.5 take ON LOCAL ERROR in a procedure and answer it at module level with error 484.</summary>
+  [TestCase(Dialect.Pb30, "SUB A\n  ON LOCAL ERROR GOTO 0\nEND SUB\n", true)]
+  [TestCase(Dialect.Pb35, "SUB A\n  ON LOCAL ERROR RESUME NEXT\nEND SUB\n", true)]
+  [TestCase(Dialect.Pb35, "ON LOCAL ERROR GOTO 0\n", false)]
+  public void Bind_GivenOnLocalError_ThenOnlyAProcedureMayUseIt(Dialect dialect, string source, bool accepted) {
+    var errors = Binder.Bind(Parser.Parse(Lexer.Tokenize(source, "T.BAS", dialect), "T.BAS", dialect), dialect).Errors;
+    Assert.That(errors, accepted ? Is.Empty : Is.Not.Empty);
   }
 
   [Test]
@@ -116,7 +194,7 @@ public sealed class PowerBasic35EmitterTests {
   [Test]
   public void Render_Pb36TypeMethod_LiftsToSanitizedProcedureAndRecompiles() {
     var basic = RenderAndRebind("TYPE Counter\n  Value AS LONG\n  SUB Bump(BYVAL by AS LONG)\n    THIS.Value = THIS.Value + by\n  END SUB\nEND TYPE\nDIM c AS Counter\nc.Value = 10\nc.Bump(5)\nPRINT c.Value\n", Dialect.Pb36);
-    Assert.That(basic, Does.Contain("SUB Counter_Bump(BYREF THIS AS Counter"), "the method lifts to a THIS-receiver SUB with a pb35-valid name and an explicit passing mode");
+    Assert.That(basic, Does.Contain("SUB Counter_Bump(THIS AS Counter"), "the method lifts to a THIS-receiver SUB with a pb35-valid name and an explicit passing mode");
     Assert.That(basic, Does.Contain("Counter_Bump c, 5"), "the call resolves to the lifted name with the receiver passed first");
   }
 
@@ -164,7 +242,7 @@ public sealed class PowerBasic35EmitterTests {
   public void Render_Pb36CapturingLambda_MovesTheCaptureIntoASharedCell() {
     var basic = RenderAndRebind("SUB Demo\n  DIM offset AS LONG\n  DIM add AS FUNCTION(LONG) AS LONG\n  offset = 1000\n  add = FUNCTION(x) = x + offset\n  PRINT add(5)\nEND SUB\nDemo\n", Dialect.Pb36);
     Assert.Multiple(() => {
-      Assert.That(basic, Does.Contain("DIM Scap_Demo_offset AS LONG"), "the captured local becomes a module-level cell");
+      Assert.That(basic, Does.Contain("DIM Scap_Demo_offset AS SHARED LONG"), "the captured local becomes a module-level cell");
       Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, "SHARED Scap_Demo_offset").Count, Is.EqualTo(2), "named SHARED by the enclosing SUB and the lambda");
       Assert.That(basic, Does.Contain("FUNCTION = x + Scap_Demo_offset"), "the lambda reads the variable itself, by reference");
       Assert.That(basic, Does.Not.Contain("DIM offset"), "the local's DIM became the cell's reset");
@@ -225,7 +303,7 @@ public sealed class PowerBasic35EmitterTests {
   public void Render_Pb36GeneratorTryAroundYield_ArmsTheCatchAndResumesOutOfIt() {
     var basic = RenderAndRebind("FUNCTION G(BYVAL n AS INTEGER) AS LONG\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    TRY\n      YIELD 100 \\ (2 - i)\n    CATCH\n      YIELD -ERR\n    END TRY\n  NEXT\nEND FUNCTION\nDIM v AS LONG\nFOR EACH v IN G(3)\n  PRINT v;\nNEXT\n", Dialect.Pb36);
     Assert.Multiple(() => {
-      Assert.That(basic, Does.Match(@"ON ERROR GOTO S_L\d+"), "the TRY arms its catch label");
+      Assert.That(basic, Does.Match(@"ON LOCAL ERROR GOTO S_L\d+"), "the TRY arms its catch label");
       Assert.That(basic, Does.Match(@"RESUME S_L\d+r"), "the catch leaves handler mode before it can YIELD");
       Assert.That(basic, Does.Match(@"-S_L\d+err\b"), "and reads the saved ERR, which RESUME cleared");
     });
@@ -276,7 +354,7 @@ public sealed class PowerBasic35EmitterTests {
   public void Render_Pb36TypedProcPointer_LowersToDwordThunkAndCallDword() {
     var basic = RenderAndRebind("DECLARE FUNCTION Triple&(BYVAL n AS LONG)\nDIM f AS FUNCTION(LONG) AS LONG\nf = CODEPTR32(Triple&)\nPRINT f(8)\nFUNCTION Triple&(BYVAL n AS LONG)\n  Triple& = n * 3\nEND FUNCTION\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM f AS DWORD"), "a typed proc pointer is a 32-bit code pointer in pb35");
-    Assert.That(basic, Does.Contain("CALL DWORD (f)"), "the call goes through CALL DWORD");
+    Assert.That(basic, Does.Contain("CALL DWORD f BDECL ("), "the call goes through CALL DWORD");
     Assert.That(basic, Does.Match(@"SUB Sthunk\d+\(Sp0 AS LONG, Sresult AS LONG\)"), "a thunk adapts the function to a BYREF result");
   }
 
@@ -291,7 +369,7 @@ public sealed class PowerBasic35EmitterTests {
   public void Render_Pb36NamedDelegate_RecompilesViaThunk() {
     var basic = RenderAndRebind("TYPE Comparator AS FUNCTION(BYVAL a AS LONG, BYVAL b AS LONG) AS LONG\nDIM cmp AS Comparator\ncmp = FUNCTION(a, b) = a - b\nPRINT cmp(9, 4)\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM cmp AS DWORD"), "a named-delegate-typed variable is a DWORD code pointer");
-    Assert.That(basic, Does.Contain("CALL DWORD (cmp)"), "calls dispatch through the pointer");
+    Assert.That(basic, Does.Contain("CALL DWORD cmp BDECL ("), "calls dispatch through the pointer");
   }
 
   [Test]
@@ -340,7 +418,7 @@ public sealed class PowerBasic35EmitterTests {
     var basic = RenderAndRebind("TYPE ClickProc AS SUB(BYVAL x AS LONG)\nDECLARE SUB Log1(BYVAL x AS LONG)\nEVENT OnClick AS ClickProc\nOnClick += CODEPTR32(Log1)\nOnClick(42)\nOnClick -= CODEPTR32(Log1)\nSUB Log1(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("DIM OnClick__evh(0 TO 31) AS DWORD"), "the event lowers to a fixed DWORD handler array");
     Assert.That(basic, Does.Contain("OnClick__evh(OnClick__evn) = CODEPTR32(Log1)"), "+= appends the handler pointer");
-    Assert.That(basic, Does.Contain("CALL DWORD (OnClick__evh("), "invoking the event calls each handler via CALL DWORD through the array element");
+    Assert.That(basic, Does.Contain("CALL DWORD OnClick__evh("), "invoking the event calls each handler via CALL DWORD through the array element");
     Assert.That(basic, Does.Match(@"OnClick__evh__a\d+_0& = 42"), "the raise argument is hoisted once into a typed temp (assignment-coerced to the delegate parameter type)");
     Assert.That(basic, Does.Not.Contain("IF -1"), "no artificial IF -1 grouping wrapper survives");
   }
@@ -349,7 +427,7 @@ public sealed class PowerBasic35EmitterTests {
   public void Render_FirstClassEventRaise_AllCallSyntaxesLowerToRaiseLoop() {
     var basic = RenderAndRebind("TYPE P AS SUB(BYVAL x AS LONG)\nDECLARE SUB H(BYVAL x AS LONG)\nEVENT E AS P\nE += H\nE(1)\nE 2\nCALL E(3)\nSUB H(BYVAL x AS LONG)\n  PRINT x\nEND SUB\n", Dialect.Pb36);
     Assert.That(basic, Does.Contain("E__evh(E__evn) = CODEPTR32(H)"), "+= with a bare name takes the address implicitly");
-    Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, @"CALL DWORD \(E__evh\(").Count, Is.EqualTo(3), "E(1), E 2 and CALL E(3) each raise");
+    Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, @"CALL DWORD E__evh\(").Count, Is.EqualTo(3), "E(1), E 2 and CALL E(3) each raise");
   }
 
   [Test]
@@ -357,7 +435,7 @@ public sealed class PowerBasic35EmitterTests {
     var basic = RenderAndRebind("DIM x = SUB(y AS INTEGER) PRINT y * 2\nx 15\nCALL x(20)\n", Dialect.Pb36);
     Assert.That(basic, Does.Match(@"SUB S_lambda_1\(BYVAL y AS INTEGER\)"), "the SUB lambda lifts to an anonymous SUB with BYVAL params");
     Assert.That(basic, Does.Contain("x = CODEPTR32(Sthunk1)"), "its value is a thunk code pointer");
-    Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, @"CALL DWORD \(x\)").Count, Is.EqualTo(2), "x 15 and CALL x(20) both invoke through the pointer");
+    Assert.That(System.Text.RegularExpressions.Regex.Matches(basic, @"CALL DWORD x\b").Count, Is.EqualTo(2), "x 15 and CALL x(20) both invoke through the pointer");
   }
 
   [Test]

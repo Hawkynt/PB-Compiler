@@ -287,7 +287,7 @@ public sealed class BackendStringLifetimeTests {
   }
 
   [Test]
-  public void Run_GivenStringArrayElementsPassedByRef_ThenNearWritesThroughAndFarCopiesIn() {
+  public void Run_GivenStringArrayElementsPassedByRef_ThenBothElementsChange() {
     var (output, names) = Run("""
       DECLARE SUB Mutate(value$)
       DIM nearValues$(1 TO 2)
@@ -305,8 +305,8 @@ public sealed class BackendStringLifetimeTests {
       """, optimize: true);
 
     Assert.That(names, Is.SupersetOf(new[] { "Mutate", "main" }));
-    Assert.That(output.Trim(), Is.EqualTo("near!:far"),
-      "a near element is an addressable lvalue; a far element uses BASIC's copy-in temporary");
+    Assert.That(output.Trim(), Is.EqualTo("near!:far!"),
+      "genuine PBC 3.50 changes an element of a dynamic array through a BYREF parameter too");
   }
 
   [TestCase(true, TestName = "Run_GivenOwnedStringsInRepeatedCalls_WhenOptimized_ThenEveryReturnReleasesThem")]

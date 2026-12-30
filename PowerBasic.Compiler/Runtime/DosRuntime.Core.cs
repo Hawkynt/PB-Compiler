@@ -352,6 +352,7 @@ public sealed partial class DosRuntime {
     ("video_resident", this.EmitPackedVideoResidentProcedures),
     ("strviews", this.EmitStringViewProcedures),
     ("binary_strings", this.EmitBinaryStringProcedures),
+    ("mke", this.EmitMke),
     ("strings2", this.EmitString2Procedures),
     ("trig", this.EmitTrig),
     ("strcmpeq", this.EmitStrCmpEq),
@@ -391,6 +392,8 @@ public sealed partial class DosRuntime {
     ("qword", this.EmitQwordProcedures),
     ("print_u64", this.EmitQwordPrint),
     ("fre", this.EmitFreProcedures),
+    ("arrblock", this.EmitArrayBlockProcedures),
+    ("arrblock_nz", this.EmitUninitializedArrayBlockProcedure),
     ("dosblock", this.EmitDosBlockProcedures),
     ("ems", this.EmitEmsProcedures),
     ("pagedcopy", this.EmitPagedCopyProcedures),
@@ -409,8 +412,12 @@ public sealed partial class DosRuntime {
       ["qword"] = ["rt_qmul", "rt_qudiv", "rt_qumod"],
       ["print_u64"] = ["rt_print_u64", "rt_str_u64"],
       ["fre"] = ["rt_fre"],
+      ["mke"] = ["rt_mke"],
       ["unwind"] = ["rt_unwind_to", "rt_unwind_push", "rt_unwind_pop"],
-      ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize"],
+      ["arrblock"] = ["rt_blk_alloc", "rt_blk_free", "rt_blk_resize"],
+      ["arrblock_nz"] = ["rt_blk_alloc_nz"],
+      ["dosblock"] = ["rt_dosblk_alloc", "rt_dosblk_free", "rt_dosblk_resize",
+        "rt_blk_alloc", "rt_blk_alloc_nz", "rt_blk_free", "rt_blk_resize"],   // the arrays' entries call these
     };
 
   public void EmitProcedures(Assembler asm, Func<string, bool>? filter = null, Action<string, int, int>? onSection = null,
@@ -569,7 +576,20 @@ public sealed partial class DosRuntime {
     }
 
     Emit("rt_err_oss", "OUT OF STRING SPACE");
-    Emit("rt_err_arr", "OUT OF ARRAY SPACE");
+    // An allocation the far array heap cannot satisfy is run-time error 7, and one past a segment is 9,
+    // as in PBC 3.50 (#980): trappable under ON ERROR, the fatal message without a handler.
+    asm.MarkLabel("rt_err_arr_big");
+    asm.Mov(Reg.AX, 9);
+    asm.Jmp(asm.Lbl("rt_err_arr_ax"));
+    asm.MarkLabel("rt_err_arr");
+    asm.Mov(Reg.AX, 7);
+    asm.MarkLabel("rt_err_arr_ax");
+    var fatal = asm.DefineLabel();
+    asm.Cmp(Mem.Word(asm.Lbl("rt_onerr")), (Imm)0);
+    asm.Je(fatal);
+    asm.Jmp(asm.Lbl("rt_raise"));
+    asm.MarkLabel(fatal);
+    Emit("rt_err_arr_fatal", "OUT OF ARRAY SPACE");
     asm.MarkLabel("rt_err_io");
     asm.Mov(Reg.AX, 57);
     asm.Jmp(asm.Lbl("rt_raise"));
@@ -601,7 +621,7 @@ public sealed partial class DosRuntime {
     }
 
     Emit("rt_err_oss", "OUT OF STRING SPACE");
-    Emit("rt_err_arr", "OUT OF ARRAY SPACE");
+    Emit("rt_err_arr_fatal", "OUT OF ARRAY SPACE");
     Emit("rt_err_run", "RUNTIME ERROR");
   }
 }

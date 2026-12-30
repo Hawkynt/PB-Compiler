@@ -60,6 +60,9 @@ public sealed partial class X86Assembler(X86Machine machine) {
   public IReadOnlyList<byte> Text => this._text;
   public IReadOnlyList<byte> Data => this._data;
   public int BssSize => this._bssSize;
+
+  /// <summary>The alignment the uninitialised storage as a whole needs.</summary>
+  public int BssAlignment { get; private set; } = 16;
   public IReadOnlyList<X86Fixup> Fixups => this._fixups;
   public IReadOnlyDictionary<X86Label, (X86Section Section, int Offset)> Labels => this._bound;
   public string NameOf(X86Label label) => this._names[label.Id];
@@ -109,9 +112,14 @@ public sealed partial class X86Assembler(X86Machine machine) {
   /// <summary>Uninitialised storage: zero when the program starts.</summary>
   public void Reserve(X86Label label, int bytes, int alignment = 1) {
     this._bssSize = (this._bssSize + alignment - 1) / alignment * alignment;
+    this.BssAlignment = Math.Max(this.BssAlignment, alignment);
     this.BindIn(label, X86Section.Bss, this._bssSize);
     this._bssSize += bytes;
   }
+
+  /// <summary>A second label <paramref name="offset"/> bytes into storage already reserved.</summary>
+  public void ReserveWithin(X86Label label, X86Label storage, int offset)
+    => this.BindIn(label, X86Section.Bss, this._bound[storage].Offset + offset);
 
   // --- encoding helpers ------------------------------------------------------------------------
 
@@ -249,6 +257,17 @@ public sealed partial class X86Assembler(X86Machine machine) {
     this.Prefix(width);
     this.Byte(Wide(width, 0x88));
     this.ModRmMemory((int)source, destination);
+    this.End();
+  }
+
+  /// <summary>
+  /// A label's address in 32 absolute bits, zero-extended. A linker refuses it in an image it could
+  /// place above 4 GB, which is the point where it is used.
+  /// </summary>
+  public void MovAddress32(X86Reg destination, X86Label target, int addend = 0) {
+    this.Byte(0xB8 + (int)destination);
+    this._fixups.Add(new(X86Section.Text, this._text.Count, X86FixupKind.Absolute32, target, addend));
+    this._text.AddRange(new byte[4]);
     this.End();
   }
 

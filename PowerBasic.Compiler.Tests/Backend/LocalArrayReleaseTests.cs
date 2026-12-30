@@ -109,7 +109,7 @@ public sealed class LocalArrayReleaseTests {
 
   /// <summary>
   /// A local array the procedure has buried under a newer block - here the REDIM PRESERVE of a shared
-  /// array - is not on top of the heap when the call returns, and the bump allocator cannot give it back.
+  /// array - is released when the call returns although a newer block stands.
   /// A short run still computes the right sum (genuine PBC 3.50: "sum 630 ub 20").
   /// </summary>
   [TestCase(Dialect.Pb35)]
@@ -119,13 +119,12 @@ public sealed class LocalArrayReleaseTests {
   }
 
   /// <summary>
-  /// Pins today's limit (#954): 400 calls leave 400 buried blocks behind. Genuine PBC 3.50 releases them
-  /// and prints "sum 240600 ub 400"; this test changes once the heap can release a block below the top.
+  /// 400 calls release 400 blocks below the newest one, as genuine PBC 3.50 does (#954).
   /// </summary>
   [TestCase(Dialect.Pb35)]
   [TestCase(Dialect.Pb36)]
-  public void Return_GivenManyBuriedLocalArrays_ThenTheHeapRunsOut_Issue954(Dialect dialect) {
-    Assert.That(Run(string.Format(_NOT_TOP, 400), dialect), Is.EqualTo("OUT OF ARRAY SPACE\n"));
+  public void Return_GivenManyBuriedLocalArrays_ThenEachIsReleased_Issue954(Dialect dialect) {
+    Assert.That(Run(string.Format(_NOT_TOP, 400), dialect), Is.EqualTo("sum 240600 ub 400 \n"));
   }
 
   private const string _UNWIND = """

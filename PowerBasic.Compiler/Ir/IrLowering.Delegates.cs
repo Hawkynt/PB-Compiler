@@ -38,6 +38,13 @@ public sealed partial class IrLowering {
     => this._entry.InsertAt(this._entryAllocaCount++,
       new IrAlloca(IrType.I16) { Count = ClosureWords, Name = name });
 
+  /// <summary>Storage holding a closure that a flat target's call returned as one 64-bit value.</summary>
+  private IrValue ClosureOf(IrValue bytes) {
+    var closure = this.ClosureStorage("closure.result");
+    this._b.Store(bytes, closure);
+    return closure;
+  }
+
   private IrValue ClosureWord(IrValue closure, int index)
     => this._b.Gep(closure, new IrConstantInt(IrType.I16, index), IrType.I16);
 
@@ -205,6 +212,7 @@ public sealed partial class IrLowering {
       this.ClosureWord(closure, 1));
     this.StoreNullEnvironment(closure);
 
+    var firstFar = this._farArguments.Count;
     var arguments = new List<IrValue> { new IrConstantInt(IrType.I16, 0), new IrConstantInt(IrType.I16, 0) };
     foreach (var argument in cp.Arguments) {
       if (argument is ByValArgExpr byValue) {
@@ -217,6 +225,7 @@ public sealed partial class IrLowering {
       arguments.Add(this.AddressOfArgument(argument, this._model.TypeOf(argument)));
     }
     this._b.Call(IrType.Void, closure, IrCallConvention.BasicClosure, arguments);
+    this.WriteBackFarArguments(firstFar);
   }
 
   /// <summary>

@@ -113,6 +113,7 @@ void *rt_str_mkl(int32_t v);
 void *rt_str_mkdwd(int32_t v);
 void *rt_str_mks(float v);
 void *rt_str_mkd(double v);
+void *rt_str_mke(long double v);
 int16_t rt_str_cvi(void *s);
 /* CVBYT and CVWRD read UNSIGNED cells - a WORD's 50000 is 50000, not -15536 - and the IR
    declares them u16, so the C signature has to say so too or the emitted prototype conflicts
@@ -148,6 +149,7 @@ void rt_print_ext(long double v);
 int16_t rt_csrlin(void);
 int16_t rt_consin(void);
 int16_t rt_consout(void);
+int16_t rt_codeseg(void);   /* the segment half of a code pointer; its offset half is an ordinal */
 void rt_defseg_reset(void);
 void rt_print_comma(void);
 void rt_print_tab(int32_t column);
@@ -196,18 +198,25 @@ void rt_file_put(int32_t n, int32_t record, void *value, int32_t size);
 void rt_file_get(int32_t n, int32_t record, void *value, int32_t size);
 int32_t rt_file_length(int32_t n);
 int32_t rt_file_pos(int32_t n);
+int32_t rt_file_loc(int32_t n);
 void rt_file_seek(int32_t n, int32_t position);
 void rt_fput_str(int32_t n, void *s);
 void *rt_fget_str(int32_t n, int32_t count);
+void *rt_finput_chars(int16_t n, int16_t count);
 
 /* O0297 expression-local string views. The optimized IR carries a stable handle plus a 1-based
    start and byte length. These helpers borrow the handle: they never allocate, copy, or free it.
-   Hosted C has a non-moving heap, but keeping the same ABI as DOS makes the IR target-neutral. */
-static inline int32_t rt_str_len_borrow(void *s) {
+   Hosted C has a non-moving heap, but keeping the same ABI as DOS makes the IR target-neutral.
+   Inline for C callers; pbc_rt.c defines PBC_RT_INLINE empty and so holds the symbols an LLVM module
+   links to. */
+#ifndef PBC_RT_INLINE
+#define PBC_RT_INLINE static inline
+#endif
+PBC_RT_INLINE int32_t rt_str_len_borrow(void *s) {
   return s ? ((pb_str *)s)->len : 0;
 }
 
-static inline void pbc_rt_string_view(void *s, int32_t start, int32_t len,
+PBC_RT_INLINE void pbc_rt_string_view(void *s, int32_t start, int32_t len,
     const unsigned char **data, int32_t *view_len) {
   static const unsigned char empty = 0;
   pb_str *x = s ? (pb_str *)s : (pb_str *)0;
@@ -224,7 +233,7 @@ static inline void pbc_rt_string_view(void *s, int32_t start, int32_t len,
   *view_len = len;
 }
 
-static inline int32_t rt_str_compare_view(void *a, int32_t a_start, int32_t a_len,
+PBC_RT_INLINE int32_t rt_str_compare_view(void *a, int32_t a_start, int32_t a_len,
     void *b, int32_t b_start, int32_t b_len) {
   const unsigned char *x, *y;
   int32_t xn, yn, n, i;
@@ -237,7 +246,7 @@ static inline int32_t rt_str_compare_view(void *a, int32_t a_start, int32_t a_le
   return xn == yn ? 0 : (xn < yn ? -1 : 1);
 }
 
-static inline int32_t rt_str_compare_eq_view(void *a, int32_t a_start, int32_t a_len,
+PBC_RT_INLINE int32_t rt_str_compare_eq_view(void *a, int32_t a_start, int32_t a_len,
     void *b, int32_t b_start, int32_t b_len) {
   const unsigned char *x, *y;
   int32_t xn, yn, i;
@@ -249,14 +258,14 @@ static inline int32_t rt_str_compare_eq_view(void *a, int32_t a_start, int32_t a
   return 0;
 }
 
-static inline void rt_print_strview(void *s, int32_t start, int32_t len) {
+PBC_RT_INLINE void rt_print_strview(void *s, int32_t start, int32_t len) {
   const unsigned char *data;
   int32_t n;
   pbc_rt_string_view(s, start, len, &data, &n);
   rt_print_str((void *)data, n);
 }
 
-static inline void rt_fprint_strview(int32_t file, void *s, int32_t start, int32_t len) {
+PBC_RT_INLINE void rt_fprint_strview(int32_t file, void *s, int32_t start, int32_t len) {
   const unsigned char *data;
   int32_t n;
   pbc_rt_string_view(s, start, len, &data, &n);

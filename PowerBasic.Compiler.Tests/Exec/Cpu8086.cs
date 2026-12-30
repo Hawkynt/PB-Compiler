@@ -55,12 +55,15 @@ public sealed partial class Cpu8086 {
   private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
   private int _nextHandle = 5;                          // 0..4 are the standard handles
   /// <summary>
-  /// The DOS memory INT 21h 48h/49h/4Ah hand out: from 2000h to the A000h top of conventional memory,
+  /// The DOS memory INT 21h 48h/49h/4Ah hand out: from the end of the program to the A000h top of conventional memory,
   /// first fit, each block its paragraph count. A free or resize of a segment it did not hand out
   /// succeeds and changes nothing, as the program's own block and its environment do.
   /// </summary>
   private readonly SortedDictionary<ushort, ushort> _dosBlocks = [];
-  private const ushort _DOS_ARENA_START = 0x2000, _DOS_ARENA_END = 0xA000;
+  private const ushort _DOS_ARENA_END = 0xA000;
+
+  /// <summary>Where free memory starts: behind the image and the paragraphs its header claims, or where a COM image shrinks its own block to.</summary>
+  private int _dosArenaStart = 0x2000;
   private ushort _nextEmsHandle = 1;
   private ushort _dtaSegment;
   private ushort _dtaOffset;
@@ -344,6 +347,7 @@ public sealed partial class Cpu8086 {
       WriteWord(at, (ushort)(ReadWord(at) + _LOAD_SEGMENT));
     }
 
+    this._dosArenaStart = Math.Min(_DOS_ARENA_END, _LOAD_SEGMENT + (imageSize + 15) / 16 + Word(exe, 0x0C));
     this._cs = (ushort)(_LOAD_SEGMENT + Word(exe, 0x16));
     this._ip = Word(exe, 0x14);
     this._ss = (ushort)(_LOAD_SEGMENT + Word(exe, 0x0E));
@@ -2475,7 +2479,7 @@ public sealed partial class Cpu8086 {
       }
       case 0x48: {                                             // allocate paragraphs, first fit
         var need = this._r[_BX] == 0 ? 1 : this._r[_BX];
-        var cursor = (int)_DOS_ARENA_START;
+        var cursor = this._dosArenaStart;
         var largest = 0;
         int? placed = null;
         foreach (var (segment, paragraphs) in this._dosBlocks) {
@@ -2505,6 +2509,8 @@ public sealed partial class Cpu8086 {
         return;
       case 0x4A: {                                             // resize the block at ES in place
         if (!this._dosBlocks.ContainsKey(this._es)) {
+          if (this._es == _PSP_SEGMENT)                        // the program gives back what it does not use
+            this._dosArenaStart = Math.Min(_DOS_ARENA_END, this._es + this._r[_BX]);
           this._cf = false;
           return;
         }

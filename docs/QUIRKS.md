@@ -32,6 +32,13 @@ tools/pb30/ - byte-identical as of the first oracle run).
 | 2.34 | SWAP of UDT array elements with variable index swaps wrong cells (3.0–3.2) | Fixed behavior; **pending oracle** for pb30–pb32 emulation (which wrong cells is undocumented) |
 | 3.1 | BIN$/HEX$/OCT$ accept 32-bit LONG values only since 3.1 | **Dialect-emulated, oracle-verified vs genuine PBC 3.0c**: pb30 and older render 16 bits (`HEX$(-1)` = `FFFF`, `OCT$(-1)` = `177777`); pb31+ render 32 |
 | — | PRINT goes directly to video memory; only STDOUT/PRINT# redirect | Our PRINT currently writes via DOS (redirectable, like QB). Divergence documented; STDOUT/STDIN provided for the portable path. Differential tests compare via files. |
+| — | `TAB(n)` with the column already past `n` starts a new line and pads to `n`; `n` outside 1 to 256 counts as 1 | Same, on the screen, in files and on every target. PBC also takes a screen column modulo the 80-column width; ours isn't, so `TAB(100)` on the screen differs |
+| — | BINARY files count `GET`, `PUT` and `SEEK` positions from 0, RANDOM files their records from 1; a position in front of the file is error 63. `LOC` is the last record of a RANDOM file, the byte of a BINARY one and the 128-byte block of a sequential one; `SEEK(n)` is where the next `GET` or `PUT` goes | Same on every target (#1005). On the C64 a sequential file has no position |
+| — | A statement that does not go with the file's mode is error 54: `INPUT$`, `LINE INPUT #`, `INPUT #`, `PRINT #` and `WRITE #` on BINARY, `GET$` and `PUT$` on anything else, `GET` and `PUT` on a sequential file, reading an OUTPUT file or its `EOF`, writing an INPUT file | Same. `LINE INPUT #` and `INPUT #` on BINARY are 208 in some programs under PBC, 54 always here |
+| — | A RANDOM file moves on by whole records however short the variable; a variable longer than the record is error 59. A `GET` past the end fills with zeros, and `EOF` of a RANDOM or BINARY file is true only after such a `GET` | Same |
+| — | `INPUT$(n, #f)` reads all `n` characters or raises error 62 with the file where it was; a negative `n` is error 5 | Same. Across a 128-byte block of the file PBC stays at the block instead of going back; ours always goes back |
+| — | `FIELD` past the record is error 50 and leaves the variable; every `FIELD` statement starts at the front of the record, so two of them overlay each other in one buffer | Same offsets and error, but each variable has a buffer of its own: an `LSET` shows in an overlaid variable only after a `PUT` and `GET` |
+| — | `MKE$` is 10 bytes; `ERR = n` sets the error code to the low byte of `n` | Same |
 | — | Compiled EXEs embed environment-dependent bytes at 0x9C/0xA0 (3.x) | Not replicated; our images are deterministic |
 | — | *PTR/*SEG functions return unsigned 0–64k unless `$OPTION SIGNED` | Same |
 
@@ -56,6 +63,11 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   should set alongside does not survive to a `FSTSW` under emulation, so the flag-based form
   stored the sentinel and trapped nothing. Comparing first also keeps `8000_0000h` a legal
   value a program may store. DWORD multiply matches too (wraps, never traps).
+- **`CBYT` does not narrow to a byte.** Genuine PBC prints `CBYT(300)` as 300 and `CBYT(-1)`
+  as -1, for a literal and a variable, with or without `$ERROR NUMERIC ON`: the result is an
+  INTEGER rounded from the argument (`CBYT` of the WORD 65535 is -1, of the LONG 40000 is
+  -25536), and only storing it in a `BYTE` narrows it. PB-Compiler does the same in every
+  dialect (#958).
 - **Radix sizing is by value bit length, not digit count**: `&O177777` (6 octal
   digits, but a 16-bit value) is `-1` INTEGER, exactly like `&HFFFF`. A leading
   zero *digit* switches to unsigned interpretation and widens as needed
@@ -137,9 +149,24 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   `IF c THEN ERROR 5: PRINT "same line"` prints. A statement that can succeed the second time
   (`x = n \ d` after the handler changed `d`) is retried as expected. To have the condition tested
   again, `RESUME` to a label in front of the `IF`. PB-Compiler matches this byte for byte.
+- **An upper bound below the lower one is error 9.** `REDIM a%(1 TO 0)` and a `DIM` with such run-time or
+  constant bounds raise it for every array class and dimension. A plain `REDIM` has given the old array up
+  by then, so `UBOUND` raises error 5 afterwards; `REDIM PRESERVE` keeps the array and its elements.
+  PB-Compiler matches (#999).
+- **`LINE INPUT #` and `INPUT #` read to a CR, not to an LF.** A CR ends a line, and an LF right behind it
+  goes with it. An LF on its own stays in a line and is dropped from a field. Byte 26 ends the file. A
+  line or field may be as long as a string; one of 40000 bytes is error 15 after 32640 of them, and the
+  next read gets the rest. A field skips the blanks and tabs in front of it. A string keeps the blanks
+  behind it (`z , y` is `z ` and `y`), a number ends at a blank (`1 2 3` are three numbers), and an
+  empty line is an empty field. A quoted string runs to its closing quote, across lines, and what
+  follows the quote is the next field; a number does not know quotes, so `"5"` reads as 0. PB-Compiler
+  matches this (#996). Its flat targets also take an LF on its own for the end of a line, because that
+  is what they write.
 - **`ERASE` leaves nothing to ask about.** `LBOUND` and `UBOUND` of an erased dynamic array raise error 5,
-  a second `ERASE` does nothing, and `REDIM PRESERVE` starts afresh. `ERASE` of an array parameter erases
-  the caller's array. PB-Compiler matches all but the first: it answers `LBOUND - 1` for `UBOUND` (#995).
+  whichever dimension is asked about, and so do those of an array that was never dimensioned and of an
+  erased `HUGE` or `ABSOLUTE` one. A second `ERASE` does nothing, and `REDIM PRESERVE` starts afresh.
+  `ERASE` of an array parameter erases the caller's array. A static array keeps its bounds. PB-Compiler
+  matches (#995).
 
 ### Implementation divergences (documented, observably benign)
 
@@ -162,6 +189,19 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   page boundary always map; `FRE(-11)` reflects that allocation.
 - ARRAY SORT/SCAN cover dynamic-string arrays (the vendor corpus's usage);
   numeric element sorting and TAGARRAY are diagnosed as unsupported.
+- `--dialect pb35` takes some source PBC 3.50 rejects or reads differently (#896). `--emit-basic`
+  writes only the genuine form, and `scripts/run-diff-tests.sh` builds the lifted showcase with PBC:
+  - `BYREF` in a parameter list (error 414), and a `TYPE` parameter passed `BYVAL` (error 480).
+  - `LOCAL x AS type`, `STATIC x AS type`, `SHARED x AS type` (error 527); PBC writes
+    `DIM x AS LOCAL type`.
+  - The same label in two procedures (error 466).
+  - A keyword such as `POINT` or `WINDOW` as a variable, `TYPE` or field name.
+  - `CALL DWORD (p)(args)` (error 426); PBC wants the convention, `CALL DWORD p BDECL (args)`.
+  - A function name read in its own body: PBC calls the function again, PB-Compiler reads the result.
+  - `SHARED x` in a procedure after a module-level `DIM x AS LONG`: PBC does not connect the two
+    unless the declaration says `DIM x AS SHARED LONG`.
+  - `ON ERROR GOTO` in a procedure: PBC runs the handler in the frame of whichever procedure failed.
+    `ON LOCAL ERROR GOTO` returns to the procedure that set it; PB-Compiler does that for both.
 
 ### Documented deviation: FRE reports pbc's own memory (#973)
 
@@ -174,7 +214,7 @@ referenced, `FreTests`).
 
 | call | PB-Compiler answers | PBC 3.50 (default `$STRING`, probe in #954) |
 |---|---|---|
-| `FRE(-1)` | free bytes left in the array heap segment (`0xFFF0` or the ARENA top, minus the bump pointer) | 534112 - conventional memory left for arrays |
+| `FRE(-1)` | bytes of the largest DOS block a dynamic array can still get | 534112 - conventional memory left for arrays |
 | `FRE(-2)` | stack bytes left above the `$STACK` probe threshold | 1926 |
 | `FRE(0)`, `FRE(s$)`, bare `FRE`, any other number | free bytes in the 64 KiB string segment after compaction; a string argument is released first | 32750 - free bytes in the current string segment |
 | `FRE(-11)` | free EMS bytes from the EMM (unchanged) | free EMS bytes |

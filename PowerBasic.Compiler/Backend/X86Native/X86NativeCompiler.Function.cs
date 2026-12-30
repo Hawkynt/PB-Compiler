@@ -1434,6 +1434,25 @@ public static partial class X86NativeCompiler {
             this._asm.Bind(done);
             break;
           }
+          // a byte of the first megabyte: in the data segment's 64 KB the program's own variables and
+          // stack, elsewhere the stand-in for DOS's memory
+          case FarPointerFlattening.SegmentedAddress: {
+            var elsewhere = this.Local("notInDataSegment");
+            var addressed = this.Local("segmentedAddress");
+            this.LoadExtended(X86Reg.Ax, this.Of(arguments[0]), 4, signed: false, word);
+            this._asm.Mov(X86Width.Dword, X86Reg.Cx, X86Reg.Ax);
+            this._asm.AluImmediate(X86Alu.Sub, X86Width.Dword, X86Reg.Cx, FarPointerFlattening.DataSegment * 16);
+            this._asm.AluImmediate(X86Alu.Cmp, X86Width.Dword, X86Reg.Cx, DataSegmentBytes);
+            this._asm.Jump(X86Cond.AboveOrEqual, elsewhere);
+            this._asm.Lea(word, X86Reg.Ax, X86Mem.At(module._lowStack!.Value, LowStackBytes - DataSegmentBytes));
+            this._asm.Alu(X86Alu.Add, word, X86Reg.Ax, X86Reg.Cx);
+            this._asm.Jump(addressed);
+            this._asm.Bind(elsewhere);
+            this.Load(X86Reg.Cx, this.Of(arguments[1]), word);
+            this._asm.Alu(X86Alu.Add, word, X86Reg.Ax, X86Reg.Cx);
+            this._asm.Bind(addressed);
+            break;
+          }
           case "sys_stack_low": {
             // $ERROR STACK: low once the stack has grown 4 MB down from where the program started it,
             // half the 8 MB Linux gives a process by default
@@ -1757,10 +1776,12 @@ public static partial class X86NativeCompiler {
         if (size > this.WordBytes)
           throw Decline("a 64-bit SELECT has no i386 lowering yet");
         var width = WidthOf(size);
-        foreach (var (value, target) in @switch.Cases) {
+        foreach (var (first, last, target) in @switch.CaseRuns()) {
           this.Load(X86Reg.Ax, condition, width);
-          this.AluWith(X86Alu.Cmp, width, X86Reg.Ax, new ConstantOperand(value));
-          this._asm.Jump(X86Cond.Equal, this.EdgeLabel(block, target, stubs));
+          if (first != last)
+            this.AluWith(X86Alu.Sub, width, X86Reg.Ax, new ConstantOperand(first));
+          this.AluWith(X86Alu.Cmp, width, X86Reg.Ax, new ConstantOperand(first == last ? first : last - first));
+          this._asm.Jump(first == last ? X86Cond.Equal : X86Cond.BelowOrEqual, this.EdgeLabel(block, target, stubs));
         }
         this.Edge(block, @switch.DefaultTarget);
         this._asm.Jump(this._blocks[@switch.DefaultTarget]);
