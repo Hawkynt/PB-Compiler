@@ -40,7 +40,7 @@ public sealed class UnwindRecordSizeTests {
     for (var index = 1; index <= procedures; ++index)
       text.AppendLine($"CALL P{index}(VAL(COMMAND$) + {index})");
     text.AppendLine("END");
-    text.AppendLine("Trap:\nPRINT ERR\nRESUME NEXT");
+    text.AppendLine("Trap:\nPRINT ERR\nRESUME Done\nDone:");   // RESUME NEXT would keep the optimizer out of the procedures (#965)
     return text.ToString();
   }
 

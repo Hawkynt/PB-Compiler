@@ -184,6 +184,22 @@ public sealed class IrFunction : IrGlobalValue {
   public bool HasErrorHandler { get; set; }
 
   /// <summary>
+  /// Whether this procedure has to put its caller's error handler back when it returns: it arms one of its
+  /// own, or it is marked for another reason than publishing its statements (#965). A procedure that only
+  /// publishes leaves the handler alone, and so has to return with the one its caller's handler may have
+  /// armed in the meantime.
+  /// </summary>
+  internal bool KeepsCallersHandler
+    => this.HasErrorHandler && this.Name != "main"
+      && (!this.PublishesStatements || this.CallsAny("rt_onerr_arm", "rt_onerr_resume_next", "rt_onerr_disarm"));
+
+  /// <summary>Whether the statements of this body can be resumed at from another one (#965, IrLowering.ResumableFrames).</summary>
+  internal bool PublishesStatements => this.CallsAny("rt_resume_frame");
+
+  private bool CallsAny(params string[] names)
+    => this.AllInstructions.Any(instruction => instruction is IrCall { Callee: IrFunction callee } && names.Contains(callee.Name));
+
+  /// <summary>
   /// True when the body contains an <see cref="Passes.IrPassManager"/>-opaque block of inline assembly.
   ///
   /// Inline asm reaches BASIC variables by name, jumps to BASIC labels and may touch any register, so

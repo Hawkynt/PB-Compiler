@@ -139,6 +139,15 @@ public static partial class X86NativeCompiler {
             return new AddressOperand(X86Mem.At(module._errorFrame));
           case IrGlobalVariable { Name: "rt_onerr_sp" }:
             return new AddressOperand(X86Mem.At(module._errorStack));
+          // ...and so is the statement a procedure keeps for its caller (#965)
+          case IrGlobalVariable { Name: "rt_resume" }:
+            return new AddressOperand(X86Mem.At(module._statementStart));
+          case IrGlobalVariable { Name: "rt_resumenext" }:
+            return new AddressOperand(X86Mem.At(module._statementNext));
+          case IrGlobalVariable { Name: "rt_resume_bp" }:
+            return new AddressOperand(X86Mem.At(module._statementFrame));
+          case IrGlobalVariable { Name: "rt_resume_sp" }:
+            return new AddressOperand(X86Mem.At(module._statementStack));
           case IrGlobalVariable global:
             return new AddressOperand(X86Mem.At(module._globals[global]));
           case IrBlockAddress address when this._blocks.TryGetValue(address.Block, out var label):
@@ -1204,8 +1213,16 @@ public static partial class X86NativeCompiler {
             this.Load(X86Reg.Ax, this.Of(arguments[1]), word);
             this._asm.Mov(word, this.Cell(module._statementNext), X86Reg.Ax);
             return true;
+          case "rt_resume_frame":
+            this.PublishFrame();
+            return true;
+          case "rt_resume_release":
+            this._asm.Mov(word, X86Reg.Sp, this.Cell(module._statementStack));
+            return true;
           case "rt_resume_same" or "rt_resume_next":
             ClearError();
+            if (module._resumesInProcedures)
+              module.RestoreFaultedStatement();
             this._asm.JumpIndirect(this.Cell(name == "rt_resume_same" ? module._faultStart : module._faultNext));
             return true;
           case "rt_err_clear":
@@ -1222,7 +1239,18 @@ public static partial class X86NativeCompiler {
             this._asm.Jump(X86Cond.Equal, none);
             this.LatchFault();
             this._asm.Mov(word, X86Reg.Bp, this.Cell(module._errorFrame));
-            this._asm.Mov(word, X86Reg.Sp, this.Cell(module._errorStack));
+            if (module._resumesInProcedures) {
+              // armed with no stack pointer: the handler runs below the frame that failed
+              var armed = this.Local("armedStack");
+              this._asm.Mov(word, X86Reg.Ax, this.Cell(module._errorStack));
+              this._asm.Alu(X86Alu.Or, word, X86Reg.Ax, X86Reg.Ax);
+              this._asm.Jump(X86Cond.NotEqual, armed);
+              this._asm.Mov(word, X86Reg.Ax, this.Cell(module._faultStack));
+              this._asm.Bind(armed);
+              this._asm.Mov(word, X86Reg.Sp, X86Reg.Ax);
+              this.PublishFrame();
+            } else
+              this._asm.Mov(word, X86Reg.Sp, this.Cell(module._errorStack));
             this._asm.JumpIndirect(this.Cell(module._errorHandler));
             this._asm.Bind(none);
             return true;
@@ -1238,6 +1266,8 @@ public static partial class X86NativeCompiler {
           case "rt_efar_go":
             this._asm.Mov(word, X86Reg.Bp, this.Cell(module._exitFarFrame));
             this._asm.Mov(word, X86Reg.Sp, this.Cell(module._exitFarStack));
+            if (module._resumesInProcedures)
+              this.PublishFrame();
             this._asm.JumpIndirect(this.Cell(module._exitFarTarget));
             return true;
           default:
@@ -1247,10 +1277,16 @@ public static partial class X86NativeCompiler {
 
       /// <summary>The statement that faulted becomes the one RESUME returns to.</summary>
       private void LatchFault() {
-        this._asm.Mov(this.Word, X86Reg.Ax, this.Cell(module._statementStart));
-        this._asm.Mov(this.Word, this.Cell(module._faultStart), X86Reg.Ax);
-        this._asm.Mov(this.Word, X86Reg.Ax, this.Cell(module._statementNext));
-        this._asm.Mov(this.Word, this.Cell(module._faultNext), X86Reg.Ax);
+        foreach (var (live, latched) in module.StatementCells) {
+          this._asm.Mov(this.Word, X86Reg.Ax, this.Cell(live));
+          this._asm.Mov(this.Word, this.Cell(latched), X86Reg.Ax);
+        }
+      }
+
+      /// <summary>The frame and stack the statements that follow run on, for a RESUME to put back (#965).</summary>
+      private void PublishFrame() {
+        this._asm.Mov(this.Word, this.Cell(module._statementFrame), X86Reg.Bp);
+        this._asm.Mov(this.Word, this.Cell(module._statementStack), X86Reg.Sp);
       }
 
       /// <summary>The portable runtime's system primitives, by Linux system call number: x64, then i386.</summary>

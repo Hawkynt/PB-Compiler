@@ -280,6 +280,7 @@ public sealed partial class CodeGenerator {
       return this._backendProcs;
     }
     this.KeepErrorHandlersInTheMainSegment(module);
+    WordArgumentSaturation.Run(module);
     module.Profile = this.Profile;
     this._closedLto = false;
     if (this._isUnit)

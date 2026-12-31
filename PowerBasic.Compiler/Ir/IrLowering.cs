@@ -172,6 +172,7 @@ public sealed partial class IrLowering {
     var module = new IrModule(model.FileName, model.Dialect, model.CompatDialect) {
       FlatArrayDescriptors = flatArrayDescriptors,
       UnwindRecords = unwindRecords,
+      ResumesInProcedures = ResumesInProcedures(model),
       FarProcedures = model.ProcedureList.Any(proc => proc.CodeSegment > 0),
       AllocationSinkingDenied = ContainsFre(model.MainBody)
         || model.ProcedureList.Any(proc => proc.Body is { } body && ContainsFre(body))
@@ -568,7 +569,7 @@ public sealed partial class IrLowering {
 
     // whether statements must publish their boundaries has to be known BEFORE the first one is
     // lowered: RESUME NEXT can name a statement that ran long before the handler was armed
-    this._resumeTracking = ContainsHirResume(body);
+    this._resumeTracking = ContainsHirResume(body) || this.PublishesForCallers;
     this._errorHandling = ContainsHirErrorHandling(body);
     this.FindLandings(body);
 
@@ -576,8 +577,10 @@ public sealed partial class IrLowering {
     // into the COMMON cells before the first statement runs. The direct emitter writes this at the
     // head of its module body too, but only on the path where it owns that body - so a routed main
     // that did not carry it would start every chained-to pass with the values it was handed missing.
-    if (this._isModuleEventDispatcher)
+    if (this._isModuleEventDispatcher) {
+      this.EnterResumableFrame(body);
       this.EmitModuleEventEntry();
+    }
     this.LowerChainCommonLoad();
 
     // The procedure's own dynamic arrays get their descriptors - and the flags every return reads - up
@@ -587,6 +590,8 @@ public sealed partial class IrLowering {
         if (symbol.Type is ArrayType { IsDynamic: true } own && this.ReleasedAtReturn(symbol))
           this.DynDescriptor(symbol, own.Rank);
     this.LinkUnwindRecord(fn);
+    if (!this._isModuleEventDispatcher)
+      this.EnterResumableFrame(body);
 
     this.LowerHirStatements(body);
     this.FinishEventPolling();
@@ -699,9 +704,11 @@ public sealed partial class IrLowering {
   private IrBasicBlock NewBlock(string hint) => this._fn.CreateBlock($"{hint}{this._seq++}");
 
   private void ReturnFromFunction() {
+    this.GiveUpFramesBelow();
     this.UnlinkUnwindRecord();
     this.ReleaseOwnedProcedureStrings();
     this.ReleaseOwnedProcedureArrays();
+    this.LeaveResumableFrame();
     if (this._resultVar is null || this._proc?.HasSretParam == true || this._resultVar.Type is WideIntType) {
       this._b.Ret();
       return;
@@ -1887,11 +1894,13 @@ public sealed partial class IrLowering {
     var after = this.NewBlock("stmt.next");
     this._b.Br(start);
     this._b.Position(start);
-    this._b.Call(IrType.Void, this.RuntimeFn("rt_resume_mark", IrType.Void, IrType.Ptr, IrType.Ptr),
-      new IrBlockAddress(start), new IrBlockAddress(after));
+    this.MarkStatement(start, after);
 
     var handovers = this._arrayHandovers.Count;
+    var enclosing = this._statement;
+    this._statement = (start, after);
     lower();
+    this._statement = enclosing;
 
     if (!this.Terminated)
       this._b.Br(after);
@@ -4234,6 +4243,7 @@ public sealed partial class IrLowering {
       // is skipped and the next one runs. Every statement has already published where it starts and
       // where it ends - ContainsResume saw this coming before the first one was lowered
       this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_resume_next", IrType.Void));
+      this.KeepFaultingFrame();
       return;
     }
     if (oe.Target is null or "0") {
@@ -4243,6 +4253,7 @@ public sealed partial class IrLowering {
     if (!this._labels.TryGetValue(oe.Target, out var handler))
       throw new IrLoweringException($"ON ERROR GOTO unknown label {oe.Target}");
     var armed = this._b.Call(IrType.Void, this.RuntimeFn("rt_onerr_arm", IrType.Void, IrType.Ptr), new IrBlockAddress(handler));
+    this.KeepFaultingFrame();
 
     // Like TRY, expose the non-local landing to the verifier without actually branching to it.
     // Otherwise a handler reached only by a fault has no dominator tree, and its own values cannot
@@ -4372,6 +4383,9 @@ public sealed partial class IrLowering {
     var code = this._b.Load(IrType.I16, pending);
     this._b.CondBr(this._b.Cmp(IrCmpPred.Ne, code, new IrConstantInt(IrType.I16, 0)), reraise, end);
     this._b.Position(reraise);
+    // the marks are those of the last statement that ran, in here or where the error left; it is the TRY that fails
+    if (this._framePublished && this._statement is var (start, after))
+      this.MarkStatement(start, after);
     this.Raise(this._b.ZExt(code, IrType.I32));
     this._b.Position(end);
   }
@@ -4383,6 +4397,7 @@ public sealed partial class IrLowering {
         if (!this._labels.TryGetValue(target, out var block))
           throw new IrLoweringException($"RESUME to unknown label {target}");
         this._b.Call(IrType.Void, this.RuntimeFn("rt_err_clear", IrType.Void));
+        this.GiveUpFramesBelow();
         this._b.Br(block);
         return;
       // RESUME and RESUME NEXT go back to a statement the FAULT chose, not one this code names, so

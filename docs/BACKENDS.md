@@ -198,7 +198,10 @@ runtime-aware passes rewrite (see `docs/PIPELINE.md`) - and `Backend/X86Native` 
   in, which is exactly the triple `TRY` saves and restores (`rt_onerr`, `rt_onerr_bp`,
   `rt_onerr_sp`, pointer-sized in the IR, map onto the three cells). `sys_trap`, like `rt_raise`,
   sets `ERR` and, with a handler armed, latches the faulting statement for RESUME, restores the
-  frame and stack and jumps through the handler. A procedure that arms a handler keeps its caller's
+  frame and stack and jumps through the handler. A stack cell of nought keeps the stack as the fault
+  left it, so that `RESUME` and `RESUME NEXT` can go back into the procedure that failed (#965, see
+  [IR.md](IR.md)); the 6502 gives such procedures frames of their own in its overlay, since they stay
+  alive while the handler runs. A procedure that arms a handler keeps its caller's
   in its frame and puts it back on return, as the DOS back end does; `EXIT FAR` has a triple of its
   own. `FlatTargetNonLocalJumpTests` runs the same programs here, on the 6502 and on DOS, and wants
   DOS's output from all of them.

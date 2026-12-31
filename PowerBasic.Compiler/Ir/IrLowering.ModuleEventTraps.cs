@@ -55,6 +55,7 @@ public sealed partial class IrLowering {
     this._b.CondBr(this.IsPollOnly(), polling, normal);
     this._b.Position(polling);
     this.PollEventTraps();
+    this.LeaveResumableFrame();
     this._b.Ret();
     this._b.Position(normal);
     this._b.Call(IrType.Void, this.RuntimeFn("rt_event_unwind_arm", IrType.Void));

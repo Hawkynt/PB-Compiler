@@ -149,6 +149,12 @@ Unit coverage for the emulated rows: `PowerBasic.Compiler.Tests/Syntax/QuirkEmul
   `IF c THEN ERROR 5: PRINT "same line"` prints. A statement that can succeed the second time
   (`x = n \ d` after the handler changed `d`) is retried as expected. To have the condition tested
   again, `RESUME` to a label in front of the `IF`. PB-Compiler matches this byte for byte.
+- **`RESUME` and `RESUME NEXT` go back into the procedure that raised the error** (#965), even when the
+  handler is in the module body: after `RESUME NEXT` the rest of the SUB runs, with its parameters and
+  locals as they were. PB-Compiler does the same on every target (`RESUMSUB`). To leave the SUB, `RESUME`
+  to a label of the module body. Three limits: an error in a procedure of another `$SEGMENT`, or of a
+  unit that was compiled without any `RESUME`, resumes after the call of that procedure; and on the 6502
+  a handler must not call the procedure it interrupted, because both would use the same frame.
 - **An upper bound below the lower one is error 9.** `REDIM a%(1 TO 0)` and a `DIM` with such run-time or
   constant bounds raise it for every array class and dimension. A plain `REDIM` has given the old array up
   by then, so `UBOUND` raises error 5 afterwards; `REDIM PRESERVE` keeps the array and its elements.
