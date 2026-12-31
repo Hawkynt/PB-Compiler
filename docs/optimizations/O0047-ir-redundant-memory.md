@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented (intra-block) |
 | **Stage** | IR mid-end, after GVN |
-| **Source** | `Ir/Passes/RedundantMemory.cs` |
-| **Verified by** | `RedundantMemoryTests` |
+| **Source** | `Ir/Passes/RedundantMemory.cs`; `Ir/Passes/UnwindCellResidency.cs` (unwind record cells) |
+| **Verified by** | `RedundantMemoryTests`, `UnwindCellResidencyTests` |
 | **Related** | [O0042](O0042-ir-mem2reg.md), [O0046](O0046-ir-gvn.md), [O0048](O0048-ir-dead-store-elimination.md), [O0171](O0171-alias-analysis.md) |
 
 ## What it is
@@ -62,3 +62,17 @@ The access width is part of the alias query: a byte store at `p + 1` therefore
 invalidates a cached 16-bit load at `p`, while adjacent non-overlapping ranges
 remain independent. Distinct stack allocations and distinct globals are proven
 disjoint; dynamic or otherwise unknown addresses conservatively invalidate.
+
+## Unwind record cells
+
+The strings and array descriptors a procedure owns live in its unwind record
+([X86-BACKEND.md](../X86-BACKEND.md), "Unwinding") when an error may leave the
+procedure. The record is linked into the runtime's chain, so its address has
+escaped and every call used to end what was known about it. No call writes a
+cell, though: only the releasing function does, and the procedure does not come
+back from that. `UnwindCellResidency` therefore carries a cell's **constant** —
+an empty string, a cleared live flag, a constant extent — across calls and
+blocks, which removes the release before a first assignment or `REDIM` and the
+live-flag test on return. A value that is not a constant is carried to the next
+call only; behind it the register allocator would spill it, and the cell is
+where it already is.

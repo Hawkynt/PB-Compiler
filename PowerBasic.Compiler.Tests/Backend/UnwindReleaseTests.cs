@@ -110,6 +110,43 @@ public sealed class UnwindReleaseTests {
         PRINT a(0); b(0)
       END SUB
       """, afterJunk);
+    // #1020: a cell is in memory only where an error can strike, so each of these strikes right behind a
+    // write the optimizer could have kept back, or on one of two paths that left the cell different
+    yield return Case("error behind a string emptied and filled again", junk + "\n" + """
+      SUB Work(BYVAL n AS LONG)
+        DIM t AS STRING, u AS STRING
+        t = STRING$(200, "1") + STR$(n)
+        u = t
+        t = ""
+        u = ""
+        t = STRING$(200, "2") + STR$(n)
+        u = STRING$(3000 + n, "3")
+        IF n > 0 THEN ERROR 5
+        PRINT t; u
+      END SUB
+      """, afterJunk);
+    yield return Case("error on either side of an ERASE", junk + "\n" + """
+      SUB Work(BYVAL n AS LONG)
+        DIM DYNAMIC a(0 TO 199) AS LONG
+        DIM DYNAMIC b(0 TO 9) AS STRING
+        b(1) = STRING$(100, "b") + STR$(n)
+        a(1) = n
+        IF n MOD 3 = 0 THEN ERASE a
+        IF n MOD 2 = 0 THEN ERASE b
+        IF n MOD 5 = 0 THEN REDIM a(0 TO 299) AS LONG
+        IF n > 0 THEN ERROR 5
+        PRINT a(1); b(1)
+      END SUB
+      """, afterJunk);
+    yield return Case("error in a division behind a write", junk + "\n" + """
+      SUB Work(BYVAL n AS LONG)
+        DIM t AS STRING, q AS LONG
+        t = STRING$(200, "d") + STR$(n)
+        q = 100 \ (n - n)
+        t = ""
+        PRINT q; t
+      END SUB
+      """, afterJunk);
     yield return Case("local string", """
       SUB Work(BYVAL n AS LONG)
         DIM t AS STRING

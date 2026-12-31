@@ -133,8 +133,10 @@ of records:
   as a read. Every owned cell is therefore either zero or valid at any point an error can fire,
   including between its first and second write under `RESUME NEXT` (`UnwindReleaseTests`).
 - The record costs 21 bytes to link and unlink (`UnwindRecordSizeTests`: a procedure that owns nothing
-  pays nothing); what remains is the cells' residency in memory across calls. An array's cells also keep
-  their zero start, and a `REDIM` the release of the old block, which the optimizer drops without a record.
+  pays nothing); what remains is the cells' residency in memory where an error can strike. Between two
+  such places a cell need not be there (`UnwindCellResidency`, #1020): a cell known to hold a constant is
+  not read back, and a write no error and no load can see is not made. That leaves 2 bytes for a string
+  and 36 for an array on top of the link, where every write and read in memory cost 17 and 81.
 - `rt_raise`, a bare `EXIT FAR` and a non-local event `RETURN` call `rt_unwind_to` with the stack
   pointer they are about to restore. The stack grows down, so every record below that address belongs to
   an abandoned frame. The handler's own procedure keeps what it owns, because its record is above.
