@@ -1040,7 +1040,7 @@ public sealed partial class PowerBasic35Emitter {
       case IterateStmt s: this.Line(s.Kind switch { ExitKind.For => "ITERATE FOR", ExitKind.Do => "ITERATE DO", _ => "ITERATE" }); break;
       case EndStmt s: this.Line(s.ExitCode is { } ec ? $"END {this.Expr(ec)}" : "END"); break;
       case YieldStmt s: this.Line($"YIELD {this.Expr(s.Value)}"); break;
-      case DataStmt s: this.Line($"DATA {string.Join(", ", s.Items)}"); break;
+      case DataStmt s: this.Line($"DATA {string.Join(", ", s.Items.Select(item => DataItem(item, isOnly: s.Items.Count == 1)))}"); break;
       case ReadStmt s: this.Line($"READ {string.Join(", ", s.Targets.Select(t => this.RawExpr(t)))}"); break;
       case RestoreStmt s: this.Line(s.Target is { } t ? $"RESTORE {t}" : "RESTORE"); break;
       case OnErrorStmt s:
@@ -1528,6 +1528,11 @@ public sealed partial class PowerBasic35Emitter {
     --this._indent;
     this.Line("END SELECT");
   }
+
+  /// <summary>A <c>DATA</c> item, in quotes where it would not be read back as itself without them.</summary>
+  private static string DataItem(string item, bool isOnly)
+    => item.Length == 0 ? isOnly ? "\"\"" : ""
+      : item != item.Trim() || item.AsSpan().IndexOfAny(",:'_") >= 0 ? $"\"{item}\"" : item;
 
   /// <summary>pb36 $RESOURCE: pb35 gets the same bytes as DIM + READ loop over labeled DATA lines.</summary>
   private void WriteResource(ResourceStmt res) {
