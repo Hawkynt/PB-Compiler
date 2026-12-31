@@ -330,6 +330,7 @@ public sealed class IrBasicWriterCensusTests {
     "pb36/DIFF138.BAS",
     "pb36/DIFF139.BAS", // O0228 arithmetic-series differential fixture
     "pb36/DIFFO368.BAS", // O0368 terminal CASE arm differential fixture
+    "pb36/FAMCONV.BAS", // #601: number and string conversions every dialect battery shares
     "pb36/FLOATDEM.BAS", // O0012 shared differential fixture renders and re-binds
     "pb36/DIFF140.BAS", // O0080 shared division battery renders and rebinds under PB35
     "pb36/FIXPOINT.BAS", // O0075 fixed-point oracle fixture renders and re-binds
