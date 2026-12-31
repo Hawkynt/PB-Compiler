@@ -137,6 +137,7 @@ public static class IrMiddleEndPipeline {
         keepSelectedStoreLatches: packedVectorBytes > 0)))
     .AddAnalyzed("gvn", Gvn.Run)
     .InFunctionPhase(IrMiddleEndPhase.MemoryOptimization)
+    .AddAnalyzed("unwind-cells", UnwindCellResidency.Run)
     .AddAnalyzed("memopt", (fn, analyses) => RedundantMemory.Run(fn, analyses,
       dataLayoutTarget?.LinearPointerAddresses == true))
     .AddAnalyzed("dse", DeadStoreElim.Run)

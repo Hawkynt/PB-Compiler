@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✅ Implemented (intra-block) |
 | **Stage** | IR mid-end, after GVN and load/store forwarding |
-| **Source** | `Ir/Passes/DeadStoreElim.cs` |
-| **Verified by** | `DeadStoreElimTests` |
+| **Source** | `Ir/Passes/DeadStoreElim.cs`; `Ir/Passes/UnwindCellResidency.cs` (unwind record cells) |
+| **Verified by** | `DeadStoreElimTests`, `UnwindCellResidencyTests`, `UnwindReleaseTests` |
 | **Related** | [O0002](O0002-dead-code-elimination.md), [O0047](O0047-ir-redundant-memory.md), [O0050](O0050-ir-dce.md), [O0171](O0171-alias-analysis.md) |
 
 ## What it is
@@ -64,3 +64,14 @@ subrange when its constant root+offset range proves complete coverage.
 
 Any intervening **call** invalidates every pending store, since a callee could
 read the memory. Unknown offsets and target-dependent widths remain conservative.
+
+## Unwind record cells
+
+The runtime reads the cells of an unwind record only when an error leaves the
+procedure, so a store to one is dead when no load and no instruction that can
+raise comes before the next store, or when the record is already unlinked
+(`UnwindCellResidency`, #1020). Division, floating point, and every call whose
+effect contract (`IrEffects`) does not rule an error out can raise; releasing a
+string or an array cannot. At each instruction that can raise, every cell holds
+in memory what it would have held without the pass. A function with an error
+handler, inline assembly or a block whose address is taken is left alone.

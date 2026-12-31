@@ -14,10 +14,11 @@ namespace PowerBasic.Compiler.Tests.Backend;
 /// function's address, the push and, on return, the pop - not a store of each cell's address: 21 bytes on
 /// the x86-16 target. The rest is RESIDENCY: with a record, every string and array cell the procedure owns
 /// holds its current value in memory wherever an error may strike, where without one it may live in a
-/// register or be folded away. An array's share includes what the optimizer drops without a record: the zero
-/// start of its descriptor and of the cell naming the block a call holds it in (#1003), and the release of
-/// the old block a REDIM starts with. Each case's bound is what this design measures; listing every cell by
-/// its address costs 62 / 153 / 185 / 324 for a string, an array, both, and three strings and two arrays. Each
+/// register or be folded away. Between two such places it need not (#1020, UnwindCellResidency): a cell
+/// known to hold a constant is not read back, and only the last write before an error can strike is made. Each
+/// case's bound is what this design measures; with every write and read of a cell in memory it was
+/// 38 / 102 / 125 / 244 for a string, an array, both, and three strings and two arrays, and with every cell
+/// listed by its address 62 / 153 / 185 / 324. Each
 /// procedure calls itself on a path that never runs, so it is not inlined with or without a handler.
 /// </summary>
 [TestFixture]
@@ -101,11 +102,11 @@ public sealed class UnwindRecordSizeTests {
 
   private static IEnumerable<TestCaseData> Owners() {
     foreach (var dialect in new[] { Dialect.Pb35, Dialect.Pb36 }) {
-      yield return new TestCaseData(dialect, _READ_ONLY, _READ_ONLY_BODY, 75).SetArgDisplayNames(dialect.ToString(), "a string it only reads");
-      yield return new TestCaseData(dialect, _STRING, _STRING_BODY, 38).SetArgDisplayNames(dialect.ToString(), "a string");
-      yield return new TestCaseData(dialect, _ARRAY, _ARRAY_BODY, 102).SetArgDisplayNames(dialect.ToString(), "an array");
-      yield return new TestCaseData(dialect, _BOTH, _BOTH_BODY, 125).SetArgDisplayNames(dialect.ToString(), "a string and an array");
-      yield return new TestCaseData(dialect, _MANY, _MANY_BODY, 244).SetArgDisplayNames(dialect.ToString(), "three strings and two arrays");
+      yield return new TestCaseData(dialect, _READ_ONLY, _READ_ONLY_BODY, 46).SetArgDisplayNames(dialect.ToString(), "a string it only reads");
+      yield return new TestCaseData(dialect, _STRING, _STRING_BODY, 23).SetArgDisplayNames(dialect.ToString(), "a string");
+      yield return new TestCaseData(dialect, _ARRAY, _ARRAY_BODY, 57).SetArgDisplayNames(dialect.ToString(), "an array");
+      yield return new TestCaseData(dialect, _BOTH, _BOTH_BODY, 68).SetArgDisplayNames(dialect.ToString(), "a string and an array");
+      yield return new TestCaseData(dialect, _MANY, _MANY_BODY, 118).SetArgDisplayNames(dialect.ToString(), "three strings and two arrays");
     }
   }
 

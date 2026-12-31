@@ -112,11 +112,12 @@ public static class IrSlotInitialization {
     return result;
   }
 
-  private static IReadOnlySet<int> NeedingZeroWords(IrFunction function, IrAlloca record) {
+  /// <summary>
+  /// The constant words an unwind record is addressed at, one entry per GEP, or null when anything but
+  /// such a GEP and <c>rt_unwind_push</c> uses the record.
+  /// </summary>
+  internal static IReadOnlyList<(IrGep Gep, int Word)>? UnwindRecordCells(IrAlloca record) {
     var words = Math.Max(1, record.Count);
-    var all = Enumerable.Range(0, words).ToHashSet();
-    if (function.HasErrorHandler || function.HasInlineAsm || function.Entry is null)
-      return all;
     var cells = new List<(IrGep Gep, int Word)>();
     foreach (var user in record.Users)
       if (user is IrGep { ByteOffset: IrConstantInt index } gep && ReferenceEquals(gep.BasePtr, record)
@@ -124,7 +125,17 @@ public static class IrSlotInitialization {
           && index.Value * stride is var bytes && bytes >= 0 && bytes % 2 == 0 && bytes / 2 < words)
         cells.Add((gep, (int)(bytes / 2)));
       else if (user is not IrCall { Callee: IrFunction { IsDeclaration: true, Name: "rt_unwind_push" } })
-        return all;
+        return null;
+    return cells;
+  }
+
+  private static IReadOnlySet<int> NeedingZeroWords(IrFunction function, IrAlloca record) {
+    var words = Math.Max(1, record.Count);
+    var all = Enumerable.Range(0, words).ToHashSet();
+    if (function.HasErrorHandler || function.HasInlineAsm || function.Entry is null)
+      return all;
+    if (UnwindRecordCells(record) is not { } cells)
+      return all;
     var starts = cells.Select(cell => cell.Word).Distinct().Order().ToList();
     // the cells' words: from a cell's own word up to the next cell's
     IEnumerable<int> WordsOf(int word) {
@@ -177,7 +188,7 @@ public static class IrSlotInitialization {
   }
 
   /// <summary>The bytes an element of this type takes on the x86-16 frame, where unwind records live: a pointer is a word.</summary>
-  private static int WordBytes(IrType type) => type.IsPointer ? 2 : Math.Max(1, (type.Bits + 7) / 8);
+  internal static int WordBytes(IrType type) => type.IsPointer ? 2 : Math.Max(1, (type.Bits + 7) / 8);
 
   /// <summary>A fixed-width set of slot indices.</summary>
   private sealed class BitSet {
