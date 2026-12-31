@@ -355,5 +355,6 @@ The exact legacy diagnostic for an omitted AT clause is not yet oracle-verified.
   move the record through them (512-byte record cap, 32 entries); LSET/RSET
   justify into both dynamic and fixed strings (DIFF20/DIFF14).
 - ERL returns the most recently executed numeric line label (tracked inside
-  error-handling scopes; alphanumeric labels do not count); ERDEV/ERDEV$ are
-  stubs (0 / "").
+  error-handling scopes; alphanumeric labels do not count). In a Microsoft
+  dialect it is the line of the last error and the handler's own lines leave it
+  alone (MSERL). ERDEV/ERDEV$ are stubs (0 / "").

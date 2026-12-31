@@ -140,10 +140,10 @@ output files, and nothing in this repository compares compiled bytes.
 | `pb30` | `PBC.EXE` 3.0c | `tools/pb30/PBC.EXE` + `tests/diff/pb30/` | **ACTIVE** - installed from the WinWorld 3.0c floppy via the scripted DOSBox installer drive (`tools/_downloads/postkeys.ps1` + window capture); QUIRK30 battery byte-identical, quirks 2.1/2.2, 2.26 and 16-bit HEX$/OCT$ oracle-confirmed |
 | `pb32` | `PBC.EXE` 3.20 [German] | `tools/pb32/PBC.EXE` + `tests/diff/pb32/` | **staged** - installer driven headlessly (Xvfb + xdotool; it only runs from an interactive prompt, not from autoexec - that was the old "black screen") |
 | `pb21` | `PB.EXE` 2.10 | `tests/diff/pb21/oracle.conf`: TP5-style IDE driven headlessly via AUTOTYPE (Esc, F3 load, F10 Compile→Destination→EXE file, Compile, quit) | **ACTIVE** - `--dialect pb21`; 2 batteries byte-identical; PB 3.5 semantics except VAL radix wraps to 16 bits like TB (VAL("&H10000") = 0) - integral FPU promotion, E+n exponents, 15-digit DOUBLE and six-zero fraction cutoff all already match 2.10 |
-| `qb45` | `BC.EXE` + `LINK.EXE` | `tests/diff/qb45/oracle.conf`: `BC T.BAS,T.OBJ;` + `LINK T.OBJ,T.EXE,,BCOM45.LIB;` | **ACTIVE** - `--dialect qb45` implemented; 2 batteries byte-identical (typing/formatting/VAL, strings/math/control flow) |
+| `qb45` | `BC.EXE` + `LINK.EXE` | `tests/diff/qb45/oracle.conf`: `BC T.BAS,T.OBJ,NUL/E/X;` + `LINK T.OBJ,T.EXE,,BCOM45.LIB;` | **ACTIVE** - `--dialect qb45` implemented; 2 batteries byte-identical (typing/formatting/VAL, strings/math/control flow) |
 | `qb40` | `BC.EXE` 4.00 + `LINK.EXE` | `tests/diff/qb40/oracle.conf`: like qb45 with `BCOM40.LIB` | **ACTIVE** - `--dialect qb40`; the qb45 battery runs byte-identical against genuine BC 4.00 (no observable runtime delta to 4.5 in the covered surface) |
-| `qb10` | `BASCOM.EXE` 1.00 + `LINK` | `tests/diff/qb10/oracle.conf`: `BASCOM T.BAS/O,T.OBJ;` + `LINK ...,BCOM10.LIB;` | **ACTIVE** - `--dialect qb10`; 2 batteries byte-identical; verified quirks: CINT/float-to-int rounds half AWAY from zero (CINT(2.5)=3, CINT(-2.5)=-3), sequential OUTPUT files end with a CP/M-style ^Z, otherwise the QB 4.x runtime model already holds in 1.0 (16-digit DOUBLE, D exponents, E+0n padding) |
-| `qb30` | `QB.EXE` 3.00 + `LINK` | `tests/diff/qb30/oracle.conf`: `QB T.BAS/O,T.OBJ;` + `BCOM30.LIB` (QB.EXE doubles as the command-line compiler) | **ACTIVE** - `--dialect qb30`; the qb10 battery runs byte-identical (full BASCOM runtime heritage incl. ^Z and half-away rounding) |
+| `qb10` | `BASCOM.EXE` 1.00 + `LINK` | `tests/diff/qb10/oracle.conf`: `BASCOM T.BAS/O/E/X,T.OBJ;` + `LINK ...,BCOM10.LIB;` | **ACTIVE** - `--dialect qb10`; 2 batteries byte-identical; verified quirks: CINT/float-to-int rounds half AWAY from zero (CINT(2.5)=3, CINT(-2.5)=-3), sequential OUTPUT files end with a CP/M-style ^Z, otherwise the QB 4.x runtime model already holds in 1.0 (16-digit DOUBLE, D exponents, E+0n padding) |
+| `qb30` | `QB.EXE` 3.00 + `LINK` | `tests/diff/qb30/oracle.conf`: `QB T.BAS/O/E/X,T.OBJ;` + `BCOM30.LIB` (QB.EXE doubles as the command-line compiler) | **ACTIVE** - `--dialect qb30`; the qb10 battery runs byte-identical (full BASCOM runtime heritage incl. ^Z and half-away rounding) |
 | `qb20` | `QB.EXE` 2.00 + `LINK` | `tests/diff/qb20/oracle.conf`: like qb30 with `BCOM20.LIB` | **ACTIVE** - `--dialect qb20`; same battery byte-identical - QB 1.0 through 3.0 share one observable runtime model |
 | `tb11` | `TB.EXE` 1.1 | `tests/diff/tb11/oracle.conf`: AUTOTYPE menu drive (Options→EXE file, Load, Compile, Quit), fully headless | **ACTIVE** - `--dialect tb11` implemented; 3 batteries byte-identical (formatting/typing, strings/math, control flow) |
 | `tb10` | `TB.EXE` 1.0 | same AUTOTYPE drive as tb11 | **ACTIVE** - `--dialect tb10`; the tb11 battery runs byte-identical against the genuine TB 1.0 (1.1 was a bugfix release; no observable language delta in the covered surface) |
@@ -185,6 +185,28 @@ dialect without a `tests/diff/<dialect>/` directory runs once its oracle is
 staged. In interpreter batteries a final `<n> END` runs as `<n> SYSTEM`, so one
 source serves compilers and interpreters. `scripts/lib/diff-sidecar.sh` is the
 reference; `scripts/tests/diff-sidecar-test.sh` exercises it without DOSBox.
+
+### What every dialect's battery covers
+
+Written once and run against each original (#601). The Microsoft compilers get `/E/X`, without which
+they refuse `ON ERROR` and `RESUME NEXT`.
+
+| Program | Batteries | Covers |
+|---|---|---|
+| `FAMARR` | all | one to three dimensions, an element as a subscript, rounded subscripts, string arrays, `SWAP` |
+| `FAMBASE` | all but `qb10` | `OPTION BASE 1`, `ERASE` |
+| `FAMSTR` | all | `LEFT$`/`RIGHT$`/`MID$` past either end, `MID$` as a statement, `INSTR`, `STRING$`, comparisons |
+| `FAMCONV` | all | `STR$`, `VAL`, `HEX$`, `OCT$`, `MKx$`/`CVx` |
+| `FAMDATA` | all | quoted, empty and unquoted items, one item read as text and as a number, `RESTORE` to a line |
+| `FAMERR` | all | `ERROR`, a missing file, out of data, an error in a `GOSUB`, all three forms of `RESUME`, a second handler |
+| `MSDATA` | Microsoft | a colon ends `DATA`; blanks inside an unquoted item stay |
+| `MSERL` | Microsoft | `ERL` is the line of the error, whatever numbered lines the handler runs through |
+| `MBFSWAP` | `gw` `basica` `qb10` `qb20` `qb30` | `SWAP` of Microsoft Binary Format cells |
+| `INTTRAP` | `gw` `basica` `qbasic` | errors the interpreter raises itself: `\` and `MOD` by zero, a short `CVI`, out of data |
+
+Two questions about the Borland line are open: whether a colon ends `DATA` there, and what `ERL`
+says in a handler with line numbers. PB-Compiler keeps the colon in the item and answers with the
+last numbered line that ran.
 
 ## Oracle-verified TB 1.1 semantics (implemented as `--dialect tb11`)
 
