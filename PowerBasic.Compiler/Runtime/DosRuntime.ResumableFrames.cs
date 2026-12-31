@@ -18,6 +18,9 @@ public sealed partial class DosRuntime {
   /// </summary>
   public bool ResumesInProcedures { get; set; }
 
+  /// <summary>Whether <c>rt_raise</c> keeps the line of the error for ERL (IrLowering.LatchesErrorLine).</summary>
+  public bool LatchesErrorLine { get; set; }
+
   /// <summary>
   /// The rest of <c>rt_raise</c> in such a program: latches the frame that failed, and goes to the handler on
   /// the stack it was armed with or, without one, below that frame. The procedures left either way release what

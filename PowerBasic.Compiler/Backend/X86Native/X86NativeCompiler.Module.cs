@@ -58,6 +58,11 @@ public static partial class X86NativeCompiler {
     private X86Label? ErrorCode
       => module.Globals.FirstOrDefault(global => global.Name == "rt_err") is { } err ? this._globals[err] : null;
 
+    /// <summary>The line cell a numbered line writes and the one an error keeps it in, when the program asks for the latter.</summary>
+    private (X86Label Live, X86Label Latched)? ErrorLine
+      => module.FindGlobal("rt_erl") is { } live && module.FindGlobal("rt_eerl") is { } latched
+        ? (this._globals[live], this._globals[latched]) : null;
+
     /// <summary>The portable runtime's <c>rt_error</c>, through which BASIC's run-time errors are raised.</summary>
     private IrFunction? ErrorFunction
       => module.FindFunction("rt_error") is { IsDeclaration: false } error ? error : null;
