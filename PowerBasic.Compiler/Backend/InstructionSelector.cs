@@ -5905,8 +5905,9 @@ public sealed partial class InstructionSelector {
   /// <summary>Stages the cell address in AX and calls one of the MBF conversions.</summary>
   private void EmitMbfCall(string routine, MOperand address) {
     var destination = new MOperand.Register(MReg.Physical_(Reg.AX, MRegSize.Word));
+    // the clobber keeps the scheduler and the allocator from putting another value in AX before the call
     this._current.Instructions.Add(new MInstr(MOpcode.Mov, [destination, address],
-      MovEffect(destination, address)));
+      MovEffect(destination, address), condition: null, clobbers: [Reg.AX]));
     // The routine consumes AX; physical-register liveness must retain the staged pointer.
     this._current.Instructions.Add(new MInstr(MOpcode.Call, [new MOperand.LabelRef(routine), destination],
       new MInstrEffect(WrittenRegs: [], ReadRegs: [1], ReadsFlags: false, WritesFlags: true,

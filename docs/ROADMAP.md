@@ -220,8 +220,14 @@ text here was stale. Remaining dialect work is *deeper per-dialect coverage*, no
 front-ends:
 
 ### Could
-- Broaden each dialect's diff battery beyond `DIFF01` (arrays, string functions,
-  DATA/READ, error model under the interpreter oracles).
+- ~~Broaden each dialect's diff battery beyond `DIFF01`~~ - done: arrays, string functions,
+  `DATA`/`READ` and the error model, see [the table](BASIC-FAMILY.md#what-every-dialects-battery-covers).
+- Run-time checks GW-BASIC makes and `--dialect gw` does not, measured with PC-BASIC 2.0.8:
+  - error 5 for an argument out of range: `CHR$(300)`, `ASC("")`, `STRING$(-1,"x")`, `SPACE$(-1)`,
+    `LEFT$`/`RIGHT$` with -1, `MID$(A$,0)`, `INSTR(0,A$,"b")`, `Q%(-1)`; `SQR(-1)` and `LOG(0)`
+    raise 6 here instead of 5
+  - error 6 for `CINT(40000)`, `HEX$(70000)` and `70000 \ 2`; error 9 for a subscript above the bound
+  - `32767 + 1` is 32768 there and wraps here; `VAL("1 2 3")` is 123 there and 1 here
 - ~~Per-family intrinsic-catalog gaps (e.g. GW vs QB `INSTR` start arg) verified
   against the oracle~~ - done: every name of the built-in catalog was compiled as a plain
   variable by genuine BASCOM 1.00, QB 3.00, BC 4.00/4.50/7.00/7.10 and run by GW-BASIC 3.23.

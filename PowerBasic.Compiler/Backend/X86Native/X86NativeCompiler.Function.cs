@@ -1281,6 +1281,10 @@ public static partial class X86NativeCompiler {
           this._asm.Mov(this.Word, X86Reg.Ax, this.Cell(live));
           this._asm.Mov(this.Word, this.Cell(latched), X86Reg.Ax);
         }
+        if (module.ErrorLine is not var (line, errorLine))
+          return;
+        this._asm.Mov(X86Width.Word, X86Reg.Ax, X86Mem.At(line));
+        this._asm.Mov(X86Width.Word, X86Mem.At(errorLine), X86Reg.Ax);
       }
 
       /// <summary>The frame and stack the statements that follow run on, for a RESUME to put back (#965).</summary>

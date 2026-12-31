@@ -234,44 +234,44 @@ public sealed partial class Parser {
     return new FileNumberExpr(pos, this.ParseExpression());
   }
 
+  /// <summary>
+  /// The items of a <c>DATA</c> statement. An unquoted item loses the blanks around it and keeps those inside;
+  /// a quoted one is taken as it stands. In Microsoft BASIC a colon outside quotes ends the statement; what the
+  /// Borland line does there has not been measured, and it stays part of the item.
+  /// </summary>
   private Statement ParseData() {
     var pos = this.Advance().Position;
     var items = new List<string>();
-    var current = "";
-    var hadTokens = false;
-    Token? previous = null;
-    var itemPos = this.Current.Position;
-    while (this.Current.Kind is not (TokenKind.EndOfLine or TokenKind.EndOfFile)) {
-      var token = this.Advance();
-      hadTokens = true;
-      if (token.Kind == TokenKind.Comma) {
-        AddDataItem(items, current, itemPos);
-        current = "";
-        previous = null;
-        itemPos = this.Current.Position;
-        continue;
-      }
-      if (previous != null && IsWordLike(previous.Value.Kind) && IsWordLike(token.Kind))
-        current += " ";
-      current += RenderDataToken(token);
-      previous = token;
+    var endsAtColon = this._dialect.Family() == DialectFamily.Microsoft;
+    if (AtEnd())
+      return new DataStmt(pos, items);
+
+    while (true) {
+      this.ParseDataItem(items, AtEnd);
+      if (this.Current.Kind != TokenKind.Comma)
+        return new DataStmt(pos, items);
+      this.Advance();
     }
-    if (hadTokens)
-      AddDataItem(items, current, itemPos);
-    return new DataStmt(pos, items);
+
+    bool AtEnd() => this.Current.Kind is TokenKind.EndOfLine or TokenKind.EndOfFile
+      || endsAtColon && this.Current.Kind == TokenKind.Colon;
   }
 
-  /// <summary>Adds one trimmed DATA item; READ could never take one longer than a string holds.</summary>
-  private static void AddDataItem(List<string> items, string text, SourcePosition position) {
-    var item = text.Trim();
+  /// <summary>Adds the item up to the next comma or the end; READ could never take one longer than a string holds.</summary>
+  private void ParseDataItem(List<string> items, Func<bool> atEnd) {
+    var position = this.Current.Position;
+    var isQuoted = this.Current.Kind == TokenKind.StringLiteral;
+    var text = "";
+    for (var count = 0; !atEnd() && this.Current.Kind != TokenKind.Comma; ++count) {
+      var token = this.Advance();
+      isQuoted &= count == 0;
+      text += (count == 0 ? "" : new string(' ', token.Blanks)) + RenderDataToken(token);
+    }
+    var item = isQuoted ? text : text.Trim();
     if (item.Length > Lexer.MaxStringLength)
       throw new ParserException(Lexer.StringTooLongMessage("DATA item", item.Length), position);
     items.Add(item);
   }
-
-  private static bool IsWordLike(TokenKind kind) => kind
-    is TokenKind.Identifier or TokenKind.IntegerLiteral or TokenKind.FloatLiteral
-    or TokenKind.StringLiteral or TokenKind.NamedConstant;
 
   private static string RenderDataToken(Token token) => token.Kind switch {
     TokenKind.StringLiteral => token.StringValue!,

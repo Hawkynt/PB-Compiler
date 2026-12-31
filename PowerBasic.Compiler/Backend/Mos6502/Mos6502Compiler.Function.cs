@@ -1069,6 +1069,8 @@ public static partial class Mos6502Compiler {
       private void LatchFault() {
         foreach (var (live, latched) in module.StatementCells)
           this.Copy(new MemoryOperand(live), 2, latched, 2);
+        if (module.ErrorLine is var (line, errorLine))
+          this.Copy(new MemoryOperand(line), 2, errorLine, 2);
       }
 
       private void TakeStacks(M6502Label stack, M6502Label softStack) {

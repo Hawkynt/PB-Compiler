@@ -359,6 +359,10 @@ public sealed partial class DosRuntime {
       asm.Mov(Mem.Word(asm.Lbl("rt_eresume")), Reg.AX);
       asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_resumenext")));
       asm.Mov(Mem.Word(asm.Lbl("rt_eresumenext")), Reg.AX);
+      if (this.LatchesErrorLine) {
+        asm.Mov(Reg.AX, Mem.Word(asm.Lbl("rt_erl")));
+        asm.Mov(Mem.Word(asm.Lbl("rt_eerl")), Reg.AX);
+      }
       if (this.ResumesInProcedures)
         this.EmitEnterResumingHandler(asm);
       else {
@@ -452,6 +456,10 @@ public sealed partial class DosRuntime {
     asm.Dw(0);
     asm.MarkLabel("rt_eresumenext");
     asm.Dw(0);
+    if (this.LatchesErrorLine) {
+      asm.MarkLabel("rt_eerl");
+      asm.Dw(0);
+    }
     if (this.ResumesInProcedures)
       foreach (var cell in _frameCells) {
         asm.MarkLabel(cell);

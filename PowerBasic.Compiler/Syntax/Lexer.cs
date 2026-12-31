@@ -106,10 +106,12 @@ public sealed class Lexer {
   }
 
   private Token Next() {
+    var before = this.Position;
     var token = this.NextCore();
-    if (token.Kind is not (TokenKind.EndOfLine or TokenKind.EndOfFile))
-      this._lineHasContent = true;
-    return token;
+    if (token.Kind is TokenKind.EndOfLine or TokenKind.EndOfFile)
+      return token;
+    this._lineHasContent = true;
+    return token.Position.Line == before.Line ? token with { Blanks = token.Position.Column - before.Column } : token;
   }
 
   private Token NextCore() {

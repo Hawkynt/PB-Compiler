@@ -157,6 +157,11 @@ public static partial class Mos6502Compiler {
     private M6502Address? ErrorCode
       => module.Globals.FirstOrDefault(global => global.Name == "rt_err") is { } err ? this._globals[err] : null;
 
+    /// <summary>The line cell a numbered line writes and the one an error keeps it in, when the program asks for the latter.</summary>
+    private (M6502Address Live, M6502Address Latched)? ErrorLine
+      => module.FindGlobal("rt_erl") is { } live && module.FindGlobal("rt_eerl") is { } latched
+        ? (this._globals[live], this._globals[latched]) : null;
+
     /// <summary>A float constant in its IEEE format, in the data - one copy per bit pattern.</summary>
     private M6502Label Constant(IrConstantFloat constant) {
       if (constant.Type.IsMbf)

@@ -2945,6 +2945,10 @@ public sealed partial class IrLowering {
     var (rightAddr, rightType) = this.SwapLValue(sw.Right);
     if (!leftType.Equals(rightType))
       throw new IrLoweringException("SWAP of differently-typed operands");
+    if (leftType is MbfType mbf) {
+      this.SwapMbfStorage(leftAddr, rightAddr, mbf);
+      return;
+    }
     // A dynamic string cell owns its runtime handle. Exchanging the two raw handles transfers that
     // ownership exactly once; LowerStringExpr would duplicate them, and freeing either one here would
     // invalidate the handle just moved into the other cell.
@@ -6836,12 +6840,20 @@ public sealed partial class IrLowering {
     _ => null,
   };
 
+  /// <summary>
+  /// Whether an error keeps its line for ERL. In Microsoft BASIC ERL is the line of the error, whatever
+  /// numbered lines the handler runs through before it asks. For the Borland line that has not been measured,
+  /// and ERL stays the last numbered line that ran.
+  /// </summary>
+  internal static bool LatchesErrorLine(SemanticModel model)
+    => model.EffectiveDialect.Family() == DialectFamily.Microsoft;
+
   private IrValue? LowerErrorPseudoVariable(string name) {
     if (this._module is null)
       return null;
     var (cell, type) = name.ToUpperInvariant() switch {
       "ERR" => ("rt_err", IrType.I16),
-      "ERL" => ("rt_erl", IrType.I16),
+      "ERL" => (LatchesErrorLine(this._model) ? "rt_eerl" : "rt_erl", IrType.I16),
       "ERADR" => ("rt_eresume", IrType.I16),
       _ => (null, IrType.I16),
     };

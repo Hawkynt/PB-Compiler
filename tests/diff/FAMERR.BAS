@@ -1,0 +1,52 @@
+10 ON ERROR GOTO 500
+20 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+30 REM RESUME NEXT, with the rest of the line still to come
+40 ERROR 200: PRINT #1, "after 200"
+50 REM a file that is not there
+60 OPEN "NOFILE.XYZ" FOR INPUT AS #2
+70 PRINT #1, "after open"
+80 REM RESUME to a line
+90 K% = 1
+100 ERROR 77
+110 PRINT #1, "never"
+120 PRINT #1, "resumed at 120"
+130 REM RESUME tries the statement again
+140 K% = 2
+150 F$ = "NOFILE.XYZ"
+160 OPEN F$ FOR INPUT AS #2
+170 LINE INPUT #2, L$
+180 PRINT #1, "read "; L$
+190 CLOSE #2
+200 KILL "FAM.TMP"
+210 REM out of DATA
+220 K% = 0
+230 READ A%, B%
+240 READ C%
+250 PRINT #1, A%; B%; C%
+260 REM in a subroutine, and from an IF
+270 GOSUB 400
+280 IF A% = 1 THEN ERROR 78
+290 REM a second handler
+300 ON ERROR GOTO 700
+310 ERROR 79
+320 PRINT #1, "end"
+330 GOTO 800
+350 DATA 1, 2
+400 PRINT #1, "sub in"
+410 ERROR 80
+420 PRINT #1, "sub out"
+430 RETURN
+500 PRINT #1, "error"; ERR
+510 IF K% = 1 THEN K% = 0: RESUME 120
+520 IF K% = 2 THEN 540
+530 RESUME NEXT
+540 OPEN "FAM.TMP" FOR OUTPUT AS #3
+550 PRINT #3, "found"
+560 CLOSE #3
+570 F$ = "FAM.TMP"
+580 K% = 0
+590 RESUME
+700 PRINT #1, "second"; ERR
+710 RESUME NEXT
+800 CLOSE #1
+810 END

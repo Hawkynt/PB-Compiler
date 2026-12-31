@@ -1,0 +1,15 @@
+10 REM ERL is the line of the error, whatever lines the handler runs through
+20 ON ERROR GOTO 200
+30 OPEN "RESULT.TXT" FOR OUTPUT AS #1
+40 ERROR 70
+50 ERROR 71: PRINT #1, "rest of 50"
+60 GOSUB 100
+70 GOTO 300
+100 REM in a subroutine
+110 OPEN "NOFILE.XYZ" FOR INPUT AS #2
+120 RETURN
+200 X% = ERL
+210 PRINT #1, ERR; X%; ERL
+220 RESUME NEXT
+300 CLOSE #1
+310 END
