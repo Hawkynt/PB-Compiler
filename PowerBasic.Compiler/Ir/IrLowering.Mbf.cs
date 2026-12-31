@@ -95,6 +95,18 @@ public sealed partial class IrLowering {
       : extended;
   }
 
+  /// <summary>Exchanges two MBF cells word by word: the bits only move, and all are read before one is written.</summary>
+  private void SwapMbfStorage(IrValue left, IrValue right, MbfType type) {
+    var words = new (IrValue Left, IrValue Right)[type.Size / 2];
+    for (var i = 0; i < words.Length; ++i)
+      words[i] = (this._b.Load(IrType.I16, this.OffsetWithin(left, i * 2)),
+        this._b.Load(IrType.I16, this.OffsetWithin(right, i * 2)));
+    for (var i = 0; i < words.Length; ++i) {
+      this._b.Store(words[i].Right, this.OffsetWithin(left, i * 2));
+      this._b.Store(words[i].Left, this.OffsetWithin(right, i * 2));
+    }
+  }
+
   /// <summary>Copies MBF storage without canonicalizing a zero exponent's observable mantissa bytes.</summary>
   private bool TryLowerMbfStorageCopy(AssignStmt assignment) {
     if (this.GetMbfStorageType(assignment.Target) is not { } target

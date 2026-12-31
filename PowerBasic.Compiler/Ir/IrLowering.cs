@@ -2945,6 +2945,10 @@ public sealed partial class IrLowering {
     var (rightAddr, rightType) = this.SwapLValue(sw.Right);
     if (!leftType.Equals(rightType))
       throw new IrLoweringException("SWAP of differently-typed operands");
+    if (leftType is MbfType mbf) {
+      this.SwapMbfStorage(leftAddr, rightAddr, mbf);
+      return;
+    }
     // A dynamic string cell owns its runtime handle. Exchanging the two raw handles transfers that
     // ownership exactly once; LowerStringExpr would duplicate them, and freeing either one here would
     // invalidate the handle just moved into the other cell.
